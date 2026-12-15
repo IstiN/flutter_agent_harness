@@ -22,6 +22,7 @@ final class CountingProvider implements DriveSyncProvider {
   /// the unhandled-zone-error repro for the scheduled-arm review finding.
   Object? throwInList;
   Object? throwInUpload;
+  var failUploads = 0;
 
   final records = <String, Uint8List>{};
   final tombstones = <String>{};
@@ -95,6 +96,12 @@ final class CountingProvider implements DriveSyncProvider {
     uploadCalls++;
     final thrown = throwInUpload;
     if (thrown != null) throw thrown;
+    if (failUploads > 0) {
+      failUploads--;
+      return const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.transient, 'temporary outage'),
+      );
+    }
     records[r.path.absolute] = r.bytes;
     tombstones.remove(r.path.absolute);
     return DriveResult.ok(_item(r.path, r.bytes));
@@ -150,6 +157,7 @@ void main() {
   makeController({
     Duration flushDebounce = const Duration(milliseconds: 20),
     Duration pullInterval = const Duration(milliseconds: 30),
+    Duration retryDelay = const Duration(milliseconds: 20),
   }) async {
     final provider = CountingProvider();
     final store = MemoryDriveSyncStore();
@@ -167,6 +175,7 @@ void main() {
       autoLoad: false,
       flushDebounce: flushDebounce,
       pullInterval: pullInterval,
+      retryDelay: retryDelay,
     );
     return (controller, engine, provider, store);
   }
@@ -424,6 +433,24 @@ void main() {
       expect(queued.pending, hasLength(1));
     },
   );
+
+  test('a transient flush failure retries without another write', () async {
+    final (controller, engine, provider, _) = await makeController();
+    addTearDown(controller.dispose);
+    provider.failUploads = 1;
+
+    await controller.enqueueUpload(testDrivePath, bytesOf('one'));
+    controller.scheduleFlush();
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+
+    expect(provider.uploadCalls, 2, reason: 'first attempt failed, retry won');
+    final snapshot = await engine.store.load(testDriveScope.mountKey);
+    expect(snapshot.pending, isEmpty);
+    expect(
+      snapshot.files[testDrivePath.absolute]!.status,
+      DriveSyncStatus.synced,
+    );
+  });
 
   test(
     'UT-TIMER-2: a failing initial pull keeps the periodic cadence alive',

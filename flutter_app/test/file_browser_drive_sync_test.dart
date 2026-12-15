@@ -13,6 +13,7 @@ void main() {
     ExecutionEnv env, [
     DriveSyncController? controller,
   ]) async {
+    if (controller != null) addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildFaTheme(

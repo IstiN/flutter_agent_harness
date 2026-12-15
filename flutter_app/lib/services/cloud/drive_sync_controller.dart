@@ -21,6 +21,7 @@ final class DriveSyncController extends ChangeNotifier {
     bool autoLoad = true,
     this.flushDebounce = const Duration(seconds: 2),
     this.pullInterval = const Duration(seconds: 60),
+    this.retryDelay = const Duration(seconds: 5),
   }) : _identity = initialIdentity {
     if (autoLoad) unawaited(refresh());
   }
@@ -104,12 +105,16 @@ final class DriveSyncController extends ChangeNotifier {
   /// deterministic tests.
   final Duration pullInterval;
 
+  /// Minimum delay before retrying a transient failed upload/delete.
+  final Duration retryDelay;
+
   CloudIdentity? get identity => _identity;
 
   /// True between [signOut] and [signIn]: every network op is a silent no-op.
   bool get signedOut => _identity == null;
 
   Timer? _flushTimer;
+  Timer? _retryTimer;
   Timer? _pullTimer;
 
   /// The FIRST settled attempt releases boot; later attempts announce only
@@ -136,6 +141,8 @@ final class DriveSyncController extends ChangeNotifier {
         next.authGeneration < current.authGeneration) {
       throw ArgumentError('identity switch must advance the auth fence');
     }
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _identity = next;
     _setSnapshot(null);
     lastError = null;
@@ -152,6 +159,8 @@ final class DriveSyncController extends ChangeNotifier {
     _stopPullTimer();
     _flushTimer?.cancel();
     _flushTimer = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     lastError = null;
     notifyListeners();
     unawaited(refresh());
@@ -208,11 +217,37 @@ final class DriveSyncController extends ChangeNotifier {
   /// so a burst of writes coalesces into one flush.
   void scheduleFlush() {
     if (signedOut) return;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _flushTimer?.cancel();
     _flushTimer = Timer(flushDebounce, () {
       _flushTimer = null;
       // Timer arm: swallow-and-record — the store failing here (web
       // IndexedDB quota) must not reject an unobserved future.
+      unawaited(
+        _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
+      );
+    });
+  }
+
+  /// The engine persists retryAt, but without this arm a transient upload
+  /// failure leaves the outbox parked until another write/manual sync.
+  void _scheduleFlushRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final snapshot = _snapshot;
+    if (signedOut || snapshot == null || snapshot.pending.isEmpty) return;
+    final operation = snapshot.pending.first;
+    final state = snapshot.files[operation.path.absolute];
+    if (state?.status != DriveSyncStatus.syncing) return;
+    var delay = retryDelay;
+    final retryAt = state!.retryAt;
+    final earliest = DateTime.now().add(retryDelay);
+    if (retryAt != null && retryAt.isAfter(earliest)) {
+      delay = retryAt.difference(DateTime.now());
+    }
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
       unawaited(
         _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
       );
@@ -227,6 +262,7 @@ final class DriveSyncController extends ChangeNotifier {
   @override
   void dispose() {
     _flushTimer?.cancel();
+    _retryTimer?.cancel();
     _stopPullTimer();
     unawaited(_contentPulled.close());
     super.dispose();
@@ -492,6 +528,7 @@ final class DriveSyncController extends ChangeNotifier {
       if (rethrowUnknown) rethrow;
     } finally {
       notifyListeners();
+      _scheduleFlushRetry();
     }
   }
 
