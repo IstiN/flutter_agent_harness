@@ -236,10 +236,9 @@ final class LocalFileSystem
     if (maxLines != null) return _readTextLinesBounded(resolved, maxLines);
     try {
       final lines = <String>[];
-      final stream = File(resolved)
-          .openRead()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
+      final stream = File(
+        resolved,
+      ).openRead().transform(utf8.decoder).transform(const LineSplitter());
       await for (final line in stream) {
         lines.add(line);
         if (maxLines != null && lines.length >= maxLines) break;
@@ -314,6 +313,9 @@ final class LocalFileSystem
       seqLen++;
       mask >>= 1;
     }
+    // Shape alone is not validity: a 4-byte lead is only legal as
+    // 0xF0..0xF4 (0xF5..0xF7 share the 4-one shape but encode nothing).
+    if (seqLen == 4 && lead > 0xF4) return 0;
     return seqLen <= 4 ? seqLen : 0;
   }
 
@@ -946,8 +948,9 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
       return null;
     }
     try {
-      await File('${dir.path}/cmd.sh')
-          .writeAsString('${bashGuardPrelude()}\n$command\n');
+      await File(
+        '${dir.path}/cmd.sh',
+      ).writeAsString('${bashGuardPrelude()}\n$command\n');
       return dir;
     } on Object {
       try {
