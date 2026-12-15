@@ -182,7 +182,7 @@ final class DriveSyncWiring extends ChangeNotifier
   /// substrate default governs).
   int _maxUploadBytes = 0;
   Timer? _pollTimer;
-  bool _started = false;
+  Future<void>? _startFuture;
   bool _migrated = false;
   bool _disposed = false;
 
@@ -250,12 +250,16 @@ final class DriveSyncWiring extends ChangeNotifier
   /// Idempotent start: resolves the drive registration (polling until the
   /// extension registers or the timeout gives up) and the account identity,
   /// then builds the stack. Re-armed by extension-load notifications.
-  Future<void> start() async {
-    if (_started || _disposed || !_platformSupported()) return;
-    _started = true;
+  Future<void> start() {
+    final running = _startFuture;
+    if (running != null) return running;
+    if (_disposed || !_platformSupported()) return Future<void>.value();
     kProductExtensions.addListener(_onExtensionsChanged);
     networkSessions?.addListener(_onSessionsChanged);
-    await _attemptWire();
+    // Share the SAME future with session restore. Boot deliberately starts
+    // wiring off the critical path, but createOrResumeSession may await it
+    // later instead of opening a stale local copy before the initial pull.
+    return _startFuture = _attemptWire();
   }
 
   @override

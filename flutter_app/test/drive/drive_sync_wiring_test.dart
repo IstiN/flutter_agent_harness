@@ -101,6 +101,31 @@ void main() {
     },
   );
 
+  test('start shares one initial-pull future with session restore', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _ainProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+    final wiring = DriveSyncWiring(
+      productConfig: _ainProduct(),
+      innerEnv: inner,
+      syncEnv: wrapped,
+      driveBridge: _bridgeWithRegistration(),
+      platformSupported: () => true,
+      storeFactory: MemoryDriveSyncStore.new,
+      identityResolver: () async => identity,
+      deviceId: 'device-ut',
+    );
+    final first = wiring.start();
+    final second = wiring.start();
+    expect(identical(first, second), isTrue);
+    await Future.wait([first, second]);
+    expect(wiring.controller, isNotNull);
+    wiring.dispose();
+  });
+
   test(
     'UT-WIRE-MAP-1: /memory/x maps to /drive/memory/x on the wired env',
     () async {

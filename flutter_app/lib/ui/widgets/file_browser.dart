@@ -426,7 +426,10 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
 
   /// Host-side search capsule typed into — re-run the (cheap) name filter.
   void _onDriveSync() {
-    if (mounted) setState(() {});
+    // A settled pull changes the HydratingEnv listing, not only the sync
+    // badge. Re-read it; otherwise a root opened before the initial pull
+    // keeps its stale folders (notably /uploads) for the whole panel life.
+    if (mounted) unawaited(_load());
   }
 
   /// gh-2631 R1 trigger: window focus pulls (the controller debounces by
@@ -653,14 +656,17 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     return true;
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final result = await widget.env.listDir(_envPath);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final entries = result.valueOrNull;
       if (entries == null) {
         setState(() {
@@ -706,7 +712,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     } on Object catch (e) {
       // Defensive: FileSystem operations are contract-bound to return Err
       // instead of throwing; keep the UI alive if a backend misbehaves.
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _entries = null;
         _loading = false;

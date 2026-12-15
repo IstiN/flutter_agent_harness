@@ -854,6 +854,11 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       // Resume the day's session (or an untouched empty one) instead of
       // stacking a fresh empty session on every cold launch.
       BootSteps.begin('restore:session');
+      // The wiring started in the background during BootStores.load. Await
+      // its shared initial-pull future before choosing/opening a session;
+      // otherwise a second device renders the stale local transcript first
+      // and visibly replaces it on the remote-content notification.
+      await widget.driveSync?.start();
       await manager.createOrResumeSession(
         config: config,
         createFactory: () => AgentService.create(
@@ -1356,6 +1361,7 @@ class SetupScreen extends StatelessWidget {
         manager.rekeyActiveSession(hostedLiveAtBoot);
       }
     } else {
+      await driveSync?.start();
       await manager.createOrResumeSession(
         config: config,
         createFactory: () => AgentService.create(

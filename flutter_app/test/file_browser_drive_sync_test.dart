@@ -122,6 +122,52 @@ void main() {
     }
   });
 
+  testWidgets('cloud-only uploads appear after a sync refresh', (tester) async {
+    final inner = MemoryExecutionEnv();
+    final store = MemoryDriveSyncStore();
+    final engine = DriveSyncEngine(
+      provider: NoopDriveProvider(),
+      store: store,
+      env: inner,
+    );
+    final env = HydratingEnv(
+      inner: inner,
+      engine: engine,
+      scope: testDriveScope,
+      identity: testDriveIdentity,
+      sandboxRoot: '/',
+    );
+    final controller = DriveSyncController(
+      engine: engine,
+      scope: testDriveScope,
+      initialIdentity: testDriveIdentity,
+      autoLoad: false,
+    );
+    await pump(tester, env, controller);
+    expect(find.text('uploads'), findsNothing);
+
+    final path = DrivePath.parse('/drive/uploads/picture.png');
+    await store.save(
+      DriveWorkspaceSnapshot.empty(testDriveScope.mountKey).copyWith(
+        files: {
+          path.absolute: DriveFileState(
+            collisionKey: path.collisionKey,
+            localRevision: 1,
+            remoteSha256: 'remote',
+            contentLocal: false,
+          ),
+        },
+      ),
+      expectedStorageRevision: 0,
+    );
+    await controller.refresh();
+    final direct = await env.listDir('/');
+    expect(direct.getOrThrow().map((info) => info.name), contains('uploads'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('uploads'), findsOneWidget);
+  });
+
   testWidgets('conflicts auto-resolve without a version-choice prompt', (
     tester,
   ) async {
