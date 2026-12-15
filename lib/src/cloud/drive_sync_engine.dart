@@ -629,6 +629,16 @@ final class DriveSyncEngine {
     DriveFileState current,
   ) async {
     final path = remote.path;
+    // The full-listing fallback replays the same absence/tombstone forever.
+    // Once the bytes are gone, another pull must not restamp lastSyncedAt
+    // and pretend that remote content changed again.
+    if (!current.dirty &&
+        current.status == DriveSyncStatus.synced &&
+        current.remoteSha256 == null &&
+        current.remoteRevision == remote.revision) {
+      final local = await env.exists(path.absolute);
+      if (local.isOk && local.valueOrNull == false) return null;
+    }
     if (current.dirty) {
       return (
         key: path.absolute,

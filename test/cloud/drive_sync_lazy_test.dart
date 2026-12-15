@@ -908,6 +908,13 @@ void main() {
       DriveSyncStatus.synced,
       reason: 'same state the changes path records for a clean delete',
     );
+
+    final replayed = await engine.pull(scope, identity);
+    expect(
+      replayed.files['/drive/hydrated.md']!.toJson(),
+      pulled.files['/drive/hydrated.md']!.toJson(),
+      reason: 'the same full-listing absence must not restamp lastSyncedAt',
+    );
   });
 
   // gh-2631 R5.3 (carried fix): remote directory items land as directory
