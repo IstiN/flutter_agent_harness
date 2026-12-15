@@ -18,6 +18,8 @@ library;
 import 'dart:convert';
 
 import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/network/key_wallet.dart';
+import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
@@ -35,6 +37,8 @@ import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+
+import '../network/fakes.dart';
 
 AgentService _service(ExecutionEnv env) => AgentService(
   agent: Agent(
@@ -74,6 +78,32 @@ AgentService _service(ExecutionEnv env) => AgentService(
   ),
 );
 
+Future<NetworkSessionManager> _refreshRejectedManager({
+  int status = 401,
+}) async {
+  final wallet = await KeyWallet.load(MemoryWalletBackend());
+  await wallet.saveAccount(
+    WalletAccount(
+      provider: 'google',
+      login: 'a@b.dev',
+      displayName: 'Alice',
+      accessToken: '[REDACTED:Sensitive-Value]',
+      refreshToken: '[REDACTED:Sensitive-Value]',
+      accessExpiresAt: DateTime.utc(2026, 2, 1, 11),
+      refreshExpiresAt: DateTime.utc(2026, 3, 1),
+    ),
+  );
+  final manager = NetworkSessionManager(
+    baseUrl: Uri.parse('https://example.com'),
+    wallet: wallet,
+    httpClient: FakeHttpClient()..respond(status, body: '{"error":"rejected"}'),
+    wsConnector: FakeWsConnector(),
+    clock: () => DateTime.utc(2026, 2, 1, 12),
+  );
+  expect(await manager.accountClient(), isNull);
+  return manager;
+}
+
 /// Pumps the wide shell for a drive-enabled product whose provider comes
 /// from [extensionId] (default: the built-in reference `example-drive`,
 /// registered into the app bridge at build time). Selects the Drive rail
@@ -93,6 +123,7 @@ pumpDriveShell(
   DriveSyncWiring? syncWiring,
   bool driveSyncProduct = false,
   FaProductConfig? productConfig,
+  NetworkSessionManager? networkSessions,
 }) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
@@ -145,7 +176,11 @@ pumpDriveShell(
         productConfig: product,
         child: DriveSyncScope(wiring: syncWiring, child: child!),
       ),
-      home: WideLayoutShell(manager: manager, driveStore: Future.value(store)),
+      home: WideLayoutShell(
+        manager: manager,
+        networkSessions: networkSessions,
+        driveStore: Future.value(store),
+      ),
     ),
   );
   await tester.pump();
@@ -434,6 +469,81 @@ void main() {
       expect(launcher.launches, isEmpty);
     },
   );
+
+  testWidgets('terminal refresh rejection blocks the shell for host OAuth', (
+    tester,
+  ) async {
+    final launcher = _RecordingUrlLauncher();
+    final previousLauncher = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previousLauncher);
+    final manager = await _refreshRejectedManager();
+    expect(manager.sessionTerminallyRejected, isTrue);
+    final product = FaProductConfig.fromJson(<String, Object?>{
+      'productId': 'host-gate',
+      'displayName': 'AIIN',
+      'channels': 'host-only',
+      'apiEndpoint': 'https://api.aiin.by/v1',
+      'authEndpoint': 'https://auth.aiin.by/authorize',
+      'featureFlags': ['drive'],
+      'signInUrl': 'https://www.aiin.by/app/?return=%2Fagent%2F',
+      'hostConnection': {
+        'baseUrl': 'https://api.aiin.by/v1',
+        'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+        'defaultModel': 'aiin/aiin_flash',
+      },
+      'drive': {'provider': 'jsr', 'extensionId': 'example-drive'},
+    });
+
+    await pumpDriveShell(
+      tester,
+      productConfig: product,
+      networkSessions: manager,
+    );
+
+    expect(
+      find.byKey(const ValueKey('hostSessionExpiredGate')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('hostSessionExpiredSignIn')));
+    await tester.pump();
+    expect(launcher.launches, hasLength(1));
+    expect(
+      launcher.launches.single.$1,
+      'https://www.aiin.by/app/?return=%2Fagent%2F',
+    );
+    expect(launcher.launches.single.$2.webOnlyWindowName, '_self');
+  });
+
+  testWidgets('a transient refresh failure never blocks the shell', (
+    tester,
+  ) async {
+    final manager = await _refreshRejectedManager(status: 500);
+    expect(manager.sessionExpired, isTrue);
+    expect(manager.sessionTerminallyRejected, isFalse);
+    final product = FaProductConfig.fromJson(<String, Object?>{
+      'productId': 'host-gate',
+      'displayName': 'AIIN',
+      'channels': 'host-only',
+      'apiEndpoint': 'https://api.aiin.by/v1',
+      'authEndpoint': 'https://auth.aiin.by/authorize',
+      'featureFlags': ['drive'],
+      'signInUrl': 'https://www.aiin.by/app/?return=%2Fagent%2F',
+      'hostConnection': {
+        'baseUrl': 'https://api.aiin.by/v1',
+        'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+        'defaultModel': 'aiin/aiin_flash',
+      },
+      'drive': {'provider': 'jsr', 'extensionId': 'example-drive'},
+    });
+
+    await pumpDriveShell(
+      tester,
+      productConfig: product,
+      networkSessions: manager,
+    );
+    expect(find.byKey(const ValueKey('hostSessionExpiredGate')), findsNothing);
+  });
 
   testWidgets('a settled pull replaces the recent boot stopgap', (
     tester,

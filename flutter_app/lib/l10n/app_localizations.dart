@@ -4856,6 +4856,18 @@ abstract class AppLocalizations {
   /// **'Session expired — sign in again.'**
   String get networkSessionExpired;
 
+  /// Blocking host-session gate explanation shown after a terminal refresh rejection
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again to continue. You will return to this chat after authentication.'**
+  String get hostSessionExpiredBody;
+
+  /// Blocking host-session gate button that starts the host OAuth return flow
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again'**
+  String get hostSessionExpiredAction;
+
   /// Sign-in dialog login field label
   ///
   /// In en, this message translates to:

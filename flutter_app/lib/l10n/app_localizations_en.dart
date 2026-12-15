@@ -2719,6 +2719,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get networkSessionExpired => 'Session expired — sign in again.';
 
   @override
+  String get hostSessionExpiredBody =>
+      'Sign in again to continue. You will return to this chat after authentication.';
+
+  @override
+  String get hostSessionExpiredAction => 'Sign in again';
+
+  @override
   String get networkLoginLabel => 'Login';
 
   @override

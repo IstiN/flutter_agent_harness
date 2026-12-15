@@ -1137,6 +1137,8 @@
   "networkSignInDeveloperSection": "Разработчик (только локально)",
   "networkSignInMobileNote": "Вход через провайдера здесь недоступен, пока редирект fa:// не добавлен в список разрешённых на сервере — пока работает только вход для разработчика ниже.",
   "networkSessionExpired": "Сессия истекла — войдите снова.",
+  "hostSessionExpiredBody": "Войдите снова, чтобы продолжить работу. После входа вы вернётесь в этот чат.",
+  "hostSessionExpiredAction": "Войти снова",
   "networkLoginLabel": "Логин",
   "networkSignOut": "Выйти",
   "networkAccountFallback": "Аккаунт",

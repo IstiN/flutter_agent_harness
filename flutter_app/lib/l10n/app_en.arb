@@ -1319,6 +1319,14 @@
   "@networkSessionExpired": {
     "description": "Sidebar account row note when the stored tokens can no longer be refreshed"
   },
+  "hostSessionExpiredBody": "Sign in again to continue. You will return to this chat after authentication.",
+  "@hostSessionExpiredBody": {
+    "description": "Blocking host-session gate explanation shown after a terminal refresh rejection"
+  },
+  "hostSessionExpiredAction": "Sign in again",
+  "@hostSessionExpiredAction": {
+    "description": "Blocking host-session gate button that starts the host OAuth return flow"
+  },
   "networkLoginLabel": "Login",
   "@networkLoginLabel": {
     "description": "Sign-in dialog login field label"

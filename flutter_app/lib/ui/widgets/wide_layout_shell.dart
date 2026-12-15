@@ -43,6 +43,7 @@ import 'package:fa/ui/apps/app_launcher_controller.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
 import 'package:fa/ui/apps/messenger_app_panel.dart';
 import 'package:fa/ui/widgets/folder_avatar.dart';
+import 'package:fa/ui/widgets/host_session_expired_gate.dart';
 import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
@@ -1245,6 +1246,29 @@ class WideLayoutShellState extends State<WideLayoutShell>
       faWindowClassForWidth(MediaQuery.sizeOf(context).width) ==
       FaWindowClass.small;
 
+  Widget _withHostSessionGate(Widget scaffold) {
+    final product = ProductConfigScope.of(context);
+    if (!product.hostOnlyChannels ||
+        widget.networkSessions?.sessionTerminallyRejected != true) {
+      return scaffold;
+    }
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: AbsorbPointer(
+            child: FocusScope(canRequestFocus: false, child: scaffold),
+          ),
+        ),
+        Positioned.fill(
+          child: HostSessionExpiredGate(
+            product: product,
+            onSignIn: () => unawaited(openHostSessionSignIn(product)),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = FahColors.of(context);
@@ -1260,8 +1284,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
       duoNewChat: duoNewChat,
       duoRailWidth: duoRailWidth,
     );
-    if (tokens.direction != FaVisualDirection.glass) return scaffold;
-    return BackdropGroup(child: scaffold);
+    final gated = _withHostSessionGate(scaffold);
+    if (tokens.direction != FaVisualDirection.glass) return gated;
+    return BackdropGroup(child: gated);
   }
 
   /// Internal: shared across the wide_layout_shell facade files.

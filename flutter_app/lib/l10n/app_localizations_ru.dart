@@ -2747,6 +2747,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get networkSessionExpired => 'Сессия истекла — войдите снова.';
 
   @override
+  String get hostSessionExpiredBody =>
+      'Войдите снова, чтобы продолжить работу. После входа вы вернётесь в этот чат.';
+
+  @override
+  String get hostSessionExpiredAction => 'Войти снова';
+
+  @override
   String get networkLoginLabel => 'Логин';
 
   @override
