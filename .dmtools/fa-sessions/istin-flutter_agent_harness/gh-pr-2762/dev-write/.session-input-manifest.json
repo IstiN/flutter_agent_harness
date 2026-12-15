@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-15T20:23:08.882Z",
+  "ticketKey": "pr-2762",
+  "headSha": "796ed12e64e50333157235b4c01828af42df88cf",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:3e3e3a7a28eac356",
+      "size": 926
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:9e5ccc42461ccc68",
+      "size": 471
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:ed29ce75ed3f26f8",
+      "size": 67512
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:224a90e9001fff0e",
+      "size": 433717
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:cc3657dd32371f98",
+      "size": 799
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a064404c69e929c1",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:73958df7326c1679",
+      "size": 8863
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:7d2453f2fce809e5",
+      "size": 543
+    },
+    "request.md": {
+      "hash": "fnv1a64:91e7633b6f727946",
+      "size": 206
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:b7402297c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0f628a2c3dd66e88",
+      "size": 259
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:91e7633b6f727946",
+      "size": 206
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:978f4bda",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Mailbox-form sends now respect the stand-down refusal\n\nFixed in `SubagentManager._guardRecipient` (lib/src/task/subagent_manager.dart):\nthe guard now resolves a mailbox-form id (`<prefix>/<childId>`) back to the\nlocal child handle via the new `_handleForAddress` before the deliverability\nand refusal checks, so `_localInboxRefusal`'s `is aborted and takes no\nmessages` fires for every address shape. Since `_agentMessageDeliveryNote`\n(and its detached `wakeProcess` launch) only runs after a successful\n`enqueueMessage`, the refused send never reaches the detached headless\nlaunch either — the exact detached-wake leg the thread called out.\n\nRegression tests (both failed before the fix — the tool-level one\nreproduced the incident literally: `launched a headless run of session\n\"zombie\"`):\n\n- `test/task/subagent_tools_test.dart` — \"a mailbox-form send to a\n  stood-down child is refused UNDELIVERED and launches no detached wake\n  (gh-2761)\": stale directory entry + recording `wakeProcess`; asserts the\n  error refusal, zero launches, and the inbox stays empty.\n- `test/task/subagent_identity_test.dart` — \"mailbox-form sends to a\n  stood-down child are refused too\" (manager-level: `enqueueMessage` on\n  `sess1/zombie` throws, fabric box empty).\n\nCross-session mailboxes (`<otherSession>/<child>`) are intentionally out\nof scope: the prefix check limits the recovery to this manager's own\nchildren — the other process owns those refusals.\n\nFixed in the same pass:\n\n- 💡 digest — `cancelSubagentWithoutJob`'s no-live-runner tombstone now\n  drains pending inbox mail before tombstoning (return text says\n  \"pending inbox mail marked undelivered\"); a dead box no longer keeps\n  listing mail in `agent_directory`. Test: subagent_identity_test.dart\n  \"a running row with no live runner drains its inbox too\".\n- 🪶 digest — the helper doc comment now says \"Four honest outcomes\"\n  and documents the stand-down outcome.\n- The overclaiming changelog sentence is rewritten: the guarantee now\n  covers bare and mailbox-form addresses explicitly.\n- The reported CI failure (`CRAP + duplication`, owned) is also fixed:\n  the wake-marker ternary pushed `SubagentHandle.statusLine` to complexity\n  12 (CRAP 12.11 > 12.00 at 90.9% coverage). The running line moved into a\n  dedicated `_runningLine` getter (complexity 2; glyph routed through the\n  `status.running` symbol table per gh-1446 AC8), bringing `statusLine`\n  back to complexity 11 — verified with crap4dart 0.15.0 (Max CRAP 0.00\n  OK on the file; 11 complexity at the CI-observed coverage lands ≈11.1,\n  under the 12.00 threshold)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:5dcc3ef4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2761 fix is solid for the autonomous zombie loop — sweep wake, resume, and settle paths are all guarded and the new tests pass — but `task_cancel` still does not fully stick against mail: a send to the child's mailbox-address form (`<prefix>/<childId>`) bypasses the aborted-refusal and the default `wake: true` detached headless launch can re-run the stood-down session (`ticket.md:37,47`).\n\n**Key Issues**:\n- ⚠️ **IMPORTANT** `lib/src/task/subagent_manager.dart:496` — stand-down tombstone bypassable via mailbox-form sends + detached `wakeProcess` re-launch (details in inline thread).\n\n**Digest** (ranked, below thread threshold):\n- 💡 `lib/src/task/subagent_tools.dart:234` — cancel on an `idle` child tombstones without draining its pending inbox mail (unlike the new completed path): the mail sits undelivered in a dead fabric box forever and `agent_directory` keeps listing the box as holding pending mail. No zombie risk (aborted rows are not wakeable).\n- 🪶 `lib/src/task/subagent_tools.dart:188` — `cancelSubagentWithoutJob` doc comment still says \"Three honest outcomes\"; the PR adds a fourth (the completed stand-down). Doc drift only.\n\n**Next Steps**:\n1. Refuse mailbox-form sends to local stood-down children (resolve `<prefix>/<childId>` back to the handle before the refusal check) and skip `_asleepTargetNote`'s detached launch for local `aborted` handles.\n2. Add a regression test: mailbox-form `agent_message` to a stood-down child → refused UNDELIVERED, no `wakeProcess` launch.\n3. Optionally drain the `idle`-row inbox in the cancel path and refresh the \"Three honest outcomes\" doc comment."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:3c6c88b5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n🚨/⚠️ **IMPORTANT: the stand-down tombstone is bypassable — mail sent to the child's mailbox-address form still delivers, and the detached headless wake can re-launch the stood-down session**\n\n`standDown` fixes the autonomous zombie loop (sweep wake, resume, and settle paths are all correctly guarded — nice raced-stand-down bail in `resumeChild`), but the ticket's mailbox-authority contract is not fully met. A send addressed via the mailbox form `<prefix>/<childId>` (a documented `agent_message`/`task_send` address shape) never consults the handle, so the aborted-refusal is skipped:\n\n1. `_resolveFabricAddress` (`lib/src/task/subagent_tools.dart:1084`) resolves `<prefix>/<childId>` through `_resolvePrefixedTail` / `_resolveDirectoryAddress` to the **mailbox address** (`sess1/a1`), not the bare child id (`subagent_tools.dart:1128-1146, 1170-1176`).\n2. `enqueueMessage('sess1/a1')` looks up `_handles['sess1/a1']` → `null` (registry keys are bare child ids), so `_localInboxRefusal`'s `is aborted and takes no messages` refusal (`lib/src/task/subagent_manager.dart:603`) never fires — `_isDeliverable` passes on `id.contains('/')` (`subagent_manager.dart:630`). Mail lands in the drained inbox of the stood-down child instead of being refused UNDELIVERED (`ticket.md:37` — \"Mail addressed to a cancelled job = no-op with UNDELIVERED status\").\n3. `_agentMessageDeliveryNote` (`subagent_tools.dart:936`) then calls `_asleepTargetNote` with `wake: true` **by default**; once the stand-down activity stamp decays out of the live window, `manager.wakeProcess` launches a detached headless `fa --session` run of the stood-down child's session (`subagent_tools.dart:974-985`) — the exact detached-wake leg the ticket names (`ticket.md:19, 47`: \"no re-wake after cancel\").\n\nSo `task_cancel` does not fully stick against mail: one mailbox-form `agent_message` re-delivers into the dead box and can re-run the cancelled child's session (once per send — not the unbounded loop, which is fixed). The changelog claim \"which no wake, `task_send` or `task_resume` can lift\" (`changelog/entries/2761-cancel-stands-settled-children-down.md:13`) overstates the guarantee. Note the same bypass pre-exists on `main` for crash-tombstoned `aborted` rows — this PR extends that class, and its ticket AC claims the hole closed.\n\nSuggested fix: in `enqueueMessage` (or `_guardRecipient`), resolve mailbox-form ids that map to a local child back to the handle — `_resolvePrefixedTail` already found it — and consult `_localInboxRefusal` there; alternatively have `_asleepTargetNote` skip targets whose id resolves to a local `aborted` handle. Please also cover this path in `subagent_identity_test.dart` (a mailbox-form `agent_message` to a stood-down child must be refused UNDELIVERED and launch no `wakeProcess`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:4d761d84",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework closes every finding from round 1. The F1 stand-down bypass is fixed: `_guardRecipient` now recovers the local handle behind a mailbox-form id (`subagent_manager.dart:600`, `_handleForAddress` at `:658-673`), so the aborted-refusal fires for bare ids AND `<prefix>/<childId>` sends, and a refused mail can no longer reach the detached headless `wakeProcess` launch — regression tests cover both shapes (`subagent_tools_test.dart:1231` asserts zero launches; `subagent_identity_test.dart:702`). The round-1 digest items are also in: the no-live-runner tombstone drains pending inbox mail (`subagent_tools.dart:241`), the doc comment reads \"Four honest outcomes\", and the changelog no longer overstates the guarantee. Ticket ACs verified: cancel sticks (mail UNDELIVERED, no wake), detach-style wake paths closed, `task_status` renders `running via mail wake`. Tests green (172 across the touched files), analyzer clean, CRAP relieved via the `_runningLine` extraction.\n\n**Key Issues**: none — zero new findings this round.\n\n**Scope note (advisory, no action)**: `_handleForAddress` is bounded to this manager's own prefix — cross-session mailboxes stay the other process's authority, as documented in the code and the rework reply; sound for the ticket's same-session incident.\n\n**Next Steps**: none — merge-ready."
+    }
+  ]
+}
