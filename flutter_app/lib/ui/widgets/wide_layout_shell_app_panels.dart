@@ -178,23 +178,30 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       app: app,
       width: placement.width,
       collapsed: placement.collapsed,
-      onPresent: jsrInfo == null || service == null || present == null
-          ? null
-          : () => unawaited(
-              present(
-                context: context,
-                app: jsrInfo,
-                service: service,
-                appService: service,
-                permissionsStore: _panelPermissionsStore(service),
-              ),
-            ),
+      onPresent: _panelPresentCallback(jsrInfo, service, present),
       onSwap: () => panelRegistry.swap(placement.appId),
       onToggleCollapse: () =>
           panelRegistry.setCollapsed(placement.appId, !placement.collapsed),
       onClose: () => panelRegistry.close(placement.appId),
       onResize: (width) =>
           panelRegistry.setWidth(placement.appId, width, available: available),
+    );
+  }
+
+  VoidCallback? _panelPresentCallback(
+    JsAppInfo? info,
+    AgentService? service,
+    JsAppPanelPresenter? present,
+  ) {
+    if (info == null || service == null || present == null) return null;
+    return () => unawaited(
+      present(
+        context: context,
+        app: info,
+        service: service,
+        appService: service,
+        permissionsStore: _panelPermissionsStore(service),
+      ),
     );
   }
 

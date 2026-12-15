@@ -103,6 +103,11 @@ final class _CurlGetArgs with _WebShellGetPositional {
   }
 
   bool _consumeSimpleFlag(String arg) {
+    if (_consumeNamedFlag(arg)) return true;
+    return _consumeCombinedFlags(arg);
+  }
+
+  bool _consumeNamedFlag(String arg) {
     switch (arg) {
       case '--':
         positionalOnly = true;
@@ -124,21 +129,24 @@ final class _CurlGetArgs with _WebShellGetPositional {
         // has no progress meter and always surfaces transport errors.
         return true;
     }
-    if (arg.length > 2 && arg.startsWith('-') && !arg.startsWith('--')) {
-      final flags = arg.substring(1);
-      final supported = flags
-          .split('')
-          .every(
-            (flag) => flag == 's' || flag == 'S' || flag == 'L' || flag == 'f',
-          );
-      if (supported) {
-        silent = silent || flags.contains('s');
-        follow = follow || flags.contains('L');
-        fail = fail || flags.contains('f');
-        return true;
-      }
-    }
     return false;
+  }
+
+  bool _consumeCombinedFlags(String arg) {
+    if (arg.length <= 2 || !arg.startsWith('-') || arg.startsWith('--')) {
+      return false;
+    }
+    final flags = arg.substring(1);
+    final supported = flags
+        .split('')
+        .every(
+          (flag) => flag == 's' || flag == 'S' || flag == 'L' || flag == 'f',
+        );
+    if (!supported) return false;
+    silent = silent || flags.contains('s');
+    follow = follow || flags.contains('L');
+    fail = fail || flags.contains('f');
+    return true;
   }
 
   int? _consumeOption(List<String> args, int i) {
