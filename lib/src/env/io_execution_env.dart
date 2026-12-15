@@ -29,6 +29,10 @@ import 'process_probe_io.dart';
 typedef ResultDirectoryPair = (Result<Process, ExecutionError>, Directory?);
 typedef StringListPair = (String, List<String>);
 
+/// Newlines counted so far plus the byte offset just past the newline
+/// that satisfies `maxLines` (`null` when the chunk never gets there).
+typedef _ChunkScan = ({int breaks, int? cutoff});
+
 FileError _toFileError(Object error, String path) {
   if (error is FileError) return error;
   if (error is PathExistsException) {
@@ -236,9 +240,10 @@ final class LocalFileSystem
     if (maxLines != null) return _readTextLinesBounded(resolved, maxLines);
     try {
       final lines = <String>[];
-      final stream = File(
-        resolved,
-      ).openRead().transform(utf8.decoder).transform(const LineSplitter());
+      final stream = File(resolved)
+          .openRead()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
       await for (final line in stream) {
         lines.add(line);
         if (maxLines != null && lines.length >= maxLines) break;
@@ -254,8 +259,103 @@ final class LocalFileSystem
 
   /// A bounded read never scans more than this for its lines: a session
   /// header line is a few hundred bytes; a single line past 4 MiB is
-  /// not a header, and the partial text is returned as-is.
+  /// not a header, and the partial text is returned as-is. A multi-byte
+  /// UTF-8 sequence the cap tore apart is trimmed first (gh-271 class —
+  /// see [_tornTailLength]), so the capped prefix always decodes.
   static const _boundedReadMaxBytes = 4 * 1024 * 1024;
+
+  /// Newlines in [chunk] plus the byte offset just past the newline that
+  /// brings the running [breaksBefore] count to [maxLines] (`null` when
+  /// this chunk never gets there). gh-271: the decode must stop at that
+  /// newline — bytes past it are the beginning of the NEXT record, and a
+  /// multi-byte UTF-8 sequence straddling the 64KB chunk boundary made
+  /// the strict decode throw on perfectly valid files, so session
+  /// listing skipped those sessions forever. A newline is always a
+  /// character boundary.
+  static _ChunkScan _scanChunkNewlines(
+    List<int> chunk,
+    int maxLines,
+    int breaksBefore,
+  ) {
+    var breaks = breaksBefore;
+    for (var i = 0; i < chunk.length; i++) {
+      if (chunk[i] == 0x0a) {
+        breaks++;
+        if (breaks >= maxLines) return (breaks: breaks, cutoff: i + 1);
+      }
+    }
+    return (breaks: breaks, cutoff: null);
+  }
+
+  /// Length of the trailing sequence the read cap tore apart: a
+  /// multi-byte UTF-8 sequence can straddle the 4 MiB window exactly
+  /// like the 64KB chunk boundary (gh-271 class). Scanning back over
+  /// continuation bytes lands on the leading byte; when its declared
+  /// sequence length runs past the window end, those trailing bytes are
+  /// a read artifact and are trimmed so the capped prefix decodes
+  /// as-is. Anything else (ASCII end, garbage lead byte, an
+  /// all-continuation tail) returns 0 and stays strict: genuinely
+  /// malformed bytes still error instead of being silently replaced.
+  static int _tornTailLength(List<int> bytes) {
+    final len = bytes.length;
+    var start = len - 1;
+    final floor = len - 4 < 0 ? 0 : len - 4;
+    while (start >= floor && (bytes[start] & 0xC0) == 0x80) {
+      start--;
+    }
+    if (start < floor) return 0;
+    final seqLen = _utf8LeadLength(bytes[start]);
+    return seqLen > len - start ? len - start : 0;
+  }
+
+  /// Declared length of the UTF-8 sequence led by [lead], or 0 when
+  /// [lead] cannot lead a valid sequence (ASCII, 0xC0/0xC1, 0xF5..0xFF).
+  static int _utf8LeadLength(int lead) {
+    if (lead < 0xC2) return 0;
+    var seqLen = 1;
+    var mask = 0x40;
+    while (lead & mask != 0) {
+      seqLen++;
+      mask >>= 1;
+    }
+    // Shape alone is not validity: a 4-byte lead is only legal as
+    // 0xF0..0xF4 (0xF5..0xF7 share the 4-one shape but encode nothing).
+    if (seqLen == 4 && lead > 0xF4) return 0;
+    return seqLen <= 4 ? seqLen : 0;
+  }
+
+  /// The window the strict decode sees. With [decodeLength] set it ends
+  /// just past the newline satisfying `maxLines` (gh-271). Without it
+  /// the read stopped early: at EOF the file is complete and any
+  /// malformed tail is the file's own bytes (strict), but at the cap the
+  /// torn trailing sequence is a read artifact and is trimmed.
+  static List<int> _decodeWindow(
+    List<int> bytes,
+    int? decodeLength,
+    bool capped,
+  ) {
+    if (decodeLength != null) {
+      return decodeLength == bytes.length
+          ? bytes
+          : bytes.sublist(0, decodeLength);
+    }
+    if (!capped) return bytes;
+    final torn = _tornTailLength(bytes);
+    return torn == 0 ? bytes : bytes.sublist(0, bytes.length - torn);
+  }
+
+  /// Splits decoded bounded-read text on `\n`, drops one trailing empty
+  /// line (a file ending on a newline holds `lines` lines, not
+  /// `lines + 1`), and strips a `\r` before each break — same semantics
+  /// as the streaming path.
+  static List<String> _boundedLines(String text) {
+    final lines = text.split('\n');
+    if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+    return [
+      for (final line in lines)
+        line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
+    ];
+  }
 
   /// A BOUNDED line read (gh-2415 session-handle hygiene): an explicit
   /// open → read → close-in-`finally`, so the descriptor's lifetime is
@@ -276,22 +376,24 @@ final class LocalFileSystem
       final bytes = <int>[];
       var breaks = 0;
       var total = 0;
+      int? decodeLength;
       while (breaks < maxLines && total < _boundedReadMaxBytes) {
         final chunk = await handle.read(_boundedReadChunkBytes);
         if (chunk.isEmpty) break;
-        for (final b in chunk) {
-          if (b == 0x0a) breaks++;
-        }
+        final (breaks: chunkBreaks, cutoff: cutoff) = _scanChunkNewlines(
+          chunk,
+          maxLines,
+          breaks,
+        );
+        breaks = chunkBreaks;
+        if (cutoff != null) decodeLength = total + cutoff;
         bytes.addAll(chunk);
         total += chunk.length;
       }
-      final text = utf8.decode(bytes);
-      var lines = text.split('\n');
-      if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-      lines = [
-        for (final line in lines)
-          line.endsWith('\r') ? line.substring(0, line.length - 1) : line,
-      ];
+      final text = utf8.decode(
+        _decodeWindow(bytes, decodeLength, total >= _boundedReadMaxBytes),
+      );
+      final lines = _boundedLines(text);
       return Ok(lines.length > maxLines ? lines.sublist(0, maxLines) : lines);
     } on Object catch (error) {
       return Err(_toFileError(error, resolved));
@@ -851,9 +953,8 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
       return null;
     }
     try {
-      await File(
-        '${dir.path}/cmd.sh',
-      ).writeAsString('${bashGuardPrelude()}\n$command\n');
+      await File('${dir.path}/cmd.sh')
+          .writeAsString('${bashGuardPrelude()}\n$command\n');
       return dir;
     } on Object {
       try {
