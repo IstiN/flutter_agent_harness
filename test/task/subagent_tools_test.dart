@@ -161,10 +161,11 @@ void main() {
           (tool) => tool.name == 'agent_message',
         );
         for (final target in [peer.id, peer.name]) {
-          final result = await message.execute({
-            'to': target,
-            'message': 'hello via $target',
-          }, null, null);
+          final result = await message.execute(
+            {'to': target, 'message': 'hello via $target'},
+            null,
+            null,
+          );
           expect(
             (result.content.single as dynamic).text,
             contains('message queued'),
@@ -179,10 +180,11 @@ void main() {
           name: peer.name,
           address: 'network-dm:v1:opaque-route-two',
         );
-        final ambiguous = await message.execute({
-          'to': peer.name,
-          'message': 'must choose an id',
-        }, null, null);
+        final ambiguous = await message.execute(
+          {'to': peer.name, 'message': 'must choose an id'},
+          null,
+          null,
+        );
         expect(
           (ambiguous.content.single as dynamic).text,
           contains('${peer.id}, ${duplicate.id}'),
@@ -221,24 +223,28 @@ void main() {
           (tool) => tool.name == 'agent_message',
         );
 
-        await message.execute({
-          'to': 'main',
-          'message': 'for parent',
-        }, null, null);
-        await message.execute({
-          'to': 'goal_builder',
-          'message': 'for local session',
-        }, null, null);
+        await message.execute(
+          {'to': 'main', 'message': 'for parent'},
+          null,
+          null,
+        );
+        await message.execute(
+          {'to': 'goal_builder', 'message': 'for local session'},
+          null,
+          null,
+        );
         expect(
           sent,
           isEmpty,
-          reason: 'local identities (selfId "main", fabric session '
+          reason:
+              'local identities (selfId "main", fabric session '
               'name) win over remote-supplied peer names',
         );
         expect(
           await fabric.peek('sess9/main'),
           hasLength(1),
-          reason: 'the session-named peer must not intercept the local '
+          reason:
+              'the session-named peer must not intercept the local '
               'mailbox delivery',
         );
 
@@ -248,19 +254,18 @@ void main() {
           name: 'remote_only',
           address: 'network-dm:v1:route-solo',
         );
-        await message.execute({
-          'to': 'remote_only',
-          'message': 'for peer',
-        }, null, null);
+        await message.execute(
+          {'to': 'remote_only', 'message': 'for peer'},
+          null,
+          null,
+        );
         // Exact peer ids (synthetic namespace) keep resolving first.
-        await message.execute({
-          'to': peerMain.id,
-          'message': 'by id',
-        }, null, null);
-        expect(sent, [
-          'network-dm:v1:route-solo',
-          'network-dm:v1:route-main',
-        ]);
+        await message.execute(
+          {'to': peerMain.id, 'message': 'by id'},
+          null,
+          null,
+        );
+        expect(sent, ['network-dm:v1:route-solo', 'network-dm:v1:route-main']);
       },
     );
 
@@ -1221,6 +1226,69 @@ void main() {
       final msg = tools.firstWhere((t) => t.name == 'agent_message');
       await msg.execute(const {'to': 'sleepy', 'message': 'hi'}, null, null);
       expect(launches, 0);
+    });
+
+    test('a mailbox-form send to a stood-down child is refused UNDELIVERED '
+        'and launches no detached wake (gh-2761)', () async {
+      // The address shape `<prefix>/<childId>` resolves to the child's
+      // MAILBOX address — the delivery guard must still see the local
+      // aborted handle behind it, or the mail lands in the drained inbox
+      // of a cancelled child and the stale directory entry launches the
+      // detached headless wake of its session.
+      var launches = 0;
+      final fabricMgr = SubagentManager(
+        parentSessionId: 'p',
+        messaging: _FakeMessagingRepository(
+          entries: [
+            MailboxEntry(
+              id: 'p/zombie',
+              name: 'zombie',
+              cwd: '/home/u/git/x',
+              lastActivity: DateTime.now().subtract(const Duration(hours: 5)),
+            ),
+          ],
+        ),
+        wakeProcess: ({required cwd, required sessionId, sessionName}) async {
+          launches++;
+          return null;
+        },
+      )..mailboxPrefix = 'p';
+      await fabricMgr.register(
+        id: 'zombie',
+        name: 'zombie',
+        agentType: 'task',
+        task: 't',
+      );
+      await fabricMgr.update('zombie', status: SubagentStatus.completed);
+      await fabricMgr.enqueueMessage(
+        'p/zombie',
+        SubagentMessage(
+          fromId: 'main',
+          text: 'review round 1',
+          sentAt: '2026-01-01T00:00:00Z',
+        ),
+      );
+
+      final standDownText = await cancelSubagentWithoutJob(
+        id: 'zombie',
+        manager: fabricMgr,
+      );
+      expect(standDownText, contains('stood down'));
+
+      final tools = subagentMonitoringTools(manager: fabricMgr);
+      final msg = tools.firstWhere((t) => t.name == 'agent_message');
+      final result = await msg.execute(
+        const {'to': 'p/zombie', 'message': 'one more review'},
+        null,
+        null,
+      );
+      final text = (result.content.first as dynamic).text as String;
+      expect(text, contains('error:'));
+      expect(text, contains('aborted and takes no messages'));
+      // No detached headless launch of the stood-down session…
+      expect(launches, 0);
+      // …and the refused mail never lands in the drained inbox.
+      expect(await fabricMgr.messaging!.peek('p/zombie'), isEmpty);
     });
 
     test(

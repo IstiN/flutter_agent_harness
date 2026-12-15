@@ -9,6 +9,12 @@ import 'deliverables.dart';
 /// The lifecycle state of a retained subagent.
 enum SubagentStatus { queued, running, idle, completed, failed, aborted }
 
+/// The [SubagentHandle.lastResumeSource] stamp a host's wake path rides
+/// (gh-2761): `task_status` renders `running via mail wake` for a row the
+/// wake-on-mail sweep resumed, so a queued-mail resurrection is
+/// distinguishable from an orchestrator-driven run.
+const String childInboxWakeResumeSource = 'inbox-wake';
+
 /// One inter-agent message (Phase 3b `agent_message` / `reply` payloads).
 final class SubagentMessage {
   const SubagentMessage({
@@ -226,6 +232,16 @@ final class SubagentHandle {
   /// continues the same handle and never sets this).
   String? supersedes;
 
+  /// What launched the CURRENT/latest run (gh-2761): [childInboxWakeResumeSource]
+  /// when the wake-on-mail sweep resumed the child, `task_send` /
+  /// `task_resume` for orchestrator-driven resumes. `task_status` renders
+  /// the distinction — a row showing `running via mail wake` is a
+  /// queued-mail resurrection, not an orchestrator-requested run, so a
+  /// zombie loop is visible instead of reading as an honest runner.
+  /// Persisted additively: a row restored after a host died mid-wake
+  /// still renders it.
+  String? lastResumeSource;
+
   /// Inter-agent messages addressed to this child and not yet consumed
   /// (Phase 3b pending queue). Bounded by the manager's size guard.
   final List<SubagentMessage> pendingMessages = [];
@@ -282,6 +298,7 @@ final class SubagentHandle {
     'lastCompactionFreed': lastCompactionFreed,
     'lastCompactionAt': lastCompactionAt,
     if (supersedes != null) 'supersedes': supersedes,
+    if (lastResumeSource != null) 'lastResumeSource': lastResumeSource,
     'pendingMessages': [for (final m in pendingMessages) m.toJson()],
   };
 
@@ -316,6 +333,7 @@ final class SubagentHandle {
     handle.lastCompactionAt = json['lastCompactionAt'] as String?;
     handle.lastReply = json['lastReply'] as String?;
     handle.supersedes = json['supersedes'] as String?;
+    handle.lastResumeSource = json['lastResumeSource'] as String?;
     for (final entry
         in (json['pendingMessages'] as List<dynamic>? ?? const [])) {
       if (entry is Map<String, dynamic>) {
@@ -333,7 +351,7 @@ final class SubagentHandle {
         // symbol table — no hardcoded `⏳` outside tui_symbols.dart.
         parts.add('${FaThemeController.instance.sym('status.pending')} queued');
       case SubagentStatus.running:
-        parts.add('🔄 running');
+        parts.add(_runningLine);
       case SubagentStatus.idle:
         parts.add('✋ idle');
       case SubagentStatus.completed:
@@ -353,5 +371,17 @@ final class SubagentHandle {
     if (compactionError != null) parts.add('compaction failing');
     if (modelId != null) parts.add(modelId!);
     return parts.join(' · ');
+  }
+
+  /// The `running` line (gh-2761): a queued-mail wake reads differently
+  /// from an orchestrator-driven run, so `task_status` shows a zombie
+  /// resurrection as such instead of reading as an honest runner.
+  String get _runningLine {
+    // gh-1446 AC8: the glyph resolves through the central symbol table —
+    // no hardcoded emoji outside tui_symbols.dart.
+    final glyph = FaThemeController.instance.sym('status.running');
+    return lastResumeSource == childInboxWakeResumeSource
+        ? '$glyph running via mail wake'
+        : '$glyph running';
   }
 }
