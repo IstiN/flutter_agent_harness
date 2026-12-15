@@ -42,6 +42,8 @@ typedef LocalChatTitleBuilder =
 /// refresh, the manager is not (mirrors the manager's own name cache).
 final class _PreviewWarmState {
   final Map<String, String> byStamp = {};
+  final Map<String, DateTime?> activityByStamp = {};
+  final Map<String, DateTime?> lastActivityById = {};
   int generation = 0;
 }
 
@@ -134,10 +136,9 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
             metadata: metadata,
           ),
           createdAt: createdAt,
-          lastActivity:
-              metadata?.lastUpdatedAt ??
-              metadata?.createdAt ??
-              session.lastUpdatedAt,
+          lastActivity: metadata == null
+              ? session.lastUpdatedAt
+              : _activityFor(metadata, warm),
           preview: preview,
           folderName: _folderName(cwd),
           folderPath: _folderPath(cwd),
@@ -166,7 +167,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
             metadata: metadata,
           ),
           createdAt: metadata.createdAt,
-          lastActivity: metadata.lastUpdatedAt ?? metadata.createdAt,
+          lastActivity: _activityFor(metadata, warm),
           // '' caches "no preview" — both surface as null to the row.
           preview: (cached == null || cached.isEmpty) ? null : cached,
           folderName: _folderName(metadata.cwd),
@@ -202,9 +203,15 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
             warm.byStamp[_previewStamp(metadata)] == null)
           metadata,
     ];
+    final activityMisses = <SessionMetadata>[
+      for (final metadata in selected)
+        if (!warm.activityByStamp.containsKey(_previewStamp(metadata)))
+          metadata,
+    ];
     await Future.wait([
       manager.warmSessionNames(selected),
       if (previewMisses.isNotEmpty) _warmPreviews(warm, previewMisses),
+      if (activityMisses.isNotEmpty) _warmActivities(warm, activityMisses),
       manager.warmSubagentParents(selected, allSessions: _lastPersisted),
     ]);
   }
@@ -214,6 +221,31 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   static String _previewStamp(SessionMetadata metadata) =>
       '${metadata.id}:${metadata.sizeBytes ?? -1}:'
       '${metadata.lastUpdatedAt?.millisecondsSinceEpoch ?? 0}';
+
+  /// Canonical chat activity is the newest REAL user/assistant message.
+  /// File mtime is deliberately excluded: two devices hydrate the same
+  /// remote transcript at different local times. The id cache survives a
+  /// file-stamp change while its bounded tail refresh is still in flight.
+  static DateTime _activityFor(
+    SessionMetadata metadata,
+    _PreviewWarmState warm,
+  ) =>
+      warm.activityByStamp[_previewStamp(metadata)] ??
+      warm.lastActivityById[metadata.id] ??
+      metadata.lastMessageAt ??
+      metadata.createdAt;
+
+  Future<void> _warmActivities(
+    _PreviewWarmState warm,
+    List<SessionMetadata> pending,
+  ) async {
+    final enriched = await manager.withLastMessages(pending);
+    for (final metadata in enriched) {
+      warm.activityByStamp[_previewStamp(metadata)] = metadata.lastMessageAt;
+      warm.lastActivityById[metadata.id] = metadata.lastMessageAt;
+    }
+    manager.notifySessionListeners();
+  }
 
   /// The bounded background preview fill (4 at a time, mirroring the
   /// manager's name fill): caches every landed read under its file stamp
