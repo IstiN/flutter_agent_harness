@@ -437,7 +437,11 @@ final class TaskExecutor {
   /// aborted children take no resume; a missing/unreadable session file is
   /// a named error, never a silently minted new session (E3); a failing
   /// resume (e.g. the provider role is still quota-limited) returns the
-  Future<void> resumeChild(String id, String message) async {
+  Future<void> resumeChild(
+    String id,
+    String message, {
+    String resumeSource = 'manual',
+  }) async {
     final managerOrNull = subagentManager;
     final (manager, handle) = _assertResumable(
       id,
@@ -455,6 +459,22 @@ final class TaskExecutor {
     _resumesInFlight.add(id);
     _currentSubagentIds.add(id);
     _inFlightCancels[id] = resumeCancel;
+    // gh-2761: a stand-down tombstone that raced this registration (the
+    // cancel landed in the settled window while the sweep's wake was
+    // booting) must not boot a run — bail before any IO; the row keeps
+    // its aborted stand-down and the mail stays undelivered.
+    final racedStandDown =
+        handle.status == SubagentStatus.aborted ||
+        manager[id]?.status == SubagentStatus.aborted;
+    if (racedStandDown) {
+      _resumesInFlight.remove(id);
+      _currentSubagentIds.remove(id);
+      _inFlightCancels.remove(id);
+      throw StateError(
+        'resume of "$id" refused: the child was stood down (aborted) — '
+        'task_cancel drained its inbox so no wake can resurrect it',
+      );
+    }
     Agent? child;
     void Function()? untrackUsage;
     StreamSubscription<void>? inboxWakeSub;
@@ -483,10 +503,11 @@ final class TaskExecutor {
         _capture?.persistCarriedReply(id, pendingReply);
         manager.clearPendingReply(id);
       }
-      await manager.update(
+      await _updateSubagentStatus(
         id,
-        status: SubagentStatus.running,
+        SubagentStatus.running,
         clearError: true,
+        resumeSource: resumeSource,
       );
 
       // Warm wake (issue #647): the message lands in the child's inbox
@@ -611,9 +632,9 @@ final class TaskExecutor {
       // the row. The prior transcript stays out of the count — its usage
       // is already on the handle.
       _billChildUsage(id, child);
-      await manager.update(
+      await _updateSubagentStatus(
         id,
-        status: SubagentStatus.completed,
+        SubagentStatus.completed,
         modelId: wiring.model.id,
       );
       // gh-1951 AC3: the resumed completion rides the SAME async-result
@@ -2589,13 +2610,44 @@ final class TaskExecutor {
     }
   }
 
-  /// Best-effort subagent status update (no-op when no manager).
+  /// Settles a child row through a run path (no-op when no manager). A
+  /// stand-down tombstone
+  /// (gh-2761: `task_cancel` on a settled child whose mailbox held mail)
+  /// outranks every settle — the whole point of the tombstone is that no
+  /// late settle (a cancelled wake-resume unwinding, a run that finished
+  /// while racing the cancel) can lift the row out of [SubagentStatus.aborted]
+  /// and re-open the wake loop. The tombstone keeps its row; the settle's
+  /// error text still lands (latest fact wins).
   Future<void> _updateSubagentStatus(
     String id,
     SubagentStatus status, {
     String? error,
+    String? modelId,
+    bool clearError = false,
+    String? resumeSource,
   }) async {
-    await subagentManager?.update(id, status: status, error: error);
+    final manager = subagentManager;
+    if (manager == null) return;
+    final handle = manager[id];
+    if (handle != null &&
+        status != SubagentStatus.aborted &&
+        handle.status == SubagentStatus.aborted) {
+      await manager.update(
+        id,
+        error: error,
+        modelId: modelId,
+        resumeSource: resumeSource,
+      );
+      return;
+    }
+    await manager.update(
+      id,
+      status: status,
+      error: error,
+      modelId: modelId,
+      clearError: clearError,
+      resumeSource: resumeSource,
+    );
   }
 }
 
