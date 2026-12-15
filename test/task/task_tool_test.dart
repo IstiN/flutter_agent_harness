@@ -1722,6 +1722,73 @@ void main() {
       final again = await cancelTool.execute({'id': 'Blocky'}, null, null);
       expect(_resultText(again), contains('already aborted'));
     });
+
+    test('task_cancel on a settled background job stands its child down — '
+        'queued mail undelivered, no wake resurrection (gh-2761)', () async {
+      final manager = SubagentManager(parentSessionId: 'p');
+      final config = TaskToolConfig(
+        childTools: _pool(),
+        streamFunction: () => _ScriptedStream([
+          (match: 'long job', turns: [_textTurn('finished the job')]),
+        ]).call,
+        model: () => _model,
+        subagentManager: manager,
+      );
+      final spawn = taskTool(config: config);
+      final cancelTool = subagentMonitoringTools(
+        manager: manager,
+        jobs: config.jobManager,
+      ).firstWhere((t) => t.name == 'task_cancel');
+
+      final result = await spawn.execute(
+        {
+          'context': 'ctx',
+          'background': true,
+          'tasks': [
+            {'name': 'Bg', 'task': 'long job'},
+          ],
+        },
+        null,
+        null,
+      );
+      expect(_resultText(result), contains('Spawned 1 background'));
+      await config.jobManager.settled;
+      expect(config.jobManager.job('Bg')!.status, TaskJobStatus.completed);
+      expect(manager['Bg']!.status, SubagentStatus.completed);
+
+      // A round-1 review lands after the child settled — the zombie
+      // shape: every wake sweep tick would resume the child from now on.
+      await manager.enqueueMessage(
+        'Bg',
+        SubagentMessage(
+          fromId: 'main',
+          text: 'review round 1',
+          sentAt: '2026-01-01T00:00:00Z',
+        ),
+      );
+      var wakes = 0;
+      manager.wakeChild = (id) async => wakes++;
+
+      // Pre-fix this returned "job Bg already completed" and the mail
+      // kept resurrecting the child forever.
+      final cancelResult = await cancelTool.execute({'id': 'Bg'}, null, null);
+      final text = _resultText(cancelResult);
+      expect(text, contains('stood down'));
+      expect(text, contains('Bg'));
+
+      final handle = manager['Bg']!;
+      expect(handle.status, SubagentStatus.aborted);
+      expect(handle.error, contains('stood down'));
+      // The queued mail is undelivered — nothing left to wake it.
+      expect(handle.pendingMessages, isEmpty);
+      expect(await manager.wakeChildrenWithPendingMail(), 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(wakes, 0);
+
+      // A repeat cancel reports the settled stand-down.
+      final again = await cancelTool.execute({'id': 'Bg'}, null, null);
+      expect(_resultText(again), contains('already aborted'));
+    });
   });
 }
 
