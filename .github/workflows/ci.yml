@@ -1266,7 +1266,17 @@ jobs:
     runs-on: ubuntu-latest
     needs: [release-pending, release-dedupe, changes]
     if: (needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true') && needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
-    timeout-minutes: 15
+    # gh-2769 (v1.0.881 run 49451824971): 25 — the leg's measured wall is
+    # 13m15s-13m19s on the very commit that red'd (runs 49408912138 /
+    # 494761525, commit e0bb7e3), so 15 was ~1.13x and the tag fan-out
+    # (~60 jobs, shared pool: checkout / pub get / LFS materialization
+    # swings by minutes) killed the leg at 15m11s mid-suite with every
+    # completed test GREEN — reding the release gate and leaving the
+    # release draft unsigned (the vpinned advance correctly refused,
+    # E_PIN_PROVENANCE_MISSING). 25 is ~1.9x the wall, in the gh-1778
+    # doctrine band (test-core 20, flutter-tests 20, integration-mock
+    # 25, pty 40); a genuinely hung suite is still killed loudly.
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -4504,7 +4514,12 @@ jobs:
     # For those PRs the watchdog waits for both self-hosted builds
     # before scanning. Scripts/docs-only PRs see both legs skipped and
     # pay nothing.
-    needs: [changes, static, test-core, coverage-gate, guards, flutter-tests, test-faui, app-crap-gate, pty-integration-linux, pty-visual, binaries, web-spa, build-extension, build-ios, build-macos]
+    # gh-2769: hostile-env rides along too — with its budget at 25 a
+    # timeout kill can land AFTER the scan (in-flight jobs are filtered
+    # out of the kill signature), the same hole gh-2455 (binaries) and
+    # gh-2538 (build-ios/macos) closed; skipped legs satisfy needs as
+    # skipped, so the PR arm pays nothing.
+    needs: [changes, static, test-core, coverage-gate, guards, flutter-tests, test-faui, app-crap-gate, hostile-env, pty-integration-linux, pty-visual, binaries, web-spa, build-extension, build-ios, build-macos]
     # Same-repo PRs: the empty-commit retrigger pushes to the PR branch,
     # which this token cannot do for a fork's ref. Tag pushes: the
     # release gate (gh-2290). Validation dispatches (gh-2768): since the
