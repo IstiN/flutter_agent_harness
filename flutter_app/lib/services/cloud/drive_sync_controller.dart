@@ -39,6 +39,33 @@ final class DriveSyncController extends ChangeNotifier {
 
   int get contentVersion => _contentVersion;
 
+  /// Drive paths whose actual file metadata/content changed in the latest
+  /// pull. Sync timestamps and lease files of OTHER sessions stay visible
+  /// to listing consumers but must not reload the active transcript.
+  var _lastPulledPaths = <String>{};
+
+  Set<String> get lastPulledPaths => _lastPulledPaths;
+
+  static Map<String, Object?> _fileContentJson(DriveFileState state) =>
+      Map<String, Object?>.from(state.toJson())..remove('lastSyncedAt');
+
+  static Set<String> _changedPaths(
+    DriveWorkspaceSnapshot? before,
+    DriveWorkspaceSnapshot? after,
+  ) {
+    final beforeFiles = before?.files ?? const <String, DriveFileState>{};
+    final afterFiles = after?.files ?? const <String, DriveFileState>{};
+    final keys = <String>{...beforeFiles.keys, ...afterFiles.keys};
+    return <String>{
+      for (final key in keys)
+        if (beforeFiles[key] == null ||
+            afterFiles[key] == null ||
+            jsonEncode(_fileContentJson(beforeFiles[key]!)) !=
+                jsonEncode(_fileContentJson(afterFiles[key]!)))
+          key,
+    };
+  }
+
   static String _fingerprintOf(DriveWorkspaceSnapshot snapshot) {
     final files = snapshot.files.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
@@ -54,7 +81,7 @@ final class DriveSyncController extends ChangeNotifier {
           ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)));
     return jsonEncode(<String, Object?>{
       'files': <String, Object?>{
-        for (final entry in files) entry.key: entry.value.toJson(),
+        for (final entry in files) entry.key: _fileContentJson(entry.value),
       },
       'pending': pending,
     });
@@ -416,6 +443,7 @@ final class DriveSyncController extends ChangeNotifier {
   /// and Files does not jump out of the folder being browsed.
   Future<void> _pull({bool rethrowUnknown = true}) async {
     if (signedOut) return;
+    final snapshotBefore = _snapshot;
     final versionBefore = _contentVersion;
     var pulled = false;
     try {
@@ -425,6 +453,9 @@ final class DriveSyncController extends ChangeNotifier {
       );
       pulled = lastError == null;
     } finally {
+      _lastPulledPaths = pulled
+          ? _changedPaths(snapshotBefore, _snapshot)
+          : const <String>{};
       final changed = pulled && versionBefore != _contentVersion;
       if ((!_contentPullAnnounced || changed) && !_contentPulled.isClosed) {
         _contentPulled.add(null);

@@ -237,7 +237,7 @@ void main() {
   test(
     'unchanged periodic pulls do not reload Files or the open session',
     () async {
-      final (controller, _, provider, _) = await makeController();
+      final (controller, _, provider, store) = await makeController();
       addTearDown(controller.dispose);
       provider.records[testDrivePath.absolute] = bytesOf('one');
       var events = 0;
@@ -252,12 +252,34 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(events, 1, reason: 'same remote content is a no-op');
       expect(controller.contentVersion, version);
+      expect(controller.lastPulledPaths, isEmpty);
+
+      final current = await store.load(testDriveScope.mountKey);
+      final timestampOnly = current.files[testDrivePath.absolute]!.copyWith(
+        lastSyncedAt: DateTime.utc(2030),
+      );
+      await store.save(
+        current.copyWith(
+          files: {...current.files, testDrivePath.absolute: timestampOnly},
+        ),
+        expectedStorageRevision: current.storageRevision,
+      );
+      await controller.refresh();
+      expect(
+        controller.contentVersion,
+        version,
+        reason: 'sync timestamps are metadata, not content changes',
+      );
 
       provider.records['/drive/new-from-other-device.md'] = bytesOf('two');
       await controller.pull();
       await Future<void>.delayed(Duration.zero);
       expect(events, 2, reason: 'a real remote addition still notifies');
       expect(controller.contentVersion, greaterThan(version));
+      expect(
+        controller.lastPulledPaths,
+        contains('/drive/new-from-other-device.md'),
+      );
     },
   );
 

@@ -463,7 +463,21 @@ void main() {
       const JsonlSessionCreateOptions(id: 'product-session', cwd: '/work'),
     );
     await session.appendMessage(UserMessage.text('remote update'));
-    shell.persistedSessions = [await session.getMetadata()];
+    final metadata = await session.getMetadata();
+    shell.persistedSessions = [metadata];
+    final transcriptPath = shell.debugSessionDrivePath(metadata);
+    expect(transcriptPath, isNotNull);
+    expect(
+      shell.shouldReloadAfterRemotePaths(metadata, {transcriptPath!}),
+      isTrue,
+    );
+    expect(
+      shell.shouldReloadAfterRemotePaths(metadata, {
+        '$transcriptPath.lease.json',
+        '/drive/sessions/another-chat.jsonl',
+      }),
+      isFalse,
+    );
 
     await shell.debugReloadActiveAfterRemoteChange();
     await tester.pump();

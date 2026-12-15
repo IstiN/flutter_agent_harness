@@ -1112,7 +1112,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final controller = DriveSyncScope.maybeOf(context)?.controller;
     if (controller == null) return;
     _remoteContentSub = controller.contentPulled.listen((_) {
-      unawaited(_reloadActiveAfterRemoteChange());
+      unawaited(
+        _reloadActiveAfterRemoteChange(
+          changedPaths: controller.lastPulledPaths,
+        ),
+      );
     });
   }
 
@@ -1120,10 +1124,33 @@ class WideLayoutShellState extends State<WideLayoutShell>
   Future<void> debugReloadActiveAfterRemoteChange() =>
       _reloadActiveAfterRemoteChange();
 
-  /// Re-reads the ACTIVE chat when a pull brought remote content. A session
-  /// that is streaming owns its file — it is left alone and says so in the
-  /// log, so a «didn't appear» report can be read from the console.
-  Future<void> _reloadActiveAfterRemoteChange() async {
+  @visibleForTesting
+  String? debugSessionDrivePath(SessionMetadata metadata) {
+    final scoped = DriveSyncScope.drivePathOf(context, metadata.path)?.absolute;
+    if (scoped != null) return scoped;
+    final path = metadata.path.trim();
+    if (path.isEmpty) return null;
+    if (path == '/drive' || path.startsWith('/drive/')) return path;
+    // Bare/test shells have no DriveSyncScope. Production's whole-sandbox
+    // mapping is the safe fallback; a scoped shell always returns above.
+    return path.startsWith('/') ? '/drive$path' : '/drive/$path';
+  }
+
+  @visibleForTesting
+  bool shouldReloadAfterRemotePaths(
+    SessionMetadata metadata,
+    Set<String> changedPaths,
+  ) {
+    final activePath = debugSessionDrivePath(metadata);
+    return activePath != null && changedPaths.contains(activePath);
+  }
+
+  /// Re-reads the ACTIVE chat only when ITS transcript changed. Lease,
+  /// heartbeat and other sessions' writes still refresh the listing, but
+  /// must not rebuild this chat. A session that is streaming owns its file.
+  Future<void> _reloadActiveAfterRemoteChange({
+    Set<String>? changedPaths,
+  }) async {
     final managed = widget.manager.active;
     if (managed == null) return;
     if (managed.service.isStreaming) {
@@ -1165,6 +1192,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
           'skipped',
         );
       }
+      return;
+    }
+    if (changedPaths != null &&
+        !shouldReloadAfterRemotePaths(metadata, changedPaths)) {
       return;
     }
     debugPrint(
