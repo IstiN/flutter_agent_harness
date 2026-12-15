@@ -25,19 +25,6 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "issue-2556": [
-    {
-      "leg": "review",
-      "at": "2026-12-01T04:16:48Z",
-      "prompt": 315500,
-      "completion": 17236,
-      "total": 332736,
-      "cacheRead": 1784640,
-      "requests": 40,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "issue-2565": [
     {
       "leg": "dev",
@@ -5272,6 +5259,17 @@
       "total": 369160,
       "cacheRead": 5861824,
       "requests": 100,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-15T04:31:17Z",
+      "prompt": 48337,
+      "completion": 11427,
+      "total": 59764,
+      "cacheRead": 977408,
+      "requests": 29,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
