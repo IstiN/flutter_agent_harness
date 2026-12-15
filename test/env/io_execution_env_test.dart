@@ -232,6 +232,78 @@ void main() {
       expect(result.errorOrNull!.message, contains('UTF-8'));
     });
 
+    test('readTextLines survives a multi-byte char straddling the 4MiB cap '
+        'when maxLines is never reached inside the window (gh-271 review: '
+        'the single-line-over-4MiB doc promise)', () async {
+      // One line longer than the whole window: the read stops at the
+      // cap with no newline found, and the window tail cuts a 3-byte
+      // character in half. The capped prefix must decode as-is instead
+      // of erroring (a FormatException here permanently skipped files
+      // from session listing — the exact gh-271 blast radius).
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024 - 1)));
+      builder.add(utf8.encode('中')); // E4 B8 AD: first byte at 4MiB-1.
+      builder.add(utf8.encode('\n'));
+      builder.add(utf8.encode('second\n'));
+      File(
+        '${tempDir.path}/over-cap.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines('over-cap.jsonl', maxLines: 2);
+      final lines = result.getOrThrow();
+      expect(lines, hasLength(1));
+      expect(lines.single.length, 4 * 1024 * 1024 - 1);
+      expect(lines.single.startsWith('aaa'), isTrue);
+    });
+
+    test('readTextLines cap hit on a clean ASCII tail returns the capped '
+        'prefix unchanged', () async {
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024)));
+      builder.add(utf8.encode('\n'));
+      builder.add(utf8.encode('second\n'));
+      File(
+        '${tempDir.path}/over-cap-ascii.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines(
+        'over-cap-ascii.jsonl',
+        maxLines: 2,
+      );
+      final lines = result.getOrThrow();
+      expect(lines, hasLength(1));
+      expect(lines.single.length, 4 * 1024 * 1024);
+    });
+
+    test('readTextLines keeps strict UTF-8 errors at EOF: a file truncated '
+        'mid-sequence is its own bytes, not a read artifact', () async {
+      final truncated = File('${tempDir.path}/eof-torn.txt');
+      truncated.writeAsBytesSync([
+        ...utf8.encode('ok\n'),
+        ...utf8.encode('x'),
+        0xE4,
+        0xB8, // 3-byte sequence cut by EOF, NOT by the window cap.
+      ]);
+      final result = await fs.readTextLines('eof-torn.txt', maxLines: 2);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
+    });
+
+    test('readTextLines keeps strict UTF-8 errors for an invalid leading '
+        'byte at the cap boundary (the trim never swallows garbage)', () async {
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024 - 2)));
+      builder.addByte(0xF5); // 5-one lead: invalid UTF-8, not trimmable.
+      builder.addByte(0x80);
+      builder.addByte(0x80);
+      builder.addByte(0x80);
+      builder.add(utf8.encode('\n'));
+      File(
+        '${tempDir.path}/cap-garbage.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines('cap-garbage.jsonl', maxLines: 2);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
+    });
+
     test('readRange reads a byte slice from real disk', () async {
       final bytes = Uint8List.fromList(List.generate(10, (i) => i));
       await fs.writeBinaryFile('r.bin', bytes);
