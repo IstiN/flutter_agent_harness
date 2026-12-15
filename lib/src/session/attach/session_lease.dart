@@ -38,6 +38,7 @@ final class SessionLease {
     required this.heartbeatAt,
     required this.acquiredAt,
     this.sessionName,
+    this.tty,
     this.unknownFieldNotes = const [],
   });
 
@@ -64,6 +65,12 @@ final class SessionLease {
   /// The session's display name, when known (banner friendliness).
   final String? sessionName;
 
+  /// The owning terminal id (`ttys014`), when the surface could resolve
+  /// one (gh-2764 diagnostic; never an authorization input). Null on
+  /// older sidecars and unresolved terminals — the banner renders
+  /// `tty unknown` (E12).
+  final String? tty;
+
   /// One note per JSON field the parser did not know (tolerated with a
   /// note, never a refusal — older/newer writers interoperate).
   final List<String> unknownFieldNotes;
@@ -74,6 +81,7 @@ final class SessionLease {
     'pid',
     'bootId',
     'sessionName',
+    'tty',
     'heartbeatAt',
     'acquiredAt',
   };
@@ -84,6 +92,7 @@ final class SessionLease {
     'pid': pid,
     'bootId': bootId,
     if (sessionName != null) 'sessionName': sessionName,
+    if (tty != null) 'tty': tty,
     'heartbeatAt': heartbeatAt,
     'acquiredAt': acquiredAt,
   };
@@ -111,6 +120,7 @@ final class SessionLease {
       heartbeatAt: requiredString('heartbeatAt'),
       acquiredAt: requiredString('acquiredAt'),
       sessionName: json['sessionName'] as String?,
+      tty: json['tty'] as String?,
       unknownFieldNotes: List.unmodifiable(notes),
     );
   }
@@ -401,6 +411,7 @@ class FileSessionLeaseStore implements SessionLeaseStore {
     required String bootId,
     required int pid,
     String? sessionName,
+    String? tty,
   }) async {
     final found = await inspect(sessionFilePath);
     if (found.state == LeaseState.live) return LeaseBlocked(found.lease!);
@@ -411,6 +422,7 @@ class FileSessionLeaseStore implements SessionLeaseStore {
       pid: pid,
       bootId: bootId,
       sessionName: sessionName,
+      tty: tty,
       heartbeatAt: nowIso,
       acquiredAt: nowIso,
     );
@@ -484,6 +496,7 @@ class FileSessionLeaseStore implements SessionLeaseStore {
       pid: lease.pid,
       bootId: lease.bootId,
       sessionName: lease.sessionName,
+      tty: lease.tty,
       heartbeatAt: _now().toUtc().toIso8601String(),
       acquiredAt: lease.acquiredAt,
       unknownFieldNotes: lease.unknownFieldNotes,
@@ -671,24 +684,61 @@ String leaseOwnerLabel(String host) => switch (host) {
   final other => other,
 };
 
-/// The viewer banner (AC3/AC9). Live:
-/// `Driven by fa CLI (pid 85634) since 14:32 — you are viewing. Your
-/// messages are delivered to the live agent.`
-/// Stale (owner's heartbeat expired while we watch):
-/// the same provenance plus the reopen hint — a viewer still never
-/// drives; the reopen is a fresh drive-open of a free lease.
-String viewerBannerText(SessionLease lease, {required bool stale}) {
+/// Strips everything that could forge terminal structure out of one
+/// dynamic banner field (gh-2764 UT-1/AC9): ANSI escapes (CSI + OSC),
+/// C0 control characters, carriage returns and newlines collapse to a
+/// single space, and space runs collapse. The sidecar and every other
+/// lease-derived field are untrusted display data — never structure.
+String sanitizeOneLine(String raw) {
+  final noOsc = raw.replaceAll(
+    RegExp('\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?'),
+    ' ',
+  );
+  final noCsi = noOsc.replaceAll(RegExp('\u001b\\[[0-9;?]*[@-~]'), ' ');
+  // C1 controls (U+0080-U+009F) too — the 8-bit CSI introducer U+009B
+  // hides in UTF-8 hosts (gh-2764 review digest).
+  final flattened = noCsi.replaceAll(
+    RegExp('[\u0000-\u001f\u007f\u0080-\u009f]'),
+    ' ',
+  );
+  return flattened.replaceAll(RegExp(' {2,}'), ' ').trim();
+}
+
+/// The viewer banner (AC3/AC9, gh-2764): an actionable notice that makes
+/// the attachment impossible to misunderstand. Live, it says the session
+/// is already driven, names the session id/path, the owner host/pid/tty
+/// (honest `unknown`), the mailbox behavior, and BOTH new-session routes
+/// (bare `fa`, `/reset`). Stale adds the close/reopen instruction. Every
+/// dynamic field is sanitized to one safe line.
+String viewerBannerText(
+  SessionLease lease, {
+  required bool stale,
+  String? sessionPath,
+}) {
   final since = DateTime.tryParse(lease.acquiredAt)?.toLocal();
   final clock = since == null
       ? '?'
       : '${since.hour.toString().padLeft(2, '0')}:'
             '${since.minute.toString().padLeft(2, '0')}';
+  final tty = lease.tty == null || lease.tty!.trim().isEmpty
+      ? 'unknown'
+      : sanitizeOneLine(lease.tty!);
   final head =
-      'Driven by ${leaseOwnerLabel(lease.host)} (pid ${lease.pid}) '
-      'since $clock';
-  return stale
-      ? '$head — the owner looks gone (stale). Close and reopen this '
-            'session to drive it; your messages still go to its inbox.'
-      : '$head — you are viewing. Your messages are delivered to the '
-            'live agent.';
+      'driven by ${leaseOwnerLabel(sanitizeOneLine(lease.host))} (pid ${lease.pid}) '
+      'since $clock (tty $tty)';
+  final mailboxLine = stale
+      ? 'the owner looks gone (stale) — close and reopen this session to '
+            'drive it; your composer text still goes to its mailbox'
+      : 'your composer text is delivered to the driving agent\'s mailbox — '
+            'it does not drive this session';
+  return [
+    'This session is ALREADY DRIVEN — you are a viewer, not a new '
+        'independent session.',
+    'session: ${sanitizeOneLine(lease.sessionId)}',
+    if (sessionPath != null) 'path: ${sanitizeOneLine(sessionPath)}',
+    head,
+    mailboxLine,
+    'for a new independent session: run bare `fa` (without --session), '
+        'or type /reset',
+  ].join('\n');
 }
