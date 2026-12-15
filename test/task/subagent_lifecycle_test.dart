@@ -1176,4 +1176,120 @@ void main() {
       expect(result.tokens, 55);
     });
   });
+
+  group('gh-2761: task_cancel stands a settled child down', () {
+    test('cancel in the settled window stands the child down — mail '
+        'undelivered, a racing sweep wake cannot resurrect it', () async {
+      final w = _Wiring([
+        (match: 'work', turns: [_usageTurn('done', _usageOf(10, 2))]),
+      ]);
+      final result = await w.spawn('scout', 'work now');
+      expect(result.status, TaskSpawnStatus.completed);
+      await w.settle('scout');
+      expect(w.manager['scout']!.status, SubagentStatus.completed);
+
+      // A round-1 review lands in the settled child's inbox (in-process
+      // pending queue — the no-fabric shape of the same incident).
+      await w.manager.enqueueMessage(
+        'scout',
+        SubagentMessage(
+          fromId: 'parent',
+          text: 'review round 1',
+          sentAt: '2026-01-01T00:00:00Z',
+        ),
+      );
+      expect(w.manager['scout']!.pendingMessages, hasLength(1));
+
+      // Cancel in the settled window (the incident shape: three
+      // "already completed" replies in a row).
+      final text = await cancelSubagentWithoutJob(
+        id: 'scout',
+        manager: w.manager,
+        executor: w.executor,
+      );
+      expect(text, contains('stood down'));
+      expect(w.manager['scout']!.status, SubagentStatus.aborted);
+      expect(w.manager['scout']!.error, contains('stood down'));
+      // The queued mail is drained — no wake trigger left in the box.
+      expect(w.manager['scout']!.pendingMessages, isEmpty);
+
+      // The sweep's wake boots into the stood-down row and must refuse —
+      // the row keeps its stand-down, the mail stays undelivered.
+      await expectLater(
+        w.executor.resumeChild('scout', childInboxWakePrompt),
+        throwsStateError,
+      );
+      expect(w.manager['scout']!.status, SubagentStatus.aborted);
+      expect(w.manager['scout']!.pendingMessages, isEmpty);
+    });
+
+    test('a stand-down tombstone is never lifted by the wake-resume '
+        'settle', () async {
+      // The cancel-races-wake shape: a wake-resume is live when the
+      // stand-down lands; the run's settle (cancelled, failed-resumable
+      // by the issue-#332 contract) must not overwrite the tombstone —
+      // `aborted` is what keeps every later sweep tick hands-off.
+      final gates = <int, Completer<void>>{};
+      var call = 0;
+      AssistantMessageEventStream gated(
+        Model model,
+        Context context, {
+        CancelToken? cancelToken,
+      }) {
+        final mine = ++call;
+        final stream = AssistantMessageEventStream();
+        if (mine == 1) {
+          for (final event in _errorTurn('provider 403: quota')) {
+            stream.push(event);
+          }
+          stream.end();
+          return stream;
+        }
+        // The wake-resume hangs until the stand-down cancels it.
+        stream.push(StartEvent(partial: _assistant()));
+        cancelToken?.onCancel.then((_) {
+          stream.push(
+            ErrorEvent(
+              reason: StopReason.aborted,
+              error: _assistant(
+                stopReason: StopReason.aborted,
+                errorMessage: 'Operation aborted',
+              ),
+            ),
+          );
+          stream.end();
+        });
+        gates[mine] = Completer<void>()..complete();
+        return stream;
+      }
+
+      final w = _Wiring(const [], gated);
+      final result = await w.spawn('scout', 'explode now');
+      expect(result.status, TaskSpawnStatus.failed);
+      await w.settle('scout');
+
+      final resumeFuture = w.executor.resumeChild('scout', 'wake up');
+      while (!(gates[2]?.isCompleted ?? false)) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(w.executor.isInFlight('scout'), isTrue);
+
+      // The raced stand-down: the row reads aborted while the run is
+      // still unwinding (task_cancel fires the in-flight cancel too).
+      await w.manager.update(
+        'scout',
+        status: SubagentStatus.aborted,
+        error: 'stood down by task_cancel',
+      );
+      expect(w.executor.cancelInFlight('scout'), isTrue);
+
+      await expectLater(resumeFuture, throwsStateError);
+      final handle = w.manager['scout']!;
+      // The settle ran (its error text is on the row) but the STATUS
+      // stays the stand-down's aborted — never failed-resumable, which
+      // would let the sweep/resume resurrect the child.
+      expect(handle.status, SubagentStatus.aborted);
+      expect(handle.error, contains('resume cancelled'));
+    });
+  });
 }

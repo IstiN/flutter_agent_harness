@@ -80,6 +80,7 @@ import '../session/session_tree.dart' show Session;
 import '../session_io_retry.dart' show SessionIoRetryConfig;
 import '../task/child_session_io.dart'
     show jsonlChildMessageReader, jsonlChildSessionOpener;
+import '../task/subagent.dart' show childInboxWakeResumeSource;
 import '../task/subagent_heartbeat.dart' show SubagentHeartbeat;
 import '../task/subagent_manager.dart'
     show
@@ -1213,8 +1214,11 @@ _WiredTaskSurface? _wireTaskSurface({
   // finished child's inbox resumes the child in its own session — the
   // child-side analog of the idle inbox wake. The sweep (dedup, status
   // gates) lives on the manager; the resume rides the executor.
-  manager.wakeChild = (id) =>
-      taskConfig.executor.resumeChild(id, childInboxWakePrompt);
+  manager.wakeChild = (id) => taskConfig.executor.resumeChild(
+    id,
+    childInboxWakePrompt,
+    resumeSource: childInboxWakeResumeSource,
+  );
   final tools = [
     // Issue #222: child messaging IS available on this host — observe
     // reads the child's JSONL transcript; send/resume continue the child

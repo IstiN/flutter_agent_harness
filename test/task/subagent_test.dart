@@ -65,7 +65,9 @@ void main() {
             ..status = SubagentStatus.running
             ..tokens = 500
             ..modelId = 'mini';
-      expect(handle.statusLine, contains('🔄 running'));
+      // The running glyph routes through the symbol table (gh-1446 AC8),
+      // like every other status glyph.
+      expect(handle.statusLine, contains('◐ running'));
       expect(handle.statusLine, contains('500t'));
       expect(handle.statusLine, contains('mini'));
     });
@@ -462,6 +464,28 @@ void main() {
         final drained = await mgr.drainMessages('a1');
         expect(drained.map((m) => m.text), ['one', 'two']);
         expect(await mgr.drainMessages('a1'), isEmpty);
+      });
+
+      test('standDown drains queued mail into read/ — undelivered but '
+          'host-visible (gh-2761, no lost-mail violation)', () async {
+        await mgr.update('a1', status: SubagentStatus.completed);
+        await mgr.enqueueMessage('a1', note('review round 1'));
+        await mgr.enqueueMessage('a1', note('review round 2'));
+
+        final dropped = await mgr.standDown('a1');
+
+        expect(dropped, 2);
+        expect(mgr['a1']!.status, SubagentStatus.aborted);
+        expect(mgr['a1']!.error, contains('stood down'));
+        // The inbox holds no wake trigger anymore…
+        expect(await mgr.pendingInboxCount('a1'), 0);
+        // …but the mail is not destroyed: it lands in the host-visible
+        // read/ log (the sanitized mailbox), so the undelivered messages
+        // stay auditable.
+        final readDir = await env
+            .listDir('/mail/sess1_a1/read')
+            .then((r) => r.getOrThrow());
+        expect(readDir, hasLength(2));
       });
 
       test('absolute mailboxes pass through unprefixed', () async {

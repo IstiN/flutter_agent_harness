@@ -456,7 +456,8 @@ final class SubagentManager {
 
   /// Updates a handle's status and emits an event. [clearError] drops the
   /// recorded failure — the resume path (issue #222) clears the old error
-  /// when a failed child goes back to running.
+  /// when a failed child goes back to running. [resumeSource] stamps what
+  /// launched the run ([SubagentHandle.lastResumeSource], gh-2761).
   Future<void> update(
     String id, {
     SubagentStatus? status,
@@ -465,6 +466,7 @@ final class SubagentManager {
     String? modelId,
     String? error,
     bool clearError = false,
+    String? resumeSource,
   }) async {
     final handle = _handles[id];
     if (handle == null) return;
@@ -474,12 +476,38 @@ final class SubagentManager {
     if (modelId != null) handle.modelId = modelId;
     if (error != null) handle.error = error;
     if (clearError) handle.error = null;
+    if (resumeSource != null) handle.lastResumeSource = resumeSource;
     handle.lastActivity = clock().toIso8601String();
     _emit(handle);
     // Durability-critical: status transitions and the issue #332
     // turn-boundary usage billing — an interrupted child must find its
     // billed usage in the FILE on resume, not behind a persist window.
     _persist(force: true);
+  }
+
+  /// Stands a settled child down (gh-2761): drains its pending inbox mail
+  /// and tombstones the row [SubagentStatus.aborted], so the wake-on-mail
+  /// sweep — which deliberately re-raises completed/idle children with
+  /// pending mail — can never resurrect it, and new mail is refused like
+  /// for any aborted child. Fabric mail moves inbox→read (undelivered,
+  /// still visible in the host UI — no lost-mail violation); the
+  /// in-process pending queue is cleared. Returns how many pending
+  /// messages were dropped.
+  Future<int> standDown(String id, {String source = 'task_cancel'}) async {
+    final handle = _handles[id];
+    if (handle == null) return 0;
+    final dropped = (await drainMessages(id)).length;
+    await update(
+      id,
+      status: SubagentStatus.aborted,
+      error: dropped == 0
+          ? 'stood down by $source: the settled child was cancelled — '
+                'no pending inbox mail, no wake can resurrect it'
+          : 'stood down by $source: the settled child was cancelled with '
+                '$dropped pending inbox message(s) — marked undelivered so '
+                'no wake can resurrect it',
+    );
+    return dropped;
   }
 
   /// Removes a handle (dispose).
@@ -568,6 +596,11 @@ final class SubagentManager {
   /// local handle. Aborted children refuse messages; remote `a2a:` children
   /// refuse them too (nothing drains their local inbox — see the guard).
   Future<void> _guardRecipient(String id, SubagentHandle? handle) async {
+    // A mailbox-form id (`<prefix>/<childId>`) resolves to the child's
+    // mailbox address, so the caller's handle lookup missed — recover the
+    // local handle behind the address or the refusal checks below are
+    // skipped (gh-2761 review).
+    handle ??= _handleForAddress(id);
     if (!await _isDeliverable(id, handle)) {
       // A hub-shaped target while the hub is still connecting is a
       // transient state, not an unknown recipient: say so, so the model
@@ -620,6 +653,22 @@ final class SubagentManager {
           'its task text');
     }
     return null;
+  }
+
+  /// The local child a MAILBOX-form id (`<mailboxPrefix>/<childId>`)
+  /// addresses, or null. The delivery guard must see through the mailbox
+  /// form: address resolution resolves a `<prefix>/<child>` send to the
+  /// child's mailbox ADDRESS (not the bare child id), and a null handle
+  /// skips the refusal checks entirely — mail to a stood-down (aborted)
+  /// child would land in its drained inbox and the stale directory entry
+  /// would launch the detached headless wake of its session (gh-2761
+  /// review). Null outside our own prefix: cross-session mailboxes are
+  /// the other process's authority.
+  SubagentHandle? _handleForAddress(String id) {
+    if (mailboxPrefix.isEmpty || !id.startsWith('$mailboxPrefix/')) {
+      return null;
+    }
+    return _handles[id.substring(mailboxPrefix.length + 1)];
   }
 
   /// Whether [id] resolves on the routing (hub) transport — consulted only
