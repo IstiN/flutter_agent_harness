@@ -9,15 +9,18 @@
 // `budgeted shard did not run` check failed 4x on shards that leg never
 // runs. The [ENH] auto-filer posts `issue_body(breaches=[], ...)` for
 // exactly that failure shape — header tables with no rows. The gate
-// itself (gate-side `--expect`, self-tested in
-// scripts/duration_budget_selftest.sh AC8-AC10) now scopes the check;
-// this test pins the WORKFLOW side so the wiring cannot rot:
+// itself now scopes the check two ways (self-tested in
+// scripts/duration_budget_selftest.sh AC8-AC15): `--expect` lists the
+// caller's own shard ids (gh-2777, the pty leg), and `--shard-prefix`
+// derives them from the budgets file's namespace (gh-278/gh-273, the
+// hostile-env leg). This test pins the WORKFLOW side so the wiring
+// cannot rot:
 //
-//  AC1  every `check_shard_durations.py` invocation in ci.yml passes
-//       `--expect` (comma-separated, no spaces) — an unscoped invocation
-//       falls back to the blanket check and false-fails on the other
-//       legs' budget entries the moment a second leg is budgeted;
-//  AC2  the union of expected ids across invocations equals the budgets
+//  AC1  every `check_shard_durations.py` invocation in ci.yml scopes its
+//       did-not-run check — `--expect` (comma-separated, no spaces) or
+//       `--shard-prefix` — an unscoped invocation falls back to the
+//       blanket check and false-fails on the other legs' budget entries;
+//  AC2  the union of scoped ids across invocations equals the budgets
 //       file's shard ids exactly — a budget nobody expects can silently
 //       disappear from the ratchet (the exact hole the blanket check
 //       existed to close), and an expectation with no budget is a
@@ -42,14 +45,32 @@ const ptyGateJob = 'pty-coverage-gate';
 /// regex-parsable form the workflow uses (`--expect 0,1,2 \`).
 final expectRe = RegExp(r'--expect\s+([\w-]+(?:,[\w-]+)*)');
 
+/// `--shard-prefix` namespaces a whole leg's report ids in the shared
+/// budgets file (`--shard-prefix hostile-` owns hostile-0..3).
+final prefixRe = RegExp(r'--shard-prefix\s+([\w-]+)');
+
+/// One real `check_shard_durations.py` gate invocation in the workflow.
+final class GateInvocation {
+  GateInvocation(this.job, this.expectIds, this.shardPrefix);
+
+  final String job;
+
+  /// The `--expect` id list (empty when the invocation scopes by prefix).
+  final Set<String> expectIds;
+
+  /// The `--shard-prefix` namespace (empty when it scopes by --expect).
+  final String shardPrefix;
+
+  bool get scoped => expectIds.isNotEmpty || shardPrefix.isNotEmpty;
+}
+
 /// Unwrap shell line continuations so an invocation is one string.
 String unwrap(String run) => run.replaceAll('\\\n', ' ');
 
-/// Every `check_shard_durations.py` invocation in the workflow, keyed by
-/// the job that carries it. Comment mentions have no `--budgets` flag —
-/// only real invocations do.
-Map<String, Set<String>> invocationsByJob(YamlMap jobs) {
-  final found = <String, Set<String>>{};
+/// Every `check_shard_durations.py` invocation in the workflow. Comment
+/// mentions have no `--budgets` flag — only real invocations do.
+List<GateInvocation> gateInvocations(YamlMap jobs) {
+  final found = <GateInvocation>[];
   jobs.forEach((jobId, job) {
     if (job is! YamlMap) return;
     final steps = job['steps'];
@@ -62,10 +83,17 @@ Map<String, Set<String>> invocationsByJob(YamlMap jobs) {
       if (!flat.contains('check_shard_durations.py')) continue;
       if (!flat.contains('--budgets')) continue; // comment/doc mention
       if (flat.contains('--update-budgets')) continue; // local-only tool mode
-      final m = expectRe.firstMatch(flat);
-      found[jobId.toString()] = m == null
-          ? <String>{}
-          : m.group(1)!.split(',').toSet();
+      final expect = expectRe.firstMatch(flat);
+      final prefix = prefixRe.firstMatch(flat);
+      found.add(
+        GateInvocation(
+          jobId.toString(),
+          expect == null
+              ? <String>{}
+              : expect.group(1)!.split(',').toSet(),
+          prefix == null ? '' : prefix.group(1)!,
+        ),
+      );
     }
   });
   return found;
@@ -74,6 +102,18 @@ Map<String, Set<String>> invocationsByJob(YamlMap jobs) {
 Set<String> budgetIds() =>
     (jsonDecode(read(budgetsPath))['shards'] as Map<String, dynamic>).keys
         .toSet();
+
+/// The budgets ids a prefix-scoped invocation owns: keys under its
+/// namespace whose remainder is a shard number this gate could have
+/// produced (the gate derives the same set from its own reports at
+/// runtime — scripts/check_shard_durations.py `budget_owned`).
+Set<String> prefixOwnedIds(String prefix) => budgetIds()
+    .where(
+      (id) =>
+          id.startsWith(prefix) &&
+          RegExp(r'^\d+$').hasMatch(id.substring(prefix.length)),
+    )
+    .toSet();
 
 Set<String> matrixShards(YamlMap jobs) {
   final job = jobs[ptyLegJob];
@@ -86,7 +126,7 @@ Set<String> matrixShards(YamlMap jobs) {
 void main() {
   final root = loadYaml(read(ci)) as YamlMap;
   final jobs = root['jobs'] as YamlMap;
-  final invocations = invocationsByJob(jobs);
+  final invocations = gateInvocations(jobs);
 
   test('AC1 ci.yml carries shard-budget gate invocations to pin', () {
     expect(
@@ -98,23 +138,30 @@ void main() {
     );
   });
 
-  test('AC1 every gate invocation scopes --expect (gh-2777)', () {
-    final unscoped = <String>[];
-    invocations.forEach((job, ids) {
-      if (ids.isEmpty) unscoped.add(job);
-    });
+  test('AC1 every gate invocation scopes its did-not-run check', () {
+    final unscoped = invocations
+        .where((inv) => !inv.scoped)
+        .map((inv) => inv.job)
+        .toList();
     expect(
       unscoped,
       isEmpty,
       reason:
-          'gate invocation(s) without --expect fall back to the '
-          'blanket did-not-run check and false-fail on the other legs\' '
-          'budget entries (run 49784021566 filed gh-2777)',
+          'gate invocation(s) without --expect/--shard-prefix fall back '
+          'to the blanket did-not-run check and false-fail on the other '
+          'legs\' budget entries (run 49784021566 filed gh-2777): '
+          '$unscoped',
     );
   });
 
-  test('AC2 expected ids cover every budgeted shard exactly', () {
-    final expected = invocations.values.expand((s) => s).toSet();
+  test('AC2 scoped ids cover every budgeted shard exactly', () {
+    final expected = <String>{};
+    for (final inv in invocations) {
+      expected.addAll(inv.expectIds);
+      if (inv.shardPrefix.isNotEmpty) {
+        expected.addAll(prefixOwnedIds(inv.shardPrefix));
+      }
+    }
     final budgets = budgetIds();
     final orphans = budgets.difference(expected);
     final phantoms = expected.difference(budgets);
@@ -124,27 +171,28 @@ void main() {
       reason:
           'budgeted shard(s) $orphans are expected by NO ci.yml '
           'invocation — nobody owns them, so the shard can silently '
-          'disappear from the ratchet; add its leg\'s --expect',
+          'disappear from the ratchet; add its leg\'s --expect or '
+          '--shard-prefix',
     );
     expect(
       phantoms,
       isEmpty,
       reason:
-          'invocation(s) expect shard(s) $phantoms with no budget '
+          'invocation(s) scope shard(s) $phantoms with no budget '
           'entry in $budgetsPath — the gate fails the moment they run',
     );
   });
 
   test('AC3 pty gate expects exactly its own matrix shards', () {
-    final expected = invocations[ptyGateJob];
+    final ptyGate = invocations.where((inv) => inv.job == ptyGateJob).toList();
     expect(
-      expected,
-      isNotNull,
+      ptyGate,
+      isNotEmpty,
       reason: 'job $ptyGateJob carries no gate invocation',
     );
     expect(
-      expected,
-      matrixShards(jobs),
+      ptyGate.map((inv) => inv.expectIds).toSet(),
+      {matrixShards(jobs)},
       reason:
           '$ptyGateJob\'s --expect must equal $ptyLegJob\'s matrix '
           'shard list — keep the expectation glued to the fan-out',

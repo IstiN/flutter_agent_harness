@@ -35,8 +35,10 @@ disappearing).
 
 Usage:
   check_shard_durations.py [--budgets PATH] [--issue-body PATH]
-                           [--run-url URL] [--expect ID[,ID...]] JSON [JSON ...]
-  check_shard_durations.py --update-budgets [--budgets PATH] JSON ...
+                           [--run-url URL] [--expect ID[,ID...]]
+                           [--shard-prefix STR] JSON [JSON ...]
+  check_shard_durations.py --update-budgets [--budgets PATH]
+                           [--shard-prefix STR] JSON ...
 
 Exit 1 on any budget failure (or a refused raise in update mode).
 Pure stdlib.
@@ -57,15 +59,43 @@ DEFAULT_BUDGETS = os.path.join(
 )
 
 
-def shard_id(json_path: str) -> str:
+def shard_id(json_path: str, prefix: str = "") -> str:
     """Shard id from the report filename (`integration-shard-0.json` -> 0).
 
     A report without the shard pattern (nightly's single
     `integration.json`) maps to the stem — budgets key it as-is.
+
+    `prefix` namespaces the parsed id into the ONE budgets file
+    (gh-273): two legs on this workflow key reports by bare digits
+    (`integration-shard-N.json` on the pty leg, `dart-hostile-shard-N.json`
+    on the hostile-env shards) — without the prefix both parse to "0" and
+    the gate reads the other leg's budget. The prefix is part of the
+    INVOCATION, so a leg rename can never silently cross-wire the budgets.
     """
     name = os.path.basename(json_path)
     m = re.search(r"shard-(\d+)", name)
-    return m.group(1) if m else os.path.splitext(name)[0]
+    return prefix + (m.group(1) if m else os.path.splitext(name)[0])
+
+
+def budget_owned(key: str, prefix: str, own_stems: set) -> bool:
+    """True when THIS gate's namespace owns the budgets-file key.
+
+    gh-278: the "budgeted shard did not run" check iterates the budgets
+    file, and with two legs sharing one file (gh-273: pty `0..2` +
+    hostile `hostile-0..3`) every gate saw the OTHER leg's budgets as
+    missing shards of its own and red'd a run whose walls were all fine —
+    the auto-filed issue carried empty tables because nothing breached.
+    A key is owned when it starts with this gate's prefix AND the
+    remainder is an id this gate could have produced: bare digits (a
+    shard-N report) or the stem of one of this gate's OWN report files
+    (a single-file report keys its stem, nightly's `integration.json`
+    -> "integration"). Keys of other namespaces are invisible to this
+    gate, in both the enforcement and the did-not-run direction.
+    """
+    if not key.startswith(prefix):
+        return False
+    rest = key[len(prefix):]
+    return rest.isdigit() or rest in own_stems
 
 
 def shard_wall(json_path: str):
@@ -222,6 +252,15 @@ def main() -> int:
     ap.add_argument("--run-url", default="",
                     help="run link embedded in the issue body")
     ap.add_argument(
+        "--shard-prefix",
+        default="",
+        help="namespace the parsed shard ids for the budgets file "
+             "(gh-273): `--shard-prefix hostile-` keys dart-hostile-"
+             "shard-N.json reports as hostile-N so they cannot collide "
+             "with another leg's bare-digit ids; the did-not-run check "
+             "only enforces budgets of THIS namespace (gh-278)",
+    )
+    ap.add_argument(
         "--expect",
         help="comma/space-separated shard ids this invocation must see "
              "(gh-2777). Scopes the `budgeted shard did not run` check to "
@@ -229,7 +268,8 @@ def main() -> int:
              "several legs (pty integration 0-2, hostile-env hostile-0..3), "
              "and without scoping every leg false-fails on the others' "
              "entries. The no-flag default keeps the blanket check (every "
-             "budgeted shard must run) for single-leg callers.",
+             "budgeted shard must run) for single-leg callers. Mutually "
+             "exclusive with --shard-prefix.",
     )
     ap.add_argument(
         "--update-budgets",
@@ -252,8 +292,8 @@ def main() -> int:
             ])
             return 1
         wall, span, rows = result
-        measured[shard_id(json_path)] = (wall, span)
-        test_rows[shard_id(json_path)] = rows
+        measured[shard_id(json_path, args.shard_prefix)] = (wall, span)
+        test_rows[shard_id(json_path, args.shard_prefix)] = rows
 
     if args.update_budgets:
         budgets = load_budgets(args.budgets)
@@ -352,8 +392,26 @@ def main() -> int:
             status = "OK"
         report.append(f"| {sid} | {wall:.1f} | {span:.1f} | {budget:.1f} | "
                       f"{status} |")
-    for sid in sorted(shards_required(args, budgets),
-                      key=lambda s: (len(s), s)):
+    if args.expect is not None and args.shard_prefix:
+        raise SystemExit(
+            "check_shard_durations.py: --expect and --shard-prefix are "
+            "mutually exclusive — an invocation scopes its did-not-run "
+            "check ONE way (--expect lists the caller's own ids, "
+            "--shard-prefix derives them from the budgets namespace)"
+        )
+    if args.shard_prefix:
+        # gh-278 namespace mode: the required ids are the budgets keys
+        # THIS gate's namespace owns (gh-273's hostile-env gate).
+        own_stems = {
+            os.path.splitext(os.path.basename(p))[0] for p in args.json
+        }
+        required = [sid for sid in budgets["shards"]
+                    if budget_owned(sid, args.shard_prefix, own_stems)]
+    else:
+        # gh-2777 expect mode: the caller lists its own shards; the
+        # no-flag default keeps the blanket historical check.
+        required = shards_required(args, budgets)
+    for sid in sorted(required, key=lambda s: (len(s), s)):
         if sid not in measured:
             if sid not in budgets["shards"]:
                 failures.append(

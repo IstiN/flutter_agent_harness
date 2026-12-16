@@ -26,7 +26,21 @@
 #       shard must run) — single-invocation callers keep the old teeth;
 #   AC10 an --expect-ed shard that did not run still fails loudly (a
 #       dropped shard leaves its OWN leg's ratchet loudly, never
-#       silently).
+#       silently);
+#   AC11 the prefixed gate (--shard-prefix hostile-, gh-273/gh-278
+#       namespace mode) on the SAME shared budgets file is green —
+#       bare-digit budgets are invisible to it, and its output never
+#       renders or demands the other namespace's shards;
+#   AC12 the prefixed gate still ENFORCES its namespace: a budgeted
+#       hostile shard with no report fails, and an unbudgeted hostile
+#       shard that ran fails (scoping must not open a ratchet bypass);
+#   AC13 --update-budgets with a prefix writes prefixed keys and never
+#       touches the other namespace's entries;
+#   AC14 a single-file report keys its stem ("integration.json" ->
+#       "integration"); the stem key is owned and enforced, and a
+#       prefixed gate refuses a foreign stem-keyed report;
+#   AC15 --expect and --shard-prefix together are refused loudly (the
+#       gh-2777 + gh-278 union allows ONE scoping per invocation).
 # Same discipline as check_lockfiles_selftest.sh (#1100 pattern): the
 # gate's own red exits are fixture-tested so the check cannot rot
 # silently.
@@ -245,6 +259,108 @@ python3 "$GATE" --budgets "$budgets8" --expect 0,hostile-0 \
 check_fail "AC10 expected-but-missing shard exits 1" "$?"
 grep -q "budgeted shard \`hostile-0\` did not run" "$out"
 check "AC10 names the expected-but-missing shard" "$?"
+
+# ── fixtures: the gh-273 shared-file shape ────────────────────────────────
+# One budgets file, TWO namespaces: the pty leg keys bare digits, the
+# hostile-env leg keys hostile-N (its gate runs with --shard-prefix
+# hostile-). Reports use the real artifact filenames of both legs.
+budgets_shared="$TMP/budgets-shared.json"
+cat >"$budgets_shared" <<'EOF'
+{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 300.0, "1": 300.0, "2": 300.0, "hostile-0": 630.0, "hostile-1": 630.0, "hostile-2": 630.0, "hostile-3": 630.0}}
+EOF
+for s in 0 1 2; do
+  make_report "$TMP/integration-shard-$s.json"
+done
+for s in 0 1 2 3; do
+  make_report "$TMP/dart-hostile-shard-$s.json"
+done
+
+# ── AC11: the prefixed gate scopes to its own namespace ──────────────────
+out="$TMP/summary-ns-hostile.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_shared" \
+  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-1.json" \
+  "$TMP/dart-hostile-shard-2.json" "$TMP/dart-hostile-shard-3.json" \
+  >"$out" 2>&1
+check "AC11 hostile gate on the shared file exits 0" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC11 hostile gate summary says OK" "$?"
+grep -q "did not run" "$out"
+check_fail "AC11 hostile gate keeps bare-digit budgets out of the did-not-run check" "$?"
+grep -qE "\| (0|1|2) \|" "$out"
+check_fail "AC11 hostile gate summary never renders bare-digit shard rows" "$?"
+
+# ── AC12: the prefixed gate still enforces its OWN namespace ─────────────
+# AC12a: a budgeted hostile shard with no report still fails loudly.
+budgets_missing="$TMP/budgets-ns-missing.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"hostile-0": 630.0, "hostile-9": 630.0}}' >"$budgets_missing"
+out="$TMP/summary-ns-missing.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_missing" \
+  "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check_fail "AC12a prefixed gate fails on its own budgeted shard without a report" "$?"
+grep -q "budgeted shard \`hostile-9\` did not run" "$out"
+check "AC12a failure names the missing OWN-namespace shard" "$?"
+# ...and it must name NOTHING from the other namespace (only hostile-9).
+grep -qE "budgeted shard \`(0|1|2|3)\` did not run" "$out"
+check_fail "AC12a prefixed gate never demands the other namespace's shards" "$?"
+
+# AC12b: an unbudgeted hostile shard that RAN still fails (no bypass).
+make_report "$TMP/dart-hostile-shard-7.json"
+budgets_gap="$TMP/budgets-ns-gap.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"hostile-0": 630.0}}' >"$budgets_gap"
+out="$TMP/summary-ns-gap.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_gap" \
+  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-7.json" \
+  >"$out" 2>&1
+check_fail "AC12b prefixed gate fails on its own unbudgeted shard" "$?"
+grep -q "shard \`hostile-7\` ran.*has no budget" "$out"
+check "AC12b failure names the unbudgeted OWN-namespace shard" "$?"
+
+# ── AC13: --update-budgets is namespace-scoped ───────────────────────────
+# A hostile gate's update must ADD under its prefix and leave the pty
+# namespace byte-identical — cross-leg ratchet edits are how the shared
+# file rots.
+budgets_x="$TMP/budgets-ns-update.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 60.0}}' >"$budgets_x"
+out="$TMP/update-ns.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_x" \
+  --update-budgets "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check "AC13 prefixed update succeeds" "$?"
+python3 - "$budgets_x" <<'EOF'
+import json, sys
+b = json.load(open(sys.argv[1]))
+ok = abs(b["shards"].get("hostile-0", 0) - 108.0) < 0.01 \
+  and abs(b["shards"].get("0", -1) - 60.0) < 0.01 \
+  and set(b["shards"]) == {"0", "hostile-0"}
+sys.exit(0 if ok else 1)
+EOF
+check "AC13 update adds hostile-0 at measured x1.2 and leaves bare 0 untouched" "$?"
+
+# ── AC14: a single-file report keys its stem; stems are namespace-owned ──
+make_report "$TMP/integration.json"
+budgets_stem="$TMP/budgets-stem.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"integration": 300.0}}' >"$budgets_stem"
+out="$TMP/summary-stem.txt"
+python3 "$GATE" --budgets "$budgets_stem" "$TMP/integration.json" >"$out" 2>&1
+check "AC14 stem-keyed budget fits (owned by its own gate)" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC14 stem-keyed green run says OK" "$?"
+out="$TMP/summary-stem-hostile.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_stem" \
+  "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check_fail "AC14 prefixed gate refuses a foreign stem-keyed shard (exit 1)" "$?"
+grep -q "hostile-0.*has no budget" "$out"
+check "AC14 prefixed gate demands its own budget for the foreign-stem file" "$?"
+
+# ── AC15: --expect and --shard-prefix together are refused ───────────────
+# The gh-2777 + gh-278 union allows ONE scoping per invocation: a call
+# carrying both is config drift and must fail loudly, never silently
+# prefer one of the two scopes.
+out="$TMP/summary-both-scopes.txt"
+python3 "$GATE" --expect 0 --shard-prefix hostile- --budgets "$budgets_shared" \
+  "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check_fail "AC15 both scoping flags together exit 1" "$?"
+grep -q "mutually exclusive" "$out"
+check "AC15 the refusal names the mutual exclusion" "$?"
 
 echo
 if [ "$fails" = "0" ]; then
