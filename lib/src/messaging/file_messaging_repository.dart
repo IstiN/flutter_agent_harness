@@ -575,7 +575,14 @@ final class FileMessagingRepository
   Future<List<_MessageWithPath>> _readAllWithPaths(String dir) async {
     final result = await _env.listDir(dir);
     final entries = result.valueOrNull;
-    if (entries == null) return const [];
+    if (entries == null) {
+      if (dir.contains('_main/inbox')) {
+        // Temporary cross-device delivery diagnostic.
+        // ignore: avoid_print
+        print('[fah][mail] $dir LIST_ERROR $result');
+      }
+      return const [];
+    }
     final files = [
       for (final entry in entries)
         if (entry.kind == FileKind.file && entry.name.endsWith('.json'))
