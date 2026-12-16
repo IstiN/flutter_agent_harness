@@ -39,17 +39,6 @@
   "pr-2574": [
     {
       "leg": "rework",
-      "at": "2026-12-02T12:36:35Z",
-      "prompt": 1092713,
-      "completion": 55148,
-      "total": 1147861,
-      "cacheRead": 17255936,
-      "requests": 184,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "rework",
       "at": "2026-12-02T14:58:22Z",
       "prompt": 1584837,
       "completion": 36028,
@@ -5367,6 +5356,20 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "49795415910"
+    }
+  ],
+  "pr-2776": [
+    {
+      "leg": "review",
+      "at": "2026-12-16T13:13:19Z",
+      "prompt": 173255,
+      "completion": 35843,
+      "total": 209098,
+      "cacheRead": 2161536,
+      "requests": 35,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "49797542270"
     }
   ]
 }
