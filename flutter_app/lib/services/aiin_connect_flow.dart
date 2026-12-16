@@ -393,6 +393,10 @@ Future<bool> _completeAiinConnect(
   required CustomProvider? reauthenticateFor,
   _AiinFlowTrace? trace,
 }) async {
+  // Settings call sites do not thread the store through every facade. Web
+  // must resolve the same scoped fallback as mobile/desktop or the key is
+  // remembered only in RAM and disappears on the next browser reload.
+  final persistedKeys = sessionKeysStore ?? SessionKeysScope.maybeOf(context);
   if (result == null) {
     if (trace != null) {
       // Automatic sign-in failed (cancelled, timeout, service error) — a
@@ -412,7 +416,7 @@ Future<bool> _completeAiinConnect(
         registry: registry,
         service: service,
         lastConnectionStore: lastConnectionStore,
-        sessionKeysStore: sessionKeysStore,
+        sessionKeysStore: persistedKeys,
         keychainStore: keychainStore,
         apiKey: pasted,
         aiinModelsFetcher: aiinModelsFetcher,
@@ -427,7 +431,7 @@ Future<bool> _completeAiinConnect(
     registry: registry,
     service: service,
     lastConnectionStore: lastConnectionStore,
-    sessionKeysStore: sessionKeysStore,
+    sessionKeysStore: persistedKeys,
     keychainStore: keychainStore,
     apiKey: result.apiKey.raw,
     accountLabel: result.email,
@@ -764,7 +768,7 @@ Future<bool> _reauthenticateAiin({
 }) async {
   final baseUrl = normalizeAiinBaseUrl(existing.baseUrl);
   var provider = existing;
-  if (baseUrl != existing.baseUrl &&
+  if ((baseUrl != existing.baseUrl || existing.kind != 'aiin') &&
       registry.providers.any((entry) => entry.id == existing.id)) {
     provider = CustomProvider(
       id: existing.id,
@@ -773,7 +777,7 @@ Future<bool> _reauthenticateAiin({
       modelId: existing.modelId,
       requiresKey: existing.requiresKey,
       provenance: existing.provenance,
-      kind: existing.kind,
+      kind: 'aiin',
     );
     await registry.update(provider);
   }
@@ -874,6 +878,7 @@ Future<void> _registerAiinProvider({
     name: name,
     baseUrl: baseUrl,
     modelId: modelId,
+    kind: 'aiin',
   );
   registry.rememberKey(provider.id, apiKey);
   // Entry-scoped secure persistence (the CLI contract): Keychain first,
