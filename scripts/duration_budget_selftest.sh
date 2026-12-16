@@ -16,7 +16,23 @@
 #       cells as "—" (never the float("inf") sentinel garbage);
 #   AC7 the slowest-tests table (summary + issue body) carries rows from
 #       the BREACHING shards only, matching its "(breaching shards)"
-#       header.
+#       header;
+#   AC8 namespace scoping (gh-278): a prefix-less gate (pty leg) on a
+#       SHARED budgets file (bare 0..2 + hostile-0..3) is green — the
+#       other namespace's budgets are not "budgeted shards that did not
+#       run" in its view (the exact cross-leg failure that red'd run
+#       49784021566 and auto-filed gh-278 with EMPTY tables);
+#   AC9 the prefixed gate (--shard-prefix hostile-) on the same shared
+#       file is green too — bare-digit budgets are invisible to it, its
+#       own prefixed budgets are enforced;
+#   AC10 the prefixed gate still ENFORCES its namespace: a budgeted
+#       hostile shard with no report fails, and an unbudgeted hostile
+#       shard that ran fails (scoping must not open a ratchet bypass);
+#   AC11 --update-budgets with a prefix writes prefixed keys and never
+#       touches the other namespace's entries;
+#   AC12 a single-file report keys its stem ("integration.json" ->
+#       "integration"); the stem key is owned and enforced, and a
+#       prefixed gate ignores another namespace's stem key.
 # Same discipline as check_lockfiles_selftest.sh (#1100 pattern): the
 # gate's own red exits are fixture-tested so the check cannot rot
 # silently.
@@ -204,45 +220,113 @@ for f in "$out" "$body"; do
   check_fail "AC7 $f keeps fitting shards' tests out of the slowest table" "$?"
 done
 
-# ── AC8 (gh-2773 rework): ONE budgets file, TWO namespaces ───────────────
-# The completeness loop must demand only the invocation's namespace: the
-# hostile gate (--shard-prefix hostile-) never requires the pty budgets
-# and vice versa — but a missing OWN-namespace shard still fails loudly.
-budgets8="$TMP/budgets8.json"
-echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 300.0, "1": 300.0, "hostile-0": 630.0, "hostile-1": 630.0}}' >"$budgets8"
-make_report "$TMP/dart-hostile-shard-0.json"
-make_report "$TMP/dart-hostile-shard-1.json"
-make_report "$TMP/integration-shard-0.json"
-make_report "$TMP/integration-shard-1.json"
+# ── fixtures: the gh-278 shared-file shape (gh-273) ──────────────────────
+# One budgets file, TWO namespaces: the pty leg keys bare digits, the
+# hostile-env leg keys hostile-N (its gate runs with --shard-prefix
+# hostile-). Reports use the real artifact filenames of both legs.
+budgets_shared="$TMP/budgets-shared.json"
+cat >"$budgets_shared" <<'EOF'
+{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 300.0, "1": 300.0, "2": 300.0, "hostile-0": 630.0, "hostile-1": 630.0, "hostile-2": 630.0, "hostile-3": 630.0}}
+EOF
+for s in 0 1 2; do
+  make_report "$TMP/integration-shard-$s.json"
+done
+for s in 0 1 2 3; do
+  make_report "$TMP/dart-hostile-shard-$s.json"
+done
 
-out="$TMP/summary-h.txt"
-python3 "$GATE" --budgets "$budgets8" --shard-prefix hostile- \
-  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-1.json" \
-  >"$out" 2>&1
-check "AC8a hostile gate passes without demanding pty shards 0/1" "$?"
-grep -q "budgeted shard \`0\` did not run" "$out"
-check_fail "AC8a no false 'budgeted shard 0 did not run'" "$?"
-
-python3 "$GATE" --budgets "$budgets8" \
+# ── AC8: the prefix-less (pty) gate ignores the hostile namespace ────────
+# Run 49784021566: the pty gate saw hostile-0..3 as "budgeted shards that
+# did not run" and red'd a run whose own walls were all fine — the
+# auto-filed issue's tables were empty because NO shard breached.
+out="$TMP/summary-ns-pty.txt"
+python3 "$GATE" --budgets "$budgets_shared" \
   "$TMP/integration-shard-0.json" "$TMP/integration-shard-1.json" \
+  "$TMP/integration-shard-2.json" >"$out" 2>&1
+check "AC8 pty gate on the shared file exits 0" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC8 pty gate summary says OK" "$?"
+grep -q "did not run" "$out"
+check_fail "AC8 pty gate keeps other namespaces out of the did-not-run check" "$?"
+grep -q "hostile" "$out"
+check_fail "AC8 pty gate output never mentions the hostile namespace" "$?"
+
+# ── AC9: the hostile gate ignores the bare-digit namespace ───────────────
+out="$TMP/summary-ns-hostile.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_shared" \
+  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-1.json" \
+  "$TMP/dart-hostile-shard-2.json" "$TMP/dart-hostile-shard-3.json" \
   >"$out" 2>&1
-check "AC8b pty gate passes without demanding hostile shards" "$?"
-grep -q "budgeted shard \`hostile-" "$out"
-check_fail "AC8b no false 'budgeted shard hostile-N did not run'" "$?"
+check "AC9 hostile gate on the shared file exits 0" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC9 hostile gate summary says OK" "$?"
+grep -q "did not run" "$out"
+check_fail "AC9 hostile gate keeps bare-digit budgets out of the did-not-run check" "$?"
+grep -qE "\| (0|1|2) \|" "$out"
+check_fail "AC9 hostile gate summary never renders bare-digit shard rows" "$?"
 
-rm "$TMP/dart-hostile-shard-1.json"
-python3 "$GATE" --budgets "$budgets8" --shard-prefix hostile- \
+# ── AC10: the prefixed gate still enforces its OWN namespace ─────────────
+# AC10a: a budgeted hostile shard with no report still fails loudly.
+budgets_missing="$TMP/budgets-ns-missing.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"hostile-0": 630.0, "hostile-9": 630.0}}' >"$budgets_missing"
+out="$TMP/summary-ns-missing.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_missing" \
   "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
-check_fail "AC8c hostile gate still fails on a missing own shard" "$?"
-grep -q "budgeted shard \`hostile-1\` did not run" "$out"
-check "AC8c failure names the missing hostile-1" "$?"
+check_fail "AC10a prefixed gate fails on its own budgeted shard without a report" "$?"
+grep -q "budgeted shard \`hostile-9\` did not run" "$out"
+check "AC10a failure names the missing OWN-namespace shard" "$?"
+grep -q "did not run" "$out"
+# ...and it must name NOTHING from the other namespace (only hostile-9).
+grep -qE "budgeted shard \`(0|1|2|3)\` did not run" "$out"
+check_fail "AC10a prefixed gate never demands the other namespace's shards" "$?"
 
-rm "$TMP/integration-shard-1.json"
-python3 "$GATE" --budgets "$budgets8" \
-  "$TMP/integration-shard-0.json" >"$out" 2>&1
-check_fail "AC8d pty gate still fails on a missing own shard" "$?"
-grep -q "budgeted shard \`1\` did not run" "$out"
-check "AC8d failure names the missing bare shard 1" "$?"
+# AC10b: an unbudgeted hostile shard that RAN still fails (no bypass).
+make_report "$TMP/dart-hostile-shard-7.json"
+budgets_gap="$TMP/budgets-ns-gap.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"hostile-0": 630.0}}' >"$budgets_gap"
+out="$TMP/summary-ns-gap.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_gap" \
+  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-7.json" \
+  >"$out" 2>&1
+check_fail "AC10b prefixed gate fails on its own unbudgeted shard" "$?"
+grep -q "shard \`hostile-7\` ran.*has no budget" "$out"
+check "AC10b failure names the unbudgeted OWN-namespace shard" "$?"
+
+# ── AC11: --update-budgets is namespace-scoped ───────────────────────────
+# A hostile gate's update must ADD under its prefix and leave the pty
+# namespace byte-identical — cross-leg ratchet edits are how the shared
+# file rots.
+budgets_x="$TMP/budgets-ns-update.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 60.0}}' >"$budgets_x"
+out="$TMP/update-ns.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_x" \
+  --update-budgets "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check "AC11 prefixed update succeeds" "$?"
+python3 - "$budgets_x" <<'EOF'
+import json, sys
+b = json.load(open(sys.argv[1]))
+ok = abs(b["shards"].get("hostile-0", 0) - 108.0) < 0.01 \
+  and abs(b["shards"].get("0", -1) - 60.0) < 0.01 \
+  and set(b["shards"]) == {"0", "hostile-0"}
+sys.exit(0 if ok else 1)
+EOF
+check "AC11 update adds hostile-0 at measured x1.2 and leaves bare 0 untouched" "$?"
+
+# ── AC12: a single-file report keys its stem; stems are namespace-owned ──
+make_report "$TMP/integration.json"
+budgets_stem="$TMP/budgets-stem.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"integration": 300.0}}' >"$budgets_stem"
+out="$TMP/summary-stem.txt"
+python3 "$GATE" --budgets "$budgets_stem" "$TMP/integration.json" >"$out" 2>&1
+check "AC12 stem-keyed budget fits (owned by its own gate)" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC12 stem-keyed green run says OK" "$?"
+out="$TMP/summary-stem-hostile.txt"
+python3 "$GATE" --shard-prefix hostile- --budgets "$budgets_stem" \
+  "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check_fail "AC12 prefixed gate refuses a foreign stem-keyed shard (exit 1)" "$?"
+grep -q "hostile-0.*has no budget" "$out"
+check "AC12 prefixed gate demands its own budget for the foreign-stem file" "$?"
 
 echo
 if [ "$fails" = "0" ]; then

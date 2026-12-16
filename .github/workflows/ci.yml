@@ -1395,13 +1395,22 @@ jobs:
   # untouched. `always()` is load-bearing: the DEFAULT needs-failure skip
   # would turn a cancelled/failed shard into a tolerated skipped package
   # leg — the aggregate below must SEE the red result and fail the leg
-  # loudly (E2). Out-of-scope diffs fastpass green in seconds (E3).
+  # loudly (E2). `!cancelled()` is load-bearing too (gh-2462, same
+  # non-verdict rule as the quality-gate/binaries-smoke-gate aggregates):
+  # a CANCELLED RUN is a NON-VERDICT — under plain always() the fan-in
+  # ran against legs concluded `cancelled`, its exit 1 classified the
+  # cancellation as a blocker and the required check concluded FAILURE
+  # off the churn-cancelled run (runs 49797148440/49798183088 — the
+  # #2457 false-park class). !cancelled() skips ONLY the whole-run
+  # cancellation; a genuinely failed shard on a live run still reaches
+  # the aggregate and fails loudly (E2). Out-of-scope diffs fastpass
+  # green in seconds (E3).
   hostile-env:
     name: Hostile ambient env
     runs-on: ubuntu-latest
     needs: [release-pending, release-dedupe, changes, hostile-shards]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.release-pending.outputs.pending == 'true' &&
       needs.release-dedupe.outputs.dedupe != 'true'
     timeout-minutes: 5

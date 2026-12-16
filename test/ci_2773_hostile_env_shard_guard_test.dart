@@ -351,6 +351,19 @@ void main() {
               'the default needs-failure skip would turn a red shard '
               'into a tolerated skipped package leg',
         );
+        expect(
+          condition,
+          contains('!cancelled()'),
+          reason:
+              'gh-2462: a CANCELLED ci.yml run is a NON-VERDICT, never a '
+              'failure verdict — under plain always() the fan-in ran on '
+              'churn-cancelled runs (runs 49797148440/49798183088), read '
+              'needs.hostile-shards.result = cancelled and posted a false '
+              'FAILURE on the required context (the #2457 false-park '
+              'class). !cancelled() only skips the whole-run cancellation: '
+              'a genuinely failed shard on a LIVE run still reaches the '
+              'aggregate and fails loudly (E2 keeps its teeth)',
+        );
         expect(condition, contains('needs.release-pending.outputs.pending'));
         expect(condition, contains('needs.release-dedupe.outputs.dedupe'));
       });
