@@ -16,6 +16,17 @@ Future<String> fetchJsonViaHttp(
   Map<String, String> headers, [
   String? body,
   http.Client? client,
+]) async =>
+    (await fetchResponseViaHttp(uri, method, headers, body, client)).body;
+
+/// Response-preserving hop for custom tools whose selected model returns
+/// binary media instead of JSON (for example `/v1/audio/speech`).
+Future<http.Response> fetchResponseViaHttp(
+  Uri uri,
+  String method,
+  Map<String, String> headers, [
+  String? body,
+  http.Client? client,
 ]) async {
   final request = http.Request(method.toUpperCase(), uri)
     ..headers.addAll(headers);
@@ -23,5 +34,5 @@ Future<String> fetchJsonViaHttp(
   final response = client == null
       ? await http.Response.fromStream(await request.send())
       : await client.send(request).then(http.Response.fromStream);
-  return response.body;
+  return response;
 }

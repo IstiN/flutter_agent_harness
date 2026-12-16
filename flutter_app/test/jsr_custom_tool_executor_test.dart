@@ -34,8 +34,15 @@ void main() {
         ],
       });
       final client = MockClient((request) async {
-        expect(request.url, Uri.parse('https://api.example/v1/models'));
         expect(request.headers['Accept'], 'application/json');
+        if (request.url.path.endsWith('/audio/speech')) {
+          return http.Response.bytes(
+            [1, 2, 3],
+            200,
+            headers: {'content-type': 'audio/mpeg'},
+          );
+        }
+        expect(request.url, Uri.parse('https://api.example/v1/models'));
         return http.Response('{"models":[{"alias":"aiin/test"}]}', 200);
       });
       final executor = JsrCustomToolExecutor(
@@ -44,9 +51,13 @@ void main() {
         client: client,
         sourceLoader: (_) async => r'''
 globalThis.customToolExecute = function(args) {
-  return jsr.fetchJson('https://api.example/v1/models', {
+  var url = args.operation === 'speech'
+    ? 'https://api.example/v1/audio/speech'
+    : 'https://api.example/v1/models';
+  return jsr.fetchJson(url, {
     headers: {Accept: 'application/json'}
   }).then(function(data) {
+    if (args.operation === 'speech') return data;
     return {first: data.models[0].alias, operation: args.operation};
   });
 };
@@ -58,6 +69,11 @@ globalThis.customToolExecute = function(args) {
         'operation': 'list_models',
       }, null);
       expect(result, {'first': 'aiin/test', 'operation': 'list_models'});
+
+      final speech = await executor.execute(const {
+        'operation': 'speech',
+      }, null);
+      expect(speech, {'__binary': true, 'mime': 'audio/mpeg', 'data': 'AQID'});
     });
   });
 }

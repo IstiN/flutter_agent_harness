@@ -72,10 +72,15 @@ final class JsrCustomToolExecutor {
     final callId = ++_nextCallId;
     final completer = Completer<Object?>();
     _pending[callId] = completer;
-    await _engine!.callEvent('customTool.execute', {
-      'callId': callId,
-      'arguments': arguments,
-    });
+    try {
+      await _engine!.callEvent('customTool.execute', {
+        'callId': callId,
+        'arguments': arguments,
+      });
+    } on Object {
+      _pending.remove(callId);
+      rethrow;
+    }
     return cancellable(cancelToken, () {
       return completer.future.timeout(
         const Duration(seconds: 120),
@@ -127,7 +132,7 @@ final class JsrCustomToolExecutor {
   ]) async {
     try {
       final uri = Uri.parse(url);
-      final response = await fetchJsonViaHttp(
+      final response = await fetchResponseViaHttp(
         uri,
         method,
         withAdoptedHostSessionAuth(
@@ -139,7 +144,29 @@ final class JsrCustomToolExecutor {
         body,
         _client,
       );
-      _resolve?.call(id, jsonDecode(response));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final detail = response.body.length > 1000
+            ? response.body.substring(0, 1000)
+            : response.body;
+        _resolve?.call(id, {'__error': 'HTTP ${response.statusCode}: $detail'});
+        return;
+      }
+      final contentType = response.headers['content-type'] ?? '';
+      final bodyStart = response.body.trimLeft();
+      if (contentType.contains('json') ||
+          bodyStart.startsWith('{') ||
+          bodyStart.startsWith('[')) {
+        _resolve?.call(id, jsonDecode(response.body));
+      } else {
+        if (response.bodyBytes.length > 20 * 1024 * 1024) {
+          throw StateError('binary model response exceeds 20 MiB');
+        }
+        _resolve?.call(id, {
+          '__binary': true,
+          'mime': contentType,
+          'data': base64Encode(response.bodyBytes),
+        });
+      }
     } on Object catch (error) {
       _resolve?.call(id, {'__error': error.toString()});
     }
