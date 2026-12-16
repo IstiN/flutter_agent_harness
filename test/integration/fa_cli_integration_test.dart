@@ -275,7 +275,7 @@ void main() {
         timeout: const Duration(seconds: 20),
       );
       final stateFileA = File(
-        '$sessionsRoot/${encodeSessionCwd(dirA)}/model-state.json',
+        '${sessionsRoot.path}/${encodeSessionCwd(dirA)}/model-state.json',
       );
       // The onModelChanged persistence is fire-and-forget — poll for the
       // file before tearing the process down.

@@ -16,9 +16,13 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dart_tui/dart_tui.dart';
-// The harness's SigintPolicy drives the prototype's double-press ctrl+c;
-// hide its TUI core — this example builds on dart_tui's.
-import 'package:flutter_agent_harness/flutter_agent_harness.dart' hide Model;
+// The harness's SigintPolicy drives the prototype's double-press ctrl+c.
+// Deep import (gh-2780): the full barrel dragged the whole harness graph
+// into every `dart run` boot — the CFE compile dominated the prototype's
+// startup (13-16 s per PTY test in CI) and blew the shard duration
+// budget. SigintPolicy (lib/src/cli/sigint_action.dart) is import-free,
+// so the boot compiles dart_tui + this policy and nothing else.
+import 'package:flutter_agent_harness/src/cli/sigint_action.dart';
 
 final _log = FileLog('/tmp/fa_tui_debug.log');
 
