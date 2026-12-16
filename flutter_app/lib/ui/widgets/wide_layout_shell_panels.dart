@@ -22,9 +22,11 @@ import 'wide_layout_shell_session_lifecycle.dart';
 
 /// Shell-owned sidebar panels kept separate from navigation and chrome.
 extension WideLayoutShellPanels on WideLayoutShellState {
-  void _resizePresentation(double dx) {
+  void _resizePresentation(double dx, double currentWidth) {
     final maxWidth = math.min(720.0, MediaQuery.sizeOf(context).width * .65);
     updateShell(() {
+      if (!presentationWidthManuallyResized) presentationWidth = currentWidth;
+      presentationWidthManuallyResized = true;
       // The divider is on the panel's leading edge: dragging left grows it.
       presentationWidth = (presentationWidth - dx)
           .clamp(300.0, maxWidth)
@@ -32,7 +34,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
     });
   }
 
-  Widget? _presentationResizeHandle(double reveal) {
+  Widget? _presentationResizeHandle(double reveal, double width) {
     if (appPresentation == null || reveal < 1) return null;
     return Positioned(
       left: 0,
@@ -40,15 +42,14 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       bottom: 0,
       child: FaPaneResizeHandle(
         key: const ValueKey('wideShellPresentationResizeHandle'),
-        onDragUpdate: _resizePresentation,
+        onDragUpdate: (dx) => _resizePresentation(dx, width),
       ),
     );
   }
 
   /// The docked right-pane slot animates its width while the inner canvas
   /// keeps one size per frame, so the JS app does not reflow during reveal.
-  Widget buildDockedPresentationSlot(double reveal) {
-    final width = presentationWidth;
+  Widget buildDockedPresentationSlot(double reveal, {required double width}) {
     return SizedBox(
       key: const ValueKey('wideShellPresentationSlot'),
       width: width * reveal,
@@ -74,7 +75,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
               ),
             ),
           ),
-          ?_presentationResizeHandle(reveal),
+          ?_presentationResizeHandle(reveal, width),
         ],
       ),
     );
@@ -98,7 +99,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
             child: Stack(
               children: [
                 Positioned.fill(child: buildPresentedSurface()),
-                ?_presentationResizeHandle(reveal),
+                ?_presentationResizeHandle(reveal, width),
               ],
             ),
           ),

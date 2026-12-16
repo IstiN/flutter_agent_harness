@@ -145,6 +145,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     required BoxConstraints constraints,
     required double railLeading,
     required double sidebarWidthNow,
+    required double presentationWidthNow,
   }) {
     final placement = panelPlacementForSide(side);
     if (placement == null) return null;
@@ -168,7 +169,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         sidebarWidthNow -
         panelChatMinWidth -
         (otherDock?.width ?? 0) -
-        (presentationConsumes ? presentationWidth : 0);
+        (presentationConsumes ? presentationWidthNow : 0);
     final jsrInfo = panelJsrApps[placement.appId];
     final service = widget.manager.active?.service;
     final present = jsAppPanelPresenter;

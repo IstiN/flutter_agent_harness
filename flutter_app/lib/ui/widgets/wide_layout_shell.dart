@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
@@ -356,14 +355,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// never an instant pop.
   static const _presentationRevealDuration = Duration(milliseconds: 200);
 
-  /// The desktop's untouched docked-presentation width; doubles as the
-  /// sentinel distinguishing a never-resized slot from a user-sized one.
+  /// Fallback width for a floating presentation, which overlays the chat
+  /// instead of sharing the wide row's available space.
   static const _defaultPresentationWidth = 340.0;
 
-  /// The docked presentation slot's current width. Apps can resize it with
-  /// the shared leading-edge [FaPaneResizeHandle]; Files keeps its own panel
-  /// behavior and the reveal still uses a fixed inner canvas per frame.
+  /// The user-sized presentation slot. Until [presentationWidthManuallyResized]
+  /// is set, a docked presentation instead takes half of the actual row space
+  /// left by the rail, sidebar and panel docks.
   double presentationWidth = _defaultPresentationWidth;
+  bool presentationWidthManuallyResized = false;
 
   /// Lets panel part-extensions update this [State] without calling the
   /// protected [setState] member outside the concrete state subclass.
@@ -1458,23 +1458,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
     });
     presentSurface();
     return true;
-  }
-
-  /// First Duo presentation sizes the dock to the window (the desktop
-  /// default of [_defaultPresentationWidth] reads cramped beside the
-  /// expanded chat). A user drag overwrites [presentationWidth], so the
-  /// untouched-default sentinel never re-fires.
-  void bumpPresentationWidthForDuo() {
-    if (presentationWidth != _defaultPresentationWidth ||
-        isNarrow ||
-        !FaDuoControlRail.isActive(context)) {
-      return;
-    }
-    final windowWidth = MediaQuery.sizeOf(context).width;
-    presentationWidth = (windowWidth * .42).clamp(
-      _defaultPresentationWidth,
-      math.min(720.0, windowWidth * .65),
-    );
   }
 
   /// The chat's docked files panel toggled (the [FaChatHost]

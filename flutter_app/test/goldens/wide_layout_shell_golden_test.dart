@@ -1266,7 +1266,13 @@ void main() {
       find.byKey(const ValueKey('messengerAppPanelCard')),
     );
     expect(expandedAppSlot.right, closeTo(size.width, .5));
-    expect(expandedAppSlot.width, greaterThan(340));
+    expect(
+      expandedAppSlot.width,
+      closeTo(
+        tester.getRect(find.byKey(const ValueKey('glassCenterPanel'))).width,
+        .001,
+      ),
+    );
     expect(expandedAppCard.right, closeTo(expandedAppSlot.right - 8, .5));
     expect(expandedAppCard.width, lessThanOrEqualTo(expandedAppSlot.width));
     final expandedAppBack = tester.getRect(
@@ -1894,16 +1900,12 @@ void main() {
     );
     // The presented app is a floating glass card — 8pt margins, rounded
     // corners, the same chrome language as the sidebar panel.
-    final card = tester.widget<Widget>(
+    final card = tester.widget<FaSurface>(
       find.byKey(const ValueKey('messengerAppPanelCard')),
     );
-    if (card is FaSurface) {
-      expect(card.glass, isTrue);
-      expect(card.borderRadius, BorderRadius.circular(18));
-    } else {
-      final decoration = (card as DecoratedBox).decoration as BoxDecoration;
-      expect(decoration.borderRadius, BorderRadius.circular(18));
-    }
+    expect(card.glass, isTrue);
+    expect(card.borderRadius, BorderRadius.circular(18));
+    expect(card.borderSide, isNotNull);
     final cardRect = tester.getRect(
       find.byKey(const ValueKey('messengerAppPanelCard')),
     );
@@ -1912,6 +1914,7 @@ void main() {
     );
     expect(cardRect.right, slotRect.right - 8);
     expect(cardRect.top, slotRect.top + 8);
+    final initialPanelWidth = slotRect.width;
     await expectGolden(tester, 'wide_layout_shell_app_panel');
 
     final resizeHandle = find.byKey(
@@ -1924,7 +1927,7 @@ void main() {
       tester
           .getSize(find.byKey(const ValueKey('wideShellPresentationSlot')))
           .width,
-      420,
+      initialPanelWidth + 80,
     );
     await expectGolden(tester, 'wide_layout_shell_app_panel_resized');
 
@@ -1977,14 +1980,18 @@ void main() {
     final manager = await pumpShell(tester);
     await openDemoApp(tester, manager);
     final slot = find.byKey(const ValueKey('wideShellPresentationSlot'));
-    expect(tester.getSize(slot).width, 340);
+    final initialPanelWidth = tester.getSize(slot).width;
+    expect(
+      tester.getSize(find.byKey(const ValueKey('glassCenterPanel'))).width,
+      initialPanelWidth,
+    );
     // Close runs the exit animation: the panel lingers mid-flight, then
     // the pane collapses to nothing.
     await tester.tap(find.byKey(const ValueKey('appClose')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(MessengerAppPanel), findsOneWidget);
-    expect(tester.getSize(slot).width, lessThan(340));
+    expect(tester.getSize(slot).width, lessThan(initialPanelWidth));
     await tester.pumpAndSettle();
     expect(find.byType(MessengerAppPanel), findsNothing);
     expect(slot, findsNothing);
@@ -1996,7 +2003,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('appClose')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getSize(slot).width, lessThan(340));
+    expect(tester.getSize(slot).width, lessThan(initialPanelWidth));
     await tester.pumpAndSettle();
     await disposeGoldenShell(tester);
   });
