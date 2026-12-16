@@ -1898,12 +1898,12 @@ void main() {
       find.byKey(const ValueKey('presentedAppMinimizeButton')),
       findsOneWidget,
     );
-    // The presented app is a floating glass card — 8pt margins, rounded
-    // corners, the same chrome language as the sidebar panel.
+    // The presented app is an opaque floating card — 8pt margins, rounded
+    // corners, and no glass gradient over the app canvas.
     final card = tester.widget<FaSurface>(
       find.byKey(const ValueKey('messengerAppPanelCard')),
     );
-    expect(card.glass, isTrue);
+    expect(card.glass, isFalse);
     expect(card.borderRadius, BorderRadius.circular(18));
     expect(card.borderSide, isNotNull);
     final cardRect = tester.getRect(
