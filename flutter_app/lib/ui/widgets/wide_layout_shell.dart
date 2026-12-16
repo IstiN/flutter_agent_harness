@@ -2075,11 +2075,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
       );
     } on SessionTooLargeException {
       showSessionTooLarge(metadata);
-    } on SessionDrivenElsewhereException catch (error) {
-      // Live lease (#428): never a second writer. #2138: the wide shell
-      // now HAS the attach surface — open the attached view (transcript
-      // follow + composer → owner mailbox) instead of a dead-end snack.
-      await openAttachedSession(metadata, error);
     } on LeaseRefusedException catch (error) {
       // #2138: the lease store could not prove the session free on an
       // enforceable backend — refuse the open loudly, never drive.

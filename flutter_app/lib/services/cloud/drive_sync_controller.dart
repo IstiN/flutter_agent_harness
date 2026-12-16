@@ -67,11 +67,25 @@ final class DriveSyncController extends ChangeNotifier {
     };
   }
 
+  static bool _isUiContentPath(String path) {
+    final name = path.substring(path.lastIndexOf('/') + 1);
+    // Ownership/presence sidecars still sync for the running agent, but
+    // their heartbeat writes are not workspace edits. Rebuilding the chat
+    // list for them recreated every glass shader every few seconds.
+    return name != '.heartbeat' &&
+        name != '.id' &&
+        !name.endsWith('.lease.json');
+  }
+
   static String _fingerprintOf(DriveWorkspaceSnapshot snapshot) {
-    final files = snapshot.files.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
+    final files =
+        snapshot.files.entries
+            .where((entry) => _isUiContentPath(entry.key))
+            .toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
     final pending =
         snapshot.pending
+            .where((op) => _isUiContentPath(op.path.absolute))
             .map(
               (op) => <String, Object?>{
                 'path': op.path.absolute,

@@ -2190,6 +2190,22 @@ class AgentService extends ChangeNotifier
   /// Internal: shared across the agent_service facade files.
   Session? session;
 
+  /// A live owner elsewhere drives this same ordinary chat. The normal
+  /// transcript loader/watch remains the only message projection; sends
+  /// go to that owner's inbox and never start a local writer.
+  SessionInputChannel? runningAgentInput;
+  SessionLease? runningAgentOwner;
+
+  bool get isRunningAgentAttached => runningAgentInput != null;
+
+  void attachToRunningAgent({
+    required SessionInputChannel input,
+    required SessionLease owner,
+  }) {
+    runningAgentInput = input;
+    runningAgentOwner = owner;
+  }
+
   /// Internal: shared across the agent_service facade files.
   String? sessionId;
 
@@ -2405,6 +2421,19 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final ownerInput = runningAgentInput;
+    if (ownerInput != null) {
+      clearError();
+      try {
+        final id = currentSessionId;
+        if (id == null) throw StateError('attached session has no id');
+        await ownerInput.send(id, trimmed);
+      } on Object catch (sendError) {
+        error = 'Could not send to the running agent: $sendError';
+        notifyListeners();
+      }
+      return;
+    }
     // GOAL #2394 (D8/D9): a user turn advanced the hysteresis clock; a
     // post-run hand-over still in flight is AWAITED here, before the
     // streaming check and the prompt — its records land before the run's

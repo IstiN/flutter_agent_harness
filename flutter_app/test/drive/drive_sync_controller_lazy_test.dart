@@ -234,6 +234,43 @@ void main() {
     },
   );
 
+  test(
+    'heartbeat and lease-only pulls never rebuild the session listing',
+    () async {
+      final (controller, _, provider, _) = await makeController();
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      var events = 0;
+      final sub = controller.contentPulled.listen((_) => events++);
+      addTearDown(sub.cancel);
+
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1);
+      final version = controller.contentVersion;
+
+      for (var i = 0; i < 6; i++) {
+        provider.records['/drive/sessions/chat.jsonl.lease.json'] = bytesOf(
+          'lease-$i',
+        );
+        provider.records['/drive/messages/chat_main/.heartbeat'] = bytesOf(
+          'heartbeat-$i',
+        );
+        await controller.pull();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'ephemeral sidecars must not rebuild chats');
+      expect(controller.contentVersion, version);
+
+      provider.records[testDrivePath.absolute] = bytesOf(
+        'real transcript edit',
+      );
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 2, reason: 'a real content edit still notifies');
+    },
+  );
+
   test('notifyFocus pulls once when signed in', () async {
     final (controller, _, provider, _) = await makeController();
     addTearDown(controller.dispose);

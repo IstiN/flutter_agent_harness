@@ -6,7 +6,7 @@ import 'dart:convert';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
-import 'package:fa/ui/screens/attached_session_screen.dart';
+import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -56,9 +56,9 @@ AgentService _fakeService(ExecutionEnv env) {
   );
 }
 
-/// AC5 of #2138: a live-lease open in the WIDE shell attaches — the
-/// attached view opens (transcript follow + composer → owner mailbox),
-/// a banner names the owner, and the session file gains zero bytes.
+/// A live-lease open uses the SAME ordinary ChatScreen and composer. The
+/// existing owner remains the only writer; the second device forwards
+/// input and follows the normal transcript projection without any popup.
 void main() {
   // 14:32 wall-clock: the seeded sidecar mtime is always live.
   final DateTime now = DateTime(2026, 9, 15, 14, 32);
@@ -123,12 +123,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
 
-      // The attached view opened (not a snack, not a drive-open).
-      expect(find.byType(AttachedSessionScreen), findsOneWidget);
-
-      // The banner names the owner (host + pid).
-      expect(find.textContaining('fa CLI'), findsWidgets);
-      expect(find.textContaining('4242'), findsWidgets);
+      // The SAME ordinary chat/composer opens inline. No attached-view
+      // model and absolutely no popup is allowed on the second device.
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+      expect(manager.active?.id, meta.id);
+      expect(manager.active?.service.isRunningAgentAttached, isTrue);
+      expect(manager.active?.service.runningAgentOwner?.pid, 4242);
 
       // The composer hands the message to the owner's mailbox — the
       // fabric inbox colocated with the session (root/slug from the
@@ -150,9 +151,30 @@ void main() {
       // Zero bytes to the session file: the app never became a writer.
       expect((await env.readTextFile(meta.path)).valueOrNull, bytesBefore);
 
-      // Detach (pop) — the controller cancels its subscription and the
-      // shell disposes the transport, ending the transcript poller.
-      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      // The owner's next turn arrives in the SAME normal message list and
+      // ChatScreen through the existing JSONL watch — no attached rows.
+      await session.appendMessage(
+        AssistantMessage(
+          content: [TextContent(text: 'owner live answer')],
+          api: 'test-api',
+          provider: 'test',
+          model: 'test-model',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.now(),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(
+        manager.active?.service.messages.last.content,
+        'owner live answer',
+      );
+      expect(find.text('owner live answer'), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      manager.active?.service.dispose();
+      manager.dispose();
       await tester.pump(const Duration(seconds: 3));
     },
   );

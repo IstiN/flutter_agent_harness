@@ -11,6 +11,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_lease_registry.dart';
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
+import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
@@ -98,9 +99,9 @@ final class SessionDeleteException implements Exception {
   }
 }
 
-/// Opening this session for DRIVE was refused: another host holds a
-/// live ownership lease (#428). No takeover exists — the app opens the
-/// session as a VIEWER (attach path) and the composer mails the owner.
+/// Another host holds the live ownership lease (#428). The manager catches
+/// this internally and opens the SAME ordinary chat in input-forwarding
+/// mode; no takeover and no separate viewer model exist.
 final class SessionDrivenElsewhereException implements Exception {
   /// Creates the exception.
   SessionDrivenElsewhereException(this.lease);
@@ -955,11 +956,24 @@ final class FlutterSessionManager extends ChangeNotifier {
     // exactly the file the budget exists for — SessionTooLargeException
     // is that fallback's guard, nothing else.
     final oversized = _tooLarge(metadata);
-    // Ownership lease (#428): a live lease means another host is
-    // DRIVING this session — refuse before any second writer exists.
-    await _acquireDriveLease(metadata);
+    // Ownership lease (#428): a live lease means another host is already
+    // DRIVING. Open the SAME ordinary AgentService chat in input-forwarding
+    // mode — no second writer, no separate viewer model, no popup.
+    SessionLease? runningOwner;
+    try {
+      await _acquireDriveLease(metadata);
+    } on SessionDrivenElsewhereException catch (error) {
+      runningOwner = error.lease;
+    }
     final leaseMs = openWatch.elapsedMilliseconds;
     final service = await serviceFactory();
+    final owner = runningOwner;
+    if (owner != null) {
+      service.attachToRunningAgent(
+        input: _runningAgentInputFor(metadata),
+        owner: owner,
+      );
+    }
     final factoryMs = openWatch.elapsedMilliseconds - leaseMs;
     await debugOpenSessionGate?.call(metadata.id);
     try {
@@ -988,6 +1002,20 @@ final class FlutterSessionManager extends ChangeNotifier {
     );
     _sessions[metadata.id] = managed;
     return managed;
+  }
+
+  SessionInputChannel _runningAgentInputFor(SessionMetadata metadata) {
+    final (root, slug) = sessionRootAndSlugForPath(
+      defaultRoot: sessionsRoot,
+      sessionPath: metadata.path,
+      fallbackCwd: metadata.cwd,
+    );
+    return FileSessionInputChannel(
+      repository: FileMessagingRepository(
+        env: env,
+        root: '$root/$slug/messages',
+      ),
+    );
   }
 
   FlutterManagedSession _finishOpenSession(
@@ -1281,8 +1309,8 @@ final class FlutterSessionManager extends ChangeNotifier {
   ///
   /// When the active session is closed, the most recently created remaining
   /// Claims the ownership lease for a DRIVE-open of [metadata] (#428).
-  /// A live lease throws [SessionDrivenElsewhereException] — no takeover
-  /// exists; the caller opens the session as a viewer instead. Free or
+  /// A live lease throws [SessionDrivenElsewhereException] internally —
+  /// the loader opens the ordinary chat in input-forwarding mode. Free or
   /// expired: acquired (a dead owner is only noted in the sidecar
   /// history). Since #2138 every branch logs what fired (AC1), a
   /// publish/verify failure on an enforceable backend throws
