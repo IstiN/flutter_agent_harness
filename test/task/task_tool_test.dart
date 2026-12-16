@@ -1606,6 +1606,72 @@ void main() {
       expect(_resultText(again), contains('already aborted'));
     });
 
+    test('a parent steering interrupt does not cancel detached jobs', () async {
+      final childStream = _GatedChildStream();
+      final parent = CancelTokenSource();
+      final config = TaskToolConfig(
+        childTools: _pool(),
+        streamFunction: () => childStream.call,
+        model: () => _model,
+      );
+      final spawn = taskTool(config: config);
+
+      await spawn.execute(
+        {
+          'context': 'ctx',
+          'background': true,
+          'tasks': [
+            {'name': 'Bg', 'task': 'long job'},
+          ],
+        },
+        parent.token,
+        null,
+      );
+      while (childStream.calls == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      parent.cancel(SteeringInterruptFire('shell notice arrived'));
+      await Future<void>.delayed(Duration.zero);
+      final job = config.jobManager.job('Bg')!;
+      expect(job.status, TaskJobStatus.running);
+
+      childStream.release.complete();
+      await job.settled;
+      expect(job.status, TaskJobStatus.completed);
+    });
+
+    test('a real parent abort still cancels detached jobs', () async {
+      final childStream = _GatedChildStream();
+      final parent = CancelTokenSource();
+      final config = TaskToolConfig(
+        childTools: _pool(),
+        streamFunction: () => childStream.call,
+        model: () => _model,
+      );
+      final spawn = taskTool(config: config);
+
+      await spawn.execute(
+        {
+          'context': 'ctx',
+          'background': true,
+          'tasks': [
+            {'name': 'Bg', 'task': 'long job'},
+          ],
+        },
+        parent.token,
+        null,
+      );
+      while (childStream.calls == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      parent.cancel();
+      final job = config.jobManager.job('Bg')!;
+      await job.settled;
+      expect(job.status, TaskJobStatus.aborted);
+    });
+
     test('task_cancel tombstones an orphaned registry row with no live runner '
         '(issue #332)', () async {
       // A child interrupted before its first request: the registry row
