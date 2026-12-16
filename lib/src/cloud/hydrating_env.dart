@@ -162,7 +162,11 @@ final class HydratingEnv extends ForwardingFs
     final rest = sandboxRoot == '/'
         ? effective
         : effective.substring(sandboxRoot.length);
-    return rest.startsWith('/') ? rest.substring(1) : rest;
+    // The web messaging fabric preserves the sandbox root spelling
+    // `//sessions` for absolute mailbox paths. Strip ALL leading separators;
+    // removing only one produces `/drive//sessions/...`, which DrivePath
+    // rejects and silently leaves owner inbox writes local-only.
+    return rest.startsWith('/') ? rest.replaceFirst(RegExp(r'^/+'), '') : rest;
   }
 
   /// `<mountRoot>/a/b.md` → `/drive/<relative>` (null when outside the mount

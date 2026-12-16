@@ -112,6 +112,23 @@ void main() {
     },
   );
 
+  test('whole-sandbox mount: //sessions inbox write is captured', () async {
+    final (engine, store, inner) = await wired();
+    final env = wholeSandboxEnvFor(inner, engine);
+
+    await env.writeFile(
+      '//sessions/--work--/messages/owner_main/inbox/m.json',
+      '{"text":"from second device"}',
+    );
+
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(1));
+    expect(
+      snapshot.pending.first.path.absolute,
+      '/drive/sessions/--work--/messages/owner_main/inbox/m.json',
+    );
+  });
+
   test('whole-sandbox mount: a memory/ placeholder hydrates on read', () async {
     final provider = LazyFakeProvider()
       ..seed(DrivePath.parse('/drive/memory/long-term.md'), bytesOf('fact'));
