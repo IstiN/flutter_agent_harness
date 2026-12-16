@@ -218,11 +218,20 @@ class AgentToolAvailability {
   /// construction-time wiring on the pre-constructed-agent path) and
   /// re-applies.
   void _refreshCapabilities() {
-    final current = <AgentTool>[
-      ...?registry?.tools.whereType<AgentTool>(),
-      ..._lateTools.values,
-    ];
-    if (registry == null) current.addAll(_wiredTools);
+    // The live registry is already filtered by the gate: deferred/disabled
+    // construction-time tools are absent from it. Keep BOTH original sets as
+    // the capability floor, otherwise the first late Host API registration
+    // makes those tools permanently impossible to mount or re-enable.
+    // Registry entries win same-name replacement stubs; late originals win
+    // their own mounted copies without duplicating the capability input.
+    final byName = <String, AgentTool>{
+      for (final tool in _wiredTools) tool.name: tool,
+      for (final tool
+          in registry?.tools.whereType<AgentTool>() ?? const <AgentTool>[])
+        tool.name: tool,
+      for (final tool in _lateTools.values) tool.name: tool,
+    };
+    final current = byName.values.toList(growable: false);
     _capabilities = _capabilitiesFor(
       current,
       onDevice: _onDevice,

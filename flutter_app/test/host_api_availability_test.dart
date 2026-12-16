@@ -28,10 +28,19 @@ AgentTool _hostTool(
   );
 }
 
+AgentTool _wiredTool(String name) => AgentTool(
+  name: name,
+  description: '$name documentation',
+  parameters: const {'type': 'object', 'properties': <String, Object?>{}},
+  execute: (args, cancelToken, onUpdate) async =>
+      ToolExecutionResult.text('$name ok'),
+);
+
 final class _Fixture {
   _Fixture({
     ToolsConfig initialConfig = const ToolsConfig(),
     AgentLoadMode loadMode = AgentLoadMode.defaultMode,
+    List<AgentTool> tools = const [],
   }) {
     registry = ToolRegistry([]);
     agent = Agent(
@@ -45,7 +54,7 @@ final class _Fixture {
     );
     availability = AgentToolAvailability(
       agent: agent,
-      tools: const [],
+      tools: tools,
       onDevice: false,
       registry: registry,
       rebuildPrompt: () {},
@@ -63,6 +72,51 @@ String _text(ToolExecutionResult result) =>
     (result.content.single as TextContent).text;
 
 void main() {
+  test('late registration preserves disabled wired tools for re-enable', () {
+    final fixture = _Fixture(
+      tools: [_wiredTool('web_search')],
+      initialConfig: const ToolsConfig(
+        tools: <String, bool>{'web_search': false},
+      ),
+    );
+    expect(fixture.registry.contains('web_search'), isFalse);
+
+    fixture.availability.registerLateTools([_hostTool('acme', 'get_balance')]);
+    expect(
+      fixture.availability.availability['web_search']!.capabilityPresent,
+      isTrue,
+    );
+
+    fixture.availability.setEnabled('web_search', true);
+    expect(fixture.availability.availability['web_search']!.enabled, isTrue);
+    expect(fixture.registry.contains('web_search'), isTrue);
+  });
+
+  test(
+    'late registration preserves deferred wired tools for mounting',
+    () async {
+      final fixture = _Fixture(tools: [_wiredTool('memory_list')]);
+      expect(fixture.registry.contains('memory_list'), isFalse);
+
+      fixture.availability.registerLateTools([
+        _hostTool('acme', 'get_balance'),
+      ]);
+      expect(
+        fixture.availability.availability['memory']!.capabilityPresent,
+        isTrue,
+      );
+
+      await fixture.registry
+          .lookup(othersToolName)!
+          .execute(
+            const {'tool_name': 'memory_list'},
+            CancelTokenSource().token,
+            null,
+          );
+      expect(fixture.registry.contains('memory_list'), isTrue);
+    },
+  );
+
   test(
     'late host API tools are projected, discovered and mounted by family',
     () async {
