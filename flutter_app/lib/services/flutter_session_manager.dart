@@ -1019,6 +1019,10 @@ final class FlutterSessionManager extends ChangeNotifier {
       sessionPath: metadata.path,
       fallbackCwd: metadata.cwd,
     );
+    debugPrint(
+      '[fah][attach] ${metadata.id} input path=${metadata.path} '
+      'root=$root slug=$slug',
+    );
     return FileSessionInputChannel(
       repository: FileMessagingRepository(
         env: env,

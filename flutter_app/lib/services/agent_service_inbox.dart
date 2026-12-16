@@ -14,12 +14,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
 import 'agent_service.dart';
-
 
 extension AgentServiceInbox on AgentService {
   /// Re-addresses the instance's mailboxes and re-arms scheduled-message
@@ -44,6 +42,12 @@ extension AgentServiceInbox on AgentService {
     // Statics need the class qualifier from an extension (bare names
     // don't resolve to the extended type's statics).
     if (!AgentService.enableInboxWatcher) return;
+    final manager = subagentManagerValue;
+    if (manager != null) {
+      debugPrint(
+        '[fah][inbox] watcher armed for ${manager.mailboxOf(manager.selfId)}',
+      );
+    }
     inboxWatchTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
       // Every other tick (≈6s): refresh the messaging-fabric heartbeat so
       // agent_directory reports this instance as live between mails.
@@ -167,6 +171,13 @@ extension AgentServiceInbox on AgentService {
     final pending = await manager.pendingInbox(manager.selfId);
     if (pending.isEmpty) return;
     final decision = inboxWakePolicy.wakeDecisionFor(pending);
+    if (pending.isNotEmpty) {
+      debugPrint(
+        '[fah][inbox] ${manager.mailboxOf(manager.selfId)} '
+        'pending=${pending.length} wake=${decision.wake} '
+        'reason=${decision.refusalReason}',
+      );
+    }
     if (!decision.wake) {
       await _onRefusedWake(decision, pending);
       return;
