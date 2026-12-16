@@ -869,12 +869,22 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
   if (config.signInUrl != null) 'signInUrl': config.signInUrl.toString(),
   if (config.channels != null) 'channels': config.channels,
   if (config.themePicker != null) 'themePicker': config.themePicker,
+  if (!config.wallpaperEnabled) 'wallpaperEnabled': false,
+  if (config.themeDirection != null) 'themeDirection': config.themeDirection,
   // The agent identity + host web-tools gateway (gh-2391 addendum 9): the
   // web runtime reads ONLY this emitted profile, so dropping the keys here
   // silently reverts agentName to "Fa" and the tools to the stock chain.
   // Stock defaults stay absent to keep stock profiles byte-stable.
   if (config.agentName != 'Fa') 'agentName': config.agentName,
   if (config.webTools != null) 'tools': _publicWebTools(config.webTools!),
+  if (config.providerKeyAllowlist.isNotEmpty ||
+      config.providerKeyReadOnly.isNotEmpty)
+    'providerKeys': {
+      if (config.providerKeyAllowlist.isNotEmpty)
+        'visible': config.providerKeyAllowlist.toList()..sort(),
+      if (config.providerKeyReadOnly.isNotEmpty)
+        'readOnly': config.providerKeyReadOnly.toList()..sort(),
+    },
   if (config.customTools.isNotEmpty)
     'customTools': [
       for (final tool in config.customTools)

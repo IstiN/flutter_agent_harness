@@ -1775,5 +1775,11 @@
   "panelSwapDockTooltip": "Перенести панель на другую сторону",
   "panelCrashedMessage": "Панель аварийно завершилась",
   "driveStatusCloudOnly": "Только в облаке",
-  "driveStatusTooLarge": "Слишком велик для диска"
+  "driveStatusTooLarge": "Слишком велик для диска",
+  "settingsCategoryProvidersModels": "Провайдеры и модели",
+  "settingsCategoryUiTheme": "Оформление",
+  "settingsCategoryAccountsSecrets": "Аккаунты и ключи",
+  "settingsCategorySkillsTools": "Навыки и инструменты",
+  "settingsCategoryAgentConfig": "Настройки агента",
+  "settingsCategoryOthers": "Другое"
 }

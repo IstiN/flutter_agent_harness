@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/provider_registry.dart';
@@ -46,10 +47,14 @@ void main() {
   Future<void> pumpCategory(
     WidgetTester tester,
     SettingsCategory category,
-    AgentService service,
-  ) async {
+    AgentService service, {
+    Locale? locale,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: SettingsScreen(
           service: service,
           env: service.env,
@@ -89,6 +94,22 @@ void main() {
     expect(find.byType(HomeGridSection), findsOneWidget);
     expect(find.byType(ProvidersSection), findsNothing);
     expect(find.byType(KeysSection), findsNothing);
+  });
+
+  testWidgets('drilled category header is localized into Russian', (
+    tester,
+  ) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.uiTheme,
+      service,
+      locale: const Locale('ru'),
+    );
+
+    expect(find.text('Оформление'), findsWidgets);
+    expect(find.text('UI Theme'), findsNothing);
   });
 
   testWidgets('Accounts & Secrets groups hub, GitHub and saved keys', (

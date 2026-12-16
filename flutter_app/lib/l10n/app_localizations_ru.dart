@@ -3814,4 +3814,22 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get driveStatusTooLarge => 'Слишком велик для диска';
+
+  @override
+  String get settingsCategoryProvidersModels => 'Провайдеры и модели';
+
+  @override
+  String get settingsCategoryUiTheme => 'Оформление';
+
+  @override
+  String get settingsCategoryAccountsSecrets => 'Аккаунты и ключи';
+
+  @override
+  String get settingsCategorySkillsTools => 'Навыки и инструменты';
+
+  @override
+  String get settingsCategoryAgentConfig => 'Настройки агента';
+
+  @override
+  String get settingsCategoryOthers => 'Другое';
 }

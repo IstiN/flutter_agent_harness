@@ -655,6 +655,12 @@ Future<ThemePackStore> _configureBootTheme(
       InstalledThemePack(spec: spec, wallpaperBytes: null),
     );
   }
+  final direction = productConfig.themeDirection;
+  if (direction != null) {
+    await themeController.setVisualDirection(
+      FaVisualDirection.values.asNameMap()[direction]!,
+    );
+  }
   final selectedPack = themePacks.byId(productConfig.themePackId);
   if (productConfig.themePackId != null && selectedPack == null) {
     throw const FormatException('declared host themePackId was not provided');

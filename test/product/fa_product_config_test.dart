@@ -461,6 +461,43 @@ void main() {
       }
     });
 
+    test('parses provider key policy and profile brightness direction', () {
+      final config = FaProductConfig.fromJson(
+        _valid(
+          featureFlags: <Object?>[],
+          providerKeys: {
+            'visible': ['AIN'],
+            'readOnly': ['ain'],
+          },
+          themeDirection: 'porcelain',
+          themePicker: 'profile-brightness',
+        ),
+      );
+      expect(config.providerKeyAllowlist, {'ain'});
+      expect(config.providerKeyReadOnly, {'ain'});
+      expect(config.themeDirection, 'porcelain');
+      expect(config.themePickerBrightnessOnly, isTrue);
+      expect(config.themePickerLocked, isFalse);
+      expect(FaProductConfig.stock.providerKeyAllowlist, isEmpty);
+    });
+
+    test(
+      'provider key readOnly names must be visible; direction is validated',
+      () {
+        for (final json in [
+          _valid(
+            providerKeys: {
+              'visible': ['ain'],
+              'readOnly': ['openrouter_api_key'],
+            },
+          ),
+          _valid(themeDirection: 'blur'),
+        ]) {
+          expect(() => FaProductConfig.fromJson(json), throwsFormatException);
+        }
+      },
+    );
+
     test('baseUrl must exist, be a secure endpoint, and carry no query', () {
       for (final bad in [
         _hostConnection(baseUrl: 'ftp://api.example/v1'),
@@ -884,6 +921,20 @@ void main() {
     test('themePicker absent by default — stock byte-identical (REG)', () {
       expect(FaProductConfig.stock.themePicker, isNull);
       expect(FaProductConfig.stock.themePickerLocked, isFalse);
+    });
+
+    test('wallpaper policy defaults on and accepts an explicit opt-out', () {
+      expect(FaProductConfig.stock.wallpaperEnabled, isTrue);
+      expect(FaProductConfig.fromJson(_valid()).wallpaperEnabled, isTrue);
+      final disabled = FaProductConfig.fromJson({
+        ..._valid(),
+        'wallpaperEnabled': false,
+      });
+      expect(disabled.wallpaperEnabled, isFalse);
+      expect(
+        () => FaProductConfig.fromJson({..._valid(), 'wallpaperEnabled': 'no'}),
+        throwsFormatException,
+      );
     });
 
     test('themePicker must be profile-locked and requires themePackId', () {
@@ -1820,6 +1871,8 @@ Map<String, Object?> _valid({
   Object? extension,
   Object? hostConnection,
   Object? customTools,
+  Object? providerKeys,
+  Object? themeDirection,
   Object? providerCatalog,
   Object? signInUrl,
   Object? channels,
@@ -1842,6 +1895,9 @@ Map<String, Object?> _valid({
   };
   if (hostConnection != null) json['hostConnection'] = hostConnection;
   if (customTools != null) json['customTools'] = customTools;
+  if (providerKeys != null) json['providerKeys'] = providerKeys;
+  if (themeDirection != null) json['themeDirection'] = themeDirection;
+  if (themePicker != null) json['themePicker'] = themePicker;
   if (providerCatalog != null) json['providerCatalog'] = providerCatalog;
   if (signInUrl != null) json['signInUrl'] = signInUrl;
   if (channels != null) json['channels'] = channels;

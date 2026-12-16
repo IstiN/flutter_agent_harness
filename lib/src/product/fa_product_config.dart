@@ -269,10 +269,13 @@ final class FaProductConfig {
     this.agentName = 'Fa',
     this.webTools,
     this.customTools = const <CustomToolConfig>[],
+    this.providerKeyAllowlist = const <String>{},
+    this.providerKeyReadOnly = const <String>{},
     this.description = '',
     this.brandAssets = const {},
     this.themePackId,
     this.themePack,
+    this.themeDirection,
     this.authEndpoint,
     this.apiEndpoint,
     this.driveEndpoint,
@@ -295,6 +298,7 @@ final class FaProductConfig {
     this.signInUrl,
     this.channels,
     this.themePicker,
+    this.wallpaperEnabled = true,
     this.driveConfig,
     this.driveSyncConfig,
   }) : _stock = false;
@@ -305,10 +309,14 @@ final class FaProductConfig {
       agentName = 'Fa',
       webTools = null,
       customTools = const <CustomToolConfig>[],
+      providerKeyAllowlist = const <String>{},
+      providerKeyReadOnly = const <String>{},
       description = 'Fa — Flutter Agent Harness: coding agent in your browser.',
       brandAssets = const {},
       themePackId = null,
       themePack = null,
+      themeDirection = null,
+      wallpaperEnabled = true,
       authEndpoint = null,
       apiEndpoint = null,
       driveEndpoint = null,
@@ -357,6 +365,14 @@ final class FaProductConfig {
   /// and endpoint knowledge stay in the bundled module.
   final List<CustomToolConfig> customTools;
 
+  /// Settings Keys visibility: empty allowlist preserves the stock "show
+  /// all" behavior. Names are lowercase for case-insensitive matching.
+  final Set<String> providerKeyAllowlist;
+
+  /// Visible provider keys whose values are host-managed: Settings renders
+  /// their source/status without Set/Delete actions.
+  final Set<String> providerKeyReadOnly;
+
   final String description;
 
   /// Logical asset slot (`icon192`, `icon512`, `favicon`, `splash`, …) to a
@@ -364,6 +380,10 @@ final class FaProductConfig {
   final Map<String, String> brandAssets;
   final String? themePackId;
   final Map<String, Object?>? themePack;
+
+  /// Optional profile-owned visual direction (`glass`, `nebula`, `graphite`,
+  /// `porcelain`). Applied at boot independently of the brightness choice.
+  final String? themeDirection;
   final Uri? authEndpoint;
   final Uri? apiEndpoint;
   final Uri? driveEndpoint;
@@ -482,6 +502,14 @@ final class FaProductConfig {
 
   /// Whether [themePicker] locks the Theme page to the profile pack.
   bool get themePickerLocked => themePicker == 'profile-locked';
+
+  /// Keeps the profile pack but exposes System/Light/Dark brightness only.
+  bool get themePickerBrightnessOnly => themePicker == 'profile-brightness';
+
+  /// Whether the active or remembered theme-pack wallpaper may paint behind
+  /// Apps and chat. Branded opaque products can disable it without changing
+  /// stock Fa or wallpaper-capable packs.
+  final bool wallpaperEnabled;
 
   /// Whether on-device (WebLLM / transformers.js) models surface in the
   /// product's model-selection UI (gh-2556): the provider pickers, the
@@ -715,10 +743,14 @@ final class FaProductConfig {
     final themePicker = _catalogPolicy(
       json['themePicker'],
       name: 'themePicker',
-      allowed: const {'profile-locked'},
+      allowed: const {'profile-locked', 'profile-brightness'},
       requires: themePackId != null,
       requirement: 'themePackId',
     );
+    final rawWallpaperEnabled = json['wallpaperEnabled'];
+    if (rawWallpaperEnabled != null && rawWallpaperEnabled is! bool) {
+      throw const FormatException('wallpaperEnabled must be a boolean');
+    }
     final rawThemePack = json['themePack'];
     Map<String, Object?>? themePack;
     if (rawThemePack != null) {
@@ -751,6 +783,7 @@ final class FaProductConfig {
         );
       }
     }
+    final providerKeyPolicy = _parseProviderKeyPolicy(json['providerKeys']);
     final config = FaProductConfig(
       productId: productId,
       displayName: displayName,
@@ -759,10 +792,13 @@ final class FaProductConfig {
           : _text(json['agentName'], 'agentName'),
       webTools: _parseWebTools(json['tools']),
       customTools: _parseCustomTools(json['customTools']),
+      providerKeyAllowlist: providerKeyPolicy.visible,
+      providerKeyReadOnly: providerKeyPolicy.readOnly,
       description: description,
       brandAssets: Map.unmodifiable(assets),
       themePackId: themePackId,
       themePack: themePack,
+      themeDirection: _parseThemeDirection(json['themeDirection']),
       authEndpoint: endpoint('authEndpoint'),
       apiEndpoint: apiEndpointUri,
       driveEndpoint: endpoint('driveEndpoint'),
@@ -788,6 +824,7 @@ final class FaProductConfig {
       providerCatalog: providerCatalog,
       channels: channels,
       themePicker: themePicker,
+      wallpaperEnabled: rawWallpaperEnabled as bool? ?? true,
       driveConfig: FaDriveConfig.fromJson(json['drive'], onWarning: warn),
       driveSyncConfig: FaDriveSyncConfig.fromJson(
         json['driveSync'],
@@ -1605,6 +1642,50 @@ final class HostQuotaConfig {
 
   /// Optional HTTPS link surfaced with the notice (host profile only).
   final Uri? url;
+}
+
+String? _parseThemeDirection(Object? raw) {
+  if (raw == null) return null;
+  if (raw is! String ||
+      !const {'glass', 'nebula', 'graphite', 'porcelain'}.contains(raw)) {
+    throw const FormatException(
+      'themeDirection must be glass, nebula, graphite or porcelain',
+    );
+  }
+  return raw;
+}
+
+typedef _ProviderKeyPolicy = ({Set<String> visible, Set<String> readOnly});
+
+_ProviderKeyPolicy _parseProviderKeyPolicy(Object? raw) {
+  if (raw == null) {
+    return (visible: const <String>{}, readOnly: const <String>{});
+  }
+  if (raw is! Map) throw const FormatException('providerKeys map');
+  Set<String> names(Object? value, String field) {
+    if (value == null) return const <String>{};
+    if (value is! List || value.length > 32) {
+      throw FormatException('providerKeys.$field must be a list of at most 32');
+    }
+    final result = <String>{};
+    for (final item in value) {
+      if (item is! String ||
+          !RegExp(r'^[A-Za-z0-9._-]{1,64}$').hasMatch(item)) {
+        throw FormatException('providerKeys.$field has an invalid name');
+      }
+      result.add(item.toLowerCase());
+    }
+    return Set.unmodifiable(result);
+  }
+
+  final visible = names(raw['visible'], 'visible');
+  final readOnly = names(raw['readOnly'], 'readOnly');
+  if (visible.isNotEmpty && !visible.containsAll(readOnly)) {
+    throw const FormatException(
+      'providerKeys.readOnly must be a subset of visible',
+    );
+  }
+  return (visible: visible, readOnly: readOnly);
 }
 
 /// One product-owned JSR tool. The initial provider schema contains only

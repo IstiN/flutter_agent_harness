@@ -6655,6 +6655,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Too large for drive'**
   String get driveStatusTooLarge;
+
+  /// No description provided for @settingsCategoryProvidersModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Providers & Models'**
+  String get settingsCategoryProvidersModels;
+
+  /// No description provided for @settingsCategoryUiTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'UI Theme'**
+  String get settingsCategoryUiTheme;
+
+  /// No description provided for @settingsCategoryAccountsSecrets.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts & Secrets'**
+  String get settingsCategoryAccountsSecrets;
+
+  /// No description provided for @settingsCategorySkillsTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Skills & Tools'**
+  String get settingsCategorySkillsTools;
+
+  /// No description provided for @settingsCategoryAgentConfig.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent Config'**
+  String get settingsCategoryAgentConfig;
+
+  /// No description provided for @settingsCategoryOthers.
+  ///
+  /// In en, this message translates to:
+  /// **'Others'**
+  String get settingsCategoryOthers;
 }
 
 class _AppLocalizationsDelegate

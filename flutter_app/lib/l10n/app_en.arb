@@ -2640,5 +2640,11 @@
   "panelSwapDockTooltip": "Move panel to the other side",
   "panelCrashedMessage": "This panel has crashed",
   "driveStatusCloudOnly": "Cloud only",
-  "driveStatusTooLarge": "Too large for drive"
+  "driveStatusTooLarge": "Too large for drive",
+  "settingsCategoryProvidersModels": "Providers & Models",
+  "settingsCategoryUiTheme": "UI Theme",
+  "settingsCategoryAccountsSecrets": "Accounts & Secrets",
+  "settingsCategorySkillsTools": "Skills & Tools",
+  "settingsCategoryAgentConfig": "Agent Config",
+  "settingsCategoryOthers": "Others"
 }

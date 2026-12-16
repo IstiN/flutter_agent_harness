@@ -1403,7 +1403,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   ) {
     return MessengerFloatingPageHeader(
       key: const ValueKey('settingsCategoryHeader'),
-      title: category?.label ?? context.l10n.settingsTitle,
+      title: category?.localizedLabel(context) ?? context.l10n.settingsTitle,
       icon: Icons.settings_outlined,
       trafficLightClearance:
           !widget.embedded && !faui.FaDialogScope.of(context),

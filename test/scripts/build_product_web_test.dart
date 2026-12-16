@@ -415,11 +415,12 @@ void main() {
     });
 
     test(
-      'channels + themePicker ride the emitted profile (addendum 5)',
+      'channels + visual policy ride the emitted profile (addendum 5)',
       () async {
         final json = _profile(hostConnection: true)
           ..['channels'] = 'host-only'
           ..['themePicker'] = 'profile-locked'
+          ..['wallpaperEnabled'] = false
           ..['themePack'] = {
             'name': 'AIIN Porcelain',
             'version': '1.0.0',
@@ -456,6 +457,7 @@ void main() {
                 as Map<String, Object?>;
         expect(emitted['channels'], 'host-only');
         expect(emitted['themePicker'], 'profile-locked');
+        expect(emitted['wallpaperEnabled'], isFalse);
         // Stock: no fields → no keys (REG).
         final plain = _profile();
         profile.writeAsStringSync(jsonEncode(plain));
@@ -471,6 +473,7 @@ void main() {
                 as Map<String, Object?>;
         expect(plainEmitted.containsKey('channels'), isFalse);
         expect(plainEmitted.containsKey('themePicker'), isFalse);
+        expect(plainEmitted.containsKey('wallpaperEnabled'), isFalse);
       },
     );
 

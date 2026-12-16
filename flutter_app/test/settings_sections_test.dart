@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/ui/screens/settings_navigation.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/ui/screens/settings_key_dialogs.dart';
 import 'package:fa_ui/fa_ui.dart' show FaFontPreset;
@@ -14,10 +17,17 @@ import 'package:fa/services/upload.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _pump(WidgetTester tester, Widget child) {
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  FaProductConfig productConfig = FaProductConfig.stock,
+}) {
   return tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(child: child)),
+    ProductConfigScope(
+      productConfig: productConfig,
+      child: MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: child)),
+      ),
     ),
   );
 }
@@ -66,6 +76,20 @@ final class _FakePicker implements UploadPicker {
 
 UploadFile _uploadFile(String name, Uint8List bytes) =>
     (name: name, bytes: bytes);
+
+FaProductConfig _aiinProduct({String? themePicker}) =>
+    FaProductConfig.fromJson({
+      'productId': 'aiin',
+      'displayName': 'AIIN',
+      'themePackId': 'aiin-porcelain',
+      'themePicker': ?themePicker,
+      'themeDirection': 'porcelain',
+      'providerKeys': {
+        'visible': ['aiin'],
+        'readOnly': ['aiin'],
+      },
+    });
+
 void main() {
   group('ThemeModeSection', () {
     testWidgets('hides when no controller is available', (tester) async {
@@ -98,6 +122,52 @@ void main() {
       );
       expect(find.text('Dark'), findsOneWidget);
     });
+  });
+
+  testWidgets('profile-brightness keeps the pack and exposes Light mode', (
+    tester,
+  ) async {
+    final controller = ThemeController.inMemory(FahThemeMode.dark);
+    await _pump(
+      tester,
+      FahThemeScope(
+        controller: controller,
+        child: const VisualDirectionSection(includeThemeMode: true),
+      ),
+      productConfig: _aiinProduct(themePicker: 'profile-brightness'),
+    );
+
+    expect(find.byType(DropdownButtonFormField<FahThemeMode>), findsOneWidget);
+    expect(find.text('System SF'), findsNothing);
+    await tester.tap(find.byType(DropdownButtonFormField<FahThemeMode>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Light').last);
+    await tester.pumpAndSettle();
+    expect(controller.mode, FahThemeMode.light);
+  });
+
+  testWidgets('settings categories are localized into Russian', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SettingsCategoryPanel(
+            selected: SettingsCategory.accountsSecrets,
+            onSelected: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Провайдеры и модели'), findsOneWidget);
+    expect(find.text('Оформление'), findsWidgets);
+    expect(find.text('Аккаунты и ключи'), findsOneWidget);
+    expect(find.text('Навыки и инструменты'), findsOneWidget);
+    expect(find.text('Настройки агента'), findsOneWidget);
+    expect(find.text('Другое'), findsOneWidget);
+    expect(find.text('Accounts & Secrets'), findsNothing);
   });
 
   group('KeysSection', () {
@@ -199,6 +269,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(registry.keyFor(provider.id), isNull);
       expect(find.text('Acme'), findsNothing);
+    });
+
+    testWidgets('AIIN key is visible read-only; external keys and Add hide', (
+      tester,
+    ) async {
+      final registry = ProviderRegistry.inMemory();
+      final aiin = await registry.upsert(
+        CustomProvider(
+          id: 'aiin',
+          name: 'AIIN',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'aiin/aiin_pro',
+        ),
+      );
+      final external = await registry.upsert(
+        CustomProvider(
+          id: 'acme',
+          name: 'Acme',
+          baseUrl: 'https://acme.example/v1',
+          modelId: 'acme-1',
+        ),
+      );
+      registry.rememberKey(aiin.id, 'aiin-session');
+      registry.rememberKey(external.id, 'acme-secret');
+      final store = SessionKeysStore.inMemory({
+        'OPENROUTER_API_KEY': 'openrouter-secret',
+      });
+      await _pump(
+        tester,
+        KeysSection(store: store, registry: registry),
+        productConfig: _aiinProduct(),
+      );
+
+      expect(find.text('AIIN'), findsOneWidget);
+      expect(find.text('Acme'), findsNothing);
+      expect(find.text('OPENROUTER_API_KEY'), findsNothing);
+      expect(find.text('HUGGINGFACE_TOKEN'), findsNothing);
+      expect(find.text('Set'), findsNothing);
+      expect(find.text('Add key'), findsNothing);
+      expect(find.byTooltip('Delete'), findsNothing);
+      expect(registry.keyFor(aiin.id), 'aiin-session');
+      expect(store.valueOf('OPENROUTER_API_KEY'), 'openrouter-secret');
     });
 
     testWidgets('add-key dialog validates, normalizes, and saves', (

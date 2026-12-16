@@ -3772,4 +3772,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get driveStatusTooLarge => 'Too large for drive';
+
+  @override
+  String get settingsCategoryProvidersModels => 'Providers & Models';
+
+  @override
+  String get settingsCategoryUiTheme => 'UI Theme';
+
+  @override
+  String get settingsCategoryAccountsSecrets => 'Accounts & Secrets';
+
+  @override
+  String get settingsCategorySkillsTools => 'Skills & Tools';
+
+  @override
+  String get settingsCategoryAgentConfig => 'Agent Config';
+
+  @override
+  String get settingsCategoryOthers => 'Others';
 }

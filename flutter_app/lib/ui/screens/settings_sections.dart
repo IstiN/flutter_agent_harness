@@ -171,8 +171,9 @@ class VisualDirectionSection extends StatelessWidget {
     // next to the locked profile pack — the pack row is the page's single
     // theme identity, so the stock direction furniture hides like the
     // stock pack list does. Stock keeps every preview.
-    if (ProductConfigScope.of(context).themePickerLocked) {
-      return const SizedBox.shrink();
+    final product = ProductConfigScope.of(context);
+    if (product.themePickerLocked || product.themePickerBrightnessOnly) {
+      return ThemeModeSection(controller: controller);
     }
     return ListenableBuilder(
       listenable: controller,
@@ -429,8 +430,10 @@ class ThemePacksSection extends StatelessWidget {
     // The profile-locked picker (gh-2391 addendum 5): a branded build
     // locks the Theme page to the profile's own pack — no stock pack
     // list, no default row, no import, no delete.
-    final lockedId = ProductConfigScope.of(context).themePickerLocked
-        ? ProductConfigScope.of(context).themePackId
+    final product = ProductConfigScope.of(context);
+    final lockedId =
+        product.themePickerLocked || product.themePickerBrightnessOnly
+        ? product.themePackId
         : null;
     return SettingsGroup(
       label: context.l10n.themePacksTitle,
