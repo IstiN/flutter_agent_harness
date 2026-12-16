@@ -86,12 +86,16 @@ extension AgentServiceSessions on AgentService {
   /// best-effort.
   Future<void> _cleanupLegacyEmptySessions() async {
     try {
-      await repo.cleanupEmptySessions();
+      await repo.cleanupEmptySessions(exemptSessionId: currentSessionId);
     } on Object {
       // Never propagate — cleanup is best-effort, the next launch will
       // retry.
     }
   }
+
+  @visibleForTesting
+  Future<void> debugCleanupLegacyEmptySessions() =>
+      _cleanupLegacyEmptySessions();
 
   /// Materialises the JSONL session file the first time persistence is
   /// required — no-op when the session is already open (e.g. loadSession).

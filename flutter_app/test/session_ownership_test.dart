@@ -241,6 +241,22 @@ void main() {
   });
 
   test(
+    'boot cleanup cannot trash the fresh session during materialise',
+    () async {
+      final service = _fakeService(env);
+      await service.initialize();
+      await service.materialiseSessionIfNeeded();
+      await service.debugCleanupLegacyEmptySessions();
+      await service.session!.appendSessionName('still here');
+      final metadata = await service.session!.getMetadata();
+      final text = (await env.readTextFile(metadata.path)).valueOrNull!;
+      expect(text, startsWith('{"type":"session"'));
+      expect(text, contains('still here'));
+      service.dispose();
+    },
+  );
+
+  test(
     'first materialise claims ownership before another device opens',
     () async {
       final mgr = manager(lease: store);
