@@ -33,19 +33,28 @@ extension AgentServiceInbox on AgentService {
     // instead of being written with `parent: ""`.
     subagentManagerValue?.parentSessionId = id;
     // Lightweight test services (pre-constructed agent) have no fabric.
-    if (subagentManagerValue == null) return;
+    // Attached clients must not re-address or schedule owner mail delivery.
+    if (subagentManagerValue == null || runningAgentInput != null) return;
     unawaited(scheduledMessages.start());
   }
+
+  @visibleForTesting
+  bool get inboxWatcherActiveForTest => inboxWatchTimer != null;
 
   /// Internal: shared across the agent_service facade files.
   void startInboxWatcher() {
     // Statics need the class qualifier from an extension (bare names
     // don't resolve to the extended type's statics).
-    if (!AgentService.enableInboxWatcher) return;
+    if (!AgentService.enableInboxWatcher || runningAgentInput != null) return;
     final manager = subagentManagerValue;
     if (manager != null) {
+      final fabric = manager.messaging;
+      final root = fabric is FileMessagingRepository
+          ? fabric.rootForDiagnostics
+          : 'unknown';
       debugPrint(
-        '[fah][inbox] watcher armed for ${manager.mailboxOf(manager.selfId)}',
+        '[fah][inbox] watcher armed for ${manager.mailboxOf(manager.selfId)} '
+        'root=$root',
       );
     }
     inboxWatchTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
@@ -262,7 +271,7 @@ extension AgentServiceInbox on AgentService {
   /// Internal: shared across the agent_service facade files.
   Future<List<Message>> mainInboxMessages() async {
     final manager = subagentManagerValue;
-    if (manager == null) return const [];
+    if (manager == null || runningAgentInput != null) return const [];
     final queued = await manager.drainMessages(manager.selfId);
     // gh-1180 review T8 (CLI parity): a drained `user`-kind message IS
     // the user talking — it resets the streak AND ends the refusal

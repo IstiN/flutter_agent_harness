@@ -128,12 +128,14 @@ extension AgentServiceSessions on AgentService {
     if (config != null) {
       agent.state.systemPrompt = composeSystemPrompt(config);
     }
-    // Presence in the messaging fabric once an id is available.
-    unawaited(
-      subagentManagerValue?.messaging?.register(
-        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
-      ),
-    );
+    // Presence in the messaging fabric belongs to the writer only.
+    if (runningAgentInput == null) {
+      unawaited(
+        subagentManagerValue?.messaging?.register(
+          subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
+        ),
+      );
+    }
   }
 
   /// Waits until the agent becomes idle.

@@ -42,6 +42,9 @@ final class FileMessagingRepository
 
   final ExecutionEnv _env;
   final String _root;
+
+  /// Exact mailbox root for cross-device delivery diagnostics.
+  String get rootForDiagnostics => _root;
   final String? _homeDir;
   final String? Function(String slug)? _decodeSessionCwd;
 

@@ -2205,6 +2205,10 @@ class AgentService extends ChangeNotifier
   }) {
     runningAgentInput = input;
     runningAgentOwner = owner;
+    // Only the writer consumes its inbox. A second client forwards input
+    // and follows JSONL; it must never wake on, register, or drain mail.
+    inboxWatchTimer?.cancel();
+    inboxWatchTimer = null;
   }
 
   /// Internal: shared across the agent_service facade files.
