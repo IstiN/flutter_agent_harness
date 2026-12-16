@@ -123,33 +123,35 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
-  List<SessionMetadata>? _activitySessions;
-  String? _activityFingerprint;
+  final Map<String, SessionMetadata> _activityById = {};
+  final Map<String, String> _activityStampById = {};
+  final Map<String, String> _activityInFlight = {};
 
   List<SessionMetadata> get _visiblePersistedSessions {
-    final cached = _activitySessions;
-    if (cached == null) return widget.persistedSessions;
-    final lastMessageById = {
-      for (final metadata in cached) metadata.id: metadata.lastMessageAt,
-    };
+    if (_activityById.isEmpty) return widget.persistedSessions;
     // Hydration can replace the whole persisted snapshot while the bounded
-    // tail scan is still running. Keep ONLY the cached sort hint: the rows
-    // and their metadata always come from the CURRENT snapshot, so a newly
-    // arrived remote chat never disappears or reorders through a stale list.
-    return [
-      for (final metadata in widget.persistedSessions)
-        SessionMetadata(
-          id: metadata.id,
-          createdAt: metadata.createdAt,
-          cwd: metadata.cwd,
-          path: metadata.path,
-          lastUpdatedAt: metadata.lastUpdatedAt,
-          lastMessageAt: lastMessageById[metadata.id] ?? metadata.lastMessageAt,
-          parentSessionPath: metadata.parentSessionPath,
-          metadata: metadata.metadata,
-          sizeBytes: metadata.sizeBytes,
-        ),
-    ];
+    // tail scan is still running. Keep ONLY the cached sort hint: rows and
+    // metadata come from the CURRENT snapshot, and the list is copied only
+    // when a visible activity value actually differs.
+    List<SessionMetadata>? projected;
+    for (var i = 0; i < widget.persistedSessions.length; i++) {
+      final metadata = widget.persistedSessions[i];
+      final activity = _activityById[metadata.id]?.lastMessageAt;
+      if (activity == null || activity == metadata.lastMessageAt) continue;
+      projected ??= List.of(widget.persistedSessions);
+      projected[i] = SessionMetadata(
+        id: metadata.id,
+        createdAt: metadata.createdAt,
+        cwd: metadata.cwd,
+        path: metadata.path,
+        lastUpdatedAt: metadata.lastUpdatedAt,
+        lastMessageAt: activity,
+        parentSessionPath: metadata.parentSessionPath,
+        metadata: metadata.metadata,
+        sizeBytes: metadata.sizeBytes,
+      );
+    }
+    return projected ?? widget.persistedSessions;
   }
 
   void _onChanged() {
@@ -174,26 +176,35 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     widget.manager.addListener(_onChanged);
     widget.sessionNamesStore?.addListener(_onChanged);
     HardwareKeyboard.instance.addHandler(_onKey);
-    unawaited(_warmLastMessages());
   }
 
-  Future<void> _warmLastMessages() async {
-    final sessions = widget.persistedSessions;
-    final fingerprint =
-        (sessions
-                .map(
-                  (m) =>
-                      '${m.id}:${m.sizeBytes}:${m.lastUpdatedAt?.millisecondsSinceEpoch}',
-                )
-                .toList()
-              ..sort())
-            .join('|');
-    if (fingerprint == _activityFingerprint) return;
-    _activityFingerprint = fingerprint;
-    if (sessions.isEmpty) return;
-    final enriched = await widget.manager.withLastMessages(sessions);
-    if (!mounted || fingerprint != _activityFingerprint) return;
-    setState(() => _activitySessions = enriched);
+  static String _activityStamp(SessionMetadata metadata) =>
+      '${metadata.id}:${metadata.sizeBytes}:'
+      '${metadata.lastUpdatedAt?.millisecondsSinceEpoch}';
+
+  Future<void> _warmLastMessage(SessionMetadata metadata) async {
+    final stamp = _activityStamp(metadata);
+    if (_activityStampById[metadata.id] == stamp ||
+        _activityInFlight[metadata.id] == stamp) {
+      return;
+    }
+    _activityInFlight[metadata.id] = stamp;
+    try {
+      final enriched = await widget.manager.withLastMessages([metadata]);
+      if (!mounted || enriched.isEmpty) return;
+      final current = widget.persistedSessions
+          .where((candidate) => candidate.id == metadata.id)
+          .firstOrNull;
+      if (current == null || _activityStamp(current) != stamp) return;
+      setState(() {
+        _activityById[metadata.id] = enriched.single;
+        _activityStampById[metadata.id] = stamp;
+      });
+    } finally {
+      if (_activityInFlight[metadata.id] == stamp) {
+        _activityInFlight.remove(metadata.id);
+      }
+    }
   }
 
   @override
@@ -209,7 +220,6 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
       oldWidget.sessionNamesStore?.removeListener(_onChanged);
       widget.sessionNamesStore?.addListener(_onChanged);
     }
-    unawaited(_warmLastMessages());
   }
 
   @override
@@ -432,15 +442,18 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
                         query,
                         _clearSearch,
                       ))
-              : ListView(
+              : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    for (final row in rows)
-                      if (row.isHeader)
-                        _DateHeader(label: row.label!, colors: colors)
-                      else
-                        _sessionTile(row),
-                  ],
+                  itemCount: rows.length,
+                  itemBuilder: (context, index) {
+                    final row = rows[index];
+                    if (row.isHeader) {
+                      return _DateHeader(label: row.label!, colors: colors);
+                    }
+                    final metadata = persistedById[row.entry!.id];
+                    if (metadata != null) unawaited(_warmLastMessage(metadata));
+                    return _sessionTile(row);
+                  },
                 ),
         ),
       ],

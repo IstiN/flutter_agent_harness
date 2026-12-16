@@ -49,6 +49,14 @@ final class _PreviewWarmState {
 
 final _previewWarmStates = Expando<_PreviewWarmState>();
 
+final class _LivePreviewState {
+  int count = -1;
+  Object? lastMessage;
+  String? preview;
+}
+
+final _livePreviewStates = Expando<_LivePreviewState>();
+
 /// Issues #2053 — the persisted transcript previews are OFF the first
 /// emission: the boot path previously awaited one 128 KiB tail read per
 /// persisted session (hundreds of IPC round-trips on the mount env ≈ the
@@ -84,6 +92,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   /// no transcript content is read until a row reaches the viewport.
   List<SessionMetadata> _lastPersisted = const [];
   Map<String, SessionMetadata> _lastPersistedById = const {};
+  Map<String, String> _lastPreviewStampById = const {};
   Set<String> _lastLiveIds = const {};
 
   @override
@@ -104,6 +113,9 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     };
     _lastPersisted = persisted;
     _lastPersistedById = persistedById;
+    _lastPreviewStampById = {
+      for (final metadata in persisted) metadata.id: _previewStamp(metadata),
+    };
     _lastLiveIds = liveIds;
     // Names and previews leave BOTH the boot path and the all-corpus
     // background path. Rows render cached/derived values; only the
@@ -124,6 +136,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
           metadata?.cwd ??
           session.service.currentSessionCwd ??
           session.service.env.cwd;
+      final folder = _folder(cwd);
       entries.add(
         ChatListEntry(
           id: ChatEntryId.local(session.id),
@@ -140,8 +153,8 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
               ? session.lastUpdatedAt
               : _activityFor(metadata, warm),
           preview: preview,
-          folderName: _folderName(cwd),
-          folderPath: _folderPath(cwd),
+          folderName: folder.name,
+          folderPath: folder.path,
           unreadCount: 0,
           isStreaming: session.service.isStreaming,
           presence: session.service.isStreaming ? ChatPresence.busy : null,
@@ -154,7 +167,8 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     for (final metadata in persisted) {
       if (liveIds.contains(metadata.id)) continue;
       final isSubagent = isSubagentSession(metadata);
-      final cached = warm.byStamp[_previewStamp(metadata)];
+      final cached = warm.byStamp[_lastPreviewStampById[metadata.id]];
+      final folder = _folder(metadata.cwd);
       entries.add(
         ChatListEntry(
           id: ChatEntryId.local(metadata.id),
@@ -170,8 +184,8 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
           lastActivity: _activityFor(metadata, warm),
           // '' caches "no preview" — both surface as null to the row.
           preview: (cached == null || cached.isEmpty) ? null : cached,
-          folderName: _folderName(metadata.cwd),
-          folderPath: _folderPath(metadata.cwd),
+          folderName: folder.name,
+          folderPath: folder.path,
           unreadCount: 0,
           parentId: subagentParentId(metadata),
           isSubagent: isSubagent,
@@ -185,6 +199,8 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     final jsonlNames = readPersistedNames
         ? manager.knownSessionNames
         : const <String, String>{};
+    if (jsonlNames.isEmpty) return sessionInfoNames;
+    if (sessionInfoNames.isEmpty) return jsonlNames;
     return {...jsonlNames, ...sessionInfoNames};
   }
 
@@ -192,28 +208,34 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   /// Repeated builds are served by the managers' positive/negative caches;
   /// live sessions already have an in-memory preview and are not re-read.
   Future<void> warmVisible(Iterable<String> sessionIds) async {
-    final selected = <SessionMetadata>[
-      for (final id in sessionIds) ?_lastPersistedById[id],
-    ];
-    if (selected.isEmpty) return;
+    final selected = <SessionMetadata>[];
+    final previewMisses = <SessionMetadata>[];
+    final activityMisses = <SessionMetadata>[];
     final warm = _previewWarmStates[manager] ??= _PreviewWarmState();
-    final previewMisses = <SessionMetadata>[
-      for (final metadata in selected)
-        if (!_lastLiveIds.contains(metadata.id) &&
-            warm.byStamp[_previewStamp(metadata)] == null)
-          metadata,
-    ];
-    final activityMisses = <SessionMetadata>[
-      for (final metadata in selected)
-        if (!warm.activityByStamp.containsKey(_previewStamp(metadata)))
-          metadata,
-    ];
+    for (final id in sessionIds) {
+      final metadata = _lastPersistedById[id];
+      if (metadata == null) continue;
+      selected.add(metadata);
+      final stamp = _lastPreviewStampById[id] ?? _previewStamp(metadata);
+      if (!_lastLiveIds.contains(id) && warm.byStamp[stamp] == null) {
+        previewMisses.add(metadata);
+      }
+      if (!warm.activityByStamp.containsKey(stamp)) {
+        activityMisses.add(metadata);
+      }
+    }
+    if (selected.isEmpty) return;
     await Future.wait([
       manager.warmSessionNames(selected),
       if (previewMisses.isNotEmpty) _warmPreviews(warm, previewMisses),
       if (activityMisses.isNotEmpty) _warmActivities(warm, activityMisses),
       manager.warmSubagentParents(selected, allSessions: _lastPersisted),
     ]);
+    // Preview and activity fills used to notify independently. One settled
+    // viewport batch is one repaint, not two successive full-list rebuilds.
+    if (previewMisses.isNotEmpty || activityMisses.isNotEmpty) {
+      manager.notifySessionListeners();
+    }
   }
 
   /// The cache key for one persisted session: id + file stamp, so a grown
@@ -226,11 +248,9 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   /// File mtime is deliberately excluded: two devices hydrate the same
   /// remote transcript at different local times. The id cache survives a
   /// file-stamp change while its bounded tail refresh is still in flight.
-  static DateTime _activityFor(
-    SessionMetadata metadata,
-    _PreviewWarmState warm,
-  ) =>
-      warm.activityByStamp[_previewStamp(metadata)] ??
+  DateTime _activityFor(SessionMetadata metadata, _PreviewWarmState warm) =>
+      warm.activityByStamp[_lastPreviewStampById[metadata.id] ??
+          _previewStamp(metadata)] ??
       warm.lastActivityById[metadata.id] ??
       metadata.lastMessageAt ??
       metadata.createdAt;
@@ -241,10 +261,11 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   ) async {
     final enriched = await manager.withLastMessages(pending);
     for (final metadata in enriched) {
-      warm.activityByStamp[_previewStamp(metadata)] = metadata.lastMessageAt;
+      final stamp =
+          _lastPreviewStampById[metadata.id] ?? _previewStamp(metadata);
+      warm.activityByStamp[stamp] = metadata.lastMessageAt;
       warm.lastActivityById[metadata.id] = metadata.lastMessageAt;
     }
-    manager.notifySessionListeners();
   }
 
   /// The bounded background preview fill (4 at a time, mirroring the
@@ -265,12 +286,16 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
         try {
           final preview = await previewReader.read(metadata);
           if (generation != warm.generation) return;
-          warm.byStamp[_previewStamp(metadata)] = preview ?? '';
+          warm.byStamp[_lastPreviewStampById[metadata.id] ??
+                  _previewStamp(metadata)] =
+              preview ?? '';
           if (preview != null && preview.isNotEmpty) filled++;
         } on Object {
           // Broken or unreadable transcript: cache the miss, never break
           // the fill.
-          warm.byStamp[_previewStamp(metadata)] = '';
+          warm.byStamp[_lastPreviewStampById[metadata.id] ??
+                  _previewStamp(metadata)] =
+              '';
         }
       }
     }
@@ -284,7 +309,6 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
       'local previews: $filled/${pending.length} filled in '
           '${stopwatch.elapsedMilliseconds}ms',
     );
-    manager.notifySessionListeners();
   }
 
   String _title(
@@ -329,25 +353,34 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
 
-  static String? _folderName(String? cwd) {
-    if (cwd == null || cwd.isEmpty) return null;
+  static ({String? name, String? path}) _folder(String? cwd) {
+    if (cwd == null || cwd.isEmpty) return (name: null, path: null);
     final name = p.basename(cwd);
-    return name.isEmpty || name == '/' || name == '.' ? null : name;
+    if (name.isEmpty || name == '/' || name == '.') {
+      return (name: null, path: null);
+    }
+    return (name: name, path: cwd);
   }
 
-  static String? _folderPath(String? cwd) {
-    if (cwd == null || _folderName(cwd) == null) return null;
-    return cwd;
-  }
-
-  static String? _livePreview(AgentService service) {
-    for (final message in service.messages.reversed) {
+  String? _livePreview(AgentService service) {
+    final messages = service.messages;
+    final state = _livePreviewStates[service] ??= _LivePreviewState();
+    final last = messages.isEmpty ? null : messages.last;
+    if (state.count == messages.length && identical(state.lastMessage, last)) {
+      return state.preview;
+    }
+    state
+      ..count = messages.length
+      ..lastMessage = last
+      ..preview = null;
+    for (final message in messages.reversed) {
       if (message.role != 'user' && message.role != 'assistant') continue;
       final text = message.content.trim();
       if (text.isEmpty || isFaSystemNoticeContent(text)) continue;
-      return text;
+      state.preview = text;
+      break;
     }
-    return null;
+    return state.preview;
   }
 }
 
