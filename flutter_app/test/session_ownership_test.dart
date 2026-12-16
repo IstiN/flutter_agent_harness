@@ -240,6 +240,36 @@ void main() {
     mgr.dispose();
   });
 
+  test(
+    'first materialise claims ownership before another device opens',
+    () async {
+      final mgr = manager(lease: store);
+      final created = await mgr.createSession(
+        config: _config,
+        serviceFactory: () async => _fakeService(env),
+      );
+      expect(await repo.list(), isEmpty, reason: 'JSONL is still lazy');
+
+      await created.service.sendText('first turn');
+      await created.service.waitForIdle();
+      final metadata = (await repo.list()).single;
+      final owner = await store.inspect(metadata.path);
+      expect(owner.state, LeaseState.live);
+      expect(owner.lease?.host, 'app');
+
+      final second = manager(lease: store);
+      final attached = await second.openSession(
+        metadata,
+        config: _config,
+        serviceFactory: () async => _fakeService(env),
+      );
+      expect(attached.service.isRunningAgentAttached, isTrue);
+      expect(attached.service.runningAgentOwner?.bootId, owner.lease?.bootId);
+      second.dispose();
+      mgr.dispose();
+    },
+  );
+
   test('AC7: an expired lease is re-acquired fresh for the app', () async {
     final meta = await persisted('deadowner');
     await seedLease(meta.path);

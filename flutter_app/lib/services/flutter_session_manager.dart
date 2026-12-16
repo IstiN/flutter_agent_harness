@@ -819,6 +819,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required Future<AgentService> Function() serviceFactory,
   }) async {
     final service = await serviceFactory();
+    service.onSessionMaterialised = _onCreatedSessionMaterialised;
     await service.initialize();
     final id = service.currentSessionId;
     if (id == null) {
@@ -848,6 +849,14 @@ final class FlutterSessionManager extends ChangeNotifier {
     invalidateListing();
     notifyListeners();
     return managed;
+  }
+
+  Future<void> _onCreatedSessionMaterialised(SessionMetadata metadata) async {
+    if (!_sessions.containsKey(metadata.id) ||
+        _heldLeasePaths.containsKey(metadata.id)) {
+      return;
+    }
+    await _acquireDriveLease(metadata);
   }
 
   /// Adds an existing [AgentService] as a managed session, making it active.

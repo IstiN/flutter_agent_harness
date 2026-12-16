@@ -114,6 +114,9 @@ extension AgentServiceSessions on AgentService {
     sessionFile = sessionMetadata.path;
     sessionCwd = sessionMetadata.cwd;
     setMailboxPrefix(sessionMetadata.id);
+    // The session id existed before this file did. The manager claims its
+    // ownership lease HERE, before the first prompt can become a writer.
+    await onSessionMaterialised?.call(sessionMetadata);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
     // The messaging section now carries the real mailbox address.

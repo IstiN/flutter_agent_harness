@@ -2195,6 +2195,7 @@ class AgentService extends ChangeNotifier
   /// go to that owner's inbox and never start a local writer.
   SessionInputChannel? runningAgentInput;
   SessionLease? runningAgentOwner;
+  Future<void> Function(SessionMetadata)? onSessionMaterialised;
 
   bool get isRunningAgentAttached => runningAgentInput != null;
 
