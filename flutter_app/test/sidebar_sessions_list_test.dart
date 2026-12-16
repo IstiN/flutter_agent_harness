@@ -322,6 +322,38 @@ void main() {
     expect(find.textContaining('fresh-remote-chat'), findsOneWidget);
   });
 
+  testWidgets('activity tails warm only visible rows and only once per stamp', (
+    tester,
+  ) async {
+    final activityCalls = <List<SessionMetadata>>[];
+    manager.debugLastMessageRead = (sessions) {
+      activityCalls.add(List.of(sessions));
+    };
+    final sessions = <SessionMetadata>[
+      for (var i = 0; i < 40; i++)
+        await persistSession(userText: 'message-$i', cwd: 'project-$i'),
+    ];
+
+    await tester.pumpWidget(harness(persisted: sessions));
+    await tester.pumpAndSettle();
+
+    expect(activityCalls, isNotEmpty);
+    expect(
+      activityCalls.expand((call) => call).length,
+      lessThan(sessions.length),
+      reason: 'offscreen transcripts must not be opened',
+    );
+    expect(
+      activityCalls.every((call) => call.length == 1),
+      isTrue,
+      reason: 'each visible row has one coalesced tail request',
+    );
+    final warmed = activityCalls.length;
+    await tester.pumpWidget(harness(persisted: sessions));
+    await tester.pumpAndSettle();
+    expect(activityCalls, hasLength(warmed));
+  });
+
   testWidgets('shows the session_info name; the app-local rename wins', (
     tester,
   ) async {

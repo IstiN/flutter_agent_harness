@@ -718,11 +718,15 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, ({int? size, int? mtime, DateTime? at})> _lastMessageCache =
       {};
 
+  @visibleForTesting
+  void Function(List<SessionMetadata> sessions)? debugLastMessageRead;
+
   /// Adds last-user/assistant timestamps without doing work per listing.
   /// A row is re-read only after its size/mtime fingerprint changes.
   Future<List<SessionMetadata>> withLastMessages(
     List<SessionMetadata> sessions,
   ) async {
+    debugLastMessageRead?.call(sessions);
     final enriched = await _repo.mapBounded(sessions, _withLastMessage);
     return enriched..sort(compareSessionLastMessage);
   }
