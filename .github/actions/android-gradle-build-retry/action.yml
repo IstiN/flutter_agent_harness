@@ -18,6 +18,12 @@ description: >-
   Gradle invocation: a clean resolution state, partial artifacts already
   in the Gradle cache. Guarded by test/ci_android_gradle_retry_guard_test.dart:
   no build-mobile.yml run-step may drive a Gradle build bare.
+  gh-274: the loop is PRECEDED by a Gradle classpath prewarm
+  (`./gradlew help`, 5 attempts / 30-60-120-240s) that resolves the
+  settings-plugin classpath (the KGP marker the restored Gradle cache
+  does not carry) before the build ever runs — the cheap-resolution
+  retry unit the minutes-long build loop could not be; guarded by
+  test/ci_android_gradle_prewarm_guard_test.dart.
 
 inputs:
   working-directory:
@@ -31,6 +37,74 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    # ── Gradle classpath prewarm (gh-274) ──────────────────────────────────
+    # The settings-plugin classpath (org.jetbrains.kotlin.android.gradle
+    # .plugin:2.3.20 per flutter_app/android/settings.gradle.kts, plus the
+    # AGP/google-services/crashlytics pins) is the ONE Gradle artifact set
+    # the restored setup-java Gradle cache does not reliably carry, so
+    # every fresh runner first-touches its downloads FROM the build — and
+    # Gradle answers one 4xx download by DISABLING the failing repository
+    # for the rest of the invocation ("Repository MavenRepo is disabled due
+    # to earlier error"), killing the first resolution after it
+    # (:app_links:compileReleaseJavaWithJavac — gh-2736 AND gh-274 both red
+    # exactly there). gh-274 (2026-12-16 play leg, god row): a Maven Central
+    # 429 window outlived the gh-2736 build loop's whole ride-out
+    # (~3.5 min), because the retry unit there is the minutes-long build —
+    # each attempt reaches the throttled classpath download within seconds
+    # and dies. This step resolves the ENTIRE classpath with a plain
+    # `gradlew help` (settings evaluation configures every subproject, so
+    # the KGP-apply downloads happen here too) in SECONDS per attempt,
+    # under its own longer bounded retry (5 attempts, 30/60/120/240s ≈
+    # 8 min of ride-out) — after it, the build loop below never touches
+    # the classpath downloads at all. Companion guard:
+    # test/ci_android_gradle_prewarm_guard_test.dart (AC1–AC5 pin the
+    # prewarm, its bootstrap order, its backoff ladder, and its loud
+    # budget exhaustion).
+    - name: Gradle classpath prewarm (bounded retry, gh-274)
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -f android/settings.gradle.kts ]; then
+          echo "::notice::gradle classpath prewarm skipped — no android/settings.gradle.kts under $(pwd) (non-Flutter working-directory)"
+          exit 0
+        fi
+        # The gradle wrapper scripts and local.properties are GITIGNORED —
+        # the flutter tool materializes them only mid-build
+        # (injectGradleWrapperIfNeeded). `--config-only` generates exactly
+        # those files (local.properties carries the flutter.sdk path
+        # settings.gradle.kts require()s) and returns BEFORE invoking
+        # Gradle — no build, no network.
+        BOOTSTRAP_LOG="$(mktemp)"
+        if ! flutter build apk --config-only >"$BOOTSTRAP_LOG" 2>&1; then
+          echo "::error::gradle classpath prewarm: the flutter --config-only bootstrap failed; log below"
+          cat "$BOOTSTRAP_LOG"
+          rm -f "$BOOTSTRAP_LOG"
+          exit 1
+        fi
+        rm -f "$BOOTSTRAP_LOG"
+        cd android
+        PREWARM_LOG="$(mktemp)"
+        # Backoff BEFORE each retried attempt: a failed resolution leaves
+        # the rate-limit window open — a fresh invocation is only useful
+        # once it has closed (gh-2736's rationale, same shape).
+        for prewarm_attempt in 1 2 3 4 5; do
+          if [ "$prewarm_attempt" = 2 ]; then sleep 30; fi
+          if [ "$prewarm_attempt" = 3 ]; then sleep 60; fi
+          if [ "$prewarm_attempt" = 4 ]; then sleep 120; fi
+          if [ "$prewarm_attempt" = 5 ]; then sleep 240; fi
+          echo "::notice::gradle classpath prewarm attempt $prewarm_attempt/5 — ./gradlew help"
+          if ./gradlew help 2>&1 | tee "$PREWARM_LOG"; then
+            echo "✅ Gradle classpath warm (attempt $prewarm_attempt)"
+            rm -f "$PREWARM_LOG"
+            exit 0
+          fi
+          echo "::warning::gradle classpath prewarm failed (attempt $prewarm_attempt/5, log above) — a Maven Central 429-class rate-limit window is the expected cause (gh-274)"
+        done
+        echo "::error::classpath prewarm failed after 5 attempts — the ride-out budget is spent; full log above. The settings-plugin classpath (org.jetbrains.kotlin.android.gradle.plugin per settings.gradle.kts, gh-274) never resolved; the build below would die on the same first-touch download"
+        rm -f "$PREWARM_LOG"
+        exit 1
+
     - name: Gradle build (bounded retry, gh-2736)
       working-directory: ${{ inputs.working-directory }}
       shell: bash
