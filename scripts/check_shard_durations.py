@@ -35,8 +35,9 @@ disappearing).
 
 Usage:
   check_shard_durations.py [--budgets PATH] [--issue-body PATH]
-                           [--run-url URL] JSON [JSON ...]
-  check_shard_durations.py --update-budgets [--budgets PATH] JSON ...
+                           [--run-url URL] [--shard-prefix STR] JSON [JSON ...]
+  check_shard_durations.py --update-budgets [--budgets PATH]
+                           [--shard-prefix STR] JSON ...
 
 Exit 1 on any budget failure (or a refused raise in update mode).
 Pure stdlib.
@@ -57,15 +58,22 @@ DEFAULT_BUDGETS = os.path.join(
 )
 
 
-def shard_id(json_path: str) -> str:
+def shard_id(json_path: str, prefix: str = "") -> str:
     """Shard id from the report filename (`integration-shard-0.json` -> 0).
 
     A report without the shard pattern (nightly's single
     `integration.json`) maps to the stem — budgets key it as-is.
+
+    `prefix` namespaces the parsed id into the ONE budgets file
+    (gh-2773): two legs on this workflow key reports by bare digits
+    (`integration-shard-N.json` on the pty leg, `dart-hostile-shard-N.json`
+    on the hostile-env shards) — without the prefix both parse to "0" and
+    the gate reads the other leg's budget. The prefix is part of the
+    INVOCATION, so a leg rename can never silently cross-wire the budgets.
     """
     name = os.path.basename(json_path)
     m = re.search(r"shard-(\d+)", name)
-    return m.group(1) if m else os.path.splitext(name)[0]
+    return prefix + (m.group(1) if m else os.path.splitext(name)[0])
 
 
 def shard_wall(json_path: str):
@@ -200,6 +208,14 @@ def main() -> int:
     ap.add_argument("--run-url", default="",
                     help="run link embedded in the issue body")
     ap.add_argument(
+        "--shard-prefix",
+        default="",
+        help="namespace the parsed shard ids for the budgets file "
+             "(gh-2773): `--shard-prefix hostile-` keys dart-hostile-"
+             "shard-N.json reports as hostile-N so they cannot collide "
+             "with another leg's bare-digit ids",
+    )
+    ap.add_argument(
         "--update-budgets",
         action="store_true",
         help="rewrite the budgets from measured walls. Reviewed-PR-only: "
@@ -220,8 +236,8 @@ def main() -> int:
             ])
             return 1
         wall, span, rows = result
-        measured[shard_id(json_path)] = (wall, span)
-        test_rows[shard_id(json_path)] = rows
+        measured[shard_id(json_path, args.shard_prefix)] = (wall, span)
+        test_rows[shard_id(json_path, args.shard_prefix)] = rows
 
     if args.update_budgets:
         budgets = load_budgets(args.budgets)
