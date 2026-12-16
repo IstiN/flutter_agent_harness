@@ -596,6 +596,13 @@ final class FileMessagingRepository
         // A torn write never poisons the inbox — skip the file.
       }
     }
+    if (dir.contains('_main/inbox')) {
+      // Temporary cross-device delivery diagnostic: exact path and result.
+      // ignore: avoid_print
+      print(
+        '[fah][mail] $dir entries=${entries?.length} parsed=${messages.length}',
+      );
+    }
     return messages;
   }
 
