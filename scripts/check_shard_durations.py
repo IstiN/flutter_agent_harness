@@ -17,8 +17,9 @@ nightly-red filer (gh-1267 N3):
 Ratchet law (same shape as the CRAP ratchet): a budget only moves DOWN
 via optimization PRs (`--update-budgets` refuses to raise; no workflow
 may call it); raising one requires a hand-edited reviewed PR with a
-written justification. The auto-filed issue closes when the run fits
-under the budget again (workflow close-step).
+written justification. Only main mutates the auto-filed issue: a new
+breach reopens the canonical closed tracker, and green main closes it
+only after its linked optimization PR has merged (workflow tracker).
 
 Metric: shard WALL = max(testDone) - min(testStart) over the real tests
 in the shard's dart-json file-reporter output (the runner's own clock;
@@ -177,8 +178,8 @@ def issue_body(breaches, slow_rows, run_url):
         f"this issue exists. Detected {now}.",
         "",
         "Suggested title: `[ENH] PTY/CLI shard duration budget breach "
-        "(auto-filed)` — comment updates on this issue per red run; close "
-        "it when a run fits under the budget again.",
+        "(auto-filed)` — comment updates on this issue per red main run; "
+        "green main closes it after the linked fix PR has merged.",
         "",
         "| shard | measured wall (s) | budget (s) | over by |",
         "|-------|------------------:|-----------:|--------:|",
@@ -205,8 +206,10 @@ def issue_body(breaches, slow_rows, run_url):
         "(`check_shard_durations.py --update-budgets` refuses to raise).",
         "- Raising a budget requires a hand-edited reviewed PR with a "
         "written justification.",
-        "- This issue closes only when a run fits under the budget again "
-        "(the gate's green path closes it).",
+        "- Only main mutates this issue; a new breach reopens it rather "
+        "than minting a duplicate.",
+        "- Green main closes it only when no open optimization PR links "
+        "to it (the fix must merge first).",
         "",
         "Tighten from this run's artifacts: download "
         "`integration-json-shard-*`, run "
