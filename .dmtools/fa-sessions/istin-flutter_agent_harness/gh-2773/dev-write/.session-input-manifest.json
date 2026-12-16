@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-16T12:25:05.336Z",
+  "ticketKey": "gh-2773",
+  "headSha": "2eb1585d618b43892d572d132f039856470a2046",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9f4278bcdaeb1f2f",
+      "size": 601
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:6f9d46c1943bbfd0",
+      "size": 89349
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:2d26b65f973310d8",
+      "size": 88458
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:e1b37635d7fdc4fd",
+      "size": 744
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:4285a4a7e786de40",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a70736603b5cc691",
+      "size": 8779
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:c1ca86ee478659ee",
+      "size": 3667
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:f84c294149804571",
+      "size": 4120
+    },
+    "request.md": {
+      "hash": "fnv1a64:5019ee71fddb6886",
+      "size": 10482
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:dc62496b12931c36",
+      "size": 712
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:9e362e7dc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2c822ebe71cba7a7",
+      "size": 10645
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5019ee71fddb6886",
+      "size": 10482
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7E9abh",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/check_shard_durations.py:211",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the duration-budget gate reds BOTH CI legs on every real run** (red CI — run [49784021566](https://github.com/IstiN/flutter_agent_harness/actions/runs/49784021566), both required checks failed with every test green)\n\n## What happens\n\n`--shard-prefix` namespaces only the ids parsed from the **report filenames** (`shard_id()` and the `measured[...]` population). The budget-completeness loop at the end of `check_shard_durations.py` — `for sid in sorted(budgets[\"shards\"]): if sid not in measured: FAIL \"did not run\"` (~line 339–345, unchanged by this diff) — iterates over **every entry of the shared budgets file**, regardless of the invocation's namespace. This PR puts both legs' budgets into that one file (`scripts/test_shard_budgets.json`: pty `0,1,2` + new `hostile-0..3`), so each gate now demands the *other* leg's shards:\n\n- **`Hostile ambient env` fan-in** (`ci.yml:1468`, `--shard-prefix hostile-`): measured = `hostile-0..3`; the loop demands bare `0`,`1`,`2` → `FAIL: budgeted shard `0/1/2` did not run` → `RESULT: FAIL (3 budget violation(s))`. The CI log shows all four hostile shards **OK** (152.7–229.2 s vs the 630 s budget) — then the false completeness failure.\n- **`PTY gates`** (`ci.yml:1939`, no prefix): measured = `0,1,2`; the loop demands `hostile-0..3` → `FAIL: budgeted shard `hostile-0..3` did not run` → `RESULT: FAIL (4 budget violation(s))`.\n\nReproduced locally on this branch with fabricated reports — byte-for-byte the same FAIL lines in both directions. Two required legs are red on every core/shared-touching run; merge is blocked on red CI (the ticket's own REG-1 law: \"a red REG guard blocks merge even with green UT/IT/E2E\"). Side effect already visible in the run log: the fan-in's auto-filer (`always() && shard_budget.outcome == 'failure'`) filed a misleading \"[ENH] Hostile shard duration budget breach\" issue although no shard breached.\n\n## Why the shipped guards missed it\n\nAll of this PR's own verification passes on the implementing tree — the 4 guard test files (36 tests, incl. the updated gh-2769 guard), `assert_shard_manifest.py --shards 4 --exclude-tag integration` (union=1239, disjoint, no leak), and `duration_budget_selftest.sh` (AC1–7 PASS). Neither the YAML-text guards nor the selftest exercise the **two-legs-one-budgets-file shape**: the selftest fabricates single-namespace budgets, so the completeness direction against a foreign namespace has zero coverage. That is the hole this shipped through.\n\n## Fix\n\n1. Scope the completeness loop to the invocation's namespace in `scripts/check_shard_durations.py`: when `--shard-prefix` is set, require only budgets with that prefix; when unset, skip namespaced keys (both directions of the filter). Keep the \"ONE budgets file\" invariant documented in `_meta` — no file split needed.\n2. Add the missing selftest AC (RED first): one budgets file holding **both** namespaces; the hostile invocation (with prefix, 4 hostile reports) and the pty invocation (no prefix, 3 bare reports) must each pass — and a genuinely missing own-namespace shard must still fail loudly (don't lose the renamed/dropped-shard protection the loop exists for).\n3. Re-run CI green; then attach per-shard durations + the observed check list for AC1/AC4 evidence."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-16:eaec29af",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-16",
+      "updatedAt": "2026-12-16",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the duration-budget gate reds BOTH CI legs on every real run** (red CI — run [49784021566](https://github.com/IstiN/flutter_agent_harness/actions/runs/49784021566), both required checks failed with every test green)\n\n## What happens\n\n`--shard-prefix` namespaces only the ids parsed from the **report filenames** (`shard_id()` and the `measured[...]` population). The budget-completeness loop at the end of `check_shard_durations.py` — `for sid in sorted(budgets[\"shards\"]): if sid not in measured: FAIL \"did not run\"` (~line 339–345, unchanged by this diff) — iterates over **every entry of the shared budgets file**, regardless of the invocation's namespace. This PR puts both legs' budgets into that one file (`scripts/test_shard_budgets.json`: pty `0,1,2` + new `hostile-0..3`), so each gate now demands the *other* leg's shards:\n\n- **`Hostile ambient env` fan-in** (`ci.yml:1468`, `--shard-prefix hostile-`): measured = `hostile-0..3`; the loop demands bare `0`,`1`,`2` → `FAIL: budgeted shard `0/1/2` did not run` → `RESULT: FAIL (3 budget violation(s))`. The CI log shows all four hostile shards **OK** (152.7–229.2 s vs the 630 s budget) — then the false completeness failure.\n- **`PTY gates`** (`ci.yml:1939`, no prefix): measured = `0,1,2`; the loop demands `hostile-0..3` → `FAIL: budgeted shard `hostile-0..3` did not run` → `RESULT: FAIL (4 budget violation(s))`.\n\nReproduced locally on this branch with fabricated reports — byte-for-byte the same FAIL lines in both directions. Two required legs are red on every core/shared-touching run; merge is blocked on red CI (the ticket's own REG-1 law: \"a red REG guard blocks merge even with green UT/IT/E2E\"). Side effect already visible in the run log: the fan-in's auto-filer (`always() && shard_budget.outcome == 'failure'`) filed a misleading \"[ENH] Hostile shard duration budget breach\" issue although no shard breached.\n\n## Why the shipped guards missed it\n\nAll of this PR's own verification passes on the implementing tree — the 4 guard test files (36 tests, incl. the updated gh-2769 guard), `assert_shard_manifest.py --shards 4 --exclude-tag integration` (union=1239, disjoint, no leak), and `duration_budget_selftest.sh` (AC1–7 PASS). Neither the YAML-text guards nor the selftest exercise the **two-legs-one-budgets-file shape**: the selftest fabricates single-namespace budgets, so the completeness direction against a foreign namespace has zero coverage. That is the hole this shipped through.\n\n## Fix\n\n1. Scope the completeness loop to the invocation's namespace in `scripts/check_shard_durations.py`: when `--shard-prefix` is set, require only budgets with that prefix; when unset, skip namespaced keys (both directions of the filter). Keep the \"ONE budgets file\" invariant documented in `_meta` — no file split needed.\n2. Add the missing selftest AC (RED first): one budgets file holding **both** namespaces; the hostile invocation (with prefix, 4 hostile reports) and the pty invocation (no prefix, 3 bare reports) must each pass — and a genuinely missing own-namespace shard must still fail loudly (don't lose the renamed/dropped-shard protection the loop exists for).\n3. Re-run CI green; then attach per-shard durations + the observed check list for AC1/AC4 evidence."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-16:b013af15",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-16",
+      "updatedAt": "2026-12-16",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The sharding design itself is sound and already measures fast on real runners (hostile shards 152–229 s vs the 630 s budgets; single required context, fastpass and env parity all guarded), but the duration-budget gate this PR extends reds **both** the `Hostile ambient env` and `PTY gates` legs on every real run — merge is blocked on red CI.\n\n**Key Issues**:\n- 🚨 🚨 **BLOCKING — `Hostile ambient env` failed** (run 49784021566): `check_shard_durations.py --shard-prefix hostile-` demands the pty budgets `0,1,2` from the shared `scripts/test_shard_budgets.json` → \"budgeted shard did not run\" ×3, all 4 hostile shards green and under budget.\n- 🚨 **BLOCKING — `PTY gates` failed** (same run): the prefix-less gate demands `hostile-0..3` → \"budgeted shard did not run\" ×4. One root cause, both directions: the budget-completeness loop ignores `--shard-prefix` (details + fix in the inline thread on `scripts/check_shard_durations.py`).\n\nVerified green on the implementing tree: the PR's guard suite (36 tests incl. the evolved gh-2769 guard), `assert_shard_manifest.py --shards 4 --exclude-tag integration` (union=1239 == full suite, disjoint, no integration leak), and `duration_budget_selftest.sh` — none cover the two-legs-one-budgets-file shape that broke.\n\n**Next Steps**:\n1. Scope the completeness loop in `scripts/check_shard_durations.py` to the invocation's namespace (prefix filter both directions).\n2. Extend `scripts/duration_budget_selftest.sh` with the both-namespaces-one-file fixture (RED first); keep the dropped/renamed-shard protection.\n3. Close the mis-filed \"[ENH] Hostile shard duration budget breach\" issue from run 49784021566 (no breach occurred).\n4. Re-run CI green; attach per-shard durations + observed check list as AC1/AC4 evidence."
+    }
+  ]
+}
