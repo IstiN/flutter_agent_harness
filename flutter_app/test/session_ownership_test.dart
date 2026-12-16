@@ -111,6 +111,14 @@ void main() {
       '/sessions',
       '--work--',
     ));
+    expect(
+      sessionRootAndSlugForPath(
+        defaultRoot: '//sessions',
+        sessionPath: '/drive/sessions/--work--/owned.jsonl',
+        fallbackCwd: '/work',
+      ),
+      ('//sessions', '--work--'),
+    );
   });
 
   test(
