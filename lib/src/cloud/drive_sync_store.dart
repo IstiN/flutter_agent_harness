@@ -74,7 +74,14 @@ final class DriveOperationRecord {
 
   factory DriveOperationRecord.fromJson(Map<String, Object?> json) {
     final path = DrivePath.parse(json['path']! as String);
-    final bytes = Uint8List.fromList(base64Decode(json['bytes']! as String));
+    final encodedBytes = json['bytes'];
+    if (encodedBytes is! String) {
+      throw FormatException(
+        'pending drive operation bytes must be base64 text; '
+        'fields=${json.map((key, value) => MapEntry(key, value.runtimeType))}',
+      );
+    }
+    final bytes = Uint8List.fromList(base64Decode(encodedBytes));
     final sha = json['sha256']! as String;
     if (cryptoSha256(bytes) != sha) {
       throw const FormatException('pending drive operation hash mismatch');

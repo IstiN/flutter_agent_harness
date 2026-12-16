@@ -535,7 +535,11 @@ Future<Map<String, dynamic>> _op(_Tab tab, Map<String, Object?> payload) async {
     'window.__driveE2e(${jsonEncode(jsonEncode(payload))})',
     awaitPromise: true,
   );
-  return jsonDecode('$raw') as Map<String, dynamic>;
+  final result = jsonDecode('$raw') as Map<String, dynamic>;
+  if (result['ok'] == false) {
+    fail('fixture op ${payload['op']} failed: ${result['message']}');
+  }
+  return result;
 }
 
 List<Map> _entries(Map<String, dynamic> listed) =>

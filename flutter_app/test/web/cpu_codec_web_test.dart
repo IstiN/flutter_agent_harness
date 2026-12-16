@@ -68,6 +68,11 @@ void main() {
         await localCodec.encodeJson({'bytes': bytes}),
         jsonEncode({'bytes': base64Encode(bytes)}),
       );
+      expect(
+        await localCodec.encodeJson({'localRevision': 1, 'bytes': bytes}),
+        jsonEncode({'localRevision': 1, 'bytes': base64Encode(bytes)}),
+        reason: 'small Drive snapshots contain both integers and typed bytes',
+      );
       expect(await codec.encodeBase64(bytes), base64Encode(before));
       expect(
         bytes,

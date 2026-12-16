@@ -99,7 +99,7 @@ final class WebCpuCodec {
   /// exact Dart JSON lexemes BEFORE interop, avoiding JS Number precision and
   /// formatting drift (`2^53`, `-0.0`, integral doubles, exponent spelling).
   Future<String> encodeJson(Object? value) {
-    String plainLocal() => jsonEncode(value);
+    String plainLocal() => jsonEncode(_base64ByteValues(value));
     final _JsonBudget budget;
     final bool large;
     try {
@@ -241,7 +241,7 @@ final class _JsonBudget {
         remaining -= 4;
       case String text:
         remaining -= text.length + 2;
-      case num:
+      case num():
         remaining -= 12;
       case List list:
         _enter(value);
@@ -264,7 +264,7 @@ final class _JsonBudget {
         }
         _active.remove(value);
       default:
-        throw const FormatException('not a plain JSON value');
+        throw FormatException('not a plain JSON value: ${value.runtimeType}');
     }
   }
 

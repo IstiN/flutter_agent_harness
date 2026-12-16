@@ -159,6 +159,7 @@ void main() {
       });
       final bytes = Uint8List.fromList([0, 255, 1, 2, 253]);
       final value = {
+        'localRevision': 1,
         'pending': [
           {'bytes': bytes},
         ],
@@ -167,6 +168,7 @@ void main() {
       expect(
         await codec.encodeJson(value),
         jsonEncode({
+          'localRevision': 1,
           'pending': [
             {'bytes': base64Encode(bytes)},
           ],
@@ -176,6 +178,7 @@ void main() {
       expect(
         await localCodec.encodeJson(value),
         jsonEncode({
+          'localRevision': 1,
           'pending': [
             {'bytes': base64Encode(bytes)},
           ],
