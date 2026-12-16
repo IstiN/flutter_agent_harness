@@ -200,9 +200,13 @@ final class MockOpenAiServer {
 }
 
 /// An OpenAI-compatible SSE mock that streams `reasoning_content` deltas
-/// SLOWLY (one every 150ms for ~15s, for every chat request) so a test has
+/// SLOWLY (one every 150ms for ~6s, for every chat request) so a test has
 /// a long window to interact with the run mid-thinking-stream. The abort
 /// under test closes the stream before the script finishes.
+/// (gh-2780: was 100 deltas ≈ 15s — only the livestream expand-all test
+/// waits the stream out, and its in-run reasoning-before-answer contract
+/// is proven just as hard by a 6s hold; the abort suites kill the run
+/// seconds in either way.)
 final class SlowThinkingMockServer {
   HttpServer? _server;
 
@@ -252,7 +256,7 @@ final class SlowThinkingMockServer {
         },
       ],
     };
-    for (var i = 0; i < 100; i++) {
+    for (var i = 0; i < 40; i++) {
       request.response.write('data: ${jsonEncode(chunk('t$i '))}\n\n');
       await request.response.flush();
       await Future<void>.delayed(const Duration(milliseconds: 150));

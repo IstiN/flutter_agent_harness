@@ -146,6 +146,13 @@ Future<int> _generateLedger(String path, int targetBytes) async {
   final imageSize = (avgBytes * _imageByteShare / _imageRecordShare).round();
   final textBudget =
       (avgBytes * (1 - _imageByteShare) / (1 - _imageRecordShare)).round();
+  // gh-2780: generate the image payload ONCE — its content is never
+  // asserted (only its byte size feeds the ~90%-of-bytes mix), and
+  // regenerating ~390 × ~238 KiB char-by-char dominated setUpAll
+  // (21.3 s of the CI shard wall). Records still differ in id, text
+  // prefix, timestamp and parent chain, so the ledger shape is
+  // unchanged.
+  final imagePayload = _imagePayload(imageSize);
   const filler =
       'ordinary engineering progress note about the build, tests and '
       'review notes for this turn of the session ';
@@ -163,11 +170,7 @@ Future<int> _generateLedger(String path, int targetBytes) async {
         'role': 'user',
         'content': [
           {'type': 'text', 'text': 'screenshot $id: $text'},
-          {
-            'type': 'image',
-            'data': _imagePayload(imageSize),
-            'mimeType': 'image/png',
-          },
+          {'type': 'image', 'data': imagePayload, 'mimeType': 'image/png'},
         ],
       };
     } else {
@@ -267,6 +270,9 @@ void main() {
     // image block).
     final tailSw = Stopwatch()..start();
     const tailRecords = 40;
+    // gh-2780: one payload for the whole tail — content is never
+    // asserted, only the ~128 KiB/record byte shape matters.
+    final tailPayload = _imagePayload(96 * 1024);
     final tailSink = File(ledgerPath).openWrite(mode: FileMode.append);
     for (var i = 0; i < tailRecords; i++) {
       tailSink.add(
@@ -280,7 +286,7 @@ void main() {
               'role': 'user',
               'content': [
                 {'type': 'text', 'text': 'tail shot $i: $_needleText'},
-                {'type': 'image', 'data': _imagePayload(96 * 1024), 'mimeType': 'image/png'},
+                {'type': 'image', 'data': tailPayload, 'mimeType': 'image/png'},
               ],
             },
           })}\n',
