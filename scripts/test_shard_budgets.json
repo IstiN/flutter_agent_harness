@@ -1,10 +1,11 @@
 {
   "_meta": {
     "issue": 1300,
-    "what": "Per-SHARD duration budgets for the pty-integration-linux leg (PTY/CLI integration). The per-SUITE ratchet lives in test_duration_baseline.json (issue #928); this file is the total-leg teeth.",
-    "metric": "shard wall = max(testDone)-min(testStart) from the dart-json file-reporter (runner span)",
+    "what": "Per-SHARD duration budgets for the pty-integration-linux leg (PTY/CLI integration) and the hostile-env shards (gh-2773). The per-SUITE ratchet lives in test_duration_baseline.json (issue #928); this file is the total-leg teeth.",
+    "metric": "shard wall = max(testDone) - min(testStart) over the shard's dart-json file-reporter output — the test-run span itself; checkout/pub get/AOT download stay outside the budget on purpose",
     "seed": "2026-10-06 gh-1300: 420 s/shard = the ticket's expected~360 s + ~17% headroom (ticket example: expected 6 min -> budget 7 min), measured from the PR-era CI jobs (345-381 s wall incl. setup, runner span ~280-320 s). Pre-FA_BIN numbers: the gh-1300 AOT seam drops every per-test spawn from ~30 s to ~1 s, so the first post-merge runs are expected FAR under this seed — tighten it from those artifacts in the follow-up optimization PR (python3 scripts/check_shard_durations.py --update-budgets on downloaded integration-json-shard-* artifacts).",
-    "law": "down-only via check_shard_durations.py --update-budgets; raises require a hand-edited reviewed PR; the auto-filed [ENH] issue closes when the run fits again",
+    "seed-hostile": "2026-11 gh-2773: hostile-0..3 = 630 s = test-core's warm shard wall (525 s worst, run 39703080550) x 1.2 headroom. The hostile shards run the SAME non-integration suite split by the SAME manifest (scripts/test_shards.json) on the same runner class (ubuntu-24.04-arm) WITHOUT test-core's --coverage tax, so the test-core warm wall is the ceiling for expected shard time. Hand-seeded in the reviewed gh-2773 PR (the --update-budgets raise path is refused by design); tighten via --update-budgets on downloaded hostile-json-shard-* artifacts once real walls land. Keys are namespaced by the gate's --shard-prefix hostile- (bare digits are the pty leg's).",
+    "law": "budgets only move DOWN via optimization PRs (--update-budgets refuses to raise; no workflow may call it). Raising requires a hand-edited reviewed PR with a written justification. Breaching a budget fails the gate AND auto-files the [ENH] optimization issue (label duration-budget; the hostile-env shards file under duration-budget-hostile, gh-2773); the issue closes when a run fits again.",
     "note": "no scheduled workflow writes this file",
     "tightened": "2026-12-16 gh-2783: 420 -> 105.6/146.0/114.2 s (shards 0/1/2) from run 49793104626 artifacts (measured walls 88.0/121.7/95.2 s — the first post-gh-1300 AOT-seam runs the seed told us to tighten from). Values = measured x 1.2: the same padding --update-budgets gives a NEW entry (duration_budget_selftest.sh AC5a) and the seed's own expected+15-20% headroom law. --update-budgets' lowering path pins the EXACT single-run wall (no headroom), which would re-breach on ordinary arm-runner variance; hand-set here in this reviewed optimization PR, still strictly down from the 420 s seed."
   },
@@ -12,6 +13,10 @@
   "shards": {
     "0": 105.6,
     "1": 146.0,
-    "2": 114.2
+    "2": 114.2,
+    "hostile-0": 630.0,
+    "hostile-1": 630.0,
+    "hostile-2": 630.0,
+    "hostile-3": 630.0
   }
 }
