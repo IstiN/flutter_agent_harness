@@ -1,0 +1,205 @@
+// gh-274 — the daily-publish `play` leg red'd AGAIN at the same
+// "Build Android APK (god)" job that gh-2736 hardened (run
+// 49725828205, job 153181848470), and this time the gh-2736 bounded
+// build-retry lost the race: a Maven Central 429 (Too Many Requests)
+// window on the runner's egress IP outlived the 3-attempt / 60s+120s
+// ride-out (~3.5 min; attempts 2–3 each died in ~5s on the same
+// first-touch download), so `assembleGodRelease` failed 3× and the leg
+// self-filed this issue. The throttled artifact is the settings-plugin
+// classpath marker/jar org.jetbrains.kotlin.android.gradle.plugin:2.3.20
+// (pinned in flutter_app/android/settings.gradle.kts; applied mid-build
+// by the four pub plugins that still ship their own KGP under
+// android.builtInKotlin=false) — exactly the one Gradle artifact the
+// restored setup-java Gradle cache does not carry, so every fresh runner
+// first-touches it FROM the build, and Gradle answers one 4xx by
+// DISABLING the mavenCentral repository for the rest of the invocation
+// ("Repository MavenRepo is disabled due to earlier error"), killing
+// :app_links:compileReleaseJavaWithJavac on the next resolution
+// (io.flutter:flutter_embedding_release).
+//
+// The cure rides the same valve shape as gh-1655/gh-1757/gh-2072/gh-2736
+// ("one unretryable mid-build download reds the leg" → bounded retry
+// OUTSIDE the unretryable path) but at the right granularity: the retry
+// unit must be the CHEAP resolution (`./gradlew help` — seconds per
+// attempt), not the minutes-long full build. `.github/actions/
+// android-gradle-build-retry` gains a classpath prewarm step BEFORE the
+// build loop — 5 attempts with a 30/60/120/240s backoff ladder
+// (≈ 8 min of ride-out vs the old ~3.5) — so the build loop never
+// touches the classpath downloads at all, and one shared action keeps
+// every Gradle-driving build site (AAB lane + both flavor-APK matrix
+// jobs) covered with no way to drift.
+//
+// Deliberately script-level asserts (the ci_android_gradle_retry_guard_
+// test.dart static pattern — a refactor that drops the prewarm, shrinks
+// its ride-out back under a real rate-limit window, or inverts the
+// bootstrap order must red here, not silently re-open the roulette):
+//  AC1  a prewarm step exists and runs `./gradlew help` BEFORE the
+//       build command executes,
+//  AC2  the bootstrap comes first: the gitignored flutter-tool-injected
+//       files (android/gradlew, android/local.properties) are generated
+//       via `flutter build apk --config-only` — which returns BEFORE
+//       invoking Gradle — because they otherwise materialize only
+//       mid-build and a bare `./gradlew` call cannot exist before them,
+//  AC3  the prewarm loop is BOUNDED (5 attempts) with the full
+//       minutes-scale 30/60/120/240s backoff ladder — milliseconds-scale
+//       retries re-enter the window and die inside it exactly like the
+//       flutter tool's 100ms re-entry did,
+//  AC4  budget exhaustion fails LOUDLY (::error:: annotation, non-zero
+//       exit) — never a silent drop into the bare build,
+//  AC5  a non-Flutter working-directory skips the prewarm with a
+//       ::notice:: instead of failing the action.
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
+
+String read(String path) => File(path).readAsStringSync();
+
+const actionPath = '.github/actions/android-gradle-build-retry/action.yml';
+
+/// The joined `run:` scripts of the action's composite steps, in order —
+/// indexing within THIS (not the raw file) so prose in name/description
+/// blocks can never satisfy an ordering assert.
+String runScripts() {
+  final action = loadYaml(read(actionPath)) as YamlMap;
+  final steps = ((action['runs'] as YamlMap)['steps'] as YamlList)
+      .map((s) => s as YamlMap)
+      .where((s) => s['run'] is String)
+      .map((s) => s['run'] as String)
+      .toList();
+  expect(steps, isNotEmpty, reason: '$actionPath lost its composite run steps');
+  return steps.join('\n');
+}
+
+void main() {
+  test(
+    'gh-274 AC1/AC2: the action prewarms the gradle classpath before building',
+    () {
+      final script = runScripts();
+      final prewarmAt = script.indexOf('./gradlew help');
+      expect(
+        prewarmAt,
+        greaterThanOrEqualTo(0),
+        reason:
+            '$actionPath lost the Gradle classpath prewarm — every build '
+            'first-touches the settings-plugin classpath downloads '
+            '(org.jetbrains.kotlin.android.gradle.plugin per '
+            'settings.gradle.kts) mid-build with no retry inside Gradle, '
+            'and one 429 disables the repository for the whole invocation '
+            '(gh-274). Restore the `./gradlew help` prewarm step.',
+      );
+      final buildAt = script.indexOf('bash -ec "\$BUILD_COMMAND"');
+      expect(
+        buildAt,
+        greaterThanOrEqualTo(0),
+        reason: '$actionPath lost the gh-2736 build loop',
+      );
+      expect(
+        prewarmAt,
+        lessThan(buildAt),
+        reason:
+            'the prewarm must run BEFORE the build command — after it, the '
+            'build still first-touches the classpath downloads bare and '
+            'the prewarm warms nothing the build needed (gh-274)',
+      );
+      // AC2: bootstrap the gitignored wrapper/local.properties through the
+      // flutter tool itself — it injects them only mid-build otherwise
+      // (gradle_utils injectGradleWrapperIfNeeded), and --config-only
+      // generates them and returns before invoking Gradle.
+      final bootstrapAt = script.indexOf('flutter build apk --config-only');
+      expect(
+        bootstrapAt,
+        greaterThanOrEqualTo(0),
+        reason:
+            '$actionPath must bootstrap the gitignored android/gradlew + '
+            'local.properties via `flutter build apk --config-only` '
+            '(the flutter tool materializes them only mid-build) — a bare '
+            '`./gradlew` call fails on a fresh runner where both files do '
+            'not exist in the checkout',
+      );
+      expect(
+        bootstrapAt,
+        lessThan(prewarmAt),
+        reason:
+            'the --config-only bootstrap must come BEFORE `gradlew help` — '
+            'the wrapper script and local.properties (flutter.sdk) it '
+            'generates are the prewarm\'s own prerequisites',
+      );
+    },
+  );
+
+  test(
+    'gh-274 AC3: the prewarm loop is bounded with a minutes-scale backoff ladder',
+    () {
+      final script = runScripts();
+      expect(
+        script,
+        contains('for prewarm_attempt in 1 2 3 4 5'),
+        reason:
+            'the classpath prewarm must be BOUNDED (5 attempts) — an '
+            'unbounded loop can wedge the leg against a dead mirror; a '
+            'single-shot loop re-opens the gh-274 roulette',
+      );
+      // gh-2736's 60s+120s ladder rides out ~3.5 min total and LOST the
+      // race against a >4 min Maven Central 429 window — the prewarm
+      // ladder must cover at least ~8 min of ride-out.
+      for (final backoff in [
+        'sleep 30',
+        'sleep 60',
+        'sleep 120',
+        'sleep 240',
+      ]) {
+        expect(
+          script,
+          contains(backoff),
+          reason:
+              'the prewarm backoff ladder is missing `$backoff` — every '
+              'rung of the 30/60/120/240s ladder is ride-out budget '
+              'against the rate-limit window that outlived gh-2736\'s '
+              'shorter ladder (gh-274)',
+        );
+      }
+    },
+  );
+
+  test('gh-274 AC4: prewarm budget exhaustion fails loudly', () {
+    final script = runScripts();
+    expect(
+      script,
+      contains('classpath prewarm failed after 5 attempts'),
+      reason:
+          'the prewarm must name its budget exhaustion distinctly from '
+          'the gh-2736 build-loop failure — an operator reading the red '
+          'leg must see WHICH bounded loop spent its budget',
+    );
+    final prewarmStart = script.indexOf('./gradlew help');
+    final loudAt = script.indexOf('::error::classpath prewarm');
+    expect(
+      loudAt,
+      greaterThan(prewarmStart),
+      reason:
+          'budget exhaustion must emit a ::error:: annotation — a silent '
+          'non-zero exit reads as an ordinary build failure instead of '
+          'the rate-limit diagnosis (gh-274)',
+    );
+  });
+
+  test('gh-274 AC5: a non-Flutter working-directory skips the prewarm', () {
+    final script = runScripts();
+    final skipAt = script.indexOf('gradle classpath prewarm skipped');
+    expect(
+      skipAt,
+      greaterThanOrEqualTo(0),
+      reason:
+          'the prewarm must skip with a ::notice:: when the action\'s '
+          'working-directory carries no android/ project — a future '
+          'non-Flutter consumer must not inherit a hard gradle '
+          'bootstrap requirement',
+    );
+    expect(
+      script,
+      contains('::notice::'),
+      reason: 'the skip path must be observable in the job log',
+    );
+  });
+}
