@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **799 live notes and
+The project-memory corpus under `.fah/memory/` holds **800 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -40,14 +40,20 @@ dead-fa-m5 zombie recipe: a self-hosted runner killed mid-job hangs its
 job `in_progress` forever (timeout-minutes is runner-enforced), the
 gh-1903 read-only watcher burns its 200-min bound, `in_flight()` then
 makes every next train adopt-watch the corpse — `gh run cancel` the
-child + `gh run rerun --failed` the tag train):
-**799** live notes total. This record is
+child + `gh run rerun --failed` the tag train), and one with the
+gh-2786 ci-red recovery (n_1037_88f8 — the clobber-upload 408 strand:
+a child producer re-uploading an asset name the parent train's
+binaries job already attached deletes the draft asset first, then the
+upload body dies with `HTTP 408`, leaving the draft WITHOUT that
+publish-blocking asset — rerun the child `--failed` to re-attach,
+verify the required set, then `gh run rerun --failed` the tag train):
+**800** live notes total. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 799 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 800 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
   - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
     re-add).
   - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
@@ -72,6 +78,14 @@ both together.
     gh-1903 read-only watcher burns its full bound and `in_flight()`
     makes every next train adopt-watch the corpse — cancel the child,
     `gh run rerun --failed` the tag train) — landed with PR #2756.
+  - +1 gh-2786 ci-red recovery addition: n_1037_88f8 (the
+    clobber-upload 408 strand: a child producer re-uploading an asset
+    name the parent train's binaries job already attached deletes the
+    draft asset first, then the upload body dies with `HTTP 408`,
+    leaving the draft without the publish-blocking asset — rerun the
+    child `--failed` to re-attach, verify
+    `scripts/release_required_assets.txt`, then `gh run rerun --failed`
+    the tag train) — landed with PR #2788.
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).
