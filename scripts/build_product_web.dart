@@ -857,6 +857,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
       'cacheBudgetBytes': config.driveSyncConfig!.cacheBudgetBytes,
       'maxFileBytes': config.driveSyncConfig!.maxFileBytes,
     },
+  if (config.driveAutoResolve) 'driveAutoResolve': true,
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
   'storageSchemaVersion': config.storageSchemaVersion,
@@ -934,7 +935,11 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
   if (host.mediaSlots.isNotEmpty)
     'mediaSlots': {
       for (final entry in host.mediaSlots.entries)
-        entry.key: {'model': entry.value.model},
+        entry.key: {
+          'model': entry.value.model,
+          if (entry.value.wire != TranscriptionWire.whisperMultipart)
+            'wire': entry.value.wire.wireName,
+        },
     },
   if (host.quota != null)
     'quota': {

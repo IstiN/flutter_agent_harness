@@ -155,6 +155,7 @@ Future<void> _applyMediaSlotDefaults(
         modelId: entry.value.model,
         apiKeyName: keyName,
         providerId: 'host',
+        wire: entry.value.wire,
       ),
     );
   }

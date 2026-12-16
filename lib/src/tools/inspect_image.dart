@@ -321,6 +321,16 @@ AgentTool inspectImageTool(
   ExecutionEnv env,
   InspectImageConfig config, {
   void Function(Usage usage)? onUsage,
+}) => inspectImageToolWithResolver(env, () async => config, onUsage: onUsage);
+
+/// Creates an `inspect_image` tool whose endpoint and credential resolve
+/// afresh for EVERY execution. A null resolution is an honest unavailable
+/// result (a slot may have been withdrawn after registration); no provider
+/// configuration or API key is captured by the returned tool.
+AgentTool inspectImageToolWithResolver(
+  ExecutionEnv env,
+  Future<InspectImageConfig?> Function() configResolver, {
+  void Function(Usage usage)? onUsage,
 }) {
   return AgentTool(
     name: 'inspect_image',
@@ -396,6 +406,14 @@ AgentTool inspectImageTool(
     },
     execute: (arguments, cancelToken, onUpdate) async {
       cancelToken?.throwIfCancelled();
+      final config = await configResolver();
+      cancelToken?.throwIfCancelled();
+      if (config == null) {
+        return ToolExecutionResult.text(
+          'inspect_image unavailable: no supported vision endpoint is '
+          'currently configured.',
+        );
+      }
       final (:paths, :requestedCount) = _resolveInspectPaths(arguments);
       final prompt = (arguments['prompt'] as String?) ?? '';
       final stitchRequested = (arguments['stitch'] as bool?) ?? false;

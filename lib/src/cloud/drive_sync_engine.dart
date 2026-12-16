@@ -6,8 +6,11 @@ import 'package:crypto/crypto.dart';
 
 import '../env/execution_env.dart';
 import '../product/fa_product_config.dart';
+import 'cloud_session_synchronizer.dart';
 import 'drive_contract.dart';
 import 'drive_sync_store.dart';
+
+part 'drive_sync_auto_resolver.dart';
 
 typedef DriveUtcNow = DateTime Function();
 typedef DriveOperationId = String Function();
@@ -41,6 +44,7 @@ final class DriveSyncEngine {
     required this.store,
     required this.env,
     this.mode = DriveSyncMode.eager,
+    this.autoResolve = false,
     DriveUtcNow? now,
     DriveOperationId? operationId,
   }) : now = now ?? (() => DateTime.now().toUtc()),
@@ -54,6 +58,10 @@ final class DriveSyncEngine {
   /// byte-identical behaviour; [DriveSyncMode.lazy] records placeholders and
   /// downloads only through [hydrate].
   final DriveSyncMode mode;
+
+  /// Product opt-in. False retains durable manual conflicts and the explicit
+  /// keep-local/accept-remote APIs; true resolves them inside the FIFO flush.
+  final bool autoResolve;
 
   /// Single-flight guards for [hydrate] keyed by mount + collision key (E7).
   final _inFlight = <String, Future<DriveWorkspaceSnapshot>>{};
@@ -82,15 +90,19 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
-    Uint8List bytes,
-  ) => _serialize(() => _enqueueUpload(scope, identity, path, bytes));
+    Uint8List bytes, {
+    bool writeLocal = true,
+  }) => _serialize(
+    () => _enqueueUpload(scope, identity, path, bytes, writeLocal: writeLocal),
+  );
 
   Future<DriveWorkspaceSnapshot> _enqueueUpload(
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
-    Uint8List bytes,
-  ) async {
+    Uint8List bytes, {
+    required bool writeLocal,
+  }) async {
     _checkIdentity(scope, identity);
     provider.capabilities.requireUpload(bytes.length);
     var snapshot = await store.load(scope.mountKey);
@@ -158,21 +170,25 @@ final class DriveSyncEngine {
       ),
       expectedStorageRevision: snapshot.storageRevision,
     );
-    await _writeLocal(path, bytes);
+    if (writeLocal) await _writeLocal(path, bytes);
     return snapshot;
   }
 
   Future<DriveWorkspaceSnapshot> enqueueDelete(
     DriveMountScope scope,
     CloudIdentity identity,
-    DrivePath path,
-  ) => _serialize(() => _enqueueDelete(scope, identity, path));
+    DrivePath path, {
+    bool removeLocal = true,
+  }) => _serialize(
+    () => _enqueueDelete(scope, identity, path, removeLocal: removeLocal),
+  );
 
   Future<DriveWorkspaceSnapshot> _enqueueDelete(
     DriveMountScope scope,
     CloudIdentity identity,
-    DrivePath path,
-  ) async {
+    DrivePath path, {
+    required bool removeLocal,
+  }) async {
     _checkIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     final revision = snapshot.nextLocalRevision;
@@ -204,7 +220,9 @@ final class DriveSyncEngine {
       ),
       expectedStorageRevision: snapshot.storageRevision,
     );
-    (await env.remove(path.absolute, force: true)).getOrThrow();
+    if (removeLocal) {
+      (await env.remove(path.absolute, force: true)).getOrThrow();
+    }
     return snapshot;
   }
 
@@ -302,7 +320,32 @@ final class DriveSyncEngine {
         );
       }
       final file = snapshot.files[operation.path.absolute];
-      if (file?.status == DriveSyncStatus.conflict) break;
+      if (file?.status == DriveSyncStatus.conflict) {
+        if (!autoResolve) break;
+        final resolution = await _autoResolveHead(scope, identity, snapshot);
+        snapshot = resolution.snapshot;
+        if (!resolution.resolved) return snapshot;
+        continue;
+      }
+      // Re-saving identical bytes is a no-op, not a new Drive revision.
+      if (autoResolve &&
+          !operation.delete &&
+          file?.remoteRevision == operation.baseRevision &&
+          file?.remoteSha256 == operation.sha256) {
+        snapshot = await _autoCompleteWithoutRevision(
+          snapshot,
+          operation,
+          RemoteDriveItem(
+            path: operation.path,
+            revision: operation.baseRevision,
+            sha256: operation.sha256,
+            size: operation.bytes.length,
+            modifiedAt: now(),
+          ),
+          resolution: 'identical content already on Drive',
+        );
+        continue;
+      }
       final baseRevision = file?.remoteRevision ?? operation.baseRevision;
       DriveResult<RemoteDriveItem> result;
       if (operation.delete) {
@@ -346,6 +389,13 @@ final class DriveSyncEngine {
         );
       }
       if (!result.isOk) {
+        if (autoResolve &&
+            result.error!.kind == DriveErrorKind.preconditionFailed) {
+          final resolution = await _autoResolveHead(scope, identity, snapshot);
+          snapshot = resolution.snapshot;
+          if (!resolution.resolved) return snapshot;
+          continue;
+        }
         return _recordFlushFailure(
           scope,
           snapshot,
@@ -374,7 +424,8 @@ final class DriveSyncEngine {
         status: stillDirty ? DriveSyncStatus.syncing : DriveSyncStatus.synced,
         dirty: stillDirty,
         providerDetails: null,
-        retryAt: null,
+        clearAutoResolution: current.autoResolution == null,
+        clearRetryAt: true,
         lastSyncedAt: now(),
       );
       snapshot = await store.save(
@@ -529,6 +580,13 @@ final class DriveSyncEngine {
       } else {
         await _writeLocal(path, bytes);
       }
+    }
+    if (autoResolve &&
+        saved.pending.isNotEmpty &&
+        saved.files.values.any(
+          (file) => file.status == DriveSyncStatus.conflict,
+        )) {
+      return _flush(scope, identity);
     }
     return saved;
   }
@@ -1155,7 +1213,6 @@ final class DriveSyncEngine {
     bool delete = false,
     String? operationId,
   }) {
-    final sha = cryptoSha256(bytes);
     final id = operationId ?? this.operationId();
     final request = DriveUploadRequest(
       scope: scope,
@@ -1169,7 +1226,9 @@ final class DriveSyncEngine {
       operationId: id,
       path: path,
       bytes: bytes,
-      sha256: sha,
+      // DriveUploadRequest already hashes the payload for its fingerprint
+      // metadata; do not scan a large session a second time here.
+      sha256: request.sha256,
       fingerprint: driveOperationFingerprint(request),
       baseRevision: baseRevision,
       localRevision: localRevision,

@@ -32,6 +32,7 @@ import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/project_mount_flow.dart' show visibleFolderRoot;
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/screens/settings.dart';
@@ -243,6 +244,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = TrajectorySettingsScope.maybeOf(context);
+    if (store != null) widget.service.attachTrajectorySettingsStore(store);
+  }
+
+  @override
   void dispose() {
     widget.manager.removeListener(_onManagerChanged);
     widget.service.chatImageNotice.removeListener(_onImageNoticeChanged);
@@ -387,6 +395,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
     }
+    if (!mounted) return;
     unawaited(
       pushJsApp(
         context,
@@ -446,8 +455,12 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final service = widget.service;
+    final trajectoryEnabled =
+        TrajectorySettingsScope.maybeOf(context)?.enabled ??
+        service.trajectoryEnabled;
     return fa_ui.FaChatScreen(
       service: service,
+      features: fa_ui.FaChatFeatures(trajectory: trajectoryEnabled),
       title: widget.sessionTitle ?? context.l10n.appTitle,
       noticeBanner: _imageNoticeBanner,
       dynamicWidgetTileBuilder: _buildDynamicTile,

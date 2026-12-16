@@ -56,7 +56,32 @@ const mediaSlotOverrideFields = [
   'unsupported',
   'input',
   'output',
+  'wire',
 ];
+
+/// Transport dialect used by the `transcription` media slot. Existing
+/// configs omit the field and retain Whisper's multipart endpoint.
+enum TranscriptionWire {
+  whisperMultipart,
+  chatCompletionsAudio;
+
+  /// Stable declarative config/product-profile name.
+  String get wireName => switch (this) {
+    TranscriptionWire.whisperMultipart => 'whisperMultipart',
+    TranscriptionWire.chatCompletionsAudio => 'chatCompletionsAudio',
+  };
+}
+
+/// All accepted declarative [TranscriptionWire] names.
+const transcriptionWireNames = ['whisperMultipart', 'chatCompletionsAudio'];
+
+/// Tolerant JSON-store decoder: absent or legacy/unknown values preserve
+/// the historical Whisper transport. Strict product/YAML parsers validate
+/// against [transcriptionWireNames] before constructing their configs.
+TranscriptionWire transcriptionWireFromName(Object? value) =>
+    value == TranscriptionWire.chatCompletionsAudio.wireName
+    ? TranscriptionWire.chatCompletionsAudio
+    : TranscriptionWire.whisperMultipart;
 
 /// One media slot override in the CLI's `models:` config section: where ONE
 /// media modality is served when the main connection should not handle it.
@@ -83,6 +108,7 @@ final class MediaSlotModelConfig {
     this.unsupported = false,
     this.inputModalities = const [],
     this.outputModalities = const [],
+    this.wire = TranscriptionWire.whisperMultipart,
   });
 
   /// Parses one slot entry from yaml, strictly: unknown fields, missing
@@ -163,6 +189,18 @@ final class MediaSlotModelConfig {
         'models.slots.$slot.apiKeyName must be a non-empty string',
       );
     }
+    final rawWire = node['wire'];
+    if (rawWire != null && slot != 'transcription') {
+      throw ConfigException(
+        'models.slots.$slot.wire is supported only on the transcription slot',
+      );
+    }
+    if (rawWire != null &&
+        (rawWire is! String || !transcriptionWireNames.contains(rawWire))) {
+      throw ConfigException(
+        'models.slots.$slot.wire must be one of $transcriptionWireNames',
+      );
+    }
     return MediaSlotModelConfig(
       providerKind: relaxed
           ? _optString(node['providerKind'])
@@ -174,6 +212,7 @@ final class MediaSlotModelConfig {
       unsupported: unsupported,
       inputModalities: _parseModalities(node['input'], slot, 'input'),
       outputModalities: _parseModalities(node['output'], slot, 'output'),
+      wire: transcriptionWireFromName(rawWire),
     );
   }
 
@@ -246,6 +285,9 @@ final class MediaSlotModelConfig {
   /// Declared output modalities of the endpoint (e.g. `[image]`, `[video]`).
   final List<String> outputModalities;
 
+  /// Transcription transport; omitted from YAML for the legacy default.
+  final TranscriptionWire wire;
+
   /// True when this entry is the explicit main-connection opt-in and does
   /// not carry its own endpoint.
   bool get isMainConnectionOptIn => useMainConnection;
@@ -274,6 +316,9 @@ final class MediaSlotModelConfig {
     }
     if (outputModalities.isNotEmpty) {
       buffer.write('${indent}output: ${jsonEncode(outputModalities)}\n');
+    }
+    if (wire != TranscriptionWire.whisperMultipart) {
+      buffer.write('${indent}wire: ${jsonEncode(wire.wireName)}\n');
     }
   }
 

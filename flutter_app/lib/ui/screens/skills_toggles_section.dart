@@ -10,6 +10,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_ui/fa_ui.dart';
 
 /// The settings "Built-in skills" rows (issue #1151): one live switch per
@@ -50,7 +51,9 @@ class SkillsTogglesSection extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       Text(
-                        context.l10n.settingsSkillsTogglesHint,
+                        context.l10n.settingsSkillsTogglesHint(
+                          ProductConfigScope.of(context).agentName,
+                        ),
                         style: Theme.of(
                           context,
                         ).textTheme.bodySmall?.copyWith(color: tokens.ink2),

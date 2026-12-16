@@ -395,6 +395,45 @@ void main() {
       },
     );
 
+    test(
+      'transcription chatCompletionsAudio has emitted JSON/JS parity',
+      () async {
+        final json = _profile(
+          hostConnection: true,
+          mutate: (section) =>
+              (section! as Map<String, Object?>)
+                ..['mediaSlots'] = {
+                  'transcription': {
+                    'model': 'aiin/aiin_transcribe',
+                    'wire': 'chatCompletionsAudio',
+                  },
+                },
+        );
+        profile.writeAsStringSync(jsonEncode(json));
+        final output = '${temp.path}/transcription-wire';
+        await buildProductWeb(
+          profilePath: profile.path,
+          assetsPath: assets.path,
+          outputPath: output,
+          builder: (path) async => _fixtureShell(Directory(path)),
+        );
+        final emitted = File('$output/product_config.json').readAsStringSync();
+        final slot =
+            ((jsonDecode(emitted) as Map<String, Object?>)['hostConnection']
+                    as Map<String, Object?>)['mediaSlots']
+                as Map<String, Object?>;
+        expect(slot, {
+          'transcription': {
+            'model': 'aiin/aiin_transcribe',
+            'wire': 'chatCompletionsAudio',
+          },
+        });
+        final js = File('$output/product_config.js').readAsStringSync();
+        expect(js, contains('"wire":"chatCompletionsAudio"'));
+        expect(js, contains('"model":"aiin/aiin_transcribe"'));
+      },
+    );
+
     test('providerCatalog + signInUrl ride the emitted profile', () async {
       final json = _profile(hostConnection: true)
         ..['providerCatalog'] = 'host-only'
@@ -1236,15 +1275,19 @@ void main() {
     Map<String, Object?> driveSyncProfile({
       Object? driveSync,
       List<String>? flags,
+      bool autoResolve = false,
     }) => _profile()
       ..['featureFlags'] = flags ?? ['driveSync']
-      ..['driveSync'] = driveSync ?? validDriveSync;
+      ..['driveSync'] = driveSync ?? validDriveSync
+      ..['driveAutoResolve'] = autoResolve;
 
     test(
       'AC1: a declared block round-trips into the emitted profile with '
       'exactly its four public fields and enables the slot at runtime',
       () async {
-        profile.writeAsStringSync(jsonEncode(driveSyncProfile()));
+        profile.writeAsStringSync(
+          jsonEncode(driveSyncProfile(autoResolve: true)),
+        );
         final output = '${temp.path}/drive-sync-web';
         await buildProductWeb(
           profilePath: profile.path,
@@ -1277,6 +1320,8 @@ void main() {
         expect(webConfig.driveSyncConfig?.cacheBudgetBytes, 52428800);
         expect(webConfig.driveSyncConfig?.maxFileBytes, 4294967296);
         expect(webConfig.driveSyncEnabled, isTrue);
+        expect(runtime['driveAutoResolve'], isTrue);
+        expect(webConfig.driveAutoResolve, isTrue);
       },
     );
 

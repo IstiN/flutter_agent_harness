@@ -517,6 +517,7 @@ void main() {
         env: env,
         status: DriveSyncStatus.conflict,
         details: 'remote r2 raced local draft',
+        autoResolve: true,
       );
       await _pumpBrowser(
         tester,

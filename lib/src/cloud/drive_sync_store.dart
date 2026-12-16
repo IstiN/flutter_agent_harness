@@ -59,10 +59,10 @@ final class DriveOperationRecord {
     delete: delete,
   );
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({bool base64EncodeBytes = true}) => {
     'operationId': operationId,
     'path': path.absolute,
-    'bytes': base64Encode(bytes),
+    'bytes': base64EncodeBytes ? base64Encode(bytes) : bytes,
     'sha256': sha256,
     'fingerprint': fingerprint,
     'baseRevision': baseRevision,
@@ -104,6 +104,7 @@ final class DriveFileState {
     this.status = DriveSyncStatus.localOnly,
     this.dirty = false,
     this.providerDetails,
+    this.autoResolution,
     this.retryAt,
     this.lastSyncedAt,
     this.contentLocal = true,
@@ -122,6 +123,10 @@ final class DriveFileState {
   final DriveSyncStatus status;
   final bool dirty;
   final String? providerDetails;
+
+  /// Non-modal outcome of automatic conflict handling (merged/backed up).
+  /// Optional in the persisted schema so legacy snapshots decode unchanged.
+  final String? autoResolution;
   final DateTime? retryAt;
   final DateTime? lastSyncedAt;
 
@@ -161,12 +166,16 @@ final class DriveFileState {
     int? localRevision,
     String? localSha256,
     String? remoteRevision,
+    bool clearRemoteRevision = false,
     String? remoteSha256,
     bool clearRemoteSha256 = false,
     DriveSyncStatus? status,
     bool? dirty,
     String? providerDetails,
+    String? autoResolution,
+    bool clearAutoResolution = false,
     DateTime? retryAt,
+    bool clearRetryAt = false,
     DateTime? lastSyncedAt,
     bool? contentLocal,
     int? size,
@@ -178,14 +187,19 @@ final class DriveFileState {
     collisionKey: collisionKey,
     localRevision: localRevision ?? this.localRevision,
     localSha256: localSha256 ?? this.localSha256,
-    remoteRevision: remoteRevision ?? this.remoteRevision,
+    remoteRevision: clearRemoteRevision
+        ? null
+        : (remoteRevision ?? this.remoteRevision),
     remoteSha256: clearRemoteSha256
         ? null
         : (remoteSha256 ?? this.remoteSha256),
     status: status ?? this.status,
     dirty: dirty ?? this.dirty,
     providerDetails: providerDetails ?? this.providerDetails,
-    retryAt: retryAt ?? this.retryAt,
+    autoResolution: clearAutoResolution
+        ? null
+        : (autoResolution ?? this.autoResolution),
+    retryAt: clearRetryAt ? null : (retryAt ?? this.retryAt),
     lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
     contentLocal: contentLocal ?? this.contentLocal,
     size: size ?? this.size,
@@ -204,6 +218,7 @@ final class DriveFileState {
     'status': status.name,
     'dirty': dirty,
     'providerDetails': providerDetails,
+    'autoResolution': autoResolution,
     'retryAt': retryAt?.toUtc().toIso8601String(),
     'lastSyncedAt': lastSyncedAt?.toUtc().toIso8601String(),
     'contentLocal': contentLocal,
@@ -223,6 +238,7 @@ final class DriveFileState {
     status: DriveSyncStatus.values.byName(json['status']! as String),
     dirty: json['dirty']! as bool,
     providerDetails: json['providerDetails'] as String?,
+    autoResolution: json['autoResolution'] as String?,
     retryAt: json['retryAt'] is String
         ? DateTime.parse(json['retryAt']! as String).toUtc()
         : null,
@@ -294,14 +310,18 @@ final class DriveWorkspaceSnapshot {
     cursor: cursor ?? this.cursor,
   );
 
-  Map<String, Object?> payloadJson() => {
+  Map<String, Object?> payloadJson({bool base64EncodeBytes = true}) => {
     'schemaVersion': schemaVersion,
     'scopeKey': scopeKey,
     'nextLocalRevision': nextLocalRevision,
     'files': {
       for (final entry in files.entries) entry.key: entry.value.toJson(),
     },
-    'pending': pending.map((operation) => operation.toJson()).toList(),
+    'pending': pending
+        .map(
+          (operation) => operation.toJson(base64EncodeBytes: base64EncodeBytes),
+        )
+        .toList(),
     'cursor': cursor,
   };
 

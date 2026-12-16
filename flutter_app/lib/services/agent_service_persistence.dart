@@ -114,7 +114,7 @@ extension AgentServicePersistence on AgentService {
       // trajectory ledger (builder keys them by turn/step).
       final record = await session.getEntry(id);
       if (record != null) {
-        trajectoryFeed.append(record);
+        if (trajectoryEnabled) trajectoryFeed.append(record);
         // The view branch accumulates own-run records too — a rebuild
         // while deep-paged must not drop the tail rows the user just
         // watched stream in (issue #135 round 2).

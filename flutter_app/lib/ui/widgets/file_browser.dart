@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+import 'package:fa/ui/widgets/drive_panel.dart' show DriveQuotaBar;
 import 'package:fa/ui/widgets/file_preview.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart'
     show MessengerGlassUnderlay;
@@ -37,6 +38,7 @@ ProjectFolderOps? _defaultProjectFolderOps() => defaultProjectFolderOps();
 /// Width of the file browser panel (right side panel on wide layouts, end
 /// drawer on narrow ones).
 const double kFileBrowserPanelWidth = 300;
+const double _kDriveQuotaBarHeight = 36;
 
 /// File browser over the agent's [ExecutionEnv].
 ///
@@ -382,13 +384,16 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       oldWidget.filterController?.removeListener(_onFilterChanged);
       _search.addListener(_onFilterChanged);
     }
-    // The host swapped the session under an open panel: jump to the new
-    // session's folder (the same resolution [initialPath] documents).
-    if (oldWidget.initialPath != widget.initialPath) {
+    // The host swapped the session or its decorated env under an open
+    // panel: drop every entry/preview from the old namespace, even when the
+    // initialPath string is identical, then list through the new env.
+    if (!identical(oldWidget.env, widget.env) ||
+        oldWidget.initialPath != widget.initialPath) {
       _segments
         ..clear()
         ..addAll(_initialSegments(widget.initialPath));
       _preview = null;
+      _entries = null;
       _load();
     }
   }
@@ -783,10 +788,26 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
             name: info.name,
             htmlPreviewBuilder: widget.htmlPreviewBuilder,
             fsRevision: widget.fsRevision,
+            onChanged: _load,
           ),
         ),
       );
     }
+  }
+
+  Future<void> _inlinePreviewDeleted() async {
+    if (!mounted) return;
+    setState(() => _preview = null);
+    await _load();
+  }
+
+  Future<void> _inlinePreviewDeleteStale() async {
+    if (!mounted || _preview == null) return;
+    setState(() => _previewRevision++);
+  }
+
+  void _closeInlinePreview() {
+    setState(() => _preview = null);
   }
 
   void _showSnack(String message, {bool error = false}) {
@@ -936,10 +957,14 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
         widget.recentFolders?.isNotEmpty == true &&
         widget.onOpenRecentFolder != null;
     final hasIdentity = hasRecents || _mountEnv?.mountedRoot != null;
+    final driveController = widget.driveSyncController;
+    final driveHeight = driveController == null
+        ? 0.0
+        : 28.0 + (driveController.quota == null ? 0.0 : _kDriveQuotaBarHeight);
     final chromeHeight =
         (widget.showHeader ? 52.0 : 0.0) +
         (hasIdentity ? 32.0 : 0.0) +
-        (widget.driveSyncController == null ? 0.0 : 28.0) +
+        driveHeight +
         44.0 +
         1.0;
     return Material(
@@ -1070,10 +1095,15 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   Widget _buildDriveSyncStatus(DriveSyncController controller) {
     final state = controller.overallState;
     final colors = FahColors.of(context);
-    // gh-2631 R3/AC6: error bands name the provider detail — the quota
-    // band carries the actual limit, the re-auth band the stale-fence
-    // reason. Conflicts auto-resolve remotely and never show version choices.
-    final detail = _driveBandDetail(state);
+    // gh-2631 R3/AC6: error bands name the provider detail. Auto policy
+    // reports its merged/backup outcome here and never shows version choices.
+    final detail =
+        _driveBandDetail(state) ?? (controller.retrying ? 'retrying' : null);
+    final displayStatus =
+        controller.engine.autoResolve &&
+            state.status == DriveSyncStatus.conflict
+        ? DriveSyncStatus.syncing
+        : state.status;
     final statusRow = SizedBox(
       height: 28,
       child: InkWell(
@@ -1083,14 +1113,16 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
           child: Row(
             children: [
               FaIcon(
-                _driveStatusIcon(state.status),
+                _driveStatusIcon(displayStatus),
                 size: 15,
                 color: colors.text.withValues(alpha: .65),
               ),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  _driveStatusText(state.status),
+                  controller.signedOut
+                      ? context.l10n.driveOfflineBanner
+                      : _driveStatusText(displayStatus),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1107,10 +1139,18 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     );
     return SizedBox(
       key: const ValueKey('fileBrowserDriveSyncStatus'),
-      height: _driveStatusHeight(detail: detail != null),
+      height:
+          _driveStatusHeight(detail: detail != null) +
+          (controller.quota == null ? 0 : _kDriveQuotaBarHeight),
       child: Column(
         children: [
           statusRow,
+          if (controller.quota case final quota?)
+            DriveQuotaBar(
+              quota: quota,
+              colors: colors,
+              padding: const EdgeInsets.fromLTRB(34, 0, 12, 6),
+            ),
           if (detail != null)
             Padding(
               key: const ValueKey('fileBrowserDriveSyncDetail'),
@@ -1144,6 +1184,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   /// status (the quota limit, the stale-fence reason, the permanent
   /// failure). Null = no extra line (synced/syncing/localOnly/conflict).
   static String? _driveBandDetail(DriveSyncState state) {
+    if (state.autoResolution != null) return state.autoResolution;
     if (state.providerDetails == null) return null;
     return switch (state.status) {
       DriveSyncStatus.quotaExceeded ||
@@ -1168,7 +1209,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
 
   Future<void> _syncDrive(DriveSyncController controller) async {
     try {
-      if (controller.firstConflict == null) {
+      if (controller.engine.autoResolve || controller.firstConflict == null) {
         await controller.synchronize();
       }
       if (!mounted) return;
@@ -1447,6 +1488,8 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
           path: preview.path,
           name: preview.name,
           htmlPreviewBuilder: widget.htmlPreviewBuilder,
+          onClose: _closeInlinePreview,
+          onStale: _load,
         ),
       );
     }
@@ -1628,7 +1671,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
             _chromeIconButton(
               icon: Icons.arrow_back,
               tooltip: context.l10n.filesBackTooltip,
-              onPressed: () => setState(() => _preview = null),
+              onPressed: _closeInlinePreview,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1642,6 +1685,13 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+            FilePreviewDeleteAction(
+              env: widget.env,
+              path: preview.path,
+              name: preview.name,
+              onDeleted: _inlinePreviewDeleted,
+              onStale: _inlinePreviewDeleteStale,
             ),
           ],
         ),

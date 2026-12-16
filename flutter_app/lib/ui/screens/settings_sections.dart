@@ -21,6 +21,7 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
 import 'package:fa/services/theme_packs.dart';
 import 'package:fa/services/upload_picker_stub.dart'
@@ -142,6 +143,32 @@ class ImagePreviewsSection extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// App-wide trajectory capture preference. The same store gates the chat
+/// action and every attached service's feed/request persistence. Turning it
+/// off retains all existing session and trajectory data.
+class TrajectorySettingsSection extends StatelessWidget {
+  const TrajectorySettingsSection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = TrajectorySettingsScope.maybeOf(context);
+    if (store == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => SettingsGroup(
+        children: [
+          SettingsSwitchRow(
+            value: store.enabled,
+            onChanged: (enabled) => unawaited(store.setEnabled(enabled)),
+            title: Text(context.l10n.settingsTrajectoryLabel),
+            subtitle: Text(context.l10n.settingsTrajectoryHint),
+          ),
+        ],
+      ),
     );
   }
 }

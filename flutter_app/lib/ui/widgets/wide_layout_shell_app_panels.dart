@@ -554,6 +554,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     for (final app in product.flutterApps) {
       if (app.id == entry.appId) return app.title;
     }
-    return entry.title ?? panelJsrApps[entry.appId]?.name ?? entry.appId;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    return entry.titleFor(locale) ??
+        panelJsrApps[entry.appId]?.displayName(locale) ??
+        entry.appId;
   }
 }

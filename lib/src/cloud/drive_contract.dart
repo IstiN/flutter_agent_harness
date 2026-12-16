@@ -460,6 +460,7 @@ final class DriveSyncState {
     this.operationId,
     this.providerOperationId,
     this.providerDetails,
+    this.autoResolution,
     this.retryAt,
     this.lastSyncedAt,
   });
@@ -473,6 +474,7 @@ final class DriveSyncState {
       operationId = null,
       providerOperationId = null,
       providerDetails = reason,
+      autoResolution = null,
       retryAt = null,
       lastSyncedAt = null;
 
@@ -484,6 +486,7 @@ final class DriveSyncState {
   final String? operationId;
   final String? providerOperationId;
   final String? providerDetails;
+  final String? autoResolution;
   final DateTime? retryAt;
   final DateTime? lastSyncedAt;
 
@@ -500,6 +503,7 @@ final class DriveSyncState {
       operationId: operationId,
       providerOperationId: error.providerOperationId,
       providerDetails: error.message,
+      autoResolution: autoResolution,
       retryAt: error.retryAfter == null || now == null
           ? null
           : now.add(error.retryAfter!),

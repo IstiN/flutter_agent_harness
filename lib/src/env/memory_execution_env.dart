@@ -163,17 +163,42 @@ final class MemoryFileSystem
     int? maxLines,
   }) async {
     if (maxLines != null && maxLines <= 0) return const Ok([]);
-    final result = await readTextFile(path);
+    final result = await _readFile(path);
     if (result.isErr) return Err(result.errorOrNull!);
-    var content = result.valueOrNull!;
+    final bytes = result.valueOrNull!.bytes;
+
+    // A newline byte cannot occur inside a multi-byte UTF-8 sequence, so the
+    // required prefix can be located before decoding. In particular, a
+    // malformed (and potentially very large) transcript tail is never
+    // decoded when the requested lines end before it.
+    var cutoff = bytes.length;
+    var newlines = 0;
+    var foundLimit = false;
+    if (maxLines != null) {
+      for (var i = 0; i < bytes.length; i++) {
+        if (bytes[i] != 0x0a || ++newlines != maxLines) continue;
+        cutoff = i;
+        foundLimit = true;
+        break;
+      }
+    }
+    final prefix = cutoff == bytes.length
+        ? bytes
+        : Uint8List.sublistView(bytes, 0, cutoff);
+    var content = utf8.decode(prefix);
+    if (foundLimit) {
+      // The delimiter itself is excluded above. At EOF the historical
+      // trailing-newline rule turns a file containing just "\n" into no
+      // lines; before EOF that same newline is an empty FIRST line.
+      if (content.isEmpty && cutoff == bytes.length - 1) {
+        return const Ok([]);
+      }
+      return Ok(content.split('\n'));
+    }
     if (content.endsWith('\n')) {
       content = content.substring(0, content.length - 1);
     }
-    final lines = content.isEmpty ? <String>[] : content.split('\n');
-    if (maxLines != null && lines.length > maxLines) {
-      return Ok(lines.sublist(0, maxLines));
-    }
-    return Ok(lines);
+    return Ok(content.isEmpty ? <String>[] : content.split('\n'));
   }
 
   @override

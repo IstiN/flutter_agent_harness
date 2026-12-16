@@ -145,6 +145,60 @@ void main() {
     });
 
     test(
+      'readTextLines bounded read ignores a huge malformed UTF-8 tail',
+      () async {
+        final header = utf8.encode('first\nsecond\n');
+        final bytes = Uint8List(header.length + 4 * 1024 * 1024);
+        bytes.setRange(0, header.length, header);
+        bytes.fillRange(header.length, bytes.length, 0xff);
+        await fs.writeBinaryFile('/work/huge.jsonl', bytes);
+
+        expect(
+          (await fs.readTextLines(
+            '/work/huge.jsonl',
+            maxLines: 2,
+          )).getOrThrow(),
+          ['first', 'second'],
+        );
+        // Asking for the tail (or the whole file) retains strict UTF-8 behavior.
+        await expectLater(
+          fs.readTextLines('/work/huge.jsonl', maxLines: 3),
+          throwsA(isA<FormatException>()),
+        );
+        await expectLater(
+          fs.readTextLines('/work/huge.jsonl'),
+          throwsA(isA<FormatException>()),
+        );
+      },
+    );
+
+    test('readTextLines bounded reads preserve empty-line semantics', () async {
+      await fs.writeFile('/work/empty-lines.txt', '\nnext');
+      expect(
+        (await fs.readTextLines(
+          '/work/empty-lines.txt',
+          maxLines: 1,
+        )).getOrThrow(),
+        [''],
+      );
+      expect(
+        (await fs.readTextLines(
+          '/work/empty-lines.txt',
+          maxLines: 2,
+        )).getOrThrow(),
+        ['', 'next'],
+      );
+      await fs.writeFile('/work/only-newline.txt', '\n');
+      expect(
+        (await fs.readTextLines(
+          '/work/only-newline.txt',
+          maxLines: 1,
+        )).getOrThrow(),
+        isEmpty,
+      );
+    });
+
+    test(
       'absolutePath resolves relatives against cwd and normalizes',
       () async {
         expect(

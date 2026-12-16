@@ -12,7 +12,8 @@ import 'package:fa/ui/widgets/html_preview_stub.dart'
 import 'package:fa/ui/markdown_style.dart';
 import 'package:fa/ui/widgets/media_player.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
-import 'package:fa_ui/fa_ui.dart' show FaButton, FaButtonVariant;
+import 'package:fa_ui/fa_ui.dart'
+    show FaButton, FaButtonVariant, showFahErrorSnack;
 
 /// Files larger than this are never loaded for preview (4 MB).
 const int kPreviewReadCapBytes = 4 * 1024 * 1024;
@@ -100,7 +101,7 @@ bool _looksBinary(Uint8List bytes) {
   return false;
 }
 
-enum _PreviewState { loading, text, image, audio, video, info, error }
+enum _PreviewState { loading, text, image, audio, video, info, error, missing }
 
 /// Rich rendering available for a text file beyond the raw source view.
 enum _RichKind {
@@ -137,6 +138,8 @@ class FilePreviewView extends StatefulWidget {
     this.htmlPreviewBuilder,
     this.audioControllerFactory,
     this.videoControllerFactory,
+    this.onClose,
+    this.onStale,
   });
 
   /// The environment to read the file from.
@@ -156,6 +159,13 @@ class FilePreviewView extends StatefulWidget {
   /// fakes (the real defaults use audioplayers / video_player).
   final SandboxAudioControllerFactory? audioControllerFactory;
   final SandboxVideoControllerFactory? videoControllerFactory;
+
+  /// Closes this preview after a stale-file message. Both Files surfaces
+  /// supply it; standalone embedders may omit the close action.
+  final VoidCallback? onClose;
+
+  /// Invalidates/reloads the owning Files listing when the path is stale.
+  final Future<void> Function()? onStale;
 
   @override
   State<FilePreviewView> createState() => _FilePreviewViewState();
@@ -186,6 +196,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   }
 
   Future<void> _load() async {
+    if (_state != _PreviewState.loading) {
+      setState(() => _state = _PreviewState.loading);
+    }
     try {
       final bytes = await _readPreviewBytes();
       if (bytes == null) return;
@@ -215,8 +228,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     if (!mounted) return null;
     final info = infoResult.valueOrNull;
     if (info == null) {
-      _showError(
-        infoResult.errorOrNull?.message ?? context.l10n.filePreviewCannotStat,
+      await _showReadError(
+        infoResult.errorOrNull,
+        context.l10n.filePreviewCannotStat,
       );
       return null;
     }
@@ -229,8 +243,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     if (!mounted) return null;
     final bytes = bytesResult.valueOrNull;
     if (bytes == null) {
-      _showError(
-        bytesResult.errorOrNull?.message ?? context.l10n.filePreviewCannotRead,
+      await _showReadError(
+        bytesResult.errorOrNull,
+        context.l10n.filePreviewCannotRead,
       );
       return null;
     }
@@ -295,6 +310,19 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     });
   }
 
+  Future<void> _showReadError(FileError? error, String fallback) async {
+    final hydrationFailure =
+        error?.cause is FileError || error?.cause is DriveProviderException;
+    if (error?.code == FileErrorCode.notFound && !hydrationFailure) {
+      setState(() => _state = _PreviewState.missing);
+      await widget.onStale?.call();
+      return;
+    }
+    // Genuine hydration/backend failures stay visible with their typed
+    // message; only an ordinary missing path becomes the stale-file UI.
+    _showError(error?.message ?? fallback);
+  }
+
   void _showError(String message) {
     setState(() {
       _message = message;
@@ -319,6 +347,10 @@ class _FilePreviewViewState extends State<FilePreviewView> {
         iconColor: theme.colorScheme.error,
         title: context.l10n.filePreviewLoadError,
         detail: _message,
+      ),
+      _PreviewState.missing => _MissingFileMessage(
+        onRetry: _load,
+        onClose: widget.onClose,
       ),
       _PreviewState.info => _CenteredMessage(
         icon: Icons.insert_drive_file_outlined,
@@ -472,6 +504,61 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   }
 }
 
+class _MissingFileMessage extends StatelessWidget {
+  const _MissingFileMessage({required this.onRetry, this.onClose});
+
+  final Future<void> Function() onRetry;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.find_in_page_outlined,
+              size: 40,
+              color: theme.disabledColor,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.l10n.filePreviewNotFound,
+              style: theme.textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FaButton(
+                  key: const ValueKey('filePreviewMissingRetry'),
+                  variant: FaButtonVariant.secondary,
+                  icon: Icons.refresh,
+                  label: context.l10n.filesRetryButton,
+                  onPressed: onRetry,
+                ),
+                if (onClose != null)
+                  FaButton(
+                    key: const ValueKey('filePreviewMissingClose'),
+                    variant: FaButtonVariant.ghost,
+                    icon: Icons.arrow_back,
+                    label: context.l10n.filesBackTooltip,
+                    onPressed: onClose,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _CenteredMessage extends StatelessWidget {
   const _CenteredMessage({
     required this.icon,
@@ -516,13 +603,108 @@ class _CenteredMessage extends StatelessWidget {
   }
 }
 
+/// Delete action shared by the inline Files chrome and routed preview app
+/// bar. It deliberately removes through the preview's decorated [env], so a
+/// Drive-backed delete enters the same outbox as every other env mutation.
+final class FilePreviewDeleteAction extends StatefulWidget {
+  const FilePreviewDeleteAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+    required this.onDeleted,
+    required this.onStale,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+
+  /// Closes the preview and reloads its owning Files listing.
+  final Future<void> Function() onDeleted;
+
+  /// Rebuilds the preview after a missing delete; its stat then renders the
+  /// stale-file retry/close UI and invalidates the listing.
+  final Future<void> Function() onStale;
+
+  @override
+  State<FilePreviewDeleteAction> createState() =>
+      _FilePreviewDeleteActionState();
+}
+
+final class _FilePreviewDeleteActionState
+    extends State<FilePreviewDeleteAction> {
+  bool _deleting = false;
+
+  Future<void> _confirmAndDelete() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(context.l10n.filePreviewDeleteConfirmation(widget.name)),
+        actions: [
+          TextButton(
+            key: const ValueKey('filePreviewDeleteCancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(context.l10n.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('filePreviewDeleteConfirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(context.l10n.commonDelete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final result = await widget.env.remove(widget.path);
+      if (!mounted) return;
+      final error = result.errorOrNull;
+      if (result.isOk) {
+        await widget.onDeleted();
+      } else if (error?.code == FileErrorCode.notFound) {
+        await widget.onStale();
+      } else if (mounted) {
+        _showDeleteError(error?.message ?? context.l10n.filePreviewLoadError);
+      }
+    } on Object catch (error) {
+      if (mounted) _showDeleteError(error.toString());
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  void _showDeleteError(String error) {
+    showFahErrorSnack(
+      context,
+      context.l10n.filePreviewDeleteFailed(widget.name, error),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('filePreviewDelete'),
+      tooltip: context.l10n.commonDelete,
+      onPressed: _deleting ? null : _confirmAndDelete,
+      icon: _deleting
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.delete_outline),
+    );
+  }
+}
+
 /// Full-screen wrapper around [FilePreviewView], pushed as a route on narrow
 /// layouts.
 ///
 /// When [fsRevision] is provided, the preview reloads itself whenever the
 /// revision changes (the agent may have mutated the viewed file) — the new
 /// [ValueKey] forces a fresh [FilePreviewView] that re-reads the file.
-class FilePreviewScreen extends StatelessWidget {
+class FilePreviewScreen extends StatefulWidget {
   const FilePreviewScreen({
     super.key,
     required this.env,
@@ -532,6 +714,7 @@ class FilePreviewScreen extends StatelessWidget {
     this.fsRevision,
     this.audioControllerFactory,
     this.videoControllerFactory,
+    this.onChanged,
   });
 
   /// The environment to read the file from.
@@ -556,18 +739,50 @@ class FilePreviewScreen extends StatelessWidget {
   final SandboxAudioControllerFactory? audioControllerFactory;
   final SandboxVideoControllerFactory? videoControllerFactory;
 
+  /// Reloads the Files listing behind this route after deletion/staleness.
+  final Future<void> Function()? onChanged;
+
+  @override
+  State<FilePreviewScreen> createState() => _FilePreviewScreenState();
+}
+
+final class _FilePreviewScreenState extends State<FilePreviewScreen> {
+  int _previewRevision = 0;
+
+  Future<void> _handleDeleted() async {
+    Navigator.of(context).pop();
+    await widget.onChanged?.call();
+  }
+
+  Future<void> _handleStaleDelete() async {
+    setState(() => _previewRevision++);
+  }
+
+  void _close() {
+    Navigator.of(context).maybePop();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: faAppBar(
         context: context,
-        title: Text(name, overflow: TextOverflow.ellipsis),
+        title: Text(widget.name, overflow: TextOverflow.ellipsis),
+        actions: [
+          FilePreviewDeleteAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+            onDeleted: _handleDeleted,
+            onStale: _handleStaleDelete,
+          ),
+        ],
       ),
       body: SafeArea(
-        child: fsRevision == null
+        child: widget.fsRevision == null
             ? _preview(0)
             : ValueListenableBuilder<int>(
-                valueListenable: fsRevision!,
+                valueListenable: widget.fsRevision!,
                 builder: (context, revision, _) => _preview(revision),
               ),
       ),
@@ -576,13 +791,15 @@ class FilePreviewScreen extends StatelessWidget {
 
   Widget _preview(int revision) {
     return FilePreviewView(
-      key: ValueKey('$path#$revision'),
-      env: env,
-      path: path,
-      name: name,
-      htmlPreviewBuilder: htmlPreviewBuilder,
-      audioControllerFactory: audioControllerFactory,
-      videoControllerFactory: videoControllerFactory,
+      key: ValueKey('${widget.path}#$revision#$_previewRevision'),
+      env: widget.env,
+      path: widget.path,
+      name: widget.name,
+      htmlPreviewBuilder: widget.htmlPreviewBuilder,
+      audioControllerFactory: widget.audioControllerFactory,
+      videoControllerFactory: widget.videoControllerFactory,
+      onClose: _close,
+      onStale: widget.onChanged,
     );
   }
 }

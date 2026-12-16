@@ -533,6 +533,7 @@ void main() {
 
   test('UT-WIRE-QUOTA-1: the wire-time extension quota seeds maxFileBytes '
       'and the binding readiness (R4)', () async {
+    var used = 1024;
     final inner = MemoryExecutionEnv();
     final wrapped = DriveSyncWiring.wrapIfNeeded(
       _ainProduct(),
@@ -545,7 +546,7 @@ void main() {
       syncEnv: wrapped,
       driveBridge: _bridgeWithRegistration(
         invoke: (method, args) async => switch (method) {
-          'quota' => {'used': 1024, 'limit': 524280},
+          'quota' => {'used': used, 'limit': 524280},
           'list' => {'items': []},
           _ => null,
         },
@@ -565,6 +566,12 @@ void main() {
       wiring.controller!.engine.provider.capabilities.maxFileBytes,
       524280,
     );
+    await wiring.controller!.refresh();
+    expect(wiring.controller!.quota!.used, 1024);
+    expect(wiring.controller!.quota!.limit, 524280);
+    used = 2048;
+    await wiring.controller!.pull();
+    expect(wiring.controller!.quota!.used, 2048);
     wiring.dispose();
   });
 
@@ -656,6 +663,39 @@ void main() {
       expect(mapped[0]?.absolute, '/drive/memory/x');
       expect(mapped[1]?.absolute, '/drive/memory/x');
       expect(mapped[2]?.absolute, '/drive');
+      wiring.dispose();
+    });
+
+    testWidgets('relative badge paths resolve through the live session cwd', (
+      tester,
+    ) async {
+      final inner = MemoryExecutionEnv(cwd: '/chats/A');
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        _ainProduct(),
+        inner,
+        platformSupported: () => true,
+      )!;
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: inner,
+        syncEnv: wrapped,
+        driveBridge: _bridgeWithRegistration(),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      final mapped = await pumpAndMap(
+        tester,
+        wiring,
+        envPaths: const ['note.md', '/chats/A/legacy.md'],
+      );
+      expect(mapped[0]?.absolute, '/drive/chats/A/note.md');
+      expect(
+        mapped[1]?.absolute,
+        '/drive/chats/A/legacy.md',
+        reason: 'absolute legacy chat paths retain their namespace',
+      );
       wiring.dispose();
     });
 

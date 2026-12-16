@@ -50,6 +50,7 @@ import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
 import 'package:fa/services/theme_packs.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/web/sandbox_url_strategy.dart';
 import 'package:fa/services/office/office_boot.dart';
 import 'package:fa/services/office/office_fetch_bridge.dart';
@@ -78,6 +79,7 @@ final class BootStores {
     required this.taskModels,
     required this.onDeviceConfig,
     required this.imagePreviews,
+    required this.trajectorySettings,
     required this.networkWallet,
     required this.networkMode,
     required this.networkSessions,
@@ -123,6 +125,9 @@ final class BootStores {
 
   /// The image-preview preference store.
   final ImagePreviewStore imagePreviews;
+
+  /// Product default + persisted user override for trajectory capture.
+  final TrajectorySettingsStore trajectorySettings;
 
   /// The fa_network device key wallet (issue #955).
   final KeyWallet networkWallet;
@@ -387,6 +392,13 @@ Future<BootStores> loadBootStores(
   BootSteps.begin('storage:imagePreviews');
   await imagePreviews.load();
   BootSteps.mark('storage:imagePreviews');
+  final trajectorySettings = TrajectorySettingsStore(
+    env,
+    defaultEnabled: productConfig.trajectoryEnabledByDefault,
+  );
+  BootSteps.begin('storage:trajectorySettings');
+  await trajectorySettings.load();
+  BootSteps.mark('storage:trajectorySettings');
   // fa_ui's provider UI resolves named keys through the app's chain
   // (dart-defines → saved keys → .env), exactly like the connection form.
   FaUiHost.keyResolver = (name) => settingsKeyEnv(name, sessionKeys);
@@ -474,6 +486,7 @@ Future<BootStores> loadBootStores(
     taskModels: taskModels,
     onDeviceConfig: onDeviceConfig,
     imagePreviews: imagePreviews,
+    trajectorySettings: trajectorySettings,
     networkWallet: networkWallet,
     networkMode: networkMode,
     networkSessions: networkSessions,

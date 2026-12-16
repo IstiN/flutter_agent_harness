@@ -158,15 +158,18 @@ void main() {
     Duration flushDebounce = const Duration(milliseconds: 20),
     Duration pullInterval = const Duration(milliseconds: 30),
     Duration retryDelay = const Duration(milliseconds: 20),
+    Future<DriveQuota> Function()? quotaReader,
+    double Function()? retryJitter,
   }) async {
     final provider = CountingProvider();
     final store = MemoryDriveSyncStore();
+    var operationIds = 0;
     final engine = DriveSyncEngine(
       provider: provider,
       store: store,
       env: MemoryExecutionEnv(),
       mode: DriveSyncMode.lazy,
-      operationId: () => 'op-ctrl-${store.hashCode}-${provider.uploadCalls}',
+      operationId: () => 'op-ctrl-${store.hashCode}-${++operationIds}',
     );
     final controller = DriveSyncController(
       engine: engine,
@@ -176,6 +179,8 @@ void main() {
       flushDebounce: flushDebounce,
       pullInterval: pullInterval,
       retryDelay: retryDelay,
+      retryJitter: retryJitter,
+      quotaReader: quotaReader,
     );
     return (controller, engine, provider, store);
   }
@@ -330,6 +335,49 @@ void main() {
   );
 
   test(
+    'quota refreshes after refresh, pull, local mutation and flush',
+    () async {
+      var used = 10;
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          return DriveQuota(used: used, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await controller.refresh();
+      expect(controller.quota!.used, 10);
+      expect(controller.quota!.limit, 100);
+      used = 20;
+      await controller.pull();
+      expect(controller.quota!.used, 20);
+      used = 30;
+      await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
+      expect(controller.quota!.used, 30);
+      used = 40;
+      await controller.flush();
+      expect(controller.quota!.used, 40);
+      expect(provider.uploadCalls, 1);
+      expect(quotaReads, 4);
+    },
+  );
+
+  test(
+    'quota-less controller keeps quota null through every operation',
+    () async {
+      final (controller, _, _, _) = await makeController();
+      addTearDown(controller.dispose);
+      await controller.refresh();
+      await controller.pull();
+      await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
+      await controller.flush();
+      expect(controller.quota, isNull);
+    },
+  );
+
+  test(
     'IT-AUTH-1: signed out — zero network, writes queue, sign-in flushes (AC8)',
     () async {
       final (controller, engine, provider, _) = await makeController(
@@ -420,17 +468,6 @@ void main() {
           expectedStorageRevision: snapshot.storageRevision,
         );
         await controller.refresh();
-        if (status == DriveSyncStatus.conflict) {
-          // A conflict is never a question for the user any more:
-          // refresh() accepts the remote revision silently (owner
-          // requirement — no «keep local / use remote» prompt).
-          expect(
-            controller.overallState.status,
-            isNot(DriveSyncStatus.conflict),
-            reason: 'conflicts are auto-resolved on refresh',
-          );
-          continue;
-        }
         expect(
           controller.overallState.status,
           status,
@@ -488,6 +525,42 @@ void main() {
       DriveSyncStatus.synced,
     );
   });
+
+  test(
+    '37 transient FIFO operations drain to zero without starvation',
+    () async {
+      final (controller, engine, provider, _) = await makeController(
+        flushDebounce: const Duration(milliseconds: 1),
+        retryDelay: const Duration(milliseconds: 1),
+        retryJitter: () => 0,
+      );
+      addTearDown(controller.dispose);
+      provider.failUploads = 37;
+      final paths = [
+        for (var i = 0; i < 37; i++) DrivePath.parse('/drive/backlog/$i.txt'),
+      ];
+      for (var i = 0; i < paths.length; i++) {
+        await controller.enqueueUpload(paths[i], bytesOf('payload-$i'));
+      }
+      expect(controller.pendingCount, 37);
+      expect(controller.stateFor(paths.first).localRevision, '1');
+
+      controller.scheduleFlush();
+      var settled = await engine.store.load(testDriveScope.mountKey);
+      for (var i = 0; i < 150 && settled.pending.isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        settled = await engine.store.load(testDriveScope.mountKey);
+      }
+      expect(settled.pending, isEmpty);
+      expect(
+        provider.uploadCalls,
+        74,
+        reason: '37 transient failures + 37 commits',
+      );
+      expect(controller.pendingCount, 0);
+      expect(controller.lastError, isNull);
+    },
+  );
 
   test(
     'UT-TIMER-2: a failing initial pull keeps the periodic cadence alive',

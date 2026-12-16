@@ -278,7 +278,21 @@
   "filePreviewCannotRead": "Cannot read file",
   "filePreviewCannotStat": "Cannot stat file",
   "filePreviewDecodeError": "Could not decode image",
+  "filePreviewDeleteConfirmation": "Delete {name}? This cannot be undone.",
+  "@filePreviewDeleteConfirmation": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "filePreviewDeleteFailed": "Could not delete {name}: {error}",
+  "@filePreviewDeleteFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
   "filePreviewLoadError": "Could not load file",
+  "filePreviewNotFound": "This file is no longer available. Refresh the file list or close the preview.",
   "filePreviewNoPreview": "No preview available",
   "filePreviewEdit": "Edit",
   "filePreviewSave": "Save",
@@ -726,7 +740,14 @@
   "settingsSkillsAccess": "Skills access",
   "settingsSkillsAccessHint": "Reuse skills Claude, Copilot or Codex left in the project folder (.claude, .github, .codex)",
   "settingsSkillsToggles": "Built-in skills",
-  "settingsSkillsTogglesHint": "Enable or disable the skills that ship with Fa",
+  "settingsSkillsTogglesHint": "Enable or disable the skills that ship with {agentName}",
+  "@settingsSkillsTogglesHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "skillsAccessAsk": "Ask",
   "skillsAccessAllowed": "Allowed",
   "skillsAccessDenied": "Denied",
@@ -739,6 +760,8 @@
   "settingsChatTextLabel": "Chat text size",
   "settingsImagePreviewsLabel": "High-quality image previews",
   "settingsImagePreviewsHelper": "Decode chat image previews at full resolution. Off keeps the faster 600px downscale.",
+  "settingsTrajectoryLabel": "Trajectory",
+  "settingsTrajectoryHint": "Capture detailed model requests and tool activity for the trajectory viewer. Off stops new capture; existing data is kept.",
   "settingsThemeLight": "Light",
   "settingsThemeSystem": "System",
   "settingsStartChat": "Start chat",
@@ -840,7 +863,14 @@
   "workspaceDialogRestrictTools": "Restrict tools to this folder",
   "workspaceDialogRestrictToolsHint": "Disable anything that would read or write outside the mounted folder. Off-project attempts will be blocked (and a dialog will ask you to approve them once that flow is wired up).",
   "toolsAvailabilityTitle": "Tools",
-  "toolsAvailabilityHint": "Turn tools off or on for Fa — applies immediately, no restart.",
+  "toolsAvailabilityHint": "Turn tools off or on for {agentName} — applies immediately, no restart.",
+  "@toolsAvailabilityHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "settingsRedaction": "Secret redaction",
   "settingsRedactionHint": "Mask API keys and secrets in everything Fa sends or stores. Applies immediately, no restart.",
   "toolsAvailabilityUnavailable": "Unavailable: {reason}",

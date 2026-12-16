@@ -42,6 +42,41 @@ extension AgentServiceSessions on AgentService {
     modelEnvVar: agent.state.model.id,
   };
 
+  /// Searches the LIVE session's complete JSONL chain per call. The repo's
+  /// search uses ranged/streamed reads where available and its bounded
+  /// whole-file fallback on web/memory filesystems. A fresh service has no
+  /// materialized file yet: report that honestly WITHOUT creating a session.
+  Future<SessionSearchOutcome> searchSessionArchive(
+    SessionSearchQuery query,
+  ) async {
+    final active = session;
+    if (active == null) {
+      return const SessionSearchOutcome(
+        hits: [],
+        recordsExamined: 0,
+        recordsTotal: 0,
+        truncated: false,
+        unavailableReason:
+            'no session file backs this host — nothing was searched',
+      );
+    }
+    final metadata = await active.getMetadata();
+    final heavy = await sessionSizeIfHeavy(env, metadata.path);
+    final outcome = await repo.searchArchive(metadata, query);
+    if (heavy == null) return outcome;
+    return SessionSearchOutcome(
+      hits: outcome.hits,
+      recordsExamined: outcome.recordsExamined,
+      recordsTotal: outcome.recordsTotal,
+      truncated: outcome.truncated,
+      nextContinuation: outcome.nextContinuation,
+      map: outcome.map,
+      truncationReason: outcome.truncationReason,
+      unavailableReason: outcome.unavailableReason,
+      sizeNote: heavyScanGuardLines(heavy, metadata.path).first,
+    );
+  }
+
   /// Initializes session persistence — WITHOUT creating an empty JSONL file.
   ///
   /// The session file (and the agent's mailbox address in the messaging
@@ -241,6 +276,9 @@ extension AgentServiceSessions on AgentService {
       secretsEnv: secretsEnv,
       sessionKeys: sessionKeys,
       taskModelsStore: taskModelsStore,
+      mediaModelsStore: mediaModelsStore,
+      trajectorySettingsStore: trajectorySettingsStore,
+      trajectoryEnabled: trajectoryEnabled,
       // Clones inherit the CURRENT approval mode (not a fresh disk read) and
       // share the store so their mode changes persist too.
       initialApprovalMode: approval.mode,

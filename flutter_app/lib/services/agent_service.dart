@@ -36,6 +36,7 @@ import 'agent_service_inbox.dart';
 import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
+import 'agent_service_media.dart';
 import 'agent_service_office_readiness.dart';
 import 'agent_service_custom_tools.dart';
 import 'agent_service_background.dart';
@@ -68,6 +69,7 @@ import 'package:fa/services/task_models_store.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 import 'package:fa/services/tools_availability_store.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/project_mount_env.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/product_config_loader.dart';
@@ -253,6 +255,11 @@ class AgentService extends ChangeNotifier
     /// [ProviderRegistry] instead.
     @visibleForTesting List<CustomProviderEntry> customProviders = const [],
 
+    /// Shared product/user capture preference. Null preserves the legacy ON
+    /// behavior unless [trajectoryEnabled] explicitly says otherwise.
+    TrajectorySettingsStore? trajectorySettingsStore,
+    bool trajectoryEnabled = true,
+
     /// gh-1745 request-blob spilling (`trajectory.requestBlobs` in the
     /// CLI; the app host carries the same policy with the same default).
     /// `false` restores the legacy inline persistence.
@@ -271,6 +278,7 @@ class AgentService extends ChangeNotifier
     @visibleForTesting
     MessagingConfig messagingConfig = const MessagingConfig(),
   }) : resolveSecretName = null,
+       mediaModelsStore = null,
        bootProviderRegistry = null,
        // ignore: prefer_initializing_formals
        watchExternalSessions = watchExternalSessions,
@@ -291,6 +299,8 @@ class AgentService extends ChangeNotifier
        // itself (gh-2639).
        officeApi = null,
        _recreateStreamFunctionOnClone = false,
+       _trajectoryEnabled =
+           trajectorySettingsStore?.enabled ?? trajectoryEnabled,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
@@ -299,6 +309,9 @@ class AgentService extends ChangeNotifier
          mode: initialApprovalMode ?? ApprovalMode.write,
        ) {
     maybeCurrent = this;
+    if (trajectorySettingsStore != null) {
+      attachTrajectorySettingsStore(trajectorySettingsStore);
+    }
     initializeDeltas();
     // Issue #2226: the wake-gating knobs (test seam — production boots
     // read the section inside [withEnv]).
@@ -472,6 +485,9 @@ class AgentService extends ChangeNotifier
     SessionKeysStore? sessionKeys,
     ProviderRegistry? providerRegistry,
     TaskModelsStore? taskModelsStore,
+    MediaModelsStore? mediaModelsStore,
+    TrajectorySettingsStore? trajectorySettingsStore,
+    @visibleForTesting MediaGateway? mediaGatewayOverride,
     @visibleForTesting WebSearchConfig? webSearchConfigOverride,
     @visibleForTesting StreamFunction? streamFunction,
     @visibleForTesting bool watchExternalSessions = true,
@@ -557,6 +573,9 @@ class AgentService extends ChangeNotifier
       streamFunction: streamFunction,
       watchExternalSessions: watchExternalSessions,
       taskModelsStore: taskModelsStore,
+      mediaModelsStore: mediaModelsStore,
+      trajectorySettingsStore: trajectorySettingsStore,
+      mediaGatewayOverride: mediaGatewayOverride,
       parseExecutor: parseExecutor ?? createSessionParseExecutor(),
       sessionsRoot: resolvedSessionsRoot,
       officeApi: officeApi ?? bootOfficeApi(),
@@ -634,6 +653,10 @@ class AgentService extends ChangeNotifier
     bool watchExternalSessions = true,
     bool includeSharedSessionRoots = true,
     MediaKeyResolver? resolveSecretName,
+    this.mediaModelsStore,
+    TrajectorySettingsStore? trajectorySettingsStore,
+    bool trajectoryEnabled = true,
+    @visibleForTesting MediaGateway? mediaGatewayOverride,
     OfficeApi? officeApi,
     // The session-parse executor (issue #199): non-null routes ALL record
     // parsing through it (background isolates in production); null keeps
@@ -684,6 +707,8 @@ class AgentService extends ChangeNotifier
        config = config,
        _recreateStreamFunctionOnClone =
            recreateStreamFunctionOnClone ?? streamFunction == null,
+       _trajectoryEnabled =
+           trajectorySettingsStore?.enabled ?? trajectoryEnabled,
        skillsAccessValue = initialSkillsAccess ?? SkillsAccess.granted,
        skillToggles = initialSkillToggles,
        _bootOperativeSkills = operativeSkills,
@@ -708,6 +733,9 @@ class AgentService extends ChangeNotifier
        ),
        sessionsRoot = sessionsRoot {
     maybeCurrent = this;
+    if (trajectorySettingsStore != null) {
+      attachTrajectorySettingsStore(trajectorySettingsStore);
+    }
     // Issue #522: deletions refuse sessions with a live CLI heartbeat.
     repo = JsonlSessionRepo(
       fs: env,
@@ -738,16 +766,19 @@ class AgentService extends ChangeNotifier
     // Media generation gateway: resolves per-modality endpoints from
     // media_models.json with the ACTIVE connection as fallback (the closure
     // reads the mutable provider fields, so `reconfigure` is picked up).
-    mediaGatewayValue = MediaGateway(
-      env: env,
-      fallback: () => MediaFallback(
-        providerKind: providerKindValue,
-        baseUrl: activeBaseUrlValue,
-        modelId: agent.state.model.id,
-        apiKey: activeApiKey,
-      ),
-      resolveKey: resolveSecretName,
-    );
+    mediaGatewayValue =
+        mediaGatewayOverride ??
+        MediaGateway(
+          env: env,
+          store: mediaModelsStore,
+          fallback: () => MediaFallback(
+            providerKind: providerKindValue,
+            baseUrl: activeBaseUrlValue,
+            modelId: agent.state.model.id,
+            apiKey: activeApiKey,
+          ),
+          resolveKey: resolveSecretName,
+        );
     // Video reading: frames via the `fah/video` channel, described by the
     // media_models.json `vision` slot (falling back to the main connection
     // when its model accepts images — the settings checkbox wins over the
@@ -962,6 +993,7 @@ class AgentService extends ChangeNotifier
         subagentsConfig: appConfig?.subagents,
       ),
     );
+    coreToolEnvValue = wired.env;
     // The env predates secrets/provider registry creation (and may already be
     // wrapped in persistence + secrets decorators). Attach the browser shell
     // relay only now, with the SAME live bridged Bearer resolver and live cube
@@ -1100,6 +1132,11 @@ class AgentService extends ChangeNotifier
         agent.state.systemPrompt = composeSystemPrompt(config);
       },
     );
+    // The vision capability is asynchronous (slot + named key resolution).
+    // Sync AFTER the gate exists, then follow the shared slot store; the
+    // tool itself re-resolves its config per execution for credential rotation.
+    mediaModelsStore?.addListener(syncInspectImageTool);
+    unawaited(syncInspectImageTool());
     // gh-2653: shared Office readiness machine (post-availability wiring).
     attachOfficeReadiness();
     // Product host Swagger family: late-registers into this service and
@@ -1118,6 +1155,7 @@ class AgentService extends ChangeNotifier
         if (value != null && value.isNotEmpty) storeSecretNames.add(name);
       }
       sessionKeysStore.addListener(reconcileSessionKeySecrets);
+      sessionKeysStore.addListener(syncInspectImageTool);
     }
     // Issue #2156 P1: provider→live-model linkage. The office add-in
     // (and every post-onboarding home) boots a placeholder session; a
@@ -1128,6 +1166,7 @@ class AgentService extends ChangeNotifier
     final registry = bootProviderRegistry;
     if (registry != null) {
       registry.addListener(applyLinkedProvider);
+      registry.addListener(syncInspectImageTool);
       unawaited(applyLinkedProvider());
     }
   }
@@ -1771,6 +1810,17 @@ class AgentService extends ChangeNotifier
   /// saved-keys store, and the provider registry's session keys.
   final MediaKeyResolver? resolveSecretName;
 
+  /// Shared media-slot store. Listening to the SAME instance as Settings
+  /// makes inspect_image's capability follow slot edits immediately; null
+  /// keeps MediaGateway's load-per-call behavior for lightweight hosts.
+  final MediaModelsStore? mediaModelsStore;
+
+  /// Decorated builder env for late media tools (base → sandbox/session
+  /// layers), plus the token-free live inspect tool and sync race guard.
+  ExecutionEnv? coreToolEnvValue;
+  AgentTool? inspectImageToolValue;
+  int inspectImageToolGeneration = 0;
+
   /// Media generation gateway shared by the `generate_image` / `speak` /
   /// `generate_music` / `generate_video` tools and exposed for the
   /// `jsr.fa.media.*` bridge.
@@ -2242,6 +2292,48 @@ class AgentService extends ChangeNotifier
   /// Internal: shared across the agent_service facade files.
   final List<({String customType, Map<String, dynamic> data})>
   pendingRequestRecords = [];
+
+  /// Live product/user capture gate shared with Settings and chat chrome.
+  TrajectorySettingsStore? _trajectorySettingsStore;
+  bool _trajectoryEnabled;
+
+  bool get trajectoryEnabled => _trajectoryEnabled;
+  TrajectorySettingsStore? get trajectorySettingsStore =>
+      _trajectorySettingsStore;
+
+  /// Attaches the app-wide preference. Services created by the boot factories
+  /// attach at construction; clones inherit the same store.
+  void attachTrajectorySettingsStore(TrajectorySettingsStore store) {
+    if (identical(_trajectorySettingsStore, store)) return;
+    _trajectorySettingsStore?.removeListener(_onTrajectorySettingsChanged);
+    _trajectorySettingsStore = store;
+    store.addListener(_onTrajectorySettingsChanged);
+    _applyTrajectoryEnabled(store.enabled);
+  }
+
+  void detachTrajectorySettingsStore() {
+    _trajectorySettingsStore?.removeListener(_onTrajectorySettingsChanged);
+    _trajectorySettingsStore = null;
+  }
+
+  void _onTrajectorySettingsChanged() {
+    final store = _trajectorySettingsStore;
+    if (store != null) _applyTrajectoryEnabled(store.enabled);
+  }
+
+  void _applyTrajectoryEnabled(bool enabled) {
+    if (_trajectoryEnabled == enabled) return;
+    _trajectoryEnabled = enabled;
+    if (enabled) {
+      // Rebuild from retained session records; enabling never fabricates or
+      // deletes data. Disabling drops only buffered/in-memory capture state.
+      unawaited(rebuildTrajectory());
+    } else {
+      pendingRequestRecords.clear();
+      trajectoryFeed.reset();
+    }
+    notify();
+  }
 
   /// Per-session blob persister (dedup sets); recreated when the session
   /// changes. Redaction uses the service's active pipeline — each wire
@@ -2722,6 +2814,7 @@ class AgentService extends ChangeNotifier
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
+    unawaited(syncInspectImageTool());
     responseTimeout = isOnDeviceKind(config.providerKind)
         ? const Duration(minutes: 10)
         : isCodeMieProvider(config.baseUrl)

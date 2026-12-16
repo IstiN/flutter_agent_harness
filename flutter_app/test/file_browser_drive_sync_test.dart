@@ -45,6 +45,7 @@ void main() {
       find.byKey(const ValueKey('fileBrowserDriveSyncStatus')),
       findsNothing,
     );
+    expect(find.byKey(const ValueKey('driveQuotaBar')), findsNothing);
   });
 
   testWidgets('injected controller exposes syncing state and pending count', (
@@ -71,6 +72,26 @@ void main() {
     // The status row is the sync action; provider failure is surfaced, never
     // silently treated as a successful upload.
     expect(controller.lastError, isNotNull);
+  });
+
+  testWidgets('Files renders live Drive used space only when available', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final withQuota = await makeDriveStatusController(
+      env: env,
+      status: DriveSyncStatus.synced,
+      quotaReader: () async => const DriveQuota(used: 1024, limit: 2048),
+    );
+    await pump(tester, env, withQuota);
+    expect(find.byKey(const ValueKey('driveQuotaBar')), findsOneWidget);
+    expect(find.text('1.0 KB of 2.0 KB used'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      0.5,
+    );
   });
 
   test('identity updates advance only the auth-generation fence', () async {
@@ -169,20 +190,34 @@ void main() {
     expect(find.text('uploads'), findsOneWidget);
   });
 
-  testWidgets('conflicts auto-resolve without a version-choice prompt', (
-    tester,
-  ) async {
+  testWidgets('stock Files retains the manual conflict state', (tester) async {
     final env = MemoryExecutionEnv();
     final controller = await makeDriveStatusController(
       env: env,
       status: DriveSyncStatus.conflict,
     );
     await pump(tester, env, controller);
+    expect(find.text('Conflict — choose a version'), findsOneWidget);
+  });
+
+  testWidgets('auto Files shows sync status, never a version-choice prompt', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final controller = await makeDriveStatusController(
+      env: env,
+      status: DriveSyncStatus.conflict,
+      autoResolve: true,
+      autoResolution: 'session records merged; divergent payloads backed up',
+    );
+    await pump(tester, env, controller);
     expect(find.text('Conflict — choose a version'), findsNothing);
+    expect(find.text('Syncing'), findsOneWidget);
+    expect(
+      find.text('session records merged; divergent payloads backed up'),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('driveConflictUseRemote')), findsNothing);
     expect(find.byKey(const ValueKey('driveConflictKeepLocal')), findsNothing);
-    // The no-op provider fails the automatic remote resolution; the error is
-    // surfaced instead of asking the owner the same question on every open.
-    expect(controller.lastError, isNotNull);
   });
 }

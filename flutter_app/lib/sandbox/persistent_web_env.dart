@@ -3,7 +3,6 @@
 // in the LICENSE file.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 // `package:meta`'s `@protected`, NOT flutter's foundation re-export: this
@@ -15,6 +14,7 @@ import 'package:meta/meta.dart' show protected;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/sandbox/fs_persistence.dart';
+import 'package:fa/services/web_cpu/cpu_codec.dart';
 
 typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 
@@ -22,12 +22,13 @@ typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 /// [FsSnapshotStore] so the web sandbox (an in-memory FS) survives page
 /// reloads.
 ///
-/// Mutations (`write*`, `appendFile`, `createDir`, `remove`) and every
-/// [exec] — the shell operates on the delegate's memory FS directly, so any
-/// command may have changed the tree — schedule a debounced full-tree
-/// snapshot. At this sandbox scale a full snapshot per debounce is simpler
-/// and more robust than per-operation journaling, and replaced records
-/// keep storage bounded.
+/// Non-session mutations (`write*`, `appendFile`, `createDir`, `remove`) and
+/// every [exec] — the shell operates on the delegate's memory FS directly,
+/// so any command may have changed the tree — schedule a debounced full-tree
+/// snapshot. On an already-v2 store, a direct session-file mutation instead
+/// saves just that per-path record eagerly. Recursive session changes and v1
+/// migration retain the full-tree path, whose synchronous export remains the
+/// point-in-time boundary for non-session data and migration consistency.
 ///
 /// Mirroring the extension twin's #228/#236 fix, the store is a record map,
 /// not one blob (issue #237):
@@ -62,7 +63,8 @@ typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 /// one session on next boot — deletion metadata, never chat data.
 base class PersistentWebExecutionEnv extends ForwardingFs
     with ForwardingBackgroundShell, ForwardingRangedReadFs {
-  PersistentWebExecutionEnv._(super.delegate, this._store, this._persistDelay);
+  PersistentWebExecutionEnv._(super.delegate, this._store, this._persistDelay)
+    : _cpuCodec = WebCpuCodec();
 
   /// Shared with mobile's mount/persistence composition (gh-2052).
   @protected
@@ -70,7 +72,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     super.delegate,
     this._store,
     this._persistDelay,
-  );
+  ) : _cpuCodec = WebCpuCodec();
 
   /// Restores a subtype before exposing it to boot.
   @protected
@@ -135,9 +137,17 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   final FsSnapshotStore? _store;
   final Duration _persistDelay;
+  final WebCpuCodec _cpuCodec;
 
   Timer? _timer;
   bool _dirty = false;
+
+  /// A non-session mutation, shell exec, recursive session mutation, or v1
+  /// migration needs the atomic whole-tree fallback. A direct session-file
+  /// mutation on an already-v2 store does not: it uses the per-path set.
+  bool _fullSnapshotDirty = false;
+  final Set<String> _dirtySessionPaths = <String>{};
+
   bool _disposed = false;
   Future<void>? _saving;
 
@@ -241,9 +251,10 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     return (dirs, files);
   }
 
-  void _schedulePersist({bool session = false}) {
+  void _schedulePersist({bool session = false, bool fullSnapshot = true}) {
     if (_disposed) return;
     _dirty = true;
+    _fullSnapshotDirty |= fullSnapshot;
     _timer?.cancel();
     _timer = Timer(_persistDelay, () => unawaited(_persistNow()));
     if (session) {
@@ -291,8 +302,15 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   Future<void> _persistLoop() async {
     while (_dirty && !_disposed) {
       _dirty = false;
+      final fullSnapshot =
+          _fullSnapshotDirty || _envelopeIsV1 || _dirtySessionPaths.isEmpty;
+      if (fullSnapshot) _fullSnapshotDirty = false;
       try {
-        await _saveOnce();
+        if (fullSnapshot) {
+          await _saveOnce();
+        } else {
+          await _saveDirtySessionsOnce();
+        }
         _persistErrorLogged = false;
       } on Object catch (error) {
         // Save failed (quota, blocked storage): stay dirty so the next
@@ -304,9 +322,56 @@ base class PersistentWebExecutionEnv extends ForwardingFs
           // ignore: avoid_print
           print('[fah] sandbox persist failed (changes NOT saved): $error');
         }
+        if (fullSnapshot) _fullSnapshotDirty = true;
         _dirty = true;
         return;
       }
+    }
+  }
+
+  /// Saves only session files touched since the last pass. The delegate's
+  /// binary read is the per-file point-in-time copy; large records then
+  /// Base64-encode in the trusted browser worker (small records stay local),
+  /// and independent records yield to the event loop between saves. A
+  /// mutation racing a store write re-adds its path,
+  /// so the serialized loop persists that newer value before [flush] ends.
+  Future<void> _saveDirtySessionsOnce() async {
+    final store = _store;
+    if (store == null) {
+      _dirtySessionPaths.clear();
+      return;
+    }
+    final paths = _dirtySessionPaths.toList();
+    _dirtySessionPaths.clear();
+    var failed = false;
+    for (var i = 0; i < paths.length; i++) {
+      if (i > 0) await Future<void>.delayed(Duration.zero);
+      final path = paths[i];
+      final key = '$sessionKeyPrefix$path';
+      try {
+        final result = await delegate.readBinaryFile(path);
+        final bytes = result.valueOrNull;
+        if (bytes != null) {
+          await store.save({key: await _cpuCodec.encodeBase64(bytes)});
+          _knownSessionKeys.add(key);
+        } else {
+          final error = result.errorOrNull!;
+          if (error.code != FileErrorCode.notFound &&
+              error.code != FileErrorCode.isDirectory) {
+            throw StateError('could not read $path for persistence: $error');
+          }
+          if (_knownSessionKeys.contains(key)) {
+            await store.remove([key]);
+            _knownSessionKeys.remove(key);
+          }
+        }
+      } on Object {
+        failed = true;
+        _dirtySessionPaths.add(path);
+      }
+    }
+    if (failed) {
+      throw StateError('a session record could not be saved (quota?)');
     }
   }
 
@@ -323,11 +388,22 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   Future<void> _saveOnce() async {
     final store = _store;
     if (store == null) return;
+    // This pass writes every session record, so paths dirtied before the
+    // atomic export are covered. Mutations during the save re-add their
+    // paths and remain for the serialized loop's next pass.
+    _dirtySessionPaths.clear();
     final (dirs, treeFiles) = await _exportTree();
     final envelopeFiles = <Map<String, String>>[];
     final sessionRecords = <String, String>{};
-    for (final (path, bytes) in treeFiles) {
-      final encoded = base64Encode(bytes);
+    // One worker request for the whole exported tree, never one request per
+    // tiny file. _exportTree owns these deep copies and no buffer is
+    // transferred, so concurrent delegate mutations cannot detach/tear them.
+    final encodedFiles = await _cpuCodec.encodeBase64Batch([
+      for (final (_, bytes) in treeFiles) bytes,
+    ]);
+    for (var i = 0; i < treeFiles.length; i++) {
+      final (path, _) = treeFiles[i];
+      final encoded = encodedFiles[i];
       if (_isSessionPath(path)) {
         sessionRecords['$sessionKeyPrefix$path'] = encoded;
       } else {
@@ -368,7 +444,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       );
     }
     await store.save({
-      storageKey: jsonEncode({
+      storageKey: await _cpuCodec.encodeJson({
         'version': snapshotVersion,
         'dirs': dirs,
         'files': envelopeFiles,
@@ -399,12 +475,20 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    unawaited(_cpuCodec.dispose());
   }
 
-  /// Every mutation and every exec may have changed the in-memory tree:
-  /// schedule a debounced snapshot; session-affecting ones persist eagerly.
+  /// Direct session-file mutations on v2 persist just their own records.
+  /// Every other mutation keeps the full-tree fallback (debounced except
+  /// for recursive/session-root changes); every exec may have changed the
+  /// tree behind the wrapper and therefore always takes that fallback.
   @override
   void afterMutation(String path) {
+    if (_isSessionPath(path) && !_envelopeIsV1) {
+      _dirtySessionPaths.add(path);
+      _schedulePersist(session: true, fullSnapshot: false);
+      return;
+    }
     _schedulePersist(session: _affectsSessions(path));
   }
 

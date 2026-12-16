@@ -822,6 +822,9 @@ final class FlutterSessionManager extends ChangeNotifier {
     required AgentConfig config,
     required Future<AgentService> Function() serviceFactory,
   }) async {
+    // Creation is selection intent too: a slow factory/initialize must not
+    // activate over a newer open (and a newer create must beat an old open).
+    final selection = ++_selectionGeneration;
     final service = await serviceFactory();
     service.onSessionMaterialised = _onCreatedSessionMaterialised;
     await service.initialize();
@@ -844,15 +847,14 @@ final class FlutterSessionManager extends ChangeNotifier {
       createdAt: now,
       lastUpdatedAt: now,
     );
+    // A stale create still remains available in the manager; only its
+    // activation is gated by the intent generation.
     _sessions[id] = managed;
-    _activeId = id;
-    _rememberActive(id);
     // Issue #2053: the session file now exists on disk (the repo already
     // upserted the listing index) — the next persisted listing must not
     // be served from a pre-create pass.
     invalidateListing();
-    notifyListeners();
-    return managed;
+    return _finishOpenSession(managed, selection);
   }
 
   Future<void> _onCreatedSessionMaterialised(SessionMetadata metadata) async {
@@ -922,10 +924,7 @@ final class FlutterSessionManager extends ChangeNotifier {
         '[fah][sessions] open ${metadata.id}: slot already loaded — '
         'activating',
       );
-      _activeId = metadata.id;
-      _rememberActive(metadata.id);
-      notifyListeners();
-      return existing;
+      return _finishOpenSession(existing, selection);
     }
     final pending = _openingSessions[metadata.id];
     if (pending != null) {

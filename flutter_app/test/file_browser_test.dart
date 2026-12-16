@@ -1243,6 +1243,32 @@ void main() {
       expect(find.text('aaa.txt'), findsOneWidget);
     });
 
+    testWidgets('env swap with identical initialPath resets preview and rows', (
+      tester,
+    ) async {
+      final envA = MemoryExecutionEnv();
+      final envB = MemoryExecutionEnv();
+      await envA.writeFile('/shared/a.txt', 'from A');
+      await envB.writeFile('/shared/b.txt', 'from B');
+      Widget browser(ExecutionEnv env) =>
+          FileBrowser(env: env, initialPath: '/shared');
+
+      await tester.pumpWidget(_wrap(browser(envA)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('a.txt'));
+      await tester.pumpAndSettle();
+      expect(_selectableText('from A'), findsOneWidget);
+
+      await tester.pumpWidget(_wrap(browser(envB)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('filePreviewHeader')), findsNothing);
+      expect(find.text('a.txt'), findsNothing);
+      expect(find.text('b.txt'), findsOneWidget);
+      await tester.tap(find.text('b.txt'));
+      await tester.pumpAndSettle();
+      expect(_selectableText('from B'), findsOneWidget);
+    });
+
     testWidgets('tapping an image file renders an Image preview', (
       tester,
     ) async {

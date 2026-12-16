@@ -27,7 +27,9 @@ final class FaPresentationPanelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = FahColors.of(context);
     final tokens = FaDesignTokens.of(context);
-    final contentInset = EdgeInsets.zero;
+    final contentInset = tokens.direction == FaVisualDirection.glass
+        ? const EdgeInsets.all(1)
+        : EdgeInsets.zero;
     return ColoredBox(
       color: colors.bg,
       child: Padding(

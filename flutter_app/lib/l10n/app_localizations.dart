@@ -1382,11 +1382,29 @@ abstract class AppLocalizations {
   /// **'Could not decode image'**
   String get filePreviewDecodeError;
 
+  /// No description provided for @filePreviewDeleteConfirmation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {name}? This cannot be undone.'**
+  String filePreviewDeleteConfirmation(Object name);
+
+  /// No description provided for @filePreviewDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete {name}: {error}'**
+  String filePreviewDeleteFailed(Object name, Object error);
+
   /// No description provided for @filePreviewLoadError.
   ///
   /// In en, this message translates to:
   /// **'Could not load file'**
   String get filePreviewLoadError;
+
+  /// No description provided for @filePreviewNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is no longer available. Refresh the file list or close the preview.'**
+  String get filePreviewNotFound;
 
   /// No description provided for @filePreviewNoPreview.
   ///
@@ -3437,8 +3455,8 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSkillsTogglesHint.
   ///
   /// In en, this message translates to:
-  /// **'Enable or disable the skills that ship with Fa'**
-  String get settingsSkillsTogglesHint;
+  /// **'Enable or disable the skills that ship with {agentName}'**
+  String settingsSkillsTogglesHint(String agentName);
 
   /// No description provided for @skillsAccessAsk.
   ///
@@ -3511,6 +3529,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Decode chat image previews at full resolution. Off keeps the faster 600px downscale.'**
   String get settingsImagePreviewsHelper;
+
+  /// No description provided for @settingsTrajectoryLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Trajectory'**
+  String get settingsTrajectoryLabel;
+
+  /// No description provided for @settingsTrajectoryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture detailed model requests and tool activity for the trajectory viewer. Off stops new capture; existing data is kept.'**
+  String get settingsTrajectoryHint;
 
   /// No description provided for @settingsThemeLight.
   ///
@@ -4007,8 +4037,8 @@ abstract class AppLocalizations {
   /// No description provided for @toolsAvailabilityHint.
   ///
   /// In en, this message translates to:
-  /// **'Turn tools off or on for Fa — applies immediately, no restart.'**
-  String get toolsAvailabilityHint;
+  /// **'Turn tools off or on for {agentName} — applies immediately, no restart.'**
+  String toolsAvailabilityHint(String agentName);
 
   /// No description provided for @settingsRedaction.
   ///

@@ -207,6 +207,9 @@ final class HydratingEnv extends ForwardingFs
     if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
       return true;
     }
+    // Heartbeat/presence churn is ephemeral per-device state, not a Drive
+    // document revision. Lease/ownership records still sync for exclusivity.
+    if (name == '.heartbeat' || segments.contains('.presence')) return true;
     // Per-DEVICE state, not workspace content: every boot rewrites the
     // device's last active session and host connection, so syncing them
     // manufactured a conflict on each device without the owner touching
@@ -307,6 +310,17 @@ final class HydratingEnv extends ForwardingFs
     try {
       await eng.hydrate(sc, identity!, path);
       return const Ok(null);
+    } on FileError catch (error) {
+      // Local create/write failures cross the engine as getOrThrow(). Keep
+      // their type/code at the env boundary and never expose empty content.
+      return Err(
+        FileError(
+          error.code,
+          'drive hydration failed: ${error.message}',
+          path: _sandboxPath(path),
+          cause: error,
+        ),
+      );
     } on DriveProviderException catch (error) {
       // The exact reason a session cannot be read — without this a chat
       // silently drops out of the list («session_list_skip») and the other
@@ -636,7 +650,7 @@ final class HydratingEnv extends ForwardingFs
       await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
       return null;
     }
-    await eng.enqueueUpload(sc, identity!, drivePath, bytes);
+    await eng.enqueueUpload(sc, identity!, drivePath, bytes, writeLocal: false);
     _notifyCaptured();
     return null;
   }
@@ -663,7 +677,6 @@ final class HydratingEnv extends ForwardingFs
       recursive: recursive,
       force: force,
     );
-    if (!result.isOk) return result;
     final eng = engine;
     final sc = scope;
     final drivePath = _drivePath(path);
@@ -671,8 +684,17 @@ final class HydratingEnv extends ForwardingFs
       return result;
     }
     try {
-      await eng.enqueueDelete(sc, identity!, drivePath);
+      if (!result.isOk) {
+        // A cloud-only placeholder has no local bytes to remove. It still
+        // needs a durable Drive tombstone; a genuinely unknown/stale path
+        // retains the delegate's original notFound result.
+        if (result.errorOrNull?.code != FileErrorCode.notFound) return result;
+        final state = await _stateFor(drivePath);
+        if (state == null || await _isPendingDelete(drivePath)) return result;
+      }
+      await eng.enqueueDelete(sc, identity!, drivePath, removeLocal: false);
       _notifyCaptured();
+      return const Ok(null);
     } on DriveProviderException catch (error) {
       return Err(
         FileError(
@@ -683,7 +705,6 @@ final class HydratingEnv extends ForwardingFs
         ),
       );
     }
-    return result;
   }
 
   /// Captured as upload(new) + delete(old) — the platform provider declares
@@ -758,7 +779,7 @@ final class HydratingEnv extends ForwardingFs
     // upload waits for the next unrelated flush (digest, rework round 2).
     _notifyCaptured();
     if (fromPath != null) {
-      await eng.enqueueDelete(sc, identity!, fromPath);
+      await eng.enqueueDelete(sc, identity!, fromPath, removeLocal: false);
     }
     return null;
   }
@@ -773,7 +794,7 @@ final class HydratingEnv extends ForwardingFs
       await eng.markTooLarge(sc, identity!, path, bytes.length);
       return;
     }
-    await eng.enqueueUpload(sc, identity!, path, bytes);
+    await eng.enqueueUpload(sc, identity!, path, bytes, writeLocal: false);
   }
 
   /// gh-2618 review (write capture): the exclusive-create seam is a write

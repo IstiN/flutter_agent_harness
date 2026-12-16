@@ -62,7 +62,8 @@ AgentTool micRecordTool(
     description:
         "Record audio from the user's microphone. Starts recording, waits "
         '`seconds` (default 10, max $asrMaxRecordSeconds), stops, and saves '
-        'the take as an .m4a file inside the sandbox. Returns the sandbox '
+        'the take as an audio file inside the sandbox (native .m4a or the '
+        'browser recorder container). Returns the sandbox '
         'path and duration — transcribe it with transcribe_audio. Confirm '
         'with the user before recording.',
     parameters: const {
@@ -95,8 +96,16 @@ AgentTool micRecordTool(
           '${dirResult.errorOrNull!.message}',
         );
       }
+      final sourceName = recording.path.split(RegExp(r'[/\\]')).last;
+      final dot = sourceName.lastIndexOf('.');
+      final sourceExtension = dot < 0
+          ? ''
+          : sourceName.substring(dot + 1).toLowerCase();
+      final extension = supportedAudioExtensions.contains(sourceExtension)
+          ? sourceExtension
+          : 'm4a';
       final path =
-          '$micRecordingsDir/mic-${DateTime.now().millisecondsSinceEpoch}.m4a';
+          '$micRecordingsDir/mic-${DateTime.now().millisecondsSinceEpoch}.$extension';
       final writeResult = await env.writeBinaryFile(path, bytes);
       if (writeResult.isErr) {
         throw StateError(
@@ -106,7 +115,8 @@ AgentTool micRecordTool(
       }
       return ToolExecutionResult.text(
         'Recorded $seconds s of audio to $path '
-        '(${bytes.length} bytes, ${recording.sampleRate} Hz). '
+        '(${bytes.length} bytes'
+        '${recording.sampleRate > 0 ? ', ${recording.sampleRate} Hz' : ''}). '
         'Transcribe it with transcribe_audio.',
       );
     },

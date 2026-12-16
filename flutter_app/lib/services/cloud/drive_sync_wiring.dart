@@ -456,6 +456,7 @@ final class DriveSyncWiring extends ChangeNotifier
       store: _storeFactory(),
       env: innerEnv,
       mode: syncConfig.mode,
+      autoResolve: productConfig.driveAutoResolve,
     );
     _engine = engine;
     syncEnv.wire(
@@ -468,8 +469,13 @@ final class DriveSyncWiring extends ChangeNotifier
       engine: engine,
       scope: _scopeFor(identity),
       initialIdentity: identity,
+      autoLoad: false,
       flushDebounce: flushDebounce,
+      quotaReader: provider.quota,
     );
+    // Publish a fully loaded controller: no initial store/quota future may
+    // race a sign-out, disposal or the first Files frame.
+    await controller.refresh();
     // 22n: a rebuilt stack disposes the previous controller first — a
     // leaked ChangeNotifier would keep its flush/pull timers alive.
     final previous = _controller;
@@ -498,7 +504,7 @@ final class DriveSyncWiring extends ChangeNotifier
     // local bytes landed) flush right after the fence returns — the
     // reconnect is invisible to the user. Scheduled arm: a failing store
     // records on the controller, it never rejects unobserved.
-    unawaited(_flushQueued(controller));
+    await _flushQueued(controller);
     // gh-2699: the second device's session boot lists BEFORE the wiring
     // resolves, so pull once here (awaited: the bridge calls must be
     // complete when start() returns, keeping call-counting tests
@@ -716,7 +722,7 @@ final class DriveSyncWiring extends ChangeNotifier
   Future<void> _pollOnce(DriveSyncController controller) async {
     final watch = Stopwatch()..start();
     try {
-      await controller.pull();
+      await controller.synchronize();
       _logPull('periodic', controller, watch);
     } on Object catch (error) {
       _log('periodic drive pull failed: $error', level: 90);
@@ -1091,20 +1097,29 @@ final class DriveSyncScope extends StatelessWidget {
 
   /// Maps an env path onto its drive-contract path under the mounted
   /// sandbox root (`/` → `/x` maps to `/drive/x`; `/sessions` →
-  /// `/sessions/x` maps to `/drive/x`; cwd-relative env paths ride the
-  /// sandbox cwd `/`). Null outside the mount or when the path violates
-  /// the drive path rules (sensitive names stay local-only, no badge).
+  /// `/sessions/x` maps to `/drive/x`). Relative paths resolve through the
+  /// live env cwd, so a session at `/chats/A` badges `note.md` as
+  /// `/drive/chats/A/note.md`; already-absolute legacy `/chats/A/...` paths
+  /// stay unchanged. Null outside the mount or when the path violates the
+  /// drive path rules (sensitive names stay local-only, no badge).
   static DrivePath? drivePathOf(BuildContext context, String envPath) {
     final sync = maybeOf(context);
     if (sync == null) return null;
-    final root = sync.syncEnv.sandboxRoot;
+    final env = sync.syncEnv;
+    final root = env.sandboxRoot;
+    final cwd = env.cwd;
+    final resolved = envPath.startsWith('/') || cwd.isEmpty
+        ? envPath
+        : cwd.endsWith('/')
+        ? '$cwd$envPath'
+        : '$cwd/$envPath';
     final String relative;
     if (root == '/') {
-      relative = envPath.startsWith('/') ? envPath : '/$envPath';
-    } else if (envPath == root) {
+      relative = resolved.startsWith('/') ? resolved : '/$resolved';
+    } else if (resolved == root) {
       relative = '';
-    } else if (envPath.startsWith('$root/')) {
-      relative = envPath.substring(root.length);
+    } else if (resolved.startsWith('$root/')) {
+      relative = resolved.substring(root.length);
     } else {
       return null;
     }

@@ -23,6 +23,9 @@ Future<DriveSyncController> makeDriveStatusController({
   required DriveSyncStatus status,
   String details = 'provider detail',
   DrivePath? path,
+  Future<DriveQuota> Function()? quotaReader,
+  bool autoResolve = false,
+  String? autoResolution,
 }) async {
   final store = MemoryDriveSyncStore();
   final scope = testDriveScope;
@@ -54,6 +57,7 @@ Future<DriveSyncController> makeDriveStatusController({
         status: status,
         dirty: status != DriveSyncStatus.synced,
         providerDetails: details,
+        autoResolution: autoResolution,
         lastSyncedAt: status == DriveSyncStatus.synced
             ? DateTime.utc(2026)
             : null,
@@ -67,11 +71,13 @@ Future<DriveSyncController> makeDriveStatusController({
       provider: NoopDriveProvider(),
       store: store,
       env: env,
+      autoResolve: autoResolve,
       now: () => DateTime.utc(2026),
     ),
     scope: scope,
     initialIdentity: testDriveIdentity,
     autoLoad: false,
+    quotaReader: quotaReader,
   );
   await controller.refresh();
   return controller;

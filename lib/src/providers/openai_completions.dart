@@ -1429,10 +1429,15 @@ const _openAiAudioFormats = <String, String>{
   'audio/x-aac': 'aac',
   'audio/flac': 'flac',
   'audio/ogg': 'ogg',
+  'audio/webm': 'webm',
 };
 
-String _openAiAudioFormat(String mimeType) =>
-    _openAiAudioFormats[mimeType.toLowerCase()] ?? 'mp3';
+String _openAiAudioFormat(String mimeType) {
+  // MediaRecorder reports e.g. `audio/webm;codecs=opus`; codecs describe the
+  // payload but do not change OpenAI's container-format tag.
+  final mime = mimeType.split(';').first.trim().toLowerCase();
+  return _openAiAudioFormats[mime] ?? 'mp3';
+}
 
 Map<String, dynamic>? _convertUserMessage(UserMessage message) {
   final content = message.content;

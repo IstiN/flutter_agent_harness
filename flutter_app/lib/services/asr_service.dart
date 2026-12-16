@@ -12,11 +12,13 @@ import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/media_tools.dart';
 
 export 'package:fa/services/asr_service_stub.dart'
-    if (dart.library.io) 'package:fa/services/asr_service_io.dart';
+    if (dart.library.io) 'package:fa/services/asr_service_io.dart'
+    if (dart.library.html) 'package:fa/services/asr_service_web.dart';
 
-/// One finished microphone recording: the host-side file [path] (a
-/// temporary `.m4a` the caller reads via [AsrApi.readRecording]), the
-/// captured [durationMs], and the [sampleRate] (Hz) it was recorded at.
+/// One finished microphone recording: the host-side file [path] (a native
+/// temporary `.m4a` or browser recording name the caller reads via
+/// [AsrApi.readRecording]), the captured [durationMs], and the [sampleRate]
+/// (Hz; zero when MediaRecorder does not expose it).
 typedef AsrRecording = ({String path, int durationMs, int sampleRate});
 
 /// Microphone capture (AVAudioRecorder on macOS/iOS via the `fah/mic`
@@ -24,8 +26,9 @@ typedef AsrRecording = ({String path, int durationMs, int sampleRate});
 /// `mic_record` tool, and the `jsr.fa.asr` JS bridge.
 ///
 /// Use [createAsrService] (conditionally imported above) to obtain the
-/// platform implementation: the `fah/mic` method channel on IO platforms, a
-/// never-available stub on web. Tests inject fakes.
+/// platform implementation: the `fah/mic` method channel on IO platforms,
+/// MediaRecorder in the browser, and an unsupported stub elsewhere. Tests
+/// inject fakes.
 abstract interface class AsrApi {
   /// Whether this platform can record from the microphone at all.
   Future<bool> get isAvailable;
@@ -94,6 +97,7 @@ TranscribeAudioConfig? asrTranscribeConfig({
   return TranscribeAudioConfig(
     apiKey: apiKey,
     baseUrl: baseUrl.isEmpty ? null : baseUrl,
+    wire: TranscriptionWire.whisperMultipart,
   );
 }
 
@@ -134,6 +138,7 @@ Future<AsrTranscriber?> whisperTranscriberForGateway(
       modelId: endpoint.modelId,
       apiKey: endpoint.apiKey,
       baseUrl: endpoint.baseUrl,
+      wire: endpoint.wire,
     ),
     httpClient: httpClient,
   );
@@ -159,6 +164,30 @@ final class WhisperTranscriber implements AsrTranscriber {
     required String filename,
     String? language,
   }) async {
+    if (config.wire == TranscriptionWire.chatCompletionsAudio) {
+      final client = httpClient;
+      if (client == null || identical(client, config.httpClient)) {
+        return transcribeAudioWithConfig(
+          config,
+          bytes: bytes,
+          filename: filename,
+          language: language,
+        );
+      }
+      return transcribeAudioWithConfig(
+        TranscribeAudioConfig(
+          modelId: config.modelId,
+          apiKey: config.apiKey,
+          baseUrl: config.baseUrl,
+          language: config.language,
+          httpClient: client,
+          wire: config.wire,
+        ),
+        bytes: bytes,
+        filename: filename,
+        language: language,
+      );
+    }
     final baseUrl = config.baseUrl ?? 'https://api.openai.com/v1';
     final request =
         http.MultipartRequest(

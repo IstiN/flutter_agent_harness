@@ -71,9 +71,11 @@ Future<void> _pump(WidgetTester tester, FakeChatService service) async {
 void main() {
   setUp(() {
     FaChatHost.onDeltaDiagnostic = null;
+    FaChatScreen.debugTranscriptSyncGate = null;
   });
   tearDown(() {
     FaChatHost.onDeltaDiagnostic = null;
+    FaChatScreen.debugTranscriptSyncGate = null;
   });
 
   testWidgets('IT-01: 100-row snapshot then 100 streaming updates — one full '
@@ -317,6 +319,78 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a parked B delta handshake cannot replace A or drain B queued rows',
+    (tester) async {
+      final b = _DeltaTestService()
+        ..msgs = [
+          FaChatMessage(id: 'b-0', role: 'user', content: 'B snapshot'),
+        ];
+      final a = _DeltaTestService()
+        ..msgs = [FaChatMessage(id: 'a-0', role: 'user', content: 'A visible')];
+      addTearDown(b.close);
+      addTearDown(a.close);
+      final bStarted = Completer<void>();
+      final releaseB = Completer<void>();
+      FaChatScreen.debugTranscriptSyncGate = (service) {
+        if (!identical(service, b)) return Future<void>.value();
+        if (!bStarted.isCompleted) bStarted.complete();
+        return releaseB.future;
+      };
+
+      await tester.pumpWidget(MaterialApp(home: FaChatScreen(service: b)));
+      await bStarted.future;
+      b.emit(
+        FaChatDelta.append(
+          FaChatMessage(id: 'b-1', role: 'assistant', content: 'B queued'),
+          revision: 1,
+        ),
+      );
+      await tester.pump(); // B's event is parked in B's handshake queue.
+
+      await tester.pumpWidget(MaterialApp(home: FaChatScreen(service: a)));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('A visible'), findsOneWidget);
+
+      releaseB.complete();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('A visible'), findsOneWidget);
+      expect(find.text('B snapshot'), findsNothing);
+      expect(find.text('B queued'), findsNothing);
+    },
+  );
+
+  testWidgets('a parked B legacy diff cannot replace swapped A', (
+    tester,
+  ) async {
+    final b = LegacyHostService()
+      ..msgs = [FaChatMessage(id: 'b-0', role: 'user', content: 'B legacy')];
+    final a = LegacyHostService()
+      ..msgs = [FaChatMessage(id: 'a-0', role: 'user', content: 'A legacy')];
+    final bStarted = Completer<void>();
+    final releaseB = Completer<void>();
+    FaChatScreen.debugTranscriptSyncGate = (service) {
+      if (!identical(service, b)) return Future<void>.value();
+      if (!bStarted.isCompleted) bStarted.complete();
+      return releaseB.future;
+    };
+
+    await tester.pumpWidget(MaterialApp(home: FaChatScreen(service: b)));
+    await bStarted.future;
+    await tester.pumpWidget(MaterialApp(home: FaChatScreen(service: a)));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('A legacy'), findsOneWidget);
+
+    releaseB.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('A legacy'), findsOneWidget);
+    expect(find.text('B legacy'), findsNothing);
+  });
+
   testWidgets('E4: a service swap mid-stream re-subscribes and the new session '
       'snapshot replaces the old rows (reset semantics)', (tester) async {
     final first = _DeltaTestService()..msgs = _snapshot(6);
@@ -470,8 +544,9 @@ void main() {
   });
 
   testWidgets('a positional jump resolves the stable row KEY (gh-2668/#2697)'
-      ': `msg-<index>` lands exactly where the row id itself lands',
-      (tester) async {
+      ': `msg-<index>` lands exactly where the row id itself lands', (
+    tester,
+  ) async {
     // Rows are keyed by the host's stable id, so a positional `msg-<index>`
     // target has no row of its own: the jump must resolve the position to
     // the live row id, or the key pass misses and only the index-fraction
@@ -512,7 +587,8 @@ void main() {
     expect(
       positionalTop,
       closeTo(rowIdTop, 2),
-      reason: 'a positional jump must resolve the stable row key, not the '
+      reason:
+          'a positional jump must resolve the stable row key, not the '
           'index-fraction approximation',
     );
   });

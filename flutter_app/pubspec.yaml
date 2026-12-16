@@ -327,6 +327,9 @@ flutter:
 
   assets:
     - .env
+    # Also copied to the build root from web/: the browser test asset bundle
+    # and the production Worker fetch read this SAME trusted source file.
+    - web/fah_cpu_worker.js
     - assets/wasm/add.wasm
     - assets/wasm/coreutils.wasm
     - assets/wasm/rg.wasm

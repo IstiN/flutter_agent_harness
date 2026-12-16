@@ -105,6 +105,11 @@ extension AgentServiceHostBuilder on AgentService {
       session: () async => session ?? (throw StateError('no session')),
       redaction: redactionPipeline,
     ),
+    // Both callbacks read live state per call. Archive search follows a
+    // session switch; vision follows slot/provider/key changes without
+    // capturing the bridged credential in a tool instance.
+    sessionSearch: searchSessionArchive,
+    visionResolver: resolveInspectImageConfig,
     // Presence markers (the builder registers no tool for these cells —
     // the extension below carries the surface): the dynamic-messages
     // machinery keeps `js_apps` honestly wired, and the shipped on-device

@@ -462,6 +462,7 @@ class MediaSlotModelPage extends StatefulWidget {
     this.initialVoice,
     this.apiKeyOverride,
     this.modelsFetcher,
+    this.priceClient,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -495,6 +496,10 @@ class MediaSlotModelPage extends StatefulWidget {
   /// [fetchModelsForEndpoint] dispatch directly.
   final ModelsEndpointFetcher? modelsFetcher;
 
+  /// HTTP client override for the best-effort price catalog fetch (tests).
+  /// Production uses the package's top-level GET helper.
+  final http.Client? priceClient;
+
   @override
   State<MediaSlotModelPage> createState() => _MediaSlotModelPageState();
 }
@@ -507,10 +512,10 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   List<String> _endpointModels = const [];
   var _modelsLoading = false;
 
-  /// Per-model price labels ("prompt/completion BYN per 1M tokens"), keyed
-  /// by model id, fetched best-effort from the endpoint's `/models` catalog
-  /// and shown as the picker row subtitle. Empty when the endpoint reports
-  /// no price metadata (most third-party endpoints).
+  /// Per-model price labels (media unit rates or prompt/completion BYN per
+  /// 1M tokens), keyed by model id, fetched best-effort from the endpoint's
+  /// `/models` catalog and shown as the picker row subtitle. Empty when the
+  /// endpoint reports no price metadata (most third-party endpoints).
   var _priceLabels = const <String, String>{};
 
   /// Whether the list answered from the bundled offline catalog (the live
@@ -675,20 +680,25 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
             keysStore: SessionKeysScope.maybeOf(context),
           );
       final uri = Uri.parse('$baseUrl/models');
-      final response = await http.get(uri, headers: {
+      final headers = <String, String>{
         'Accept': 'application/json',
         if (key.isNotEmpty) 'Authorization': 'Bearer $key',
-      });
+      };
+      final client = widget.priceClient;
+      final response = client == null
+          ? await http.get(uri, headers: headers)
+          : await client.get(uri, headers: headers);
       if (response.statusCode != 200) return;
       final decoded = jsonDecode(response.body);
       final models = decoded is Map<String, dynamic> ? decoded['models'] : null;
-      if (models is! List) return;
+      if (models is! List || !mounted) return;
+      final strings = FaUiStrings.of(context);
       final labels = <String, String>{};
       for (final m in models) {
         if (m is! Map<String, dynamic>) continue;
         final alias = m['alias'] ?? m['id'];
         if (alias is! String) continue;
-        final label = _priceLabel(m);
+        final label = _priceLabel(m, strings);
         if (label.isNotEmpty) labels[alias] = label;
       }
       if (!mounted) return;
@@ -699,12 +709,70 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     }
   }
 
-  /// Formats one model's price as "prompt/completion BYN" per 1M tokens,
-  /// or "Free" for a free model. Empty when the model carries no price info.
-  String _priceLabel(Map<String, dynamic> m) {
-    if (m['free'] == true) return 'Free';
+  /// Formats AIN's full price metadata: unit prices for media (including
+  /// variant/tier ranges), token prices for text, and localized free or
+  /// usage-based labels. Unpriced models carry no subtitle.
+  String _priceLabel(Map<String, dynamic> m, FaUiStrings strings) {
+    if (m['priced'] == false) return '';
+    if (m['free'] == true) return strings.modelPickerPriceFree;
     final price = m['price'];
     if (price is! Map<String, dynamic>) return '';
+
+    final rawUnit = price['unit'];
+    final unit = rawUnit is String ? rawUnit.trim() : '';
+    if (unit.isNotEmpty) {
+      double? cheapest;
+      void addEstimate(dynamic value) {
+        final estimate = value is num
+            ? value.toDouble()
+            : double.tryParse('$value');
+        if (estimate == null ||
+            !estimate.isFinite ||
+            estimate <= 0 ||
+            (cheapest != null && estimate >= cheapest!)) {
+          return;
+        }
+        cheapest = estimate;
+      }
+
+      var hasOptions = false;
+      void addOptions(dynamic options) {
+        final entries = options is Map
+            ? options.values
+            : options is Iterable
+            ? options
+            : const <dynamic>[];
+        for (final option in entries) {
+          hasOptions = true;
+          if (option is Map) {
+            addEstimate(option['unit_price_byn']);
+            final optionPrice = option['price'];
+            if (optionPrice is Map) {
+              addEstimate(optionPrice['unit_price_byn']);
+            }
+          } else {
+            addEstimate(option);
+          }
+        }
+      }
+
+      addEstimate(price['unit_price_byn']);
+      addOptions(price['variants']);
+      addOptions(price['tiers']);
+      if (cheapest == null) return strings.modelPickerPriceUsageBased;
+
+      final estimate = unit == 'character' ? cheapest! * 1e6 : cheapest!;
+      final suffix = switch (unit) {
+        'image' => 'img',
+        'video_second' => 'video/s',
+        'song' => 'song',
+        'character' => '1M characters',
+        _ => 'video',
+      };
+      final label = '${_fmtPrice(estimate)} BYN/$suffix';
+      return hasOptions ? strings.modelPickerPriceFrom(label) : label;
+    }
+
     final prompt = price['prompt_byn_1m'];
     final completion = price['completion_byn_1m'];
     if (prompt == null && completion == null) return '';
@@ -715,7 +783,6 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
     return n.toStringAsFixed(n < 1 ? 2 : 1);
   }
-
 
   /// order. Empty when nothing was fetched or nothing matched — the hints
   /// stay hidden rather than claiming "no support". Always empty in the

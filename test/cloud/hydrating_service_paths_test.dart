@@ -9,8 +9,13 @@ void main() {
   test('device-local files never enter the mount', () {
     expect(HydratingEnv.isServicePath('last_active_session.json'), isTrue);
     expect(HydratingEnv.isServicePath('last_connection.json'), isTrue);
-    expect(HydratingEnv.isServicePath('sessions/x/last_active_session.json'),
-        isTrue);
+    expect(
+      HydratingEnv.isServicePath('sessions/x/last_active_session.json'),
+      isTrue,
+    );
+    expect(HydratingEnv.isServicePath('sessions/x/.heartbeat'), isTrue);
+    expect(HydratingEnv.isServicePath('sessions/.presence/x.json'), isTrue);
+    expect(HydratingEnv.isServicePath('sessions/x.owner.lease.json'), isFalse);
   });
 
   test('workspace content still syncs', () {

@@ -15,6 +15,7 @@
 /// shell must re-resolve the slot — without any further interaction.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fa/l10n/app_localizations.dart';
@@ -545,7 +546,7 @@ void main() {
     expect(find.byKey(const ValueKey('hostSessionExpiredGate')), findsNothing);
   });
 
-  testWidgets('a settled pull replaces the recent boot stopgap', (
+  testWidgets('a settled pull never replaces an explicit young empty chat', (
     tester,
   ) async {
     final (shell, env, _) = await pumpDriveShell(tester);
@@ -559,7 +560,12 @@ void main() {
     await shell.debugReloadActiveAfterRemoteChange();
     await tester.pump();
 
-    expect(shell.widget.manager.active?.id, 'remote-session');
+    expect(shell.widget.manager.active?.id, 'product-session');
+    expect(shell.widget.manager.active?.service.messages, isEmpty);
+    expect(
+      shell.widget.manager.sessions.map((session) => session.id),
+      isNot(contains('remote-session')),
+    );
     expect(shell.pendingOpenId, isNull);
     shell.widget.manager.active?.service.dispose();
   });
@@ -595,6 +601,46 @@ void main() {
     expect(shell.widget.manager.active?.id, 'product-session');
     expect(shell.pendingOpenId, isNull);
     shell.widget.manager.active?.service.dispose();
+  });
+
+  testWidgets('a Drive refresh does not cancel an in-flight user open', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final currentService = shell.widget.manager.active!.service;
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final current = await repo.create(
+      const JsonlSessionCreateOptions(id: 'product-session', cwd: '/work'),
+    );
+    await current.appendMessage(UserMessage.text('current transcript'));
+    final target = await repo.create(
+      const JsonlSessionCreateOptions(id: 'remote-session', cwd: '/work'),
+    );
+    await target.appendMessage(UserMessage.text('target transcript'));
+    final currentMetadata = await current.getMetadata();
+    final targetMetadata = await target.getMetadata();
+    shell.persistedSessions = [currentMetadata, targetMetadata];
+
+    final openGate = Completer<void>();
+    FlutterSessionManager.debugOpenSessionGate = (id) =>
+        id == targetMetadata.id ? openGate.future : Future<void>.value();
+    addTearDown(() => FlutterSessionManager.debugOpenSessionGate = null);
+    final userOpen = shell.openPersistedSession(targetMetadata);
+    await tester.pump();
+    expect(shell.pendingOpenId, targetMetadata.id);
+    expect(shell.widget.manager.activeId, currentMetadata.id);
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    expect(shell.pendingOpenId, targetMetadata.id);
+    expect(shell.widget.manager.activeId, currentMetadata.id);
+
+    openGate.complete();
+    await userOpen;
+    await tester.pump();
+    expect(shell.widget.manager.activeId, targetMetadata.id);
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+    currentService.dispose();
   });
 
   testWidgets('missing metadata and no active session are quiet skips', (

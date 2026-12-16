@@ -104,6 +104,7 @@ import '../tools/obligation_tool.dart';
 import '../tools/working_set_tool.dart';
 import '../tools/password_prompt.dart';
 import '../tools/request_secret_tool.dart';
+import '../tools/session_search_tool.dart';
 import '../tools/shell_jobs.dart';
 import '../tools/sqlite/sqlite_reader.dart';
 import '../tools/transcribe_audio.dart';
@@ -395,6 +396,14 @@ final class AgentCoreServices {
   /// children never use it: the executor binds each child's own session
   /// through `Agent.workingSetStore` (the zone-scoped store wins).
   final WorkingSetStore? workingSet;
+
+  /// Full-archive search over the host's CURRENT session. The callback is
+  /// resolved per call so session switches never leave a stale archive
+  /// bound. Null keeps `session_search` absent on hosts without a session
+  /// repository; a host with a repository but no open session should return
+  /// its graceful unavailable outcome from the callback.
+  final SessionSearchCallback? sessionSearch;
+
   final InspectImageConfig? vision;
   final TranscribeAudioConfig? transcribe;
 
@@ -557,6 +566,7 @@ final class AgentCoreServices {
     this.isUnattended,
     this.obligationsClose,
     this.workingSet,
+    this.sessionSearch,
     this.vision,
     this.transcribe,
     this.visionResolver,
@@ -934,6 +944,12 @@ List<AgentTool> _buildCoreTools({
     // `recite_goal`): same contract — the tool is pure SDK and needs no
     // host capability; the store is the main agent's session.
     workingSetTool(store: services.workingSet),
+    // Hosts with a real session repository register archive search BEFORE
+    // their availability gate. The callback resolves the live session per
+    // call; hosts without one keep the capability absent.
+    ...?services.sessionSearch == null
+        ? null
+        : [sessionSearchTool(search: services.sessionSearch!)],
     // Deliberate env-chain change vs the pre-conversion CLI (review,
     // #1230): vision/transcribe/media used to ride the RAW base env and
     // bypassed the sandbox; they now take the decorated chain

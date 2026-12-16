@@ -89,6 +89,10 @@ final class MediaGateway {
   final MediaKeyResolver? _resolveKey;
   final http.Client? _httpClient;
 
+  /// Shared HTTP override for another media consumer (notably the live
+  /// inspect_image resolver). Null retains the standard per-call client.
+  http.Client? get httpClient => _httpClient;
+
   /// How often [generateVideo] polls the job status (injectable for tests).
   final Duration _videoPollInterval;
 

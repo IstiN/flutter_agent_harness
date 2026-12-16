@@ -406,9 +406,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Session ids whose «no metadata» skip was already logged.
   final Set<String> _noMetadataLogged = {};
 
-  /// Whether this run already replaced the boot's stopgap chat (once).
-  bool _stopgapReplaced = false;
-
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -1165,28 +1162,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
         .where((m) => m.id == managed.id)
         .firstOrNull;
     if (metadata == null) {
-      // A chat minted BEFORE the listing arrived (boot stopgap) has no
-      // metadata. When the mount then hands a real list, replace it with the
-      // real session instead of leaving a duplicate empty chat in one window
-      // and not in the other (the owner's 3-vs-4 mismatch). Once per run,
-      // only for a chat that is seconds old — never for a chat the user is
-      // actually working in.
-      if (!_stopgapReplaced &&
-          DateTime.now().difference(managed.createdAt) <
-              const Duration(minutes: 2)) {
-        final others = persistedSessions
-            .where((m) => m.id != managed.id)
-            .toList();
-        if (others.isNotEmpty) {
-          _stopgapReplaced = true;
-          debugPrint(
-            '[fah][drive] boot stopgap ${managed.id} replaced by '
-            '${others.first.id} (the listing arrived after boot)',
-          );
-          await _clonePersistedSession(managed.service, others.first);
-          return;
-        }
-      }
+      // A young, empty chat can still be an explicit user new-chat intent.
+      // Remote listing arrival is never permission to replace that selection.
       if (_noMetadataLogged.add(managed.id)) {
         debugPrint(
           '[fah][drive] remote change: active ${managed.id} has no metadata — '
@@ -1202,7 +1179,21 @@ class WideLayoutShellState extends State<WideLayoutShell>
     debugPrint(
       '[fah][drive] remote change: reloading open session ${managed.id}',
     );
-    await _clonePersistedSession(managed.service, metadata);
+    // Refresh the captured service only. Routing through openSession would
+    // create a newer user-selection generation (and pending row) for a
+    // background Drive event, potentially cancelling the user's real open.
+    final service = managed.service;
+    try {
+      await service.loadSession(
+        metadata,
+        allowFullOpenFallback:
+            (metadata.sizeBytes ?? 0) <= widget.manager.maxSessionLoadBytes,
+      );
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote change: reload ${managed.id} failed: $error',
+      );
+    }
   }
 
   @override
@@ -1842,7 +1833,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
               destination: MessengerRailDestination(
                 rowKey: ValueKey('productRailLink-${linkIndex++}'),
                 icon: productRailIcon(link.icon) ?? Icons.link,
-                label: link.label,
+                label: link.labelFor(
+                  Localizations.localeOf(context).toLanguageTag(),
+                ),
                 selected: false,
                 onTap: (_) => unawaited(launchExternal(link.url, 'rail link')),
               ),

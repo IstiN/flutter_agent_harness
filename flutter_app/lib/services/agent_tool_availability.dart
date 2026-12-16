@@ -215,6 +215,21 @@ class AgentToolAvailability {
     _refreshCapabilities();
   }
 
+  /// Removes one late tool after its live capability disappeared. The gate
+  /// forgets the adopted original as well as the live registry entry, so a
+  /// later availability apply cannot resurrect a stale endpoint. Returns
+  /// whether a tracked late tool was removed.
+  bool unregisterLateTool(String name) {
+    final tool = _lateTools.remove(name);
+    if (tool == null) return false;
+    final id =
+        _lateAvailabilityIds.remove(name) ?? toolAvailabilityIdOf(tool.name);
+    registry?.unregister(name);
+    if (id != null) _gate.removeLateTools(id, [name]);
+    _refreshCapabilities();
+    return true;
+  }
+
   /// Whether a late-gated family [id] has been adopted into the gate
   /// (gh-2680 diagnostics) — true once its late install ran, even while
   /// the user's toggle hides it from the live schema. See
@@ -336,6 +351,7 @@ class AgentToolAvailability {
 /// (JS) engine.
 const _onDeviceAbsentTools = {
   'web_search',
+  'inspect_image',
   'transcribe_audio',
   'generate_image',
   'generate_video',

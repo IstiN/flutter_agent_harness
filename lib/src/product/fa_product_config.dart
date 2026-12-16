@@ -4,9 +4,45 @@ import 'dart:developer' as developer;
 import 'package:crypto/crypto.dart';
 
 import '../drive/drive_config.dart';
-import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
+import '../model_roles/media_model_slots.dart'
+    show
+        TranscriptionWire,
+        mediaModelSlotIds,
+        transcriptionWireFromName,
+        transcriptionWireNames;
 import '../model_roles/roles_config.dart' show modelRoleIds;
 import 'fa_product_svg_icon.dart';
+
+/// Resolves additive product text translations without changing the scalar
+/// fallback consumed by older hosts: exact locale, language, English,
+/// scalar fallback, then the first declared translation.
+String resolveFaProductLabel(
+  String fallback,
+  Map<String, String> translations,
+  String? locale,
+) {
+  String? translation(String tag) {
+    for (final entry in translations.entries) {
+      if (entry.key.toLowerCase() == tag) return entry.value;
+    }
+    return null;
+  }
+
+  if (locale != null && locale.isNotEmpty) {
+    final normalized = locale.replaceAll('_', '-');
+    final exact = translation(normalized.toLowerCase());
+    if (exact != null) return exact;
+    final dash = normalized.indexOf('-');
+    if (dash > 0) {
+      final language = translation(normalized.substring(0, dash).toLowerCase());
+      if (language != null) return language;
+    }
+  }
+  final english = translation('en');
+  if (english != null) return english;
+  if (fallback.isNotEmpty) return fallback;
+  return translations.values.firstOrNull ?? fallback;
+}
 
 /// One validated, build-time action rendered after the product brand.
 final class FaProductHeaderLink {
@@ -14,10 +50,17 @@ final class FaProductHeaderLink {
     required this.label,
     required this.url,
     this.icon,
+    this.labelI18n = const {},
   });
 
   final String label;
   final Uri url;
+
+  /// Optional locale-to-label overrides; [label] remains the default.
+  final Map<String, String> labelI18n;
+
+  String labelFor(String? locale) =>
+      resolveFaProductLabel(label, labelI18n, locale);
 
   /// The only declarative icon currently supported is `open_in_new`.
   final String? icon;
@@ -99,10 +142,21 @@ final class FaProductRailBrand extends FaProductRailEntry {
 
 /// A custom icon+label entry opening an external HTTP(S) URL.
 final class FaProductRailLink extends FaProductRailEntry {
-  const FaProductRailLink({required this.label, required this.url, this.icon});
+  const FaProductRailLink({
+    required this.label,
+    required this.url,
+    this.icon,
+    this.labelI18n = const {},
+  });
 
   final String label;
   final Uri url;
+
+  /// Optional locale-to-label overrides; [label] remains the default.
+  final Map<String, String> labelI18n;
+
+  String labelFor(String? locale) =>
+      resolveFaProductLabel(label, labelI18n, locale);
 
   /// One of [faProductRailIconNames]; null renders icon-less.
   final String? icon;
@@ -185,6 +239,7 @@ final class FaProductRailApp extends FaProductRailEntry {
   const FaProductRailApp({
     required this.appId,
     this.title,
+    this.titleI18n = const {},
     this.dock = FaProductPanelDock.auto,
     this.icon,
     this.present = false,
@@ -194,6 +249,13 @@ final class FaProductRailApp extends FaProductRailEntry {
 
   /// Optional display label before the installed app's manifest is loaded.
   final String? title;
+
+  /// Optional locale-to-title overrides; [title] remains the default.
+  final Map<String, String> titleI18n;
+
+  String? titleFor(String? locale) => title == null && titleI18n.isEmpty
+      ? null
+      : resolveFaProductLabel(title ?? '', titleI18n, locale);
 
   /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
   /// is also the value for an omitted `dock` field.
@@ -301,6 +363,7 @@ final class FaProductConfig {
     this.wallpaperEnabled = true,
     this.driveConfig,
     this.driveSyncConfig,
+    this.driveAutoResolve = false,
   }) : _stock = false;
 
   const FaProductConfig._stock()
@@ -341,6 +404,7 @@ final class FaProductConfig {
       themePicker = null,
       driveConfig = null,
       driveSyncConfig = null,
+      driveAutoResolve = false,
       _stock = true;
 
   /// Default Fa identity. No profile file is required to retain this behavior.
@@ -519,6 +583,18 @@ final class FaProductConfig {
   bool get onDeviceModelsEnabled =>
       _stock || featureFlags.contains('onDeviceModels');
 
+  /// Whether Settings hides tool rows whose capability is absent. This is an
+  /// explicit product opt-in: stock Fa and profiles without the flag retain
+  /// the explanatory unavailable rows, including their retry affordances.
+  bool get settingsHideUnavailableTools =>
+      featureFlags.contains('settingsHideUnavailableTools');
+
+  /// The product default for trajectory capture. Stock Fa keeps its legacy
+  /// ON behavior; branded profiles opt in with `trajectory`. A persisted
+  /// user choice overrides this default in the app.
+  bool get trajectoryEnabledByDefault =>
+      _stock || featureFlags.contains('trajectory');
+
   /// The drive-provider reference (gh-2573 v4), parsed from the profile's
   /// `drive:` block: `{ provider: "jsr", extensionId, cacheBudgetBytes }` —
   /// the JSR extension owns every endpoint contract; the harness resolves
@@ -531,6 +607,12 @@ final class FaProductConfig {
   /// over the AIN platform routes). Null when absent or dropped as
   /// malformed (parse warnings per the gh-2567 conventions).
   final FaDriveSyncConfig? driveSyncConfig;
+
+  /// Opt-in safe conflict handling for products whose Drive UX has no manual
+  /// version picker. Stock Fa and profiles without this boolean keep the
+  /// manual conflict API/UI. The engine still preserves both versions before
+  /// selecting a deterministic winner.
+  final bool driveAutoResolve;
 
   /// Files = Drive sync is active only when the profile BOTH declares a
   /// usable `driveSync:` block AND opts in with the `driveSync` feature
@@ -751,6 +833,10 @@ final class FaProductConfig {
     if (rawWallpaperEnabled != null && rawWallpaperEnabled is! bool) {
       throw const FormatException('wallpaperEnabled must be a boolean');
     }
+    final rawDriveAutoResolve = json['driveAutoResolve'];
+    if (rawDriveAutoResolve != null && rawDriveAutoResolve is! bool) {
+      throw const FormatException('driveAutoResolve must be a boolean');
+    }
     final rawThemePack = json['themePack'];
     Map<String, Object?>? themePack;
     if (rawThemePack != null) {
@@ -830,12 +916,30 @@ final class FaProductConfig {
         json['driveSync'],
         onWarning: warn,
       ),
+      driveAutoResolve: rawDriveAutoResolve as bool? ?? false,
       signInUrl: signInUrl,
     );
     if (config.oauthCallback != null && config.authEndpoint == null) {
       throw const FormatException('oauthCallback requires authEndpoint');
     }
     return config;
+  }
+
+  static Map<String, String> _localizedLabels(Object? raw) {
+    if (raw is! Map) return const {};
+    final labels = <String, String>{};
+    for (final entry in raw.entries) {
+      final locale = entry.key;
+      final value = entry.value;
+      if (locale is! String ||
+          !RegExp(r'^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$').hasMatch(locale) ||
+          value is! String ||
+          value.trim().isEmpty) {
+        continue;
+      }
+      labels[locale] = value.trim();
+    }
+    return Map.unmodifiable(labels);
   }
 
   static List<FaProductHeaderLink> _parseHeaderLinks(
@@ -886,7 +990,12 @@ final class FaProductConfig {
       );
       return null;
     }
-    return FaProductHeaderLink(label: label, url: uri, icon: icon as String?);
+    return FaProductHeaderLink(
+      label: label,
+      url: uri,
+      icon: icon as String?,
+      labelI18n: _localizedLabels(entry['labelI18n']),
+    );
   }
 
   static Uri? _headerLinkUri(String text) {
@@ -1024,6 +1133,7 @@ final class FaProductConfig {
     return FaProductRailApp(
       appId: id,
       title: title,
+      titleI18n: _localizedLabels(entry['titleI18n']),
       dock: dock,
       icon: icon,
       present: entry['present'] == true,
@@ -1269,7 +1379,12 @@ final class FaProductConfig {
       );
       return null;
     }
-    return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+    return FaProductRailLink(
+      label: label,
+      url: uri,
+      icon: icon as String?,
+      labelI18n: _localizedLabels(entry['labelI18n']),
+    );
   }
 
   /// One `balance` rail entry: only [FaProductRailBalance.topUpUrl] is
@@ -1617,10 +1732,17 @@ final class CloudIdentity {
 /// One media slot of a [HostConnectionConfig]: the opaque model id the
 /// product's API serves for that modality on the bridged connection.
 final class HostMediaSlotConfig {
-  const HostMediaSlotConfig._({required this.model});
+  const HostMediaSlotConfig._({
+    required this.model,
+    this.wire = TranscriptionWire.whisperMultipart,
+  });
 
   /// Opaque model id (the same rule as [HostConnectionConfig.defaultModel]).
   final String model;
+
+  /// Transcription transport. Omitted for every other media modality and
+  /// for the legacy multipart default.
+  final TranscriptionWire wire;
 }
 
 /// The quota terminal-notice configuration of a [HostConnectionConfig]: the
@@ -1873,15 +1995,27 @@ final class HostConnectionConfig {
           );
         }
         final value = entry.value;
-        if (value is! Map ||
-            value.keys.length != 1 ||
-            !value.containsKey('model')) {
+        if (value is! Map || !value.containsKey('model')) {
           throw FormatException(
-            'mediaSlots.${entry.key} must be exactly { "model": <id> }',
+            'mediaSlots.${entry.key} must contain { "model": <id> }',
+          );
+        }
+        final rawWire = value['wire'];
+        final allowedKeys = entry.key == 'transcription'
+            ? const {'model', 'wire'}
+            : const {'model'};
+        if (value.keys.any((key) => !allowedKeys.contains(key)) ||
+            (value.containsKey('wire') &&
+                (rawWire is! String ||
+                    !transcriptionWireNames.contains(rawWire)))) {
+          throw FormatException(
+            'mediaSlots.${entry.key} supports only model'
+            '${entry.key == 'transcription' ? ' and wire (${transcriptionWireNames.join(' / ')})' : ''}',
           );
         }
         slots[entry.key as String] = HostMediaSlotConfig._(
           model: _modelId(value['model'], 'mediaSlots.${entry.key}.model'),
+          wire: transcriptionWireFromName(rawWire),
         );
       }
     }

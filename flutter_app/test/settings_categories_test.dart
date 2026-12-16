@@ -15,6 +15,7 @@ import 'package:fa/ui/screens/skills_toggles_section.dart';
 import 'package:fa/ui/screens/tools_availability_section.dart';
 import 'package:fa/ui/widgets/approval_ui.dart';
 import 'package:fa/ui/widgets/github_account_section.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,24 +45,44 @@ void main() {
     );
   }
 
+  FaProductConfig hostOnlyConfig() => FaProductConfig.fromJson({
+    'productId': 'host',
+    'displayName': 'Host',
+    'agentName': 'Host Agent',
+    'featureFlags': <String>[],
+    'apiEndpoint': 'https://api.example.com/v1',
+    'channels': 'host-only',
+    'hostConnection': {
+      'baseUrl': 'https://api.example.com/v1',
+      'sessionBridge': {'storage': 'localStorage', 'key': 'host_session'},
+      'defaultModel': 'host/model',
+    },
+  });
+
   Future<void> pumpCategory(
     WidgetTester tester,
     SettingsCategory category,
     AgentService service, {
     Locale? locale,
+    FaProductConfig productConfig = FaProductConfig.stock,
+    bool? isWeb,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: SettingsScreen(
-          service: service,
-          env: service.env,
-          registry: ProviderRegistry.inMemory(),
-          layoutStore: LauncherLayoutStore.inMemory(),
-          category: category,
-          embedded: true,
+        home: ProductConfigScope(
+          productConfig: productConfig,
+          child: SettingsScreen(
+            service: service,
+            env: service.env,
+            registry: ProviderRegistry.inMemory(),
+            layoutStore: LauncherLayoutStore.inMemory(),
+            category: category,
+            embedded: true,
+            isWeb: isWeb,
+          ),
         ),
       ),
     );
@@ -125,6 +146,24 @@ void main() {
     expect(find.byType(ToolsAvailabilitySection), findsNothing);
   });
 
+  testWidgets('host-only channels hide Agent network in categorized Settings', (
+    tester,
+  ) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.accountsSecrets,
+      service,
+      productConfig: hostOnlyConfig(),
+      isWeb: false,
+    );
+
+    expect(find.byType(DapHubSection), findsNothing);
+    expect(find.byType(GithubAccountSection), findsOneWidget);
+    expect(find.byType(KeysSection), findsOneWidget);
+  });
+
   testWidgets('Skills & Tools groups skills, tools and redaction', (
     tester,
   ) async {
@@ -152,6 +191,37 @@ void main() {
     expect(find.byType(DebugLogsSection), findsNothing);
   });
 
+  testWidgets('host-only web hides CLI-only Agent Config footnote', (
+    tester,
+  ) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.agentConfig,
+      service,
+      productConfig: hostOnlyConfig(),
+      isWeb: true,
+    );
+
+    expect(find.byType(CliOnlySettingsSection), findsNothing);
+    expect(find.byType(ApprovalModeSelector), findsOneWidget);
+    expect(find.byType(CompactionSection), findsOneWidget);
+  });
+
+  testWidgets('stock web keeps CLI-only Agent Config footnote', (tester) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.agentConfig,
+      service,
+      isWeb: true,
+    );
+
+    expect(find.byType(CliOnlySettingsSection), findsOneWidget);
+  });
+
   testWidgets('Others keeps app reset, onboarding replay and diagnostics', (
     tester,
   ) async {
@@ -163,6 +233,51 @@ void main() {
     expect(find.byType(OnboardingReplaySection), findsOneWidget);
     expect(find.byType(DebugLogsSection), findsOneWidget);
     expect(find.byType(KeysSection), findsNothing);
+  });
+
+  testWidgets('host-only web hides Show welcome but stock web retains it', (
+    tester,
+  ) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.others,
+      service,
+      productConfig: hostOnlyConfig(),
+      isWeb: true,
+    );
+
+    expect(find.byType(OnboardingReplaySection), findsNothing);
+    expect(find.byType(ResetAppsSection), findsOneWidget);
+    expect(find.byType(DebugLogsSection), findsOneWidget);
+
+    await pumpCategory(tester, SettingsCategory.others, service, isWeb: true);
+    expect(find.byType(OnboardingReplaySection), findsOneWidget);
+  });
+
+  testWidgets('host-only native retains CLI-only settings and Show welcome', (
+    tester,
+  ) async {
+    final service = fakeService();
+    await service.initialize();
+    await pumpCategory(
+      tester,
+      SettingsCategory.agentConfig,
+      service,
+      productConfig: hostOnlyConfig(),
+      isWeb: false,
+    );
+    expect(find.byType(CliOnlySettingsSection), findsOneWidget);
+
+    await pumpCategory(
+      tester,
+      SettingsCategory.others,
+      service,
+      productConfig: hostOnlyConfig(),
+      isWeb: false,
+    );
+    expect(find.byType(OnboardingReplaySection), findsOneWidget);
   });
 
   testWidgets('narrow categorized Settings drills down and returns to the '

@@ -50,6 +50,7 @@ import 'package:fa/services/chat_text_store.dart';
 import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/ui/screens/onboarding_screen.dart';
 import 'package:fa/ui/screens/settings.dart';
 import 'package:fa/transformers_js/transformers_js_types.dart';
@@ -127,6 +128,7 @@ Future<void> bootAppRoutes(
       taskModelsStore: stores.taskModels,
       onDeviceConfigStore: stores.onDeviceConfig,
       imagePreviewStore: stores.imagePreviews,
+      trajectorySettingsStore: stores.trajectorySettings,
       networkMode: stores.networkMode,
       networkSessions: stores.networkSessions,
       productConfig: stores.productConfig,
@@ -209,6 +211,7 @@ class MyApp extends StatelessWidget {
     this.onDeviceConfigStore,
     this.chatTextStore,
     this.imagePreviewStore,
+    this.trajectorySettingsStore,
     this.webLlmEngine,
     this.transformersJsEngine,
     this.analytics,
@@ -271,6 +274,10 @@ class MyApp extends StatelessWidget {
   /// `null` skips the scope (the settings section hides, previews stay
   /// downscaled — the default).
   final ImagePreviewStore? imagePreviewStore;
+
+  /// Product default plus persisted user override for trajectory capture;
+  /// null keeps the stock ON default in isolated hosts/tests.
+  final TrajectorySettingsStore? trajectorySettingsStore;
 
   /// Engine overrides for the on-device providers (tests); default to the
   /// platform singletons.
@@ -477,6 +484,10 @@ class MyApp extends StatelessWidget {
   Widget _wrapPreviewScopes(Widget child) {
     final chatText = chatTextStore;
     final imagePreviews = imagePreviewStore;
+    final trajectorySettings = trajectorySettingsStore;
+    if (trajectorySettings != null) {
+      child = TrajectorySettingsScope(store: trajectorySettings, child: child);
+    }
     if (chatText != null) {
       child = ChatTextScope(store: chatText, child: child);
     }
@@ -864,16 +875,20 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
         createFactory: () => AgentService.create(
           config: config,
           env: env,
+          trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: widget.sessionKeysStore,
           providerRegistry: widget.registry,
           taskModelsStore: widget.taskModelsStore,
+          mediaModelsStore: widget.mediaModelsStore,
         ),
         openFactory: () => AgentService.create(
           config: config,
           env: env,
+          trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: widget.sessionKeysStore,
           providerRegistry: widget.registry,
           taskModelsStore: widget.taskModelsStore,
+          mediaModelsStore: widget.mediaModelsStore,
         ),
       );
       BootSteps.mark('restore:session');
@@ -944,6 +959,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       networkMode: widget.networkMode,
       networkSessions: widget.networkSessions,
       driveSync: widget.driveSync,
+      mediaModelsStore: widget.mediaModelsStore,
     );
   }
 
@@ -964,6 +980,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       networkSessions: widget.networkSessions,
       productConfig: widget.productConfig,
       driveSync: widget.driveSync,
+      mediaModelsStore: widget.mediaModelsStore,
     );
   }
 
@@ -1120,6 +1137,7 @@ class _EmptyManagerHome extends StatefulWidget {
     this.networkMode,
     this.networkSessions,
     this.driveSync,
+    this.mediaModelsStore,
   });
 
   final ExecutionEnv? env;
@@ -1130,6 +1148,9 @@ class _EmptyManagerHome extends StatefulWidget {
   /// screen's boot listing, so the manager refreshes on
   /// [DriveSyncWiring.remoteContentReady].
   final DriveSyncWiring? driveSync;
+
+  /// Media overrides forwarded to newly created placeholder services.
+  final MediaModelsStore? mediaModelsStore;
 
   /// Network mode (issue #955), forwarded to [faHomeScreen].
   final NetworkModeController? networkMode;
@@ -1182,7 +1203,9 @@ class _EmptyManagerHomeState extends State<_EmptyManagerHome> {
         serviceFactory: () => AgentService.create(
           config: _EmptyManagerHome.placeholderConfig,
           env: env,
+          trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           providerRegistry: widget.registry,
+          mediaModelsStore: widget.mediaModelsStore,
         ),
       );
       if (!mounted) return;
@@ -1269,6 +1292,7 @@ class SetupScreen extends StatelessWidget {
     this.networkSessions,
     this.productConfig = FaProductConfig.stock,
     this.driveSync,
+    this.mediaModelsStore,
   });
 
   final FaProductConfig productConfig;
@@ -1277,6 +1301,9 @@ class SetupScreen extends StatelessWidget {
   /// [BootstrapScreen.driveSync]) — a connect finished before the first
   /// pull still refreshes the listing when the pull lands.
   final DriveSyncWiring? driveSync;
+
+  /// Media overrides forwarded to services created by the setup flow.
+  final MediaModelsStore? mediaModelsStore;
 
   /// The shared execution env handed to [AgentService.create].
   final ExecutionEnv? env;
@@ -1367,14 +1394,18 @@ class SetupScreen extends StatelessWidget {
         createFactory: () => AgentService.create(
           config: config,
           env: env,
+          trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: sessionKeysStore,
           providerRegistry: registry,
+          mediaModelsStore: mediaModelsStore,
         ),
         openFactory: () => AgentService.create(
           config: config,
           env: env,
+          trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: sessionKeysStore,
           providerRegistry: registry,
+          mediaModelsStore: mediaModelsStore,
         ),
       );
     }

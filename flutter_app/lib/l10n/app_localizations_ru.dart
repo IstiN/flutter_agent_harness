@@ -731,7 +731,21 @@ class AppLocalizationsRu extends AppLocalizations {
   String get filePreviewDecodeError => 'Не удалось декодировать изображение';
 
   @override
+  String filePreviewDeleteConfirmation(Object name) {
+    return 'Удалить $name? Это действие нельзя отменить.';
+  }
+
+  @override
+  String filePreviewDeleteFailed(Object name, Object error) {
+    return 'Не удалось удалить $name: $error';
+  }
+
+  @override
   String get filePreviewLoadError => 'Не удалось загрузить файл';
+
+  @override
+  String get filePreviewNotFound =>
+      'Этот файл больше недоступен. Обновите список файлов или закройте просмотр.';
 
   @override
   String get filePreviewNoPreview => 'Предпросмотр недоступен';
@@ -1905,8 +1919,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get settingsSkillsToggles => 'Встроенные навыки';
 
   @override
-  String get settingsSkillsTogglesHint =>
-      'Включайте и отключайте навыки, встроенные в Fa';
+  String settingsSkillsTogglesHint(String agentName) {
+    return 'Включайте и отключайте навыки, встроенные в $agentName';
+  }
 
   @override
   String get skillsAccessAsk => 'Спрашивать';
@@ -1947,6 +1962,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get settingsImagePreviewsHelper =>
       'Декодировать превью изображений в чате в полном разрешении. Выкл. — быстрое уменьшение до 600px.';
+
+  @override
+  String get settingsTrajectoryLabel => 'Траектория';
+
+  @override
+  String get settingsTrajectoryHint =>
+      'Записывать подробные запросы к модели и действия инструментов для просмотра траектории. Выкл. останавливает новую запись; существующие данные сохраняются.';
 
   @override
   String get settingsThemeLight => 'Светлая';
@@ -2233,8 +2255,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get toolsAvailabilityTitle => 'Инструменты';
 
   @override
-  String get toolsAvailabilityHint =>
-      'Включайте и отключайте инструменты Fa — применяется сразу, без перезапуска.';
+  String toolsAvailabilityHint(String agentName) {
+    return 'Включайте и отключайте инструменты $agentName — применяется сразу, без перезапуска.';
+  }
 
   @override
   String get settingsRedaction => 'Скрытие секретов';

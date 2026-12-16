@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -22,15 +23,27 @@ final class DriveSyncController extends ChangeNotifier {
     this.flushDebounce = const Duration(seconds: 2),
     this.pullInterval = const Duration(seconds: 60),
     this.retryDelay = const Duration(seconds: 5),
+    this.maxRetryDelay = const Duration(minutes: 1),
+    this.retryJitter,
+    this.quotaReader,
   }) : _identity = initialIdentity {
     if (autoLoad) unawaited(refresh());
   }
 
   final DriveSyncEngine engine;
   final DriveMountScope scope;
+
+  /// Product provider's live quota endpoint. Null preserves the stock,
+  /// quota-less controller (and renders no used-space UI).
+  final Future<DriveQuota> Function()? quotaReader;
+
   CloudIdentity? _identity;
   DriveWorkspaceSnapshot? _snapshot;
+  DriveQuota? _quota;
   Object? lastError;
+
+  /// Last successfully read Drive quota; null until one is available.
+  DriveQuota? get quota => _quota;
 
   /// Changes only when the Files/session-visible snapshot content changes.
   /// The store's CAS revision increments even for a no-op pull, so it cannot
@@ -121,6 +134,10 @@ final class DriveSyncController extends ChangeNotifier {
 
   /// Minimum delay before retrying a transient failed upload/delete.
   final Duration retryDelay;
+  final Duration maxRetryDelay;
+
+  /// Injectable [0,1) jitter source; production defaults to [math.Random].
+  final double Function()? retryJitter;
 
   CloudIdentity? get identity => _identity;
 
@@ -130,6 +147,14 @@ final class DriveSyncController extends ChangeNotifier {
   Timer? _flushTimer;
   Timer? _retryTimer;
   Timer? _pullTimer;
+  Future<void>? _drainInFlight;
+  var _drainRequested = false;
+  var _retryAttempt = 0;
+  String? _retryOperationId;
+  final math.Random _random = math.Random();
+
+  /// Non-modal retry state for Drive/Files status surfaces.
+  bool get retrying => _retryTimer != null;
 
   /// The FIRST settled attempt releases boot; later attempts announce only
   /// a real Files/session-visible change. A periodic pull that merely bumps
@@ -159,6 +184,7 @@ final class DriveSyncController extends ChangeNotifier {
     _retryTimer = null;
     _identity = next;
     _setSnapshot(null);
+    _quota = null;
     lastError = null;
     notifyListeners();
     unawaited(refresh());
@@ -175,6 +201,7 @@ final class DriveSyncController extends ChangeNotifier {
     _flushTimer = null;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _quota = null;
     lastError = null;
     notifyListeners();
     unawaited(refresh());
@@ -222,7 +249,7 @@ final class DriveSyncController extends ChangeNotifier {
     await _pullQuiet();
   }
 
-  Future<void> _pullQuiet() => _pull(rethrowUnknown: false);
+  Future<void> _pullQuiet() => _drainSingleFlight(rethrowUnknown: false);
 
   /// Pull trigger: window focus.
   Future<void> notifyFocus() => pull();
@@ -238,9 +265,7 @@ final class DriveSyncController extends ChangeNotifier {
       _flushTimer = null;
       // Timer arm: swallow-and-record — the store failing here (web
       // IndexedDB quota) must not reject an unobserved future.
-      unawaited(
-        _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
-      );
+      unawaited(_drainSingleFlight(rethrowUnknown: false));
     });
   }
 
@@ -250,22 +275,49 @@ final class DriveSyncController extends ChangeNotifier {
     _retryTimer?.cancel();
     _retryTimer = null;
     final snapshot = _snapshot;
-    if (signedOut || snapshot == null || snapshot.pending.isEmpty) return;
+    if (_drainInFlight != null || signedOut || snapshot == null) return;
+    // Typed transient/rate-limit errors retry; programming/store failures stay
+    // visible for diagnosis instead of spinning the same crashing operation.
+    if (lastError != null && lastError is! DriveProviderException) return;
+    if (snapshot.pending.isEmpty) {
+      _retryAttempt = 0;
+      _retryOperationId = null;
+      return;
+    }
     final operation = snapshot.pending.first;
     final state = snapshot.files[operation.path.absolute];
-    if (state?.status != DriveSyncStatus.syncing) return;
-    var delay = retryDelay;
+    final canRetry =
+        state?.status == DriveSyncStatus.syncing ||
+        (engine.autoResolve && state?.status == DriveSyncStatus.conflict);
+    if (!canRetry) return;
+    if (_retryOperationId != operation.operationId) {
+      _retryOperationId = operation.operationId;
+      _retryAttempt = 0;
+    }
+    _retryAttempt++;
+    var factor = 1;
+    for (var i = 1; i < _retryAttempt && factor < 64; i++) {
+      factor *= 2;
+    }
+    final baseMs = math.min(
+      maxRetryDelay.inMilliseconds,
+      retryDelay.inMilliseconds * factor,
+    );
+    final jitter = (retryJitter ?? _random.nextDouble)();
+    final jitterMs = math.max(1, (baseMs * (0.8 + jitter * 0.4)).round());
+    var delay = Duration(
+      milliseconds: math.min(maxRetryDelay.inMilliseconds, jitterMs),
+    );
     final retryAt = state!.retryAt;
-    final earliest = DateTime.now().add(retryDelay);
+    final earliest = DateTime.now().add(delay);
     if (retryAt != null && retryAt.isAfter(earliest)) {
       delay = retryAt.difference(DateTime.now());
     }
     _retryTimer = Timer(delay, () {
       _retryTimer = null;
-      unawaited(
-        _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
-      );
+      unawaited(_drainSingleFlight(rethrowUnknown: false));
     });
+    notifyListeners();
   }
 
   void _stopPullTimer() {
@@ -316,6 +368,7 @@ final class DriveSyncController extends ChangeNotifier {
             ? null
             : snapshot.pending.first.operationId,
         providerDetails: _detailsFor(dominant),
+        autoResolution: _autoResolutionFor(dominant),
       );
     }
     if (snapshot.files.isEmpty) {
@@ -325,6 +378,7 @@ final class DriveSyncController extends ChangeNotifier {
       status: DriveSyncStatus.synced,
       dirty: false,
       lastSyncedAt: _latestSyncedAt(snapshot),
+      autoResolution: _latestAutoResolution(snapshot),
     );
   }
 
@@ -355,6 +409,13 @@ final class DriveSyncController extends ChangeNotifier {
       .whereType<DateTime>()
       .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
 
+  static String? _latestAutoResolution(DriveWorkspaceSnapshot snapshot) {
+    for (final file in snapshot.files.values) {
+      if (file.autoResolution != null) return file.autoResolution;
+    }
+    return null;
+  }
+
   DriveSyncState stateFor(DrivePath path) {
     final file = _snapshot?.files[path.absolute];
     if (file == null) return const DriveSyncState.localOnly();
@@ -364,6 +425,7 @@ final class DriveSyncController extends ChangeNotifier {
       localRevision: '${file.localRevision}',
       remoteRevision: file.remoteRevision,
       providerDetails: file.providerDetails,
+      autoResolution: file.autoResolution,
       retryAt: file.retryAt,
       lastSyncedAt: file.lastSyncedAt,
     );
@@ -409,6 +471,7 @@ final class DriveSyncController extends ChangeNotifier {
         localRevision: '${first.localRevision}',
         remoteRevision: first.remoteRevision,
         providerDetails: first.providerDetails,
+        autoResolution: first.autoResolution,
         retryAt: first.retryAt,
         lastSyncedAt: hit
             .map((row) => row.lastSyncedAt)
@@ -417,33 +480,6 @@ final class DriveSyncController extends ChangeNotifier {
       );
     }
     return const DriveSyncState.localOnly();
-  }
-
-  /// A conflict is never a question for the user: the newer remote revision
-  /// wins and the local copy is replaced silently. The Files panel used to
-  /// offer «keep local / use remote» and the owner hit it on every open —
-  /// Google Drive never asks, and neither do we (gh-owner-requirement).
-  Future<void> _autoResolveConflicts() async {
-    final snapshot = _snapshot;
-    final identity = _identity;
-    if (snapshot == null || identity == null) return;
-    final conflicts = <String>[
-      for (final entry in snapshot.files.entries)
-        if (entry.value.status == DriveSyncStatus.conflict) entry.key,
-    ];
-    for (final key in conflicts) {
-      try {
-        _setSnapshot(
-          await engine.resolveConflictAcceptRemote(
-            scope,
-            identity,
-            DrivePath.parse(key),
-          ),
-        );
-      } on Object catch (error) {
-        lastError = error;
-      }
-    }
   }
 
   DrivePath? get firstConflict {
@@ -463,11 +499,25 @@ final class DriveSyncController extends ChangeNotifier {
     try {
       _setSnapshot(await engine.store.load(scope.mountKey));
       lastError = null;
-      await _autoResolveConflicts();
     } catch (error) {
       lastError = error;
     }
+    await _refreshQuota();
     notifyListeners();
+  }
+
+  /// Quota is supplementary to sync correctness: a quota-less/offline
+  /// provider must not fail a pull, flush or local mutation. Keep the last
+  /// good reading on a transient failure and never call the endpoint while
+  /// signed out (the zero-network contract).
+  Future<void> _refreshQuota() async {
+    final reader = quotaReader;
+    if (reader == null || signedOut) return;
+    try {
+      _quota = await reader();
+    } on Object {
+      // Sync status and its typed provider error remain authoritative.
+    }
   }
 
   /// Local capture (no network) — works while signed out too: the write is
@@ -531,6 +581,7 @@ final class DriveSyncController extends ChangeNotifier {
     try {
       _setSnapshot(await action());
       lastError = null;
+      await _refreshQuota();
     } on DriveStoreConcurrencyException {
       await refresh();
     } on DriveProviderException catch (error) {
@@ -546,9 +597,36 @@ final class DriveSyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> synchronize() async {
-    await flush();
-    if (overallState.status != DriveSyncStatus.conflict) await pull();
+  Future<void> synchronize() => _drainSingleFlight();
+
+  /// One scheduled pending path: FIFO flush (including central auto-resolution)
+  /// followed by pull. Calls coalesce instead of building an unbounded chain
+  /// behind the engine's serialization tail.
+  Future<void> _drainSingleFlight({bool rethrowUnknown = true}) {
+    if (signedOut) return Future<void>.value();
+    final running = _drainInFlight;
+    if (running != null) {
+      _drainRequested = true;
+      return running;
+    }
+    _drainRequested = true;
+    final future = () async {
+      do {
+        _drainRequested = false;
+        await _guarded(
+          () => engine.flush(scope, _identity!),
+          rethrowUnknown: rethrowUnknown,
+        );
+        if (lastError == null && !signedOut) {
+          await _pull(rethrowUnknown: rethrowUnknown);
+        }
+      } while (_drainRequested && !signedOut);
+    }();
+    _drainInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_drainInFlight, future)) _drainInFlight = null;
+      _scheduleFlushRetry();
+    });
   }
 
   Future<void> resolveKeepLocal(DrivePath path) =>
@@ -561,6 +639,7 @@ final class DriveSyncController extends ChangeNotifier {
     try {
       _setSnapshot(await action());
       lastError = null;
+      await _refreshQuota();
     } catch (error) {
       await refresh();
       lastError = error;
@@ -573,6 +652,13 @@ final class DriveSyncController extends ChangeNotifier {
   String? _detailsFor(DriveSyncStatus status) {
     for (final file in _snapshot?.files.values ?? const <DriveFileState>[]) {
       if (file.status == status) return file.providerDetails;
+    }
+    return null;
+  }
+
+  String? _autoResolutionFor(DriveSyncStatus status) {
+    for (final file in _snapshot?.files.values ?? const <DriveFileState>[]) {
+      if (file.status == status) return file.autoResolution;
     }
     return null;
   }

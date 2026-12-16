@@ -42,6 +42,104 @@ void main() {
     });
   });
 
+  group('settingsHideUnavailableTools', () {
+    test('stock and undeclared profiles keep unavailable tool rows', () {
+      expect(FaProductConfig.stock.settingsHideUnavailableTools, isFalse);
+      expect(
+        FaProductConfig.fromJson(_valid()).settingsHideUnavailableTools,
+        isFalse,
+      );
+    });
+
+    test('the typed feature flag opts a product into filtering', () {
+      final config = FaProductConfig.fromJson(
+        _valid(featureFlags: const ['settingsHideUnavailableTools']),
+      );
+      expect(config.settingsHideUnavailableTools, isTrue);
+    });
+  });
+
+  group('trajectoryEnabledByDefault', () {
+    test('stock stays on while branded products opt in explicitly', () {
+      expect(FaProductConfig.stock.trajectoryEnabledByDefault, isTrue);
+      expect(
+        FaProductConfig.fromJson(_valid()).trajectoryEnabledByDefault,
+        isFalse,
+      );
+      expect(
+        FaProductConfig.fromJson(
+          _valid(featureFlags: const ['trajectory']),
+        ).trajectoryEnabledByDefault,
+        isTrue,
+      );
+    });
+  });
+
+  group('localized product labels', () {
+    test('header, rail link, and rail app labels resolve per locale', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {
+            'label': 'Docs',
+            'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+            'url': 'https://example.com/docs',
+          },
+        ],
+        'rail': [
+          {
+            'type': 'link',
+            'label': 'Docs',
+            'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+            'url': 'https://example.com/docs',
+          },
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'title': 'Pricing',
+            'titleI18n': {'en': 'Pricing', 'ru': 'Тарифы'},
+          },
+        ],
+      });
+
+      final header = config.headerLinks.single;
+      final railLink = config.railLinks.single;
+      final railApp = config.rail!.whereType<FaProductRailApp>().single;
+      void expectLocalized(
+        String fallback,
+        String Function(String? locale) resolve,
+      ) {
+        expect(fallback, 'Docs');
+        expect(resolve('en'), 'Docs');
+        expect(resolve('ru-RU'), 'Документация');
+        expect(resolve('ru'), 'Документация');
+      }
+
+      expectLocalized(header.label, header.labelFor);
+      expectLocalized(railLink.label, railLink.labelFor);
+      expect(railApp.title, 'Pricing');
+      expect(railApp.titleFor('en'), 'Pricing');
+      expect(railApp.titleFor('ru'), 'Тарифы');
+      expect(railApp.titleFor(null), 'Pricing');
+    });
+
+    test('scalar labels retain their legacy fallback', () {
+      final header = FaProductHeaderLink(
+        label: 'Docs',
+        url: Uri.parse('https://example.com'),
+      );
+      final rail = FaProductRailLink(
+        label: 'Docs',
+        url: Uri.parse('https://example.com'),
+      );
+      const app = FaProductRailApp(appId: 'pricing', title: 'Pricing');
+      expect(header.labelFor('ru'), 'Docs');
+      expect(rail.labelFor('ru'), 'Docs');
+      expect(app.titleFor('ru'), 'Pricing');
+      expect(const FaProductRailApp(appId: 'pricing').titleFor('ru'), isNull);
+    });
+  });
+
   group('external profile validation', () {
     test(
       'parses brand, endpoint, legal and flag metadata without credentials',
@@ -1733,6 +1831,23 @@ void main() {
       expect(
         defaults.driveSyncConfig!.maxFileBytes,
         FaDriveSyncConfig.defaultMaxFileBytes,
+      );
+    });
+
+    test('driveAutoResolve is a strict opt-in boolean', () {
+      expect(FaProductConfig.stock.driveAutoResolve, isFalse);
+      expect(FaProductConfig.fromJson(_valid()).driveAutoResolve, isFalse);
+      expect(
+        FaProductConfig.fromJson({
+          ..._valid(),
+          'driveAutoResolve': true,
+        }).driveAutoResolve,
+        isTrue,
+      );
+      expect(
+        () =>
+            FaProductConfig.fromJson({..._valid(), 'driveAutoResolve': 'true'}),
+        throwsFormatException,
       );
     });
 

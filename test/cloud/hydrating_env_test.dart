@@ -40,6 +40,22 @@ class _FailingRemoveEnv extends ForwardingFs {
       Err(FileError(FileErrorCode.unknown, 'remove failed (test)', path: path));
 }
 
+class _FailingHydrationWriteEnv extends ForwardingFs {
+  _FailingHydrationWriteEnv(super.delegate);
+
+  @override
+  Future<Result<void, FileError>> writeBinaryFile(
+    String path,
+    Uint8List content,
+  ) async => Err(
+    FileError(
+      FileErrorCode.permissionDenied,
+      'inner hydration write denied',
+      path: path,
+    ),
+  );
+}
+
 void main() {
   const identity = CloudIdentity(
     tenantId: 'tenant-a',
@@ -376,6 +392,39 @@ void main() {
     },
   );
 
+  test(
+    'I1: an inner hydration write FileError stays typed and leaves no empty file',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(DrivePath.parse('/drive/a.txt'), bytesOf('remote'));
+      final store = MemoryDriveSyncStore();
+      final inner = _FailingHydrationWriteEnv(MemoryExecutionEnv());
+      final engine = DriveSyncEngine(
+        provider: provider,
+        store: store,
+        env: inner,
+        mode: DriveSyncMode.lazy,
+      );
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine);
+
+      final result = await env.readTextFile('/sessions/a.txt');
+      expect(result.isErr, isTrue);
+      final error = result.errorOrNull!;
+      expect(error.code, FileErrorCode.permissionDenied);
+      expect(error.cause, isA<FileError>());
+      expect((error.cause! as FileError).code, FileErrorCode.permissionDenied);
+      expect(error.path, '/sessions/a.txt');
+      expect(provider.downloadCalls, 1);
+      expect((await inner.exists('/drive/a.txt')).getOrThrow(), isFalse);
+      expect(
+        (await store.load(scope.mountKey)).files['/drive/a.txt']!.contentLocal,
+        isFalse,
+        reason: 'a failed local write never marks the placeholder hydrated',
+      );
+    },
+  );
+
   test('writeFile inside the mount captures a pending upload (T4)', () async {
     final (engine, store, inner) = await wired();
     final env = envFor(inner, engine);
@@ -408,7 +457,10 @@ void main() {
       await engine.pull(scope, identity);
       final env = envFor(inner, engine);
 
-      await env.remove('/sessions/gone.md', force: true);
+      // No force at the caller boundary: enqueueDelete owns the cleanup for
+      // a cloud-only placeholder whose local bytes do not exist.
+      final removed = await env.remove('/sessions/gone.md');
+      expect(removed.isOk, isTrue);
       final snapshot = await store.load(scope.mountKey);
       expect(snapshot.pending.map((op) => op.delete), [true]);
       expect(snapshot.files['/drive/gone.md']!.dirty, isTrue);
@@ -538,12 +590,11 @@ void main() {
     expect((await inner.readTextFile('/tmp/archived.md')).getOrThrow(), 'bye');
   });
 
-  test('UT-CAP-RENAME-FLUSH-1: a rename whose delete arm throws still flushes '
-      'the already-queued upload (digest, rework round 2)', () async {
-    // The engine's env.remove fails → enqueueDelete throws AFTER the
-    // upload arm queued the new bytes. The capture→flush bridge must
-    // still have fired for the upload, or the upload waits for the next
-    // unrelated trigger.
+  test('UT-CAP-RENAME-FLUSH-1: a rename skips duplicate delete IO and still '
+      'flushes the already-queued upload (digest, rework round 2)', () async {
+    // HydratingEnv already renamed the local file, so the capture engine
+    // must not remove it a second time. This intentionally broken remove
+    // would throw on that old duplicate path; the upload trigger must fire.
     final (engine, store, inner) = await wired();
     final brokenDeleteEngine = DriveSyncEngine(
       provider: LazyFakeProvider(),
@@ -559,14 +610,14 @@ void main() {
     await brokenDeleteEngine.flush(scope, identity);
     expect(flushes, 1); // the write capture fired once
 
-    // The delete arm throws (pre-existing shape: the typed error escapes
-    // renamePath) — but the upload arm had already queued the new bytes,
-    // so the flush trigger must have fired regardless.
-    await expectLater(
-      env.renamePath('/sessions/gone.md', '/sessions/renamed.md'),
-      throwsA(isA<FileError>()),
+    final renamed = await env.renamePath(
+      '/sessions/gone.md',
+      '/sessions/renamed.md',
     );
-    expect(flushes, 2); // pre-fix: the failing delete arm swallowed it
+    expect(renamed.isOk, isTrue);
+    expect(flushes, 2);
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending.map((op) => op.delete), [false, true]);
   });
 
   test(

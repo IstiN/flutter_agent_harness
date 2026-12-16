@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show CwdOverrideEnv, Session, createSessionId;
 
+import 'product_brand.dart';
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
 
@@ -229,10 +230,11 @@ Future<void> persistSessionTitle({
 
 /// Session creation semantics shared by narrow and wide shells.
 extension WideLayoutShellSessionActions on WideLayoutShellState {
-  /// A picked/current mount is the session's project. Without one, allocate
-  /// a real per-chat sandbox directory instead of putting every Personal
-  /// session in the same container root. The repository stays shared; only
-  /// the cloned service's working environment is scoped to the new folder.
+  /// A picked/current mount is the session's project. Without one, stock Fa
+  /// allocates a per-chat sandbox. A Drive product may explicitly opt into a
+  /// shared workspace: every new conversation then uses the same cwd, files
+  /// and memory, matching one persistent local computer. Existing sessions
+  /// keep their recorded cwd; no legacy folder is silently rehomed.
   Future<void> createSessionInChosenFolder(
     AgentService service,
     AgentConfig config, {
@@ -240,7 +242,10 @@ extension WideLayoutShellSessionActions on WideLayoutShellState {
     String? sessionName,
   }) async {
     final FlutterManagedSession created;
-    if (currentMountedPath(service.env) != null) {
+    final sharedWorkspace = ProductConfigScope.of(
+      context,
+    ).featureFlags.contains('sharedWorkspace');
+    if (currentMountedPath(service.env) != null || sharedWorkspace) {
       created = await widget.manager.createSession(
         config: config,
         serviceFactory: () async => service.clone(),
