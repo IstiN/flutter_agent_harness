@@ -81,6 +81,24 @@ Future<int>? headlessRun;
 @internal
 Future<void> Function()? fahPluginTeardown;
 
+/// Hard ceiling for the double-press interactive exit. The graceful phase
+/// includes terminal restoration, a bounded run wait, session metadata and
+/// plugin teardown; any one of them may meet a wedged provider/hub. The
+/// caller's `finally` owns exit(130), so completing this wait on timeout is
+/// the guarantee that a stuck cleanup cannot keep the process alive.
+@internal
+const interactiveExitTimeout = Duration(seconds: 8);
+
+/// Awaits one graceful interactive-exit phase without allowing a hung
+/// teardown to veto the user's Ctrl+C exit. The unfinished phase remains
+/// isolated by the timeout and dies with the process in the caller's
+/// `finally`; ordinary non-exit plugin disposal keeps its wait semantics.
+@internal
+Future<void> awaitInteractiveExitBounded(
+  Future<void> Function() body, {
+  Duration timeout = interactiveExitTimeout,
+}) => body().timeout(timeout, onTimeout: () {});
+
 /// wire-serve (issue #1103): ends the transport (completing the serve
 /// future) so a signal-driven exit tears down GRACEFULLY — runWireServe's
 /// finally aborts any in-flight run, persists, and the process exits.
