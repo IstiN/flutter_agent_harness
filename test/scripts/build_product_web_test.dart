@@ -373,20 +373,24 @@ void main() {
             'key': 'host_agent_session',
           },
           'defaultModel': 'host/flash',
-          'tools': {
-            'namespace': 'ain',
-            'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
-            'excludePaths': ['/v1/chat/completions'],
-          },
           'modelRoles': {'default': 'host/flash', 'smol': 'host/flash'},
           'mediaSlots': {
             'imageGeneration': {'model': 'host/image_gen'},
           },
           'quota': {'status': 429, 'errorCode': 'limit_reached'},
         });
+        expect(emitted['customTools'], [
+          {
+            'name': 'aiin_tools',
+            'description': 'AIN account and model API',
+            'module': 'assets/custom_tools/aiin_tools.js',
+            'approvalTier': 'exec',
+            'parameters': {'type': 'object'},
+          },
+        ]);
         final js = File('$output/product_config.js').readAsStringSync();
         expect(js, contains('"sessionBridge"'));
-        expect(js, contains('"swaggerUrl"'));
+        expect(js, contains('"customTools"'));
         expect(js.contains('sk-'), isFalse);
       },
     );
@@ -2194,11 +2198,6 @@ Map<String, Object?> _profile({
       'baseUrl': 'https://api.example/v1',
       'sessionBridge': {'storage': 'localStorage', 'key': 'host_agent_session'},
       'defaultModel': 'host/flash',
-      'tools': {
-        'namespace': 'ain',
-        'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
-        'excludePaths': ['/v1/chat/completions'],
-      },
       'modelRoles': {'default': 'host/flash', 'smol': 'host/flash'},
       'mediaSlots': {
         'imageGeneration': {'model': 'host/image_gen'},
@@ -2210,6 +2209,14 @@ Map<String, Object?> _profile({
       if (mutated is Map<String, Object?>) section = mutated;
     }
     json['hostConnection'] = section;
+    json['customTools'] = [
+      {
+        'name': 'aiin_tools',
+        'description': 'AIN account and model API',
+        'module': 'assets/custom_tools/aiin_tools.js',
+        'parameters': {'type': 'object'},
+      },
+    ];
   }
   return json;
 }

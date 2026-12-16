@@ -268,6 +268,7 @@ final class FaProductConfig {
     required this.displayName,
     this.agentName = 'Fa',
     this.webTools,
+    this.customTools = const <CustomToolConfig>[],
     this.description = '',
     this.brandAssets = const {},
     this.themePackId,
@@ -303,6 +304,7 @@ final class FaProductConfig {
       displayName = 'Fa',
       agentName = 'Fa',
       webTools = null,
+      customTools = const <CustomToolConfig>[],
       description = 'Fa — Flutter Agent Harness: coding agent in your browser.',
       brandAssets = const {},
       themePackId = null,
@@ -349,6 +351,11 @@ final class FaProductConfig {
   /// top-level `tools.webSearch.url` / `tools.webFetch.url`. Null = the
   /// stock DuckDuckGo/Brave/Tavily chain and client-side fetch.
   final FaHostWebTools? webTools;
+
+  /// Product-owned JSR tools registered deferred through `others`. Only
+  /// these compact declarations live in the product profile; implementation
+  /// and endpoint knowledge stay in the bundled module.
+  final List<CustomToolConfig> customTools;
 
   final String description;
 
@@ -751,6 +758,7 @@ final class FaProductConfig {
           ? 'Fa'
           : _text(json['agentName'], 'agentName'),
       webTools: _parseWebTools(json['tools']),
+      customTools: _parseCustomTools(json['customTools']),
       description: description,
       brandAssets: Map.unmodifiable(assets),
       themePackId: themePackId,
@@ -1599,24 +1607,101 @@ final class HostQuotaConfig {
   final Uri? url;
 }
 
-/// Swagger-generated host API tools. Only a namespace and a same-origin
-/// document are declared: credentials remain exclusively in the adopted
-/// host-session bridge, never in this profile.
-final class HostToolsConfig {
-  const HostToolsConfig._({
-    required this.namespace,
-    required this.swaggerUrl,
-    required this.excludePaths,
+/// One product-owned JSR tool. The initial provider schema contains only
+/// its deferred name; [parameters] and the full description are mounted by
+/// `others` on demand. [module] is a bundled asset, never a remote URL.
+final class CustomToolConfig {
+  const CustomToolConfig._({
+    required this.name,
+    required this.description,
+    required this.module,
+    required this.parameters,
+    required this.discoveryHint,
+    required this.approvalTier,
   });
 
-  /// Availability group and tool-name component (`hostapi.<namespace>.*`).
-  final String namespace;
+  final String name;
+  final String description;
+  final String module;
+  final Map<String, Object?> parameters;
+  final String? discoveryHint;
 
-  /// Same-origin Swagger 2.0 document fetched at runtime.
-  final Uri swaggerUrl;
+  /// `read`, `write`, or `exec`; unknown custom tools default to `exec`.
+  final String approvalTier;
+}
 
-  /// Operations whose callback/proxy/internal paths are not agent tools.
-  final Set<String> excludePaths;
+List<CustomToolConfig> _parseCustomTools(Object? raw) {
+  if (raw == null) return const <CustomToolConfig>[];
+  if (raw is! List || raw.length > 16) {
+    throw const FormatException('customTools must be a list of at most 16');
+  }
+  final seen = <String>{};
+  final result = <CustomToolConfig>[];
+  for (final item in raw) {
+    if (item is! Map) throw const FormatException('customTools entry map');
+    final name = item['name'];
+    if (name is! String ||
+        !RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(name) ||
+        !seen.add(name)) {
+      throw const FormatException(
+        'customTools.name must be unique lower snake case (1..64)',
+      );
+    }
+    final description = item['description'];
+    if (description is! String ||
+        description.trim().isEmpty ||
+        description.length > 2000) {
+      throw const FormatException(
+        'customTools.description must be 1..2000 chars',
+      );
+    }
+    final module = item['module'];
+    if (module is! String ||
+        !module.startsWith('assets/') ||
+        module.contains('..') ||
+        module.contains('\\') ||
+        !module.endsWith('.js')) {
+      throw const FormatException(
+        'customTools.module must be a bundled assets/*.js path',
+      );
+    }
+    final parameters = item['parameters'];
+    if (parameters is! Map || parameters['type'] != 'object') {
+      throw const FormatException(
+        'customTools.parameters must be an object JSON schema',
+      );
+    }
+    final schema = parameters.cast<String, Object?>();
+    try {
+      jsonEncode(schema);
+    } on Object {
+      throw FormatException('customTools.$name.parameters must be JSON');
+    }
+    final hint = item['discoveryHint'];
+    if (hint != null &&
+        (hint is! String || hint.trim().isEmpty || hint.length > 500)) {
+      throw const FormatException(
+        'customTools.discoveryHint must be 1..500 chars',
+      );
+    }
+    final tier = item['approvalTier'] ?? 'exec';
+    if (tier is! String || !const {'read', 'write', 'exec'}.contains(tier)) {
+      throw const FormatException(
+        'customTools.approvalTier must be read, write or exec',
+      );
+    }
+    result.add(
+      CustomToolConfig._(
+        name: name,
+        description: description.trim(),
+        module: module,
+        parameters: Map.unmodifiable(schema),
+        discoveryHint: hint is String ? hint.trim() : null,
+        approvalTier: tier,
+      ),
+    );
+  }
+  return List.unmodifiable(result);
 }
 
 /// The host-session bridge section of a product profile (issue #2391):
@@ -1634,7 +1719,6 @@ final class HostConnectionConfig {
     required this.modelRoles,
     required this.mediaSlots,
     this.quota,
-    this.tools,
   });
 
   /// Parses and validates the `hostConnection` profile section. [apiEndpoint]
@@ -1746,7 +1830,6 @@ final class HostConnectionConfig {
       }
       quota = HostQuotaConfig._(status: status, errorCode: errorCode, url: url);
     }
-    final tools = _hostTools(json['tools'], baseUrl);
     return HostConnectionConfig._(
       name: name,
       baseUrl: baseUrl,
@@ -1759,63 +1842,6 @@ final class HostConnectionConfig {
       modelRoles: Map.unmodifiable(roles),
       mediaSlots: Map.unmodifiable(slots),
       quota: quota,
-      tools: tools,
-    );
-  }
-
-  /// Parses the optional Swagger-generated host API tool surface. The spec
-  /// stays on the API origin so a profile cannot turn the adopted session
-  /// into a credential-forwarding bridge for another service.
-  static HostToolsConfig? _hostTools(Object? value, Uri baseUrl) {
-    if (value == null) return null;
-    if (value is! Map) throw const FormatException('hostConnection.tools map');
-    final namespace = value['namespace'];
-    if (namespace is! String ||
-        !RegExp(r'^[a-z][a-z0-9_]{0,31}$').hasMatch(namespace)) {
-      throw const FormatException(
-        'hostConnection.tools.namespace must be lower snake case (1..32)',
-      );
-    }
-    final rawUrl = value['swaggerUrl'];
-    final swaggerUrl = rawUrl is String ? Uri.tryParse(rawUrl) : null;
-    if (swaggerUrl == null ||
-        swaggerUrl.scheme != 'https' ||
-        swaggerUrl.host.isEmpty ||
-        swaggerUrl.origin != baseUrl.origin ||
-        swaggerUrl.hasQuery ||
-        swaggerUrl.hasFragment ||
-        swaggerUrl.userInfo.isNotEmpty) {
-      throw const FormatException(
-        'hostConnection.tools.swaggerUrl must be same-origin HTTPS without '
-        'query, fragment or userinfo',
-      );
-    }
-    final rawExcludes = value['excludePaths'];
-    final excludes = <String>{};
-    if (rawExcludes != null) {
-      if (rawExcludes is! List || rawExcludes.length > 128) {
-        throw const FormatException(
-          'hostConnection.tools.excludePaths must be a list of at most 128',
-        );
-      }
-      for (final path in rawExcludes) {
-        if (path is! String ||
-            !path.startsWith('/') ||
-            path.contains('..') ||
-            path.contains('\\') ||
-            path.contains('?') ||
-            path.contains('#')) {
-          throw const FormatException(
-            'hostConnection.tools.excludePaths entries must be API paths',
-          );
-        }
-        excludes.add(path);
-      }
-    }
-    return HostToolsConfig._(
-      namespace: namespace,
-      swaggerUrl: swaggerUrl,
-      excludePaths: Set.unmodifiable(excludes),
     );
   }
 
@@ -1881,9 +1907,6 @@ final class HostConnectionConfig {
 
   /// The terminal quota-notice shape, when declared.
   final HostQuotaConfig? quota;
-
-  /// Swagger-generated API tools, absent on stock/existing profiles.
-  final HostToolsConfig? tools;
 
   static Uri _baseUrl(Object? value, Uri apiEndpoint) {
     if (value is! String) {

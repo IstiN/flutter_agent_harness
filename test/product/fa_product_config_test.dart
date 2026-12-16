@@ -395,48 +395,65 @@ void main() {
       expect(FaProductConfig.fromJson(_valid()).hostConnection, isNull);
     });
 
-    test('parses same-origin Swagger tools and path exclusions', () {
+    test('parses product-owned deferred JSR custom tools', () {
       final config = FaProductConfig.fromJson(
         _valid(
           featureFlags: <Object?>[],
-          hostConnection: _hostConnection(
-            tools: {
-              'namespace': 'ain',
-              'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
-              'excludePaths': ['/v1/chat/completions'],
+          customTools: [
+            {
+              'name': 'aiin_tools',
+              'description': 'AIN account and model API',
+              'module': 'assets/custom_tools/aiin_tools.js',
+              'discoveryHint': 'Use for AIN balance, usage, keys and models.',
+              'approvalTier': 'read',
+              'parameters': {
+                'type': 'object',
+                'properties': {
+                  'operation': {
+                    'type': 'string',
+                    'enum': ['get_balance', 'list_models'],
+                  },
+                },
+                'required': ['operation'],
+              },
             },
-          ),
+          ],
         ),
       );
-      final tools = config.hostConnection!.tools!;
-      expect(tools.namespace, 'ain');
-      expect(
-        tools.swaggerUrl,
-        Uri.parse('https://api.example/billing/swagger/doc.json'),
-      );
-      expect(tools.excludePaths, {'/v1/chat/completions'});
+      final tool = config.customTools.single;
+      expect(tool.name, 'aiin_tools');
+      expect(tool.module, 'assets/custom_tools/aiin_tools.js');
+      expect(tool.discoveryHint, contains('AIN'));
+      expect(tool.approvalTier, 'read');
+      expect(tool.parameters['required'], ['operation']);
+      expect(FaProductConfig.stock.customTools, isEmpty);
     });
 
-    test('Swagger tools reject unsafe namespaces, origins and paths', () {
+    test('custom tools reject remote modules, bad schemas and duplicates', () {
+      final valid = <String, Object?>{
+        'name': 'aiin_tools',
+        'description': 'AIN tools',
+        'module': 'assets/custom_tools/aiin_tools.js',
+        'parameters': {'type': 'object'},
+      };
       for (final tools in [
-        {'namespace': 'AIIN', 'swaggerUrl': 'https://api.example/spec.json'},
-        {'namespace': 'ain', 'swaggerUrl': 'https://other.example/spec.json'},
-        {
-          'namespace': 'ain',
-          'swaggerUrl': 'https://api.example/spec.json?token=x',
-        },
-        {
-          'namespace': 'ain',
-          'swaggerUrl': 'https://api.example/spec.json',
-          'excludePaths': ['../admin'],
-        },
+        [
+          {...valid, 'module': 'https://api.example/tool.js'},
+        ],
+        [
+          {...valid, 'module': 'assets/../secret.js'},
+        ],
+        [
+          {
+            ...valid,
+            'parameters': {'type': 'array'},
+          },
+        ],
+        [valid, valid],
       ]) {
         expect(
           () => FaProductConfig.fromJson(
-            _valid(
-              featureFlags: <Object?>[],
-              hostConnection: _hostConnection(tools: tools),
-            ),
+            _valid(featureFlags: <Object?>[], customTools: tools),
           ),
           throwsFormatException,
           reason: '$tools',
@@ -1770,7 +1787,6 @@ Map<String, Object?> _hostConnection({
     'url': 'https://app.example/',
   },
   Object? sessionAdopt,
-  Object? tools,
   Object? apiKeyValue,
 }) {
   final json = <String, Object?>{
@@ -1782,7 +1798,6 @@ Map<String, Object?> _hostConnection({
     'mediaSlots': ?mediaSlots,
     'quota': ?quota,
     'sessionAdopt': ?sessionAdopt,
-    'tools': ?tools,
   };
   // Placed at the TOP level of the section object (never a URL field) so
   // the recursive secret rejection is what fires.
@@ -1804,6 +1819,7 @@ Map<String, Object?> _valid({
   Object? apiKey,
   Object? extension,
   Object? hostConnection,
+  Object? customTools,
   Object? providerCatalog,
   Object? signInUrl,
   Object? channels,
@@ -1825,6 +1841,7 @@ Map<String, Object?> _valid({
     'featureFlags': featureFlags,
   };
   if (hostConnection != null) json['hostConnection'] = hostConnection;
+  if (customTools != null) json['customTools'] = customTools;
   if (providerCatalog != null) json['providerCatalog'] = providerCatalog;
   if (signInUrl != null) json['signInUrl'] = signInUrl;
   if (channels != null) json['channels'] = channels;

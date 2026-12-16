@@ -162,6 +162,10 @@ class AgentToolAvailability {
   /// the availability projection on the next refresh.
   final _lateTools = <String, AgentTool>{};
 
+  /// Explicit availability ids for product custom tools whose names are not
+  /// part of a host-agnostic prefix family (for example `aiin_tools`).
+  final _lateAvailabilityIds = <String, String>{};
+
   /// gh-2653: dynamic absent reasons for registration-driven readiness —
   /// a family whose capability follows a runtime transition (the Office
   /// bridge) publishes its pending/unavailable note here instead of the
@@ -188,7 +192,7 @@ class AgentToolAvailability {
   /// construction-time wiring), then re-derives the capability floor and
   /// re-applies — availability, prompt and the agent tool snapshot all
   /// move in one apply (a persisted `outlook: false` stays off, E7).
-  void registerLateTools(Iterable<AgentTool> tools) {
+  void registerLateTools(Iterable<AgentTool> tools, {String? availabilityId}) {
     final target = registry;
     if (target == null) return;
     final adopted = <String, List<AgentTool>>{};
@@ -196,10 +200,13 @@ class AgentToolAvailability {
       if (!target.contains(tool.name)) {
         target.register(tool);
       }
-      final id = toolAvailabilityIdOf(tool.name);
+      final id = availabilityId ?? toolAvailabilityIdOf(tool.name);
       if (id != null) {
         adopted.putIfAbsent(id, () => []).add(tool);
         _lateTools[tool.name] = tool;
+        if (availabilityId != null) {
+          _lateAvailabilityIds[tool.name] = availabilityId;
+        }
       }
     }
     for (final MapEntry(key: id, value: family) in adopted.entries) {
@@ -236,6 +243,7 @@ class AgentToolAvailability {
       current,
       onDevice: _onDevice,
       absentReasonOverrides: _absentReasonOverrides,
+      availabilityIds: _lateAvailabilityIds,
     );
     _apply();
   }
@@ -364,11 +372,13 @@ Map<String, ToolCapability> _capabilitiesFor(
   Iterable<AgentTool> tools, {
   required bool onDevice,
   Map<String, String> absentReasonOverrides = const {},
+  Map<String, String> availabilityIds = const {},
 }) {
   String reason(String id) =>
       absentReasonOverrides[id] ?? _absentToolReason(id, onDevice: onDevice);
   final wired = <String>{
-    for (final tool in tools) ?toolAvailabilityIdOf(tool.name),
+    for (final tool in tools)
+      ?(availabilityIds[tool.name] ?? toolAvailabilityIdOf(tool.name)),
   };
   final ids = <String>{...knownToolIds, ...wired};
   return {

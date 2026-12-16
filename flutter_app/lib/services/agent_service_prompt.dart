@@ -5,7 +5,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/sandbox/sandbox_registry.dart';
-import 'package:fa/services/host_api_tools.dart';
+import 'package:fa/services/custom_tools.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa_ui/fa_ui.dart' show FaUiHost;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -61,9 +61,9 @@ String effectiveAgentSystemPrompt(
   if (hostProfile.isNotEmpty) {
     base = '$base\n\n$hostProfile';
   }
-  final hostApiTools = hostApiToolsSystemPrompt(loadInjectedProductConfig());
-  if (hostApiTools.isNotEmpty) {
-    base = '$base\n\n$hostApiTools';
+  final customTools = customToolsSystemPrompt(loadInjectedProductConfig());
+  if (customTools.isNotEmpty) {
+    base = '$base\n\n$customTools';
   }
   final names = redactor?.names ?? const <String>[];
   final now = DateTime.now();

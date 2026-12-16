@@ -875,6 +875,18 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
   // Stock defaults stay absent to keep stock profiles byte-stable.
   if (config.agentName != 'Fa') 'agentName': config.agentName,
   if (config.webTools != null) 'tools': _publicWebTools(config.webTools!),
+  if (config.customTools.isNotEmpty)
+    'customTools': [
+      for (final tool in config.customTools)
+        {
+          'name': tool.name,
+          'description': tool.description,
+          'module': tool.module,
+          if (tool.discoveryHint != null) 'discoveryHint': tool.discoveryHint,
+          'approvalTier': tool.approvalTier,
+          'parameters': tool.parameters,
+        },
+    ],
 };
 
 /// The verbatim public form of the host web-tools endpoints (gh-2391
@@ -907,12 +919,6 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
       'refreshKey': host.sessionAdopt!.refreshKey,
     },
   'defaultModel': host.defaultModel,
-  if (host.tools != null)
-    'tools': {
-      'namespace': host.tools!.namespace,
-      'swaggerUrl': host.tools!.swaggerUrl.toString(),
-      'excludePaths': host.tools!.excludePaths.toList()..sort(),
-    },
   if (host.modelRoles.isNotEmpty)
     'modelRoles': Map<String, Object?>.of(host.modelRoles),
   if (host.mediaSlots.isNotEmpty)
