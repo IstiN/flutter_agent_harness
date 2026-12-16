@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
     if (dart.library.io) 'package:fa/services/session_lease_host_io.dart';
@@ -104,6 +105,13 @@ void main() {
       }),
     );
   }
+
+  test('Drive backing paths resolve the owner mailbox in the sandbox', () {
+    expect(sessionRootAndSlugFromPath('/drive/sessions/--work--/owned.jsonl'), (
+      '/sessions',
+      '--work--',
+    ));
+  });
 
   test(
     'single-process app cold start replaces only its previous lease',

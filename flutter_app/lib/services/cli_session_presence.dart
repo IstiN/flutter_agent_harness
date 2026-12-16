@@ -99,7 +99,14 @@ StringStringPair sessionRootAndSlugForPath({
 /// back to the default root plus the encoded cwd).
 StringStringPair? sessionRootAndSlugFromPath(String? path) {
   if (path == null || path.isEmpty) return null;
-  return _parseSessionRootSlug(path);
+  // HydratingEnv exposes the backing `/drive/sessions/...` path, while the
+  // running agent's messaging fabric always lives at `/sessions/...`.
+  final sandboxPath = path == '/drive'
+      ? '/'
+      : path.startsWith('/drive/')
+      ? path.substring('/drive'.length)
+      : path;
+  return _parseSessionRootSlug(sandboxPath);
 }
 
 StringStringPair? _parseSessionRootSlug(String path) {
