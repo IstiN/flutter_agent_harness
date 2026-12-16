@@ -156,6 +156,12 @@ class AgentToolAvailability {
   /// registry to re-read from).
   final List<AgentTool> _wiredTools;
 
+  /// Late originals retained independently of the live registry. Deferred or
+  /// user-disabled dynamic families are unregistered by the gate, so deriving
+  /// their capability from the registry alone would make them disappear from
+  /// the availability projection on the next refresh.
+  final _lateTools = <String, AgentTool>{};
+
   /// gh-2653: dynamic absent reasons for registration-driven readiness —
   /// a family whose capability follows a runtime transition (the Office
   /// bridge) publishes its pending/unavailable note here instead of the
@@ -191,7 +197,10 @@ class AgentToolAvailability {
         target.register(tool);
       }
       final id = toolAvailabilityIdOf(tool.name);
-      if (id != null) adopted.putIfAbsent(id, () => []).add(tool);
+      if (id != null) {
+        adopted.putIfAbsent(id, () => []).add(tool);
+        _lateTools[tool.name] = tool;
+      }
     }
     for (final MapEntry(key: id, value: family) in adopted.entries) {
       _gate.adoptLateTools(id, family);
@@ -209,8 +218,11 @@ class AgentToolAvailability {
   /// construction-time wiring on the pre-constructed-agent path) and
   /// re-applies.
   void _refreshCapabilities() {
-    final current =
-        registry?.tools.whereType<AgentTool>().toList() ?? _wiredTools;
+    final current = <AgentTool>[
+      ...?registry?.tools.whereType<AgentTool>(),
+      ..._lateTools.values,
+    ];
+    if (registry == null) current.addAll(_wiredTools);
     _capabilities = _capabilitiesFor(
       current,
       onDevice: _onDevice,

@@ -340,6 +340,29 @@ void main() {
       expect(resolution.byId.keys.toSet(), knownToolIds);
     });
 
+    test(
+      'dynamic host API namespaces resolve through the capability floor',
+      () {
+        final resolution = _resolve(
+          capabilities: {
+            'ain': const ToolCapability.available(),
+            'acme': const ToolCapability.available(),
+          },
+          scopes: [
+            _scope(ToolScope.global, {'ain': false, 'acme': true}),
+            _scope(ToolScope.runtime, {'bogus_tool': false}),
+          ],
+        );
+
+        expect(resolution.byId.keys, containsAll(['ain', 'acme']));
+        expect(resolution.byId['ain']!.enabled, isFalse);
+        expect(resolution.byId['ain']!.scope, ToolScope.global);
+        expect(resolution.byId['ain']!.reason, 'disabled by global');
+        expect(resolution.byId['acme']!.enabled, isTrue);
+        expect(resolution.unknownIds, {'bogus_tool'});
+      },
+    );
+
     test('unknown config ids land in unknownIds without failing', () {
       final resolution = _resolve(
         capabilities: {'bash': const ToolCapability.available()},

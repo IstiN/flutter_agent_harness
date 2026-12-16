@@ -426,11 +426,13 @@ final class ResolvedToolAvailability {
 
 /// The full resolution of every known tool id against a scope stack.
 final class ToolAvailabilityResolution {
-  /// Decision per known id — covers every id in [knownToolIds], including
-  /// ids the host does not wire (those are absent `not wired by this host`).
+  /// Decision per resolvable id — every id in [knownToolIds], plus dynamic
+  /// families supplied in the capability floor (such as a hostapi namespace),
+  /// including ids the host does not wire (absent `not wired by this host`).
   final Map<String, ResolvedToolAvailability> byId;
 
-  /// Config ids outside [knownToolIds] (non-fatal; the caller warns).
+  /// Config ids outside [knownToolIds] and the dynamic capability ids
+  /// (non-fatal; the caller warns).
   final Set<String> unknownIds;
 
   /// Per-server MCP availability (keyed without the `mcp:` prefix): the
@@ -505,12 +507,19 @@ ToolAvailabilityResolution resolveToolAvailability({
   Set<String> conditionalNames = const {},
   Iterable<String> mcpServerIds = const [],
 }) {
+  // Capability ids extend the static taxonomy with dynamic families (for
+  // example hostapi.<namespace>.* tools). Their ids must participate in
+  // intent collection and byId resolution together: otherwise a persisted
+  // namespace toggle stays "unknown" and the gate's default-on fallback
+  // makes the late family impossible to disable.
+  final resolvableIds = <String>{...knownToolIds, ...capabilities.keys};
   final (:intent, :intentScope, :unknownIds, :mcpServers) = _collectToolIntents(
     scopes,
+    resolvableIds,
   );
 
   final byId = <String, ResolvedToolAvailability>{
-    for (final id in knownToolIds)
+    for (final id in resolvableIds)
       id: _resolveKnownTool(id, capabilities[id], intent, intentScope),
   };
 
@@ -695,7 +704,10 @@ typedef _ToolIntents = ({
 
 /// Flattens the scope stack (shallow→deep; the deepest mention wins) into
 /// per-tool intents, separating MCP server overrides and unknown ids.
-_ToolIntents _collectToolIntents(List<ToolScopeToolsConfigPair> scopes) {
+_ToolIntents _collectToolIntents(
+  List<ToolScopeToolsConfigPair> scopes,
+  Set<String> resolvableIds,
+) {
   final intent = <String, bool>{};
   final intentScope = <String, ToolScope>{};
   final unknownIds = <String>{};
@@ -704,7 +716,7 @@ _ToolIntents _collectToolIntents(List<ToolScopeToolsConfigPair> scopes) {
     for (final MapEntry(key: id, value: enabled) in config.tools.entries) {
       if (id.startsWith(_mcpPrefix)) {
         mcpServers[id.substring(_mcpPrefix.length)] = enabled;
-      } else if (knownToolIds.contains(id)) {
+      } else if (resolvableIds.contains(id)) {
         intent[id] = enabled;
         intentScope[id] = scope;
       } else {
