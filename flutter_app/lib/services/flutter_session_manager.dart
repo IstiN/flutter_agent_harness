@@ -983,7 +983,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     final owner = runningOwner;
     if (owner != null) {
       service.attachToRunningAgent(
-        input: _runningAgentInputFor(metadata),
+        input: _runningAgentInputFor(metadata, service.env),
         owner: owner,
       );
     }
@@ -1017,7 +1017,10 @@ final class FlutterSessionManager extends ChangeNotifier {
     return managed;
   }
 
-  SessionInputChannel _runningAgentInputFor(SessionMetadata metadata) {
+  SessionInputChannel _runningAgentInputFor(
+    SessionMetadata metadata,
+    ExecutionEnv inputEnv,
+  ) {
     final (root, slug) = sessionRootAndSlugForPath(
       defaultRoot: sessionsRoot,
       sessionPath: metadata.path,
@@ -1029,7 +1032,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     );
     return FileSessionInputChannel(
       repository: FileMessagingRepository(
-        env: env,
+        env: inputEnv,
         root: '$root/$slug/messages',
       ),
     );

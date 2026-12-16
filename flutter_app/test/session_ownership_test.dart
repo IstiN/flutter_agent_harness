@@ -235,6 +235,33 @@ void main() {
     mgr.dispose();
   });
 
+  test('attached input writes through the opened service Drive env', () async {
+    final meta = await persisted('owned-drive-env');
+    final ownerSession = await repo.open(meta);
+    await ownerSession.appendMessage(UserMessage.text('from the owner'));
+    await seedLease(meta.path);
+    final serviceEnv = MemoryExecutionEnv(cwd: '/work');
+    await serviceEnv.writeFile(
+      meta.path,
+      (await env.readTextFile(meta.path)).getOrThrow(),
+    );
+    final mgr = manager(lease: store);
+
+    final opened = await mgr.openSession(
+      meta,
+      config: _config,
+      serviceFactory: () async => _fakeService(serviceEnv),
+    );
+    await opened.service.sendText('through the service env');
+
+    const root = '/sessions/--work--/messages';
+    final remote = FileMessagingRepository(env: serviceEnv, root: root);
+    expect(await remote.peek('${meta.id}/main'), hasLength(1));
+    final managerLocal = FileMessagingRepository(env: env, root: root);
+    expect(await managerLocal.peek('${meta.id}/main'), isEmpty);
+    mgr.dispose();
+  });
+
   test('boot resumes the owner-driven chat without a fresh stopgap', () async {
     final meta = await persisted('owned-at-boot');
     await seedLease(meta.path, host: 'app', pid: 0);
