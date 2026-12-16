@@ -337,6 +337,18 @@ def main() -> int:
         report.append(f"| {sid} | {wall:.1f} | {span:.1f} | {budget:.1f} | "
                       f"{status} |")
     for sid in sorted(budgets["shards"], key=lambda s: (len(s), s)):
+        # gh-2773 rework: ONE budgets file serves TWO namespaces (pty bare
+        # digits, hostile-env `--shard-prefix hostile-`). The completeness
+        # law is per-invocation: demand only budgets inside THIS gate's
+        # namespace — the prefixed gate requires its prefixed keys, the
+        # bare (legacy) gate requires digit keys and skips every
+        # namespaced entry. A leg that renames/drops its own shard still
+        # fails loudly (selftest AC8c/AC8d).
+        if args.shard_prefix:
+            if not sid.startswith(args.shard_prefix):
+                continue
+        elif not sid.isdigit():
+            continue
         if sid not in measured:
             failures.append(
                 f"FAIL: budgeted shard `{sid}` did not run — renamed, "

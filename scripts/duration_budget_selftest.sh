@@ -204,6 +204,46 @@ for f in "$out" "$body"; do
   check_fail "AC7 $f keeps fitting shards' tests out of the slowest table" "$?"
 done
 
+# ── AC8 (gh-2773 rework): ONE budgets file, TWO namespaces ───────────────
+# The completeness loop must demand only the invocation's namespace: the
+# hostile gate (--shard-prefix hostile-) never requires the pty budgets
+# and vice versa — but a missing OWN-namespace shard still fails loudly.
+budgets8="$TMP/budgets8.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 300.0, "1": 300.0, "hostile-0": 630.0, "hostile-1": 630.0}}' >"$budgets8"
+make_report "$TMP/dart-hostile-shard-0.json"
+make_report "$TMP/dart-hostile-shard-1.json"
+make_report "$TMP/integration-shard-0.json"
+make_report "$TMP/integration-shard-1.json"
+
+out="$TMP/summary-h.txt"
+python3 "$GATE" --budgets "$budgets8" --shard-prefix hostile- \
+  "$TMP/dart-hostile-shard-0.json" "$TMP/dart-hostile-shard-1.json" \
+  >"$out" 2>&1
+check "AC8a hostile gate passes without demanding pty shards 0/1" "$?"
+grep -q "budgeted shard \`0\` did not run" "$out"
+check_fail "AC8a no false 'budgeted shard 0 did not run'" "$?"
+
+python3 "$GATE" --budgets "$budgets8" \
+  "$TMP/integration-shard-0.json" "$TMP/integration-shard-1.json" \
+  >"$out" 2>&1
+check "AC8b pty gate passes without demanding hostile shards" "$?"
+grep -q "budgeted shard \`hostile-" "$out"
+check_fail "AC8b no false 'budgeted shard hostile-N did not run'" "$?"
+
+rm "$TMP/dart-hostile-shard-1.json"
+python3 "$GATE" --budgets "$budgets8" --shard-prefix hostile- \
+  "$TMP/dart-hostile-shard-0.json" >"$out" 2>&1
+check_fail "AC8c hostile gate still fails on a missing own shard" "$?"
+grep -q "budgeted shard \`hostile-1\` did not run" "$out"
+check "AC8c failure names the missing hostile-1" "$?"
+
+rm "$TMP/integration-shard-1.json"
+python3 "$GATE" --budgets "$budgets8" \
+  "$TMP/integration-shard-0.json" >"$out" 2>&1
+check_fail "AC8d pty gate still fails on a missing own shard" "$?"
+grep -q "budgeted shard \`1\` did not run" "$out"
+check "AC8d failure names the missing bare shard 1" "$?"
+
 echo
 if [ "$fails" = "0" ]; then
   echo "PASS: duration budget gate self-test"
