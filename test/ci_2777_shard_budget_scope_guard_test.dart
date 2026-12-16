@@ -88,9 +88,7 @@ List<GateInvocation> gateInvocations(YamlMap jobs) {
       found.add(
         GateInvocation(
           jobId.toString(),
-          expect == null
-              ? <String>{}
-              : expect.group(1)!.split(',').toSet(),
+          expect == null ? <String>{} : expect.group(1)!.split(',').toSet(),
           prefix == null ? '' : prefix.group(1)!,
         ),
       );

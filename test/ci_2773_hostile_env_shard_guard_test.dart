@@ -466,9 +466,32 @@ void main() {
               'the test-core warm wall it stops being a ratchet',
         );
       }
-      // The pty budgets stay untouched (non-goal: no pty changes).
-      expect(shards['0'], 420.0);
-      expect(shards['2'], 420.0);
+      // The pty budgets stay at or below their 420 s seed — the
+      // down-only ratchet (gh-1300 law). gh-2777 tightened them from
+      // real post-FA_BIN walls (101.5/140.8/108.6 s, the tightening
+      // gh-130's seed instruction calls for); the keys must survive the
+      // tightening — a namespace that loses its budgets loses its
+      // ratchet — and must never move UP.
+      for (var i = 0; i < 3; i++) {
+        final key = '$i';
+        final value = shards[key];
+        expect(
+          value,
+          isNotNull,
+          reason:
+              'pty shard $key has no budget — the shared-file ratchet '
+              'lost a namespace; restore it in a reviewed PR',
+        );
+        expect(
+          (value as num).toDouble(),
+          lessThanOrEqualTo(420.0),
+          reason:
+              'pty shard $key budget rose above its 420 s seed — '
+              'budgets only move DOWN via optimization PRs (gh-1300 '
+              'law); raising requires a hand-edited reviewed PR with a '
+              'written justification',
+        );
+      }
     });
 
     test(
