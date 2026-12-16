@@ -38,10 +38,10 @@ def gh(*args: str) -> str:
     return result.stdout
 
 
-def issues(repo: str, state: str) -> list[dict]:
+def issues(repo: str, state: str, label: str) -> list[dict]:
     out = gh(
         "issue", "list", "--repo", repo, "--state", state,
-        "--label", LABEL, "--json", "number,url", "--limit", "100",
+        "--label", label, "--json", "number,url", "--limit", "100",
     )
     return json.loads(out)
 
@@ -66,25 +66,25 @@ def linked_open_prs(repo: str, issue_number: int) -> list[int]:
     return linked
 
 
-def file_issue(repo: str, body_path: str) -> None:
-    """Create/comment/reopen the single canonical tracker for a red main run."""
+def file_issue(repo: str, body_path: str, label: str, title: str) -> None:
+    """Create/comment/reopen the canonical tracker for a red main run."""
     gh(
-        "label", "create", LABEL, "--force",
-        "--description", "PTY/CLI shard over its duration budget (gh-1300)",
+        "label", "create", label, "--force",
+        "--description", "Shard over its duration budget (gh-1300)",
         "--color", "D93F0B", "--repo", repo,
     )
-    open_issues = issues(repo, "open")
+    open_issues = issues(repo, "open", label)
     if open_issues:
         number = max(int(i["number"]) for i in open_issues)
     else:
-        closed_issues = issues(repo, "closed")
+        closed_issues = issues(repo, "closed", label)
         if closed_issues:
             number = max(int(i["number"]) for i in closed_issues)
             gh("issue", "reopen", str(number), "--repo", repo)
         else:
             out = gh(
-                "issue", "create", "--repo", repo, "--title", TITLE,
-                "--label", LABEL, "--body-file", body_path,
+                "issue", "create", "--repo", repo, "--title", title,
+                "--label", label, "--body-file", body_path,
                 "--assignee", "ai-teammate",
             )
             print(out.strip())
@@ -93,19 +93,19 @@ def file_issue(repo: str, body_path: str) -> None:
         "issue", "comment", str(number), "--repo", repo,
         "--body-file", body_path,
     )
-    print(f"Updated duration-budget issue #{number}")
+    print(f"Updated {label} issue #{number}")
 
 
-def close_issue(repo: str, run_url: str) -> None:
+def close_issue(repo: str, run_url: str, label: str) -> None:
     """Close on green main only after its linked optimization PR has merged."""
-    open_issues = issues(repo, "open")
+    open_issues = issues(repo, "open", label)
     if not open_issues:
         return
     number = max(int(i["number"]) for i in open_issues)
     linked = linked_open_prs(repo, number)
     if linked:
         print(
-            f"::notice::duration-budget issue #{number} stays open: "
+            f"::notice::{label} issue #{number} stays open: "
             f"open fix PR(s) {', '.join(f'#{n}' for n in linked)}; "
             "a green run closes it only after the fix merges.",
         )
@@ -115,7 +115,7 @@ def close_issue(repo: str, run_url: str) -> None:
         "--body", f"Fits under budget on main: {run_url} — closing.",
     )
     gh("issue", "close", str(number), "--repo", repo)
-    print(f"Closed duration-budget issue #{number}")
+    print(f"Closed {label} issue #{number}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,11 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     file_parser = sub.add_parser("file", help="update the tracker on a red run")
     file_parser.add_argument("--body", required=True, help="breach markdown path")
+    file_parser.add_argument("--title", default=TITLE)
     close_parser = sub.add_parser("close", help="close the tracker on a green run")
     close_parser.add_argument("--run-url", required=True)
     for command_parser in (file_parser, close_parser):
         command_parser.add_argument("--repo", required=True)
         command_parser.add_argument("--ref", required=True, dest="ref_name")
+        command_parser.add_argument("--label", default=LABEL)
     args = parser.parse_args(argv)
 
     if args.ref_name != "main":
@@ -137,9 +139,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "file":
-        file_issue(args.repo, str(Path(args.body)))
+        file_issue(args.repo, str(Path(args.body)), args.label, args.title)
     else:
-        close_issue(args.repo, args.run_url)
+        close_issue(args.repo, args.run_url, args.label)
     return 0
 
 

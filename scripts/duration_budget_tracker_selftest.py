@@ -60,7 +60,8 @@ if args[:2] == ["label", "create"]:
     print("duration-budget")
 elif args[:2] == ["issue", "list"]:
     state = load()
-    rows = state[flag("--state")]
+    rows = [i for i in state[flag("--state")]
+            if i.get("label", "duration-budget") == flag("--label")]
     print(json.dumps([{"number": i["number"], "url": i["url"]} for i in rows]))
 elif args[:2] == ["issue", "create"]:
     state = load()
@@ -69,6 +70,7 @@ elif args[:2] == ["issue", "create"]:
     issue = {
         "number": number,
         "title": flag("--title"),
+        "label": flag("--label"),
         "url": f"https://github.com/o/r/issues/{number}",
         "body": body_from_args(),
         "comments": [],
@@ -138,6 +140,7 @@ class DurationBudgetTrackerSelfTest(unittest.TestCase):
         return {
             "number": number,
             "title": "[ENH] PTY/CLI shard duration budget breach (auto-filed)",
+            "label": "duration-budget",
             "url": f"https://github.com/o/r/issues/{number}",
             "body": "original breach",
             "comments": [],
@@ -153,9 +156,14 @@ class DurationBudgetTrackerSelfTest(unittest.TestCase):
             return [r for r in rows if r[:2] == ["issue", "create"]]
         return rows if verb is None else [r for r in rows if verb in r]
 
-    def run_tracker(self, command, ref="main", run_url=""):
+    def run_tracker(self, command, ref="main", run_url="", label=None,
+                    title=None):
         args = [sys.executable, str(TRACKER), command,
                 "--repo", "o/r", "--ref", ref]
+        if label is not None:
+            args += ["--label", label]
+        if title is not None:
+            args += ["--title", title]
         if command == "file":
             args += ["--body", str(self.body_path)]
         else:
@@ -243,12 +251,36 @@ class DurationBudgetTrackerSelfTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.state()["closed"][0]["number"], 42)
 
+    def test_hostile_label_has_its_own_canonical_tracker(self):
+        self.reset(open_issues=[self.issue(42)])
+        result = self.run_tracker(
+            "file",
+            label="duration-budget-hostile",
+            title="[ENH] Hostile shard duration budget breach (auto-filed)",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = self.state()
+        self.assertEqual([i["number"] for i in state["open"]], [42, 100])
+        self.assertEqual(state["open"][1]["label"], "duration-budget-hostile")
+        self.assertEqual(
+            state["open"][1]["title"],
+            "[ENH] Hostile shard duration budget breach (auto-filed)",
+        )
+        self.assertEqual(state["open"][0]["comments"], [])
+
     def test_workflow_routes_both_outcomes_through_the_guarded_tracker(self):
         workflow = (HERE.parent / ".github/workflows/ci.yml").read_text(
             encoding="utf-8",
         )
-        self.assertIn("python3 scripts/duration_budget_tracker.py file", workflow)
-        self.assertIn("python3 scripts/duration_budget_tracker.py close", workflow)
+        self.assertEqual(
+            workflow.count("python3 scripts/duration_budget_tracker.py file"), 2,
+        )
+        self.assertEqual(
+            workflow.count("python3 scripts/duration_budget_tracker.py close"), 2,
+        )
+        self.assertIn("--label duration-budget-hostile", workflow)
+        self.assertIn("--label duration-budget \\", workflow)
+        self.assertGreaterEqual(workflow.count("pull-requests: read"), 2)
         self.assertIn(
             '--repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"', workflow,
         )

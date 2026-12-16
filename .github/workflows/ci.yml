@@ -1422,10 +1422,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # gh-1300: issues: write — the duration-budget auto-filer files/
-      # comments/closes the [ENH] optimization issue. A job-level
-      # permissions block drops every unlisted scope to none, so both
-      # scopes are listed explicitly (the filing leg reads nothing else).
+      # issues: write files/comments/closes the optimization issue;
+      # pull-requests: read lets the close guard see an open fix PR. A
+      # job-level permissions block drops every unlisted scope to none.
+      pull-requests: read
       issues: write
     steps:
       - name: Aggregate hostile shards (fail loudly on a failed/canceled shard)
@@ -1487,9 +1487,9 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             hostile-json-shards/*/dart-hostile-shard-*.json
       # Best-effort on forks (their GITHUB_TOKEN cannot write issues);
-      # the gate failure above is the loud part. The label is
-      # hostile-specific so a hostile breach/close never touches the pty
-      # leg's duration-budget issue lifecycle.
+      # the gate failure above is the loud part. The hostile label stays
+      # independent of pty, but both channels share the same main-only,
+      # reopen-canonical, wait-for-fix-PR lifecycle.
       - name: File the hostile duration-budget optimization issue (gh-1300)
         if: >-
           always() && steps.shard_budget.outcome == 'failure' &&
@@ -1498,23 +1498,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          repo="$GITHUB_REPOSITORY"
-          gh label create duration-budget-hostile --force \
-            --description "Hostile-env shard over its duration budget (gh-1300)" \
-            --color D93F0B --repo "$repo"
-          title="[ENH] Hostile shard duration budget breach (auto-filed)"
-          existing=$(gh issue list --state open --label duration-budget-hostile \
-            --json number --jq '.[0].number' --repo "$repo")
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body-file duration-budget-hostile-issue.md \
-              --repo "$repo"
-          else
-            gh issue create --title "$title" --label duration-budget-hostile \
-              --body-file duration-budget-hostile-issue.md \
-              --assignee ai-teammate --repo "$repo"
-          fi
-      # The auto-filed issue closes only when the run fits under the
-      # budget again — the green path of THIS step is that proof.
+          python3 scripts/duration_budget_tracker.py file \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget-hostile \
+            --title "[ENH] Hostile shard duration budget breach (auto-filed)" \
+            --body duration-budget-hostile-issue.md
+      # Green main closes only after the linked fix PR has merged.
       - name: Close the hostile duration-budget issue on a fitting run
         if: >-
           always() && steps.shard_budget.outcome == 'success' &&
@@ -1523,13 +1512,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          repo="$GITHUB_REPOSITORY"
-          existing=$(gh issue list --state open --label duration-budget-hostile \
-            --json number --jq '.[0].number' --repo "$repo")
-          if [ -n "$existing" ]; then
-            gh issue close "$existing" --repo "$repo" \
-              --comment "A hostile run fits under the budgets again (gh-1300 green path)."
-          fi
+          python3 scripts/duration_budget_tracker.py close \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget-hostile \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # ─────────────────────────────────────────────────────────────────────────
   # Nightly parity (2026-09-23): the two legs that stayed nightly-only went
@@ -1891,10 +1877,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # gh-1300: issues: write — the duration-budget auto-filer files/
-      # comments/closes the [ENH] optimization issue. A job-level
-      # permissions block drops every unlisted scope to none, so both
-      # scopes are listed explicitly (the filing leg reads nothing else).
+      # issues: write files/comments/closes the optimization issue;
+      # pull-requests: read lets the close guard see an open fix PR. A
+      # job-level permissions block drops every unlisted scope to none.
+      pull-requests: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1969,6 +1955,8 @@ jobs:
         run: |
           python3 scripts/duration_budget_tracker.py file \
             --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget \
+            --title "[ENH] PTY/CLI shard duration budget breach (auto-filed)" \
             --body duration-budget-issue.md
       # Green main is closure proof only after the linked fix PR merges;
       # an unrelated validation green must never close the global issue.
@@ -1980,6 +1968,7 @@ jobs:
         run: |
           python3 scripts/duration_budget_tracker.py close \
             --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # gh-1005: Terminal visual is platform-independent and pinned to hosted
