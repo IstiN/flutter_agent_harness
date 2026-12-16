@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-16T21:36:26.709Z",
+  "ticketKey": "gh-2786",
+  "headSha": "c28679d370737e14e98010ab5e55bde6eb1ce557",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:4ab63fde33038c9d",
+      "size": 648
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:0e89ae78bd5e3a90",
+      "size": 174986
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:d705c0fac1fbaec1",
+      "size": 1752193
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:a8884dc92d67ab88",
+      "size": 1931
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:6c558b7f09be014f",
+      "size": 3309
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:88bb30138bbc79f2",
+      "size": 3921
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:b1abcd83b83601fc",
+      "size": 2131
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:dc78a22e5ceb270f",
+      "size": 2780
+    },
+    "request.md": {
+      "hash": "fnv1a64:938cec52bf348131",
+      "size": 664
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d5ed227bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:c04e54016369ed3c",
+      "size": 723
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:938cec52bf348131",
+      "size": 664
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Ops-recovery documentation only — one new project-memory note (`.fah/memory/notes/n_1037_88f8_744d8bc.md`, +23) recording the gh-2786 release-train recovery recipe (child producer re-uploading a draft asset name the parent train already attached → clobber + HTTP 408 → stranded draft; two ordered `gh run rerun --failed` passes). Every checkable claim in the note was verified against the repo and is accurate; the note format matches the established recovery-recipe sibling notes (e.g. the gh-2755 recipe note).\n\n**Key Issues**: None blocking, none important.\n\n**Digest** (🪶 NIT — real but not merge-relevant, no thread):\n- PR body — the auto-generated Fix section says \"no code change, no PR\" while this PR itself adds the memory note; harmless contradictory prose for future audits (the recovery genuinely needed no code change; the note is the durable record of it).\n\n**Next Steps**:\n1. Merge as-is — no rework required.\n2. (Optional, owner) the note itself flags the residual exposure: `scripts/release_asset_gate.sh`'s DRAFT branch clobbers unconditionally — a follow-up guard (skip identical-named assets already on the draft) would close the 408-strand class; file it when convenient.\n\n---\n*Verification note: claims were checked via repo grep/read (CodeGraph unavailable): `scripts/release_required_assets.txt` lists exactly the 8 assets the note cites; the DRAFT branch of `scripts/release_asset_gate.sh` runs `gh release upload --clobber` with no already-attached skip (the described strand mechanism); the `already-attached` / no-re-dispatch outcome exists at `scripts/release_macos_app_assets.sh:259`; `scripts/release_lazy_draft.sh` exists as cited; note id/frontmatter/tags match sibling recipe-note conventions and no id collision exists.*"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-16:4ddbed15",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-16",
+      "updatedAt": "2026-12-16",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Ops-recovery documentation only — one new project-memory note (`.fah/memory/notes/n_1037_88f8_744d8bc.md`, +23) recording the gh-2786 release-train recovery recipe (child producer re-uploading a draft asset name the parent train already attached → clobber + HTTP 408 → stranded draft; two ordered `gh run rerun --failed` passes). Every checkable claim in the note was verified against the repo and is accurate; the note format matches the established recovery-recipe sibling notes (e.g. the gh-2755 recipe note).\n\n**Key Issues**: None blocking, none important.\n\n**Digest** (🪶 NIT — real but not merge-relevant, no thread):\n- PR body — the auto-generated Fix section says \"no code change, no PR\" while this PR itself adds the memory note; harmless contradictory prose for future audits (the recovery genuinely needed no code change; the note is the durable record of it).\n\n**Next Steps**:\n1. Merge as-is — no rework required.\n2. (Optional, owner) the note itself flags the residual exposure: `scripts/release_asset_gate.sh`'s DRAFT branch clobbers unconditionally — a follow-up guard (skip identical-named assets already on the draft) would close the 408-strand class; file it when convenient."
+    }
+  ]
+}
