@@ -971,6 +971,7 @@ void main() {
       void Function(String) onStatus,
     )?
     codeMieSsoAuthenticateFn,
+    http.Client? modelsHttpClient,
   }) async {
     final registry = CustomProviderRegistry([entry]);
     final store = FakeSecureKeyStore();
@@ -987,6 +988,18 @@ void main() {
         customProviders: registry,
         secureKeys: secureKeys,
         codeMieSsoAuthenticateFn: codeMieSsoAuthenticateFn,
+        // Hermetic by default (gh-2780): a boot that restarts SSO runs the
+        // real guided setup, whose fetches ride modelFetchClient — a null
+        // here makes them open a REAL http.Client() to codemie.lab.epam.com.
+        // On the hostile-env runner that host was reachable: the projects
+        // fetch got the Keycloak HTML page (fast FormatException) but the
+        // llm_models fetch HUNG past this test's 25 s output wait (the
+        // client's own timeout is 30 s) — a red unrelated to the code
+        // under test. The boot mock mirrors that hostile reality (cookie
+        // in, Keycloak login page out) so both fetches fail FAST and the
+        // flow skips the pickers exactly as the failure-path contract
+        // (gh-1809 AC3) requires — deterministically, with no socket.
+        modelsHttpClient: modelsHttpClient ?? _codeMieBootMockClient(),
       ),
       io: io,
     );
@@ -1127,6 +1140,55 @@ void main() {
       io.sendLine('/exit');
       await run;
       expect(ssoCalled, isTrue);
+    });
+
+    test('the expired-cookie boot rides the injected models client — the '
+        'guided setup never opens a real socket (gh-2780 hostile-env '
+        'flake)', () async {
+      final expiredJwt = _makeJwtToken(exp: 1);
+      final fetched = <Uri>[];
+      final (cli, _) = await bootCli(
+        modelOn('https://codemie.lab.epam.com/code-assistant-api/v1'),
+        legacyEntry(
+          'https://codemie.lab.epam.com/code-assistant-api/v1',
+          keyName: 'FA_KEY_CODEMIE_LAB_EPAM_COM',
+        ),
+        'codemie_access_token=$expiredJwt',
+        codeMieSsoAuthenticateFn: (url, onStatus) async {
+          return const CodeMieSsoCredentials(
+            cookies: {'_oauth2_proxy': 'refreshed'},
+            apiUrl: 'https://codemie.lab.epam.com/code-assistant-api',
+            expiresAt: 9999999999999,
+          );
+        },
+        modelsHttpClient: http_testing.MockClient((request) async {
+          fetched.add(request.url);
+          // The EXACT hostile-ambient reality the CI runner served: the
+          // unauthenticated fetch lands on the Keycloak login page
+          // (HTML, 200). Both fetches must fail FAST on it — never hang
+          // on a real socket.
+          return http.Response(
+            '<!-- Keycloak theme entry point. Brand title, icons and CSS '
+            'are applied at ... -->',
+            200,
+          );
+        }),
+      );
+      // The hermeticity binding: modelFetchClient consults
+      // config.modelsHttpClient FIRST — a null here means the guided
+      // setup builds a real http.Client() and the boot's fate depends on
+      // the ambient network (the gh-2780 hostile-env TimeoutException).
+      expect(cli.config.modelsHttpClient, isNotNull);
+      await io.out.waitUntilContains('switched provider');
+      // Every guided-setup fetch rode the injected client — hostile-host
+      // traffic is structurally impossible.
+      expect(
+        fetched.map((uri) => uri.host),
+        everyElement('codemie.lab.epam.com'),
+      );
+      final run = cli.run();
+      io.sendLine('/exit');
+      await run;
     });
 
     test(
@@ -1271,6 +1333,23 @@ http.Client _codeMieJwtMockClient(String jwtToken) {
     }
     return http.Response('Not found: ${request.url}', 404);
   });
+}
+
+/// The boot-time hostile-ambient backend (gh-2780): EVERY request gets
+/// the Keycloak login page — the exact payload the hostile-env runner's
+/// real network served the expired-cookie boot. The guided-setup fetches
+/// fail fast on it (FormatException → the gh-1809 AC3 skip/skip path) so
+/// the boot never depends on the ambient network's speed or existence.
+http.Client _codeMieBootMockClient() {
+  return http_testing.MockClient(
+    (request) async => http.Response(
+      '<!DOCTYPE html>\n<!-- Keycloak theme entry point. Brand title, '
+      'icons and CSS are applied at ... -->\n<html><body>Sign in to '
+      'CodeMie</body></html>\n',
+      200,
+      headers: {'content-type': 'text/html; charset=utf-8'},
+    ),
+  );
 }
 
 /// The CodeMie SSO (cookie-auth) backend: `/v1/user` with two projects
