@@ -15,6 +15,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
 import 'chat_compaction_rows.dart';
+import 'cli_session_presence.dart';
 
 import 'package:fa/services/project_mount_env.dart';
 
@@ -97,6 +98,26 @@ extension AgentServiceSessions on AgentService {
   Future<void> debugCleanupLegacyEmptySessions() =>
       _cleanupLegacyEmptySessions();
 
+  /// Keeps registration, polling and attached-client input on the SAME
+  /// canonical mailbox root as the opened JSONL. The launch fabric starts
+  /// under the container cwd; on web that is not the mounted session slug.
+  void _alignSessionMessagingRoot(SessionMetadata metadata) {
+    final fabric = sessionFileFabric;
+    if (fabric == null) return;
+    final (root, slug) = sessionRootAndSlugForPath(
+      defaultRoot: sessionsRoot,
+      sessionPath: metadata.path,
+      fallbackCwd: metadata.cwd,
+    );
+    fabric.swap(
+      FileMessagingRepository(
+        env: env,
+        root: '$root/$slug/messages',
+        decodeSessionCwd: decodeSessionCwd,
+      ),
+    );
+  }
+
   /// Materialises the JSONL session file the first time persistence is
   /// required — no-op when the session is already open (e.g. loadSession).
   /// All callers that may produce a transcript ([persist], subagent
@@ -117,6 +138,7 @@ extension AgentServiceSessions on AgentService {
     sessionId = sessionMetadata.id;
     sessionFile = sessionMetadata.path;
     sessionCwd = sessionMetadata.cwd;
+    _alignSessionMessagingRoot(sessionMetadata);
     setMailboxPrefix(sessionMetadata.id);
     // The session id existed before this file did. The manager claims its
     // ownership lease HERE, before the first prompt can become a writer.
@@ -419,6 +441,7 @@ extension AgentServiceSessions on AgentService {
       ..clear()
       ..addAll(orphanReportKeysFromRecords(residentReports));
     this.session = session;
+    _alignSessionMessagingRoot(metadata);
     setMailboxPrefix(metadata.id);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
@@ -436,11 +459,13 @@ extension AgentServiceSessions on AgentService {
     if (activeConfig != null) {
       agent.state.systemPrompt = composeSystemPrompt(activeConfig);
     }
-    unawaited(
-      subagentManagerValue?.messaging?.register(
-        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
-      ),
-    );
+    if (runningAgentInput == null) {
+      unawaited(
+        subagentManagerValue?.messaging?.register(
+          subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
+        ),
+      );
+    }
     persistedCount = contextMessages.length;
     currentAssistantMessage = null;
     error = null;

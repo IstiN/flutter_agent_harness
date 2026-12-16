@@ -453,4 +453,43 @@ void main() {
       contains('from second device'),
     );
   });
+
+  test('an opened session polls its canonical transcript mailbox', () async {
+    final env = MemoryExecutionEnv(cwd: '/');
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final session = await repo.create(
+      JsonlSessionCreateOptions(cwd: '/work/project'),
+    );
+    final metadata = await session.getMetadata();
+    final owner = await AgentService.create(
+      config: AgentConfig(
+        providerKind: 'openai-completions',
+        modelId: 'test-model',
+        baseUrl: 'https://example.test',
+        apiKey: '[REDACTED:Sensitive-Value]',
+      ),
+      env: env,
+      sessionsRoot: '//sessions',
+    );
+    addTearDown(owner.dispose);
+    await owner.initialize();
+    await owner.loadSession(metadata);
+
+    const root = '//sessions/--work-project--/messages';
+    final canonical = FileMessagingRepository(env: env, root: root);
+    final id = owner.currentSessionId!;
+    await canonical.sendAtRoot(
+      AgentMessage(
+        id: 'canonical-mail',
+        fromId: 'second-device',
+        toId: '$id/main',
+        text: 'canonical input',
+        sentAt: DateTime.now().toUtc().toIso8601String(),
+        kind: AgentMessageKind.user,
+      ),
+    );
+
+    final manager = owner.subagentManager!;
+    expect(await manager.pendingInbox(manager.selfId), hasLength(1));
+  });
 }

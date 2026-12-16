@@ -984,6 +984,7 @@ class AgentService extends ChangeNotifier
       networkGate: () => shellNetworkGate,
     );
     wiredFileFabric = wired.fileFabric;
+    sessionFileFabric = wired.fileFabric;
     // Builder-owned complex (issue #1079 slice 3): the shell keeps only
     // handles + callbacks.
     subagentManagerValue = wired.subagentManager!;
@@ -1314,6 +1315,9 @@ class AgentService extends ChangeNotifier
 
   /// Subagent manager (Phase 3a): tracks spawned children for the task tool.
   SubagentManager? subagentManagerValue;
+
+  /// Builder-owned file fabric; re-pointed to the opened session's mailbox.
+  SwappableMessagingRepository? sessionFileFabric;
 
   /// The app agent's opt-in hub membership (issue #402); owns its own
   /// settings store and lifecycle, disposed with the service. Null until

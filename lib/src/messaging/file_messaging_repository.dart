@@ -205,6 +205,15 @@ final class FileMessagingRepository
     // Resolve the mailbox's real root first: the messages-registry.json
     // slug map, then a broad scan of sibling slugs; unknown ids stay local.
     final root = await _resolveRecipientRoot(message.toId);
+    await _sendToRoot(message, root);
+  }
+
+  /// Delivers through an explicitly attached session channel. Unlike [send],
+  /// this never re-resolves through a stale live heartbeat: the channel root
+  /// was derived from the owner's actual JSONL path and is authoritative.
+  Future<void> sendAtRoot(AgentMessage message) => _sendToRoot(message, _root);
+
+  Future<void> _sendToRoot(AgentMessage message, String root) async {
     final dir = '$root/${sanitizeAgentId(message.toId)}/inbox';
     (await _env.createDir(dir)).getOrThrow();
     final agentDir = '$root/${sanitizeAgentId(message.toId)}';
@@ -575,14 +584,7 @@ final class FileMessagingRepository
   Future<List<_MessageWithPath>> _readAllWithPaths(String dir) async {
     final result = await _env.listDir(dir);
     final entries = result.valueOrNull;
-    if (entries == null) {
-      if (dir.contains('_main/inbox')) {
-        // Temporary cross-device delivery diagnostic.
-        // ignore: avoid_print
-        print('[fah][mail] $dir LIST_ERROR $result');
-      }
-      return const [];
-    }
+    if (entries == null) return const [];
     final files = [
       for (final entry in entries)
         if (entry.kind == FileKind.file && entry.name.endsWith('.json'))
@@ -602,13 +604,6 @@ final class FileMessagingRepository
       } on FormatException {
         // A torn write never poisons the inbox — skip the file.
       }
-    }
-    if (dir.contains('_main/inbox')) {
-      // Temporary cross-device delivery diagnostic: exact path and result.
-      // ignore: avoid_print
-      print(
-        '[fah][mail] $dir entries=${entries?.length} parsed=${messages.length}',
-      );
     }
     return messages;
   }
