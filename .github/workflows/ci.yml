@@ -1722,6 +1722,11 @@ jobs:
       # place: scripts/test_shard_budgets.json). Breach fails the job
       # LOUDLY and writes the [ENH] issue body the filer step below posts
       # — crossing the line always produces work, never a silent bump.
+      # gh-2777: --expect scopes the did-not-run check to THIS leg's
+      # shards — the budgets file is shared (pty 0-2 + hostile-env
+      # hostile-0..3) and an unscoped read false-fails on the others'
+      # entries (run 49784021566 auto-filed issue #2777 with empty
+      # breach tables). Guard: test/ci_2777_shard_budget_scope_guard_test.dart.
       - name: Shard duration budget gate (gh-1300, down-only ratchet)
         id: shard_budget
         run: |
@@ -1729,6 +1734,7 @@ jobs:
             --budgets scripts/test_shard_budgets.json \
             --issue-body duration-budget-issue.md \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --expect 0,1,2 \
             integration-json-shards/*/integration-shard-*.json
       # Best-effort on forks (their GITHUB_TOKEN cannot write issues);
       # the gate failure above is the loud part. Deduped: an open

@@ -35,7 +35,7 @@ disappearing).
 
 Usage:
   check_shard_durations.py [--budgets PATH] [--issue-body PATH]
-                           [--run-url URL] JSON [JSON ...]
+                           [--run-url URL] [--expect ID[,ID...]] JSON [JSON ...]
   check_shard_durations.py --update-budgets [--budgets PATH] JSON ...
 
 Exit 1 on any budget failure (or a refused raise in update mode).
@@ -115,6 +115,28 @@ def load_budgets(path: str):
         "warn_fraction": data.get("warn_fraction", 0.9),
         "shards": data.get("shards", {}),
     }
+
+
+def parse_expect(raw: str):
+    """Split --expect into shard ids (commas and/or whitespace)."""
+    ids = [s for chunk in raw.split(",") for s in chunk.split()]
+    if not ids:
+        raise SystemExit("check_shard_durations.py: --expect given but empty")
+    return ids
+
+
+def shards_required(args, budgets: dict):
+    """The shard ids this invocation must see measured (gh-2777).
+
+    --expect scopes the did-not-run check to the caller's own shards —
+    the budgets file is shared across legs (pty integration 0-2,
+    hostile-env hostile-0..3), and without scoping each leg false-fails
+    on the others' entries. No flag = the blanket historical check:
+    every budgeted shard must run.
+    """
+    if args.expect is None:
+        return list(budgets["shards"])
+    return parse_expect(args.expect)
 
 
 def write_summary(lines):
@@ -199,6 +221,16 @@ def main() -> int:
     )
     ap.add_argument("--run-url", default="",
                     help="run link embedded in the issue body")
+    ap.add_argument(
+        "--expect",
+        help="comma/space-separated shard ids this invocation must see "
+             "(gh-2777). Scopes the `budgeted shard did not run` check to "
+             "the caller's OWN shards: the budgets file is shared by "
+             "several legs (pty integration 0-2, hostile-env hostile-0..3), "
+             "and without scoping every leg false-fails on the others' "
+             "entries. The no-flag default keeps the blanket check (every "
+             "budgeted shard must run) for single-leg callers.",
+    )
     ap.add_argument(
         "--update-budgets",
         action="store_true",
@@ -320,13 +352,21 @@ def main() -> int:
             status = "OK"
         report.append(f"| {sid} | {wall:.1f} | {span:.1f} | {budget:.1f} | "
                       f"{status} |")
-    for sid in sorted(budgets["shards"], key=lambda s: (len(s), s)):
+    for sid in sorted(shards_required(args, budgets),
+                      key=lambda s: (len(s), s)):
         if sid not in measured:
-            failures.append(
-                f"FAIL: budgeted shard `{sid}` did not run — renamed, "
-                "re-sharded or dropped from the leg? Restore it, or remove "
-                "its budget in a reviewed PR."
-            )
+            if sid not in budgets["shards"]:
+                failures.append(
+                    f"FAIL: expected shard `{sid}` did not run and carries "
+                    "no budget — fix --expect or budget it in "
+                    "scripts/test_shard_budgets.json in a reviewed PR."
+                )
+            else:
+                failures.append(
+                    f"FAIL: budgeted shard `{sid}` did not run — renamed, "
+                    "re-sharded or dropped from the leg? Restore it, or "
+                    "remove its budget in a reviewed PR."
+                )
 
     # Slowest rows from the BREACHING shards only; empty when failures
     # exist with no breach (e.g. a budgeted shard that did not run).

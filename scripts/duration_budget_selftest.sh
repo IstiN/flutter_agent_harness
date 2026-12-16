@@ -16,7 +16,17 @@
 #       cells as "—" (never the float("inf") sentinel garbage);
 #   AC7 the slowest-tests table (summary + issue body) carries rows from
 #       the BREACHING shards only, matching its "(breaching shards)"
-#       header.
+#       header;
+#   AC8 --expect scopes the "budgeted shard did not run" check to the
+#       invocation's OWN shards (gh-2777): a sibling leg's budget entries
+#       in the shared file no longer false-fail a leg that never runs
+#       them — the cross-leg red that auto-filed gh-2777 (the [ENH]
+#       issue body renders with EMPTY tables: failures, no breach);
+#   AC9 without --expect the blanket check still holds (every budgeted
+#       shard must run) — single-invocation callers keep the old teeth;
+#   AC10 an --expect-ed shard that did not run still fails loudly (a
+#       dropped shard leaves its OWN leg's ratchet loudly, never
+#       silently).
 # Same discipline as check_lockfiles_selftest.sh (#1100 pattern): the
 # gate's own red exits are fixture-tested so the check cannot rot
 # silently.
@@ -203,6 +213,38 @@ for f in "$out" "$body"; do
   grep -q "green case" "$f"
   check_fail "AC7 $f keeps fitting shards' tests out of the slowest table" "$?"
 done
+
+# ── AC8: --expect scopes the did-not-run check to the invocation's own ────
+# shards (gh-2777). The shared budgets file carries a sibling leg's
+# entries (hostile-0) that THIS invocation never runs; with --expect the
+# gate passes — the exact cross-leg false-fail that auto-filed gh-2777.
+budgets8="$TMP/budgets8.json"
+echo '{"_meta": {}, "warn_fraction": 0.9, "shards": {"0": 300.0, "hostile-0": 630.0}}' >"$budgets8"
+out="$TMP/summary-g.txt"
+body="$TMP/issue-g.md"
+python3 "$GATE" --budgets "$budgets8" --issue-body "$body" \
+  --expect 0 "$TMP/integration-shard-0.json" >"$out" 2>&1
+check "AC8 foreign budget entry tolerated under --expect (exit 0)" "$?"
+grep -q "RESULT: OK" "$out"
+check "AC8 summary says OK" "$?"
+test ! -f "$body"
+check "AC8 no issue body when the owned shards fit" "$?"
+
+# ── AC9: without --expect the blanket check still holds ──────────────────
+out="$TMP/summary-h.txt"
+python3 "$GATE" --budgets "$budgets8" "$TMP/integration-shard-0.json" \
+  >"$out" 2>&1
+check_fail "AC9 blanket did-not-run check survives (exit 1)" "$?"
+grep -q "budgeted shard \`hostile-0\` did not run" "$out"
+check "AC9 names the unrun budgeted shard" "$?"
+
+# ── AC10: an --expect-ed shard that did not run fails loudly ─────────────
+out="$TMP/summary-i.txt"
+python3 "$GATE" --budgets "$budgets8" --expect 0,hostile-0 \
+  "$TMP/integration-shard-0.json" >"$out" 2>&1
+check_fail "AC10 expected-but-missing shard exits 1" "$?"
+grep -q "budgeted shard \`hostile-0\` did not run" "$out"
+check "AC10 names the expected-but-missing shard" "$?"
 
 echo
 if [ "$fails" = "0" ]; then
