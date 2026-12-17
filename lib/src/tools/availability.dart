@@ -142,7 +142,13 @@ const coreToolFamilies = <String, Set<String>>{
   'bash': {'bash'},
   'bash_job': {'bash_job'},
   'web_search': {'web_search', 'web_fetch'},
-  'memory': {'memory_add', 'memory_search', 'memory_list', 'memory_delete'},
+  'memory': {
+    'memory_add',
+    'memory_search',
+    'memory_list',
+    'memory_update',
+    'memory_delete',
+  },
   'schedule_message': {'schedule_message'},
   'ask': {'ask'},
   'request_secret': {'request_secret'},
@@ -556,7 +562,7 @@ DiscoverableIdsDiscoverableNames _resolveLoadModeDemotion({
   }
   if (essentialNames != null) {
     // Name-level partition (default mode): family members split per name
-    // (`memory_add` stays, `memory_list` defers; `reply` stays inside the
+    // (`memory_add`/`memory_search` stay, list/update/delete defer; `reply` stays in the
     // deferred `task` family). Family-less ids (`dap`, `sqlite`) demote at
     // id level unless the id itself is an essential name (`lsp`).
     discoverableIds.addAll(

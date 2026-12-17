@@ -12,8 +12,18 @@ difference between re-deriving a rule and silently violating it:
 - `memory_search <topic>` for keyword search across both scopes
   (project = this repo, committed; user = global, private). Read the
   top results before acting.
+- `memory_search` results always carry `id=...`; keep it for corrections.
 - `memory_list` to skim recent entries when the topic is fuzzy or the
-  user asks "what do you know about X".
+  user asks "what do you know about X". Use `all: true` for
+  "show everything you remember"; use `scope` and `tags` to narrow.
+- `memory_update` changes an existing fact in place and preserves its id
+  — refine, do not append a near-duplicate. Use `memory_delete` with the
+  id, or with the exact stored text when the id is unavailable; never
+  both.
+- Mark addresses, contact details and similarly private facts with the
+  ordinary `sensitive` tag. `memory_list`/`memory_search` filter it, and
+  the marker survives restart. This is a visibility/filter marker, not
+  encryption; secret VALUES still never go into memory.
 - Project-scope notes under `.fah/memory/note/` are the **local cache**
   of the hosted memory store (gh-2607): the tools write through to the
   hosted store when `memory.sync` is configured (a `url` plus the NAME
