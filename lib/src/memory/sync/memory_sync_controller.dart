@@ -15,8 +15,8 @@
 /// - at-least-once delivery is exactly-once (op ids are remembered);
 /// - a delete beats an add at an equal-or-older stamp — a stale add
 ///   racing a delete never resurrects (AC3);
-/// - a strictly newer same-id add re-creates the note (new id by the id
-///   scheme = genuinely new fact);
+/// - a strictly newer same-id add replaces the live note — the in-place
+///   `memory_update` path — while a duplicate op id stays a no-op;
 /// - two runners writing different notes concurrently both survive (E2).
 ///
 /// Every remote pull lifts the local clock (the Lamport receive rule),
@@ -200,10 +200,16 @@ final class MemorySyncController {
   Future<void> _applyRemote(MemorySyncEvent event) async {
     switch (event.kind) {
       case SyncOpKind.add:
-        final wasLive = _state.isLive(event.noteId);
+        // A newer same-id add is an in-place UPDATE (memory_update), not a
+        // duplicate: it must re-materialize even when the note is already
+        // live. A re-delivered identical event leaves the previous opId
+        // unchanged, so at-least-once delivery stays exactly-once.
+        final previous = _state.liveEvent(event.noteId);
         _state.apply(event);
         final winning = _state.liveEvent(event.noteId);
-        if (!wasLive && winning != null && winning.opId == event.opId) {
+        if (winning != null &&
+            winning.opId == event.opId &&
+            previous?.opId != event.opId) {
           try {
             await _onRemoteAdd(event);
           } on Object catch (error) {

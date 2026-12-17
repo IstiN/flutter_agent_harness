@@ -76,6 +76,20 @@ final class MemoryEntry {
     final tagStr = tags.isNotEmpty ? ' [${tags.join(',')}]' : '';
     return '($type) $text$tagStr';
   }
+
+  /// Tool-facing line: the stable id is what update/delete take, so it must
+  /// never be omitted from a search/list result (owner feedback 2026-12-17).
+  String get toolLine => 'id=$id $displayLine';
+}
+
+/// Result of deleting memory entries by their exact normalized text.
+final class MemoryTextDeletion {
+  const MemoryTextDeletion({required this.ids, required this.scopes});
+
+  final List<String> ids;
+  final List<String> scopes;
+
+  bool get isEmpty => ids.isEmpty;
 }
 
 /// Controls the agent's durable memory across sessions and projects.
@@ -691,22 +705,162 @@ final class MemoryController {
   KBMemoryStore _kbStoreFor(String scope, KbStorage storage) =>
       _kbStores[scope] ??= KBMemoryStore(storage, source: 'fa-$scope');
 
-  /// Searches both scopes (project first, then user).
-  Future<List<MemoryEntry>> search(String query, {int limit = 10}) =>
-      _redirectPackagePrints(() => _searchImpl(query, limit: limit));
+  /// Updates an existing entry by stable id, preserving that id.
+  ///
+  /// Returns null when no scope holds [id]. Project-scope updates replicate
+  /// as an upsert for the same note id, then run the git mirror pass.
+  Future<MemoryEntry?> update(
+    String id, {
+    String? text,
+    List<String>? tags,
+    String? scope,
+  }) => _redirectPackagePrints(
+    () => _updateImpl(id, text: text, tags: tags, scope: scope),
+  );
 
-  Future<List<MemoryEntry>> _searchImpl(String query, {int limit = 10}) async {
+  Future<MemoryEntry?> _updateImpl(
+    String id, {
+    String? text,
+    List<String>? tags,
+    String? scope,
+  }) async {
+    await _refreshConfig();
+    final candidateScopes = <String>[
+      if (scope != null)
+        scope
+      else ...[
+        'project',
+        if (_userRoot != null) 'user',
+      ],
+    ];
+    final maskedText = text == null ? null : _redaction.redact(text);
+    final maskedTags = tags == null
+        ? null
+        : [for (final tag in tags) _redaction.redact(tag)];
+    for (final s in candidateScopes) {
+      final KbStorage? storage;
+      if (s == 'user') {
+        if (await userStore == null) continue;
+        storage = _userStorage;
+      } else {
+        await projectStore;
+        storage = _projectStorage;
+      }
+      if (storage == null) continue;
+      final store = _kbStoreFor(s, storage);
+      if (await store.findById(id) == null) continue;
+      final updated = await store.updateRecord(
+        id,
+        text: maskedText,
+        tags: maskedTags,
+      );
+      if (s == 'project') {
+        await _replicateOrDegrade(
+          () async {
+            await syncController?.replicateAdd(
+              noteId: id,
+              text: updated.text,
+              tags: updated.tags,
+            );
+          },
+          what: 'memory_update: sync rejected the update',
+          noteId: id,
+        );
+        await _runGitMirrorPass();
+      }
+      return _fromRecord(updated, s);
+    }
+    return null;
+  }
+
+  /// Deletes every entry whose exact normalized text matches [text].
+  ///
+  /// Returns null when nothing matched. Project-scope deletions replicate
+  /// tombstones for every removed id, then run the git mirror pass.
+  Future<MemoryTextDeletion?> deleteByText(String text, {String? scope}) =>
+      _redirectPackagePrints(() => _deleteByTextImpl(text, scope: scope));
+
+  Future<MemoryTextDeletion?> _deleteByTextImpl(
+    String text, {
+    String? scope,
+  }) async {
+    await _refreshConfig();
+    final candidateScopes = <String>[
+      if (scope != null)
+        scope
+      else ...[
+        'project',
+        if (_userRoot != null) 'user',
+      ],
+    ];
+    final ids = <String>[];
+    final deletedScopes = <String>[];
+    for (final s in candidateScopes) {
+      if (s == 'user') {
+        await userStore;
+      } else {
+        await projectStore;
+      }
+      final storage = s == 'user' ? _userStorage : _projectStorage;
+      if (storage == null) continue;
+      final result = await _kbStoreFor(s, storage).deleteRecordByText(text);
+      if (result.deletedIds.isEmpty) continue;
+      ids.addAll(result.deletedIds);
+      deletedScopes.add(s);
+      if (s == 'project') {
+        for (final id in result.deletedIds) {
+          await _replicateOrDegrade(
+            () async {
+              await syncController?.replicateDelete(id);
+            },
+            what: 'memory_delete: sync rejected the tombstone',
+            noteId: id,
+          );
+        }
+        await _runGitMirrorPass();
+      }
+    }
+    if (ids.isEmpty) return null;
+    return MemoryTextDeletion(ids: ids, scopes: deletedScopes);
+  }
+
+  /// Searches both scopes (project first, then user).
+  Future<List<MemoryEntry>> search(
+    String query, {
+    int limit = 10,
+    String? scope,
+    List<String>? tags,
+  }) => _redirectPackagePrints(
+    () => _searchImpl(query, limit: limit, scope: scope, tags: tags),
+  );
+
+  Future<List<MemoryEntry>> _searchImpl(
+    String query, {
+    int limit = 10,
+    String? scope,
+    List<String>? tags,
+  }) async {
     await _refreshConfig();
     final results = <MemoryEntry>[];
     await projectStore; // ensure initialized
-    await _searchScope(_projectSearch, query, limit, 'project', results);
-    await userStore;
-    if (results.length < limit) {
+    if (scope == null || scope == 'project') {
+      await _searchScope(
+        _projectSearch,
+        query,
+        limit,
+        'project',
+        tags,
+        results,
+      );
+    }
+    if ((scope == null || scope == 'user') && results.length < limit) {
+      await userStore;
       await _searchScope(
         _userSearch,
         query,
         limit - results.length,
         'user',
+        tags,
         results,
       );
     }
@@ -719,6 +873,7 @@ final class MemoryController {
     String query,
     int limit,
     String scope,
+    List<String>? tags,
     List<MemoryEntry> results,
   ) async {
     if (engine == null) return;
@@ -730,7 +885,10 @@ final class MemoryController {
     try {
       final found = await engine.searchByText(query);
       results.addAll(
-        found.results.take(limit).map((r) => _fromSearchResult(r, scope)),
+        found.results
+            .where((r) => _matchesTags(r.note?.tags ?? const [], tags))
+            .take(limit)
+            .map((r) => _fromSearchResult(r, scope)),
       );
       return;
     } on Object catch (error) {
@@ -741,63 +899,86 @@ final class MemoryController {
     }
     try {
       final found = await engine.searchByKeywords(query);
-      results.addAll(found.take(limit).map((r) => _fromSearchResult(r, scope)));
+      results.addAll(
+        found
+            .where((r) => _matchesTags(r.note?.tags ?? const [], tags))
+            .take(limit)
+            .map((r) => _fromSearchResult(r, scope)),
+      );
     } on Object catch (error) {
       // scope unusable — skip it, the other scope may still answer
       onDegrade?.call('memory_search: $scope scope skipped: $error');
     }
   }
 
-  /// Lists recent entries from both scopes (project first, then user).
-  Future<List<MemoryEntry>> list({int limit = 20}) =>
-      _redirectPackagePrints(() => _listImpl(limit: limit));
+  /// Any-of tag matching, case-insensitive (null/empty = no filter).
+  bool _matchesTags(List<String> entryTags, List<String>? requested) {
+    if (requested == null || requested.isEmpty) return true;
+    final normalized = entryTags.map((t) => t.toLowerCase()).toSet();
+    return requested.any((t) => normalized.contains(t.toLowerCase()));
+  }
 
-  Future<List<MemoryEntry>> _listImpl({int limit = 20}) async {
+  /// Lists entries from both scopes (project first, then user).
+  ///
+  /// [limit] null means ALL entries; [scope] restricts the scan; [tags]
+  /// filters any-of, case-insensitively (`sensitive` is the reserved marker
+  /// for addresses/contact facts).
+  Future<List<MemoryEntry>> list({
+    int? limit = 20,
+    String? scope,
+    List<String>? tags,
+  }) => _redirectPackagePrints(
+    () => _listImpl(limit: limit, scope: scope, tags: tags),
+  );
+
+  Future<List<MemoryEntry>> _listImpl({
+    int? limit = 20,
+    String? scope,
+    List<String>? tags,
+  }) async {
+    if (limit != null && limit <= 0) return const [];
     await _refreshConfig();
     final results = <MemoryEntry>[];
     await projectStore;
-    await _listScope(_projectStorage, 'project', limit, results);
-    if (results.length < limit) {
+    if (scope == null || scope == 'project') {
+      await _listScope(_projectStore, 'project', limit, tags, results);
+    }
+    if (scope == null || scope == 'user') {
       await userStore;
-      await _listScope(_userStorage, 'user', limit - results.length, results);
+      final remaining = limit == null ? null : limit - results.length;
+      if (remaining == null || remaining > 0) {
+        await _listScope(_userStore, 'user', remaining, tags, results);
+      }
     }
     return results;
   }
 
-  /// Appends up to [limit] note entries of one scope's storage.
+  /// Appends up to [limit] note records of one scope's store.
   Future<void> _listScope(
-    KbStorage? storage,
+    KBMemoryStore? store,
     String scope,
-    int limit,
+    int? limit,
+    List<String>? tags,
     List<MemoryEntry> results,
   ) async {
-    if (storage == null) return;
-    final noteIds = await storage.listEntityIds('note');
-    for (final id in noteIds.take(limit)) {
-      if (results.length >= limit) break;
-      final entry = await _readNoteEntry(storage, id, scope);
-      if (entry != null) results.add(entry);
-    }
+    if (store == null || limit == 0) return;
+    final records = await store.list(
+      type: 'note',
+      tags: tags,
+      sortBy: 'lastAccessed',
+      limit: limit,
+    );
+    results.addAll(records.map((record) => _fromRecord(record, scope)));
   }
 
-  /// Reads one entity as a [MemoryEntry], or null if the entity is absent.
-  /// The raw file is frontmatter + body markdown — parse it properly
-  /// (the naive first line is the `---` delimiter, not the fact).
-  Future<MemoryEntry?> _readNoteEntry(
-    KbStorage? storage,
-    String id,
-    String scope,
-  ) async {
-    final raw = await storage?.readEntity('note', id);
-    if (raw == null) return null;
-    String text;
-    try {
-      text = KBFileParser().parseNote(raw).text;
-    } on Object {
-      text = _firstLine(raw);
-    }
-    return MemoryEntry(id: id, type: 'note', text: text, scope: scope);
-  }
+  MemoryEntry _fromRecord(MemoryRecord record, String scope) => MemoryEntry(
+    id: record.id,
+    type: record.entityType,
+    text: record.text,
+    tags: record.tags,
+    importance: record.importance,
+    scope: scope,
+  );
 
   /// Formats a ≤2 KiB `<memory>` block for the system prompt.
   Future<String> formatPromptSection() async {
