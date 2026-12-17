@@ -316,6 +316,76 @@ void main() {
     expect(ledger.valueOrNull ?? '', contains(drop.id));
   });
 
+  test('memory_merge honors an explicit project scope', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env, userRoot: '/user');
+    final keep = await controller.add(text: 'project keeper fact');
+    final drop = await controller.add(text: 'project duplicate fact');
+    final user = await controller.add(
+      text: 'user-scope bystander fact',
+      scope: 'user',
+    );
+    final tools = memoryTools(controller);
+
+    final merged = await _tool(tools, 'memory_merge').execute(
+      {
+        'keep_id': keep.id,
+        'drop_ids': [drop.id],
+        'scope': 'project',
+      },
+      null,
+      null,
+    );
+    expect(_text(merged), contains('merged memory (project)'));
+    expect(_text(merged), contains(keep.id));
+    expect(_text(merged), contains(drop.id));
+
+    final remaining = await controller.list(limit: null);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    expect(remaining.map((e) => e.id), contains(user.id));
+  });
+
+  test('memory_merge folds duplicates inside the user scope', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env, userRoot: '/user');
+    final keep = await controller.add(
+      text: 'user keeper fact',
+      tags: ['personal'],
+      scope: 'user',
+    );
+    final drop = await controller.add(
+      text: 'user duplicate fact',
+      tags: ['private'],
+      scope: 'user',
+    );
+    final tools = memoryTools(controller);
+
+    final merged = await _tool(tools, 'memory_merge').execute(
+      {
+        'keep_id': keep.id,
+        'drop_ids': [drop.id, 'n_missing'],
+        'scope': 'user',
+      },
+      null,
+      null,
+    );
+    expect(_text(merged), contains('merged memory (user)'));
+    expect(_text(merged), contains(keep.id));
+    expect(_text(merged), contains(drop.id));
+    expect(
+      _text(merged),
+      isNot(contains('n_missing')),
+      reason: 'honest removal list',
+    );
+
+    final remaining = await controller.list(limit: null);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    final kept = remaining.singleWhere((e) => e.id == keep.id);
+    expect(kept.tags, containsAll(['personal', 'private']));
+  });
+
   test('first-class sensitive survives list/search/update', () async {
     final env = MemoryExecutionEnv();
     final controller = MemoryController(env: env);
