@@ -309,6 +309,15 @@ void main() {
             'the dispatch arm must keep the always() verdict — the '
             'watchdog evaluates precisely when legs fail',
       );
+      expect(
+        condition,
+        contains('!cancelled()'),
+        reason:
+            'polite workflow cancellation (SM priority / dead-branch cancel) '
+            'cancels mid-flight legs with the same step shape as a runner '
+            'kill — without !cancelled() the watchdog wakes inside a '
+            'cancelled run and respawns ci.yml in an infinite loop',
+      );
     });
 
     test('the dispatch arm has a one-shot retrigger remedy scoped per head '
@@ -376,6 +385,20 @@ void main() {
             'the guard anchors on the TRIGGERING run’s head sha '
             '(github.sha), not the branch tip at remedy time — a '
             'mid-run push must not dodge or void the budget',
+      );
+      expect(
+        script,
+        contains('--state open'),
+        reason:
+            'a closed or merged PR branch must never self-retrigger a '
+            'validation gate (ai/gh-2792 50x respawn incident)',
+      );
+      expect(
+        script,
+        contains('total'),
+        reason:
+            'counting only non-cancelled runs lets repeated polite cancels '
+            'bypass prior > 1 forever; a hard total ceiling caps runaway loops',
       );
     });
   });
