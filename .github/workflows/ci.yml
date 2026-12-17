@@ -877,6 +877,18 @@ jobs:
       - name: Watchdog trip self-test (gh-2290)
         run: bash scripts/watchdog_trip_selftest.sh
 
+      # gh-2718/gh-2792: the macOS app set contract's outcome verdicts
+      # (already-attached / published-immutable / attached / missed), the
+      # producer-tag correlation (a foreign-tag build-macos producer must
+      # never block the dispatch), the undetermined grace and the
+      # post-publish gate's loud-red semantics — fixture-self-tested so
+      # the train's mac wait cannot rot silently before the next red tag
+      # (#1100 pattern). The selftest was referenced by the macos-app and
+      # macos-app-gate jobs' comments since gh-2718 but never wired into
+      # CI — gh-2792's regression shipped exactly through that gap.
+      - name: macOS app assets self-test (gh-2792)
+        run: bash scripts/release_macos_app_assets_selftest.sh
+
       # #1431: the size-budget gate's own red exits are fixture-tested
       # (#1100 pattern) — an engine rev-hash rename must UPDATE not NEW,
       # vendored engine churn warns instead of reddening, first-party
@@ -5984,11 +5996,27 @@ jobs:
   # error): the pre-publish draft window must cover the mac attach, so
   # `sha256sum fa-*` signs the DMGs with everything else — no
   # signed-checksums drift, gh-2042 AC1 intact (attach <= publish).
+  #
+  # gh-2792 (run 4996821771, v1.0.890): three trains overlapped the daily
+  # pre-stager window; the ref-blind adopt-watch burned 155 of 200 min on
+  # the daily child building v1.0.891, then dispatched with a remainder no
+  # ~160-min fa-m5 child fits — the job timeout killed the wait before the
+  # outcome was written, the release published without the set, and the
+  # gate redded. The script now correlates producers by their derived tag
+  # (foreign producers stop blocking the dispatch immediately), and this
+  # bound moves 200 → 360 with #351's sizing discipline: the leg must
+  # outlive its own child's server-side worst case (version 20 +
+  # build-macos 150×2 + release-macos 15 = 335m + appear/poll margin —
+  # the same arithmetic that sizes the daily cli leg's 360m bound) and
+  # the realistic gh-2792 shape (foreign child remainder ~152m + own
+  # child ~158m + probe slack ≈ 320m). Worst-worst (a full worst-case
+  # foreign child THEN a full worst-case own child) deliberately does not
+  # fit any sane bound: that miss reds loudly and the next train re-ships.
   macos-app:
     name: macOS app set (pre-stage wait)
     runs-on: ubuntu-latest
     needs: [quality-gate]
-    timeout-minutes: 200
+    timeout-minutes: 360
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||

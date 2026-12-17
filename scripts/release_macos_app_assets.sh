@@ -22,17 +22,26 @@
 # train WAITS — bounded — for the mac set before it collects + signs +
 # publishes, and a miss is a LOUD RED, never a green skip:
 #   macos-app (this script's `run`): probe the draft → already there: no-op
-#     (the daily pre-stager won); a build-macos run already in flight:
-#     adopt-watch it READ-ONLY (gh-1903: queued siblings are normal
-#     operation, nothing is ever cancelled); none: dispatch build-macos.yml
+#     (the daily pre-stager won); a build-macos run already in flight
+#     whose derived tag is THIS tag: adopt-watch it READ-ONLY (gh-1903:
+#     queued siblings are normal operation, nothing is ever cancelled);
+#     otherwise — no producer, a producer deriving ANOTHER tag, or a
+#     dead producer (gh-2792: the daily pre-stager is dispatched on main
+#     and derives latest-tag+1, so with 2+ concurrent trains it can never
+#     deliver to every in-flight train's tag; the ref-blind watch burned
+#     155 of 200 min on a foreign producer before dispatching into a
+#     remainder no ~160-min fa-m5 child fits) — dispatch build-macos.yml
 #     pinned to THIS tag (-f version=<tag> -f create_release=true, the
 #     gh-2637 windows-app precedent) via dispatch_and_watch.sh — the child's
 #     own release-macos leg attaches through the gh-2042 gate onto the
-#     still-draft release. Bounded by the JOB's timeout-minutes (200): a
-#     dead/hung fa-m5 delays the train, it can never hold it hostage — the
-#     CLI/web/extension train always publishes (release_required_assets.txt
-#     header invariant intact; DMGs deliberately stay OUT of the required
-#     set).
+#     still-draft release (a foreign producer is never cancelled — our
+#     child queues behind it, gh-1903). Bounded by the JOB's timeout-
+#     minutes (360, gh-2792: #351 sizing — the own child's server-side
+#     worst case 335m + margin, and the realistic foreign-remainder +
+#     own-child shape ≈ 320m): a dead/hung fa-m5 delays the train, it can
+#     never hold it hostage — the CLI/web/extension train always publishes
+#     (release_required_assets.txt header invariant intact; DMGs
+#     deliberately stay OUT of the required set).
 #   release-provenance needs macos-app for ORDERING ONLY (its `if` stays
 #     binaries-keyed): the pre-publish draft window now covers the mac
 #     attach, so `sha256sum fa-*` signs the DMGs with everything else — no
@@ -89,6 +98,11 @@
 # Env: GITHUB_REPOSITORY, GH_TOKEN/GITHUB_TOKEN,
 #      FA_POLL_SECONDS (default 60 — the probe cadence),
 #      FA_MAX_POLLS (default 1000 — test/self-hosted backstop; in CI the
+#      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a
+#      producer whose derived tag is not yet observable: the version job
+#      needs ~4 min for the blobless checkout + derive, run 4998329026;
+#      past the grace the producer stops blocking the dispatch — a bound,
+#      never a cancel, gh-1903),
 #      job's timeout-minutes is the real bound, gh-1903: never cancel),
 #      FA_DISPATCH_WATCHER (default scripts/dispatch_and_watch.sh; test
 #      shim).
@@ -98,8 +112,82 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 watcher="${FA_DISPATCH_WATCHER:-$script_dir/dispatch_and_watch.sh}"
 poll="${FA_POLL_SECONDS:-60}"
 max_polls="${FA_MAX_POLLS:-1000}"
+adopt_unknown_max="${FA_ADOPT_UNKNOWN_MAX_POLS:-8}"
 child_workflow="build-macos.yml"
 child_title='build-macos (create_release=true)'
+
+# ── producer classification (gh-2792) ──────────────────────────────────────
+# A build-macos run declares the tag it produces in its "Derive version"
+# job log: "Using manual version: vX.Y.Z" (a pinned dispatch — the train's
+# own child) or "Previous tag: … → auto-increment to vX.Y.Z" (the daily
+# pre-stager, dispatched on main and deriving latest-tag+1 itself — head
+# branch correlation cannot identify its target, the log line is the first
+# observable verdict, ~4 min after dispatch). gh-2792 (run 4996821771): the
+# ref-blind adopt-watch counted a FOREIGN producer — the daily child was
+# building v1.0.891 while train v1.0.890 waited — for 155 of its 200
+# budgeted minutes, then dispatched into a remainder no ~160-min fa-m5
+# child fits. The watch corelates now; the verdict stays the asset probe.
+pending_runs() { # print the databaseIds of in-flight/queued build-macos runs
+  gh run list --repo "$repo" --workflow "$child_workflow" \
+    --status in_progress --limit 20 --json databaseId \
+    --jq '.[].databaseId' 2>/dev/null || :
+  gh run list --repo "$repo" --workflow "$child_workflow" \
+    --status queued --limit 20 --json databaseId \
+    --jq '.[].databaseId' 2>/dev/null || :
+}
+
+producer_class() { # producer_class <run-id> <cache-dir> <tag>
+  # → ours | foreign | undetermined (stdout). Cached per run: a derived
+  # tag never changes, a dead producer never revives.
+  local run="$1" cache="$2" tag="$3"
+  local row job status conclusion log derive rc
+  if [ -s "$cache/$run.class" ]; then
+    cat "$cache/$run.class"
+    return 0
+  fi
+  row="$(gh run view "$run" --repo "$repo" --json jobs \
+    --jq '.jobs[] | select(.name == "Derive version") | "\(.databaseId)|\(.status)|\(.conclusion // "-")"' 2>/dev/null | head -1)" || row=""
+  job="${row%%|*}"
+  if [ -n "$row" ] && [ -n "$job" ]; then
+    status="${row#*|}"
+    conclusion="${status#*|}"
+    status="${status%%|*}"
+    if [ "$conclusion" != "-" ] && [ "$conclusion" != "success" ]; then
+      # Failed/canceled version job — the child dies before it builds:
+      # it can never deliver anything, not even after a grace.
+      printf 'foreign\n' > "$cache/$run.class"
+    else
+      rc=0
+      log="$(gh run view "$run" --repo "$repo" --job "$job" --log 2>/dev/null)" || rc=1
+      [ "$rc" -eq 0 ] || log=""
+      # Only the real output lines carry a literal version — the echoed
+      # script-source lines say "$TAG"/"$LATEST" and cannot match.
+      derive="$(printf '%s\n' "$log" \
+        | sed -nE 's/.*Using manual version: (v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p' \
+        | tail -1)"
+      if [ -z "$derive" ]; then
+        derive="$(printf '%s\n' "$log" \
+          | sed -nE 's/.*auto-increment to (v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p' \
+          | tail -1)"
+      fi
+      if [ -n "$derive" ]; then
+        if [ "$derive" = "$tag" ]; then
+          printf 'ours\n' > "$cache/$run.class"
+        else
+          printf 'foreign\n' > "$cache/$run.class"
+        fi
+      fi
+      # else: the job is still running or its log is not observable yet —
+      # stays undetermined (the caller's grace decides; a completed job
+      # whose log lags a few seconds must not be judged dead on a blip).
+    fi
+  fi
+  if [ -s "$cache/$run.class" ]; then
+    cat "$cache/$run.class"
+    return 0
+  fi
+  printf 'undetermined\n'
+}
 
 usage() {
   echo "usage: $0 expected <tag>" >&2
@@ -271,32 +359,22 @@ case "$sub" in
       exit 0
     fi
 
-    # Adoption (gh-1903 discipline): while ANY build-macos run is in
-    # flight/queued, the single fa-m5 runner is busy — our dispatch would
-    # queue behind it. On the first-train-of-the-day shape that in-flight
-    # run IS the daily pre-stager building OUR tag: waiting for it instead
-    # of duplicate-dispatching saves ~90 min of fa-m5 and one duplicate
-    # notarization. READ-ONLY: nothing here ever cancels a child; the
-    # correctness verdict is always the asset probe, never the run list.
-    in_flight() {
-      # Counts ANY in-flight/queued build-macos run regardless of its tag
-      # (rework advisory, accepted): a sibling train's dispatched child can
-      # make this train's adopt-wait wait for a set that will never land on
-      # its own tag. The cost is bounded twice — this job's timeout-minutes
-      # and FA_MAX_POLLS — and the watch is read-only (gh-1903), so the
-      # worst case is a delayed publish, never a stranded one. Tag-keyed
-      # filtering would need headBranch correlation that the daily
-      # pre-stager (dispatched on main, deriving the NEXT tag itself)
-      # cannot provide reliably; the asset probe remains the verdict.
-      local ip q
-      ip="$(gh run list --repo "$repo" --workflow "$child_workflow" \
-        --status in_progress --limit 20 --json databaseId \
-        --jq 'length' 2>/dev/null || echo 0)"
-      q="$(gh run list --repo "$repo" --workflow "$child_workflow" \
-        --status queued --limit 20 --json databaseId \
-        --jq 'length' 2>/dev/null || echo 0)"
-      echo "$(( ${ip:-0} + ${q:-0} ))"
-    }
+    # Adoption (gh-1903 discipline), correlated by producer tag (gh-2792):
+    # while a build-macos run deriving THIS tag is in flight/queued, the
+    # single fa-m5 runner is busy with OUR set — adopt-watching it instead
+    # of duplicate-dispatching saves ~90-160 min of fa-m5 and one duplicate
+    # notarization. A run deriving ANOTHER tag can never deliver this
+    # tag's set (gh-2792: the daily pre-stager dispatched on main derives
+    # latest-tag+1 — train v1.0.890 watched it build v1.0.891 for 155 of
+    # its 200 budgeted minutes) and stops blocking the dispatch the moment
+    # it is classified foreign; our child then queues behind it (never
+    # cancelled, gh-1903) at the earliest possible queue slot. Undetermined
+    # producers (version job still running / log not yet observable) keep
+    # a short adopt grace (FA_ADOPT_UNKNOWN_MAX_POLS) so the common
+    # first-train shape still adopts; the asset probe remains the verdict.
+    # READ-ONLY: nothing here ever cancels a child.
+    prod_cache="$(mktemp -d)"
+    trap 'rm -rf "$tmp_run" "${tmp_run}.expected" "${tmp_run}.attached" "${tmp_run}.missing" "$prod_cache"' EXIT
 
     # Judge the current probe state: rc 0 (release exists) and rc 3
     # (release absent — set absent, draft pending) both allow a set
@@ -331,12 +409,35 @@ case "$sub" in
           exit 0
         fi
       fi
-      pending="$(in_flight)"
-      if [ "$pending" -eq 0 ]; then
-        echo "no in-flight build-macos run (poll $i) — dispatching our own producer"
+      ours=0
+      undecided=0
+      foreign=0
+      for run in $(pending_runs); do
+        cls="$(producer_class "$run" "$prod_cache" "$tag")" || cls="undetermined"
+        case "$cls" in
+          ours)
+            ours=$((ours + 1))
+            ;;
+          foreign)
+            foreign=$((foreign + 1))
+            ;;
+          *)
+            n="$(cat "$prod_cache/$run.unknown" 2>/dev/null || echo 0)"
+            n=$((n + 1))
+            printf '%s\n' "$n" > "$prod_cache/$run.unknown"
+            if [ "$n" -gt "$adopt_unknown_max" ]; then
+              foreign=$((foreign + 1))
+            else
+              undecided=$((undecided + 1))
+            fi
+            ;;
+        esac
+      done
+      if [ "$ours" -eq 0 ] && [ "$undecided" -eq 0 ]; then
+        echo "no adoptable build-macos producer for $tag (poll $i; ours=$ours undecided=$undecided foreign=$foreign) — dispatching our own producer (gh-2792: a producer deriving another tag can never deliver this tag's set; read-only, no cancel — gh-1903)"
         break
       fi
-      echo "waiting for the in-flight build-macos run(s) (poll $i, $pending pending) — read-only adopt-watch, no cancel (gh-1903)"
+      echo "waiting for the in-flight build-macos run(s) (poll $i; ours=$ours undecided=$undecided foreign=$foreign) — read-only adopt-watch, no cancel (gh-1903)"
       sleep "$poll"
     done
     if [ "$i" -ge "$max_polls" ]; then
