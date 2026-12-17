@@ -423,5 +423,31 @@ void main() {
         expect(body, isNot(contains('goldenss')));
       },
     );
+
+    test(
+      'golden-regen cancels in-flight macOS runs when re-armed or when the PR closes',
+      () {
+        final doc = loadYaml(read(goldenRegen)) as YamlMap;
+        final onBlock = doc['on'] as YamlMap;
+        final types = (onBlock['pull_request']['types'] as YamlList)
+            .map((t) => t.toString())
+            .toList();
+        expect(types, containsAll(<String>['labeled', 'closed']));
+        final concurrency = doc['concurrency'] as YamlMap;
+        expect(
+          concurrency['group'].toString(),
+          'golden-regen-\${{ github.event.pull_request.number }}',
+        );
+        expect(concurrency['cancel-in-progress'], isTrue);
+        final checkHead = jobs['check-head'] as YamlMap;
+        expect(
+          checkHead['if'].toString(),
+          contains("github.event.action == 'labeled'"),
+          reason:
+              'a closed event enters the concurrency group to cancel the '
+              'in-flight macOS job and then skips check-head cleanly',
+        );
+      },
+    );
   });
 }
