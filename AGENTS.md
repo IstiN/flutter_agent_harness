@@ -103,8 +103,8 @@ then `memory_list` for fuzzy topics). Scopes: **project** = this repo
 (`.fah/memory/` — committed via the gh-2607 git file layer and synced
 to the hosted store; the user's files: read freely, write only via
 `memory_add`), **user** = global/private. `memory_add` stores durable
-facts only; supersede by delete + add — never leave solved problems to
-rot. **Never store keys/secrets in memory** — the write path redacts
+facts only; correct with `memory_update`, supersede with delete + add —
+never leave solved problems to rot. **Never store keys/secrets in memory** — the write path redacts
 credential-shaped values, but a note about a secret still leaks its
 shape; reference where the secret LIVES instead. Offline writes queue
 and drain; the host recomposes the `<memory>` prompt section after

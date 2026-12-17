@@ -14,6 +14,8 @@ import 'sync/fake_replica.dart';
 /// the tools working on the local cache with a visible «memory: offline»
 /// note (REG/E1), and a size-rejected note stays local-only with a
 /// degrade breadcrumb (E4 at the tool boundary).
+typedef _Runner = ({MemoryExecutionEnv env, MemoryController controller});
+
 void main() {
   late FakeMemoryReplica replica;
   final envs = <String, MemoryExecutionEnv>{};
@@ -21,17 +23,14 @@ void main() {
   /// Each runner gets its OWN in-memory env + store root; the env is
   /// returned too (the controller's env IS the filesystem — a fresh
   /// MemoryExecutionEnv sees an empty store).
-  (MemoryExecutionEnv, MemoryController) runner(
-    String id, {
-    void Function(String)? onDegrade,
-  }) {
+  _Runner runner(String id, {void Function(String)? onDegrade}) {
     final env = envs.putIfAbsent(
       id,
       () => MemoryExecutionEnv(cwd: '/work-$id'),
     );
     return (
-      env,
-      MemoryController(
+      env: env,
+      controller: MemoryController(
         env: env,
         projectRoot: '/work-$id',
         syncReplica: replica,
@@ -48,8 +47,8 @@ void main() {
 
   group('MemoryController hosted sync', () {
     test('AC1: runner A saves → runner B finds it after connect', () async {
-      final (_, a) = runner('runner-a');
-      final (bEnv, b) = runner('runner-b');
+      final a = runner('runner-a').controller;
+      final b = runner('runner-b').controller;
       await a.add(text: 'the deploy note lives in gh-2607', tags: ['deploy']);
 
       final found = await b.connectSync();
@@ -63,8 +62,10 @@ void main() {
     });
 
     test('AC2: runner A deletes → runner B cache drops it on sync', () async {
-      final (_, a) = runner('runner-a');
-      final (bEnv, b) = runner('runner-b');
+      final a = runner('runner-a').controller;
+      final bRun = runner('runner-b');
+      final b = bRun.controller;
+      final bEnv = bRun.env;
       final entry = await a.add(text: 'doomed durable fact');
       await b.connectSync();
       expect((await b.list(limit: 50)).map((e) => e.id), contains(entry.id));
@@ -83,8 +84,8 @@ void main() {
     });
 
     test('E2: concurrent runners, different notes — both survive', () async {
-      final (_, a) = runner('runner-a');
-      final (_, b) = runner('runner-b');
+      final a = runner('runner-a').controller;
+      final b = runner('runner-b').controller;
       final ea = await a.add(text: 'note from a');
       final eb = await b.add(text: 'note from b');
       await a.connectSync();
@@ -100,7 +101,7 @@ void main() {
       () async {
         replica.reachable = false;
         final warnings = <String>[];
-        final (_, a) = runner('runner-a', onDegrade: warnings.add);
+        final a = runner('runner-a', onDegrade: warnings.add).controller;
         final entry = await a.add(text: 'offline fact');
         expect(entry.text, 'offline fact', reason: 'the local cache answers');
         final outcome = await a.connectSync();
@@ -114,7 +115,7 @@ void main() {
       'E4: a size-rejected note stays local-only with a degrade note',
       () async {
         final warnings = <String>[];
-        final (_, a) = runner('runner-a', onDegrade: warnings.add);
+        final a = runner('runner-a', onDegrade: warnings.add).controller;
         final entry = await a.add(text: 'x' * 96 * 1024);
         expect(entry.id, isNot('no-store'), reason: 'stored locally');
         expect(
@@ -192,5 +193,43 @@ void main() {
         );
       },
     );
+  });
+
+  test('AC8: in-place update syncs under the same note id', () async {
+    final a = runner('runner-a').controller;
+    final b = runner('runner-b').controller;
+    final entry = await a.add(text: 'old deploy fact', tags: ['deploy']);
+    final updated = await a.update(
+      entry.id,
+      text: 'new deploy fact',
+      tags: ['deploy', 'sensitive'],
+    );
+    expect(updated!.id, entry.id);
+
+    await b.connectSync();
+    final seen = (await b.list(limit: 50)).singleWhere((e) => e.id == entry.id);
+    expect(seen.text, 'new deploy fact');
+    expect(seen.tags, containsAll(['deploy', 'sensitive']));
+    expect(replica.log.where((e) => e.noteId == entry.id), isNotEmpty);
+  });
+
+  test('AC8: delete-by-text syncs one tombstone per removed id', () async {
+    final a = runner('runner-a').controller;
+    final bRun = runner('runner-b');
+    final b = bRun.controller;
+    final bEnv = bRun.env;
+    final entry = await a.add(text: 'forget the old address exactly');
+    await b.connectSync();
+
+    final deleted = await a.deleteByText('forget the old address exactly');
+    expect(deleted!.ids, contains(entry.id));
+
+    await b.connectSync();
+    final ids = (await b.list(limit: 50)).map((e) => e.id);
+    expect(ids, isNot(contains(entry.id)));
+    final ledger = await bEnv.readTextFile(
+      '/work-runner-b/.fah/memory/DELETIONS.md',
+    );
+    expect(ledger.valueOrNull ?? '', contains(entry.id));
   });
 }

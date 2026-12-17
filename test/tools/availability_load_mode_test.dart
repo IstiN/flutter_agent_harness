@@ -98,6 +98,8 @@ String _schemaBytes(ToolRegistry registry) {
   ]);
 }
 
+typedef _Booted = ({ToolAvailabilityGate gate, ToolRegistry registry});
+
 void main() {
   final essentialNames = essentialToolIdsByLoadMode[AgentLoadMode.omp]!.toList()
     ..sort();
@@ -325,7 +327,7 @@ void main() {
     /// construction, the MCP family noted (names AND instances) and
     /// registered when its server connects, then the omp resolution
     /// applied — which must prune the demoted family back out.
-    (ToolAvailabilityGate, ToolRegistry) boot() {
+    _Booted boot() {
       // A COPY of the groups map: the gate stores it by reference and
       // noteFamilyTools writes into it, and the shared `_toolsById`
       // fixture must stay pristine for the next test (the CLI builds a
@@ -348,11 +350,13 @@ void main() {
         _agent(registry),
         rebuildPrompt: () {},
       );
-      return (gate, registry);
+      return (gate: gate, registry: registry);
     }
 
     test('a demoted family is out of the schema but discoverable', () {
-      final (gate, registry) = boot();
+      final booted = boot();
+      final gate = booted.gate;
+      final registry = booted.registry;
       expect(registry.contains('mcp__ctx__get'), isFalse);
       expect(registry.contains('mcp__ctx__put'), isFalse);
       expect(gate.familyVisible('mcp:ctx'), isFalse);
@@ -365,7 +369,7 @@ void main() {
     });
 
     test('an unmounted family member tombstones, naming the path', () async {
-      final (gate, _) = boot();
+      final gate = boot().gate;
       final wrapped = gate.wrapExecutor((call, cancelToken, onUpdate) async {
         return ToolExecutionResult.text('inner ${call.name}');
       });
@@ -379,7 +383,9 @@ void main() {
     });
 
     test('mounting the family registers its noted tools', () {
-      final (gate, registry) = boot();
+      final booted = boot();
+      final gate = booted.gate;
+      final registry = booted.registry;
       final agent = _agent(registry);
       expect(gate.availabilityIdOf('mcp__ctx__get'), 'mcp:ctx');
 
@@ -400,7 +406,9 @@ void main() {
     });
 
     test('a mounted family member executes through the executor', () async {
-      final (gate, registry) = boot();
+      final booted = boot();
+      final gate = booted.gate;
+      final registry = booted.registry;
       final agent = _agent(registry);
       gate.mount(['mcp__ctx__put'], registry, agent, rebuildPrompt: () {});
       final wrapped = gate.wrapExecutor(
@@ -511,6 +519,7 @@ void main() {
         _tool('memory_add', 'add a memory\nlonger doc'),
         _tool('memory_search', 'search memories\nlonger doc'),
         _tool('memory_list', 'list memories\nlonger doc'),
+        _tool('memory_update', 'update a memory\nlonger doc'),
         _tool('memory_delete', 'delete a memory\nlonger doc'),
       ],
       'task': [
@@ -540,7 +549,7 @@ void main() {
       final r = partitionResolution();
       expect(
         r.discoverableNames,
-        containsAll(['memory_list', 'memory_delete']),
+        containsAll(['memory_list', 'memory_update', 'memory_delete']),
       );
       expect(r.discoverableNames, isNot(contains('memory_add')));
       expect(r.discoverableNames, isNot(contains('memory_search')));
@@ -573,6 +582,7 @@ void main() {
     test('a standing mount keeps the family loaded', () {
       final r = partitionResolution(tools: {'memory': true});
       expect(r.discoverableNames, isNot(contains('memory_list')));
+      expect(r.discoverableNames, isNot(contains('memory_update')));
       expect(r.discoverableNames, isNot(contains('memory_delete')));
     });
 
@@ -601,7 +611,13 @@ void main() {
       expect(registry.contains('config'), isFalse);
       expect(
         gate.discoverableToolNames,
-        containsAll(['memory_list', 'memory_delete', 'task', 'config']),
+        containsAll([
+          'memory_list',
+          'memory_update',
+          'memory_delete',
+          'task',
+          'config',
+        ]),
       );
       expect(gate.discoverableToolNames, isNot(contains('reply')));
 
