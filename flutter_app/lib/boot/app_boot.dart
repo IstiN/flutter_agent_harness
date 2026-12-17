@@ -15,6 +15,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fa/analytics/product_analytics_bridge.dart';
 import 'package:fa/boot/boot_watchdog.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:fa/boot/host_session_adoption.dart';
@@ -701,7 +702,10 @@ Future<ThemePackStore> _configureBootTheme(
 /// analytics instance for the routes stage (`MyApp`'s navigator observer).
 Future<FirebaseAnalytics?> bootTelemetry() async {
   final analytics = _initAnalytics();
-  AppAnalytics.installFirebase(analytics);
+  AppAnalytics.installFirebase(
+    analytics,
+    fallback: ProductAnalyticsBridge.instance.track,
+  );
   AppAnalytics.instance.appStart(analyticsAvailable: analytics != null);
   // The fa_ui chat widgets report through FaChatHost.track — route those
   // events into the app's analytics facade.
