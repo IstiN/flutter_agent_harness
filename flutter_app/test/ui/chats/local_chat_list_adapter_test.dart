@@ -100,6 +100,38 @@ void main() {
   );
 
   test(
+    'live rows expose visible chat indexes without tool/system records',
+    () async {
+      final env = MemoryExecutionEnv();
+      final manager = FlutterSessionManager(
+        env: env,
+        sessionsRoot: '/sessions',
+        includeSharedSessionRoots: false,
+      );
+      final service = _service(env)
+        ..messages.add(FahChatMessage(role: 'user', content: 'Question'))
+        ..messages.add(FahChatMessage(role: 'tool', content: '{"ok":true}'))
+        ..messages.add(FahChatMessage(role: 'assistant', content: 'Answer'))
+        ..messages.add(
+          FahChatMessage(
+            role: 'user',
+            content: '<system-notice>Heartbeat only.</system-notice>',
+          ),
+        )
+        ..messages.add(FahChatMessage(role: 'assistant', content: ''));
+      manager.addSession('live', service);
+      final adapter = LocalChatListAdapter(
+        manager: manager,
+        titleBuilder: (id, createdAt, isSubagent) => id,
+      );
+
+      final entry = (await adapter.load()).single;
+      expect(entry.localMessageCount, 5);
+      expect(entry.localVisibleMessageIndexes, [0, 2]);
+    },
+  );
+
+  test(
     'persisted sessions use real transcript previews and subagent metadata',
     () async {
       final env = MemoryExecutionEnv();

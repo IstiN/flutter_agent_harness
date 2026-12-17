@@ -820,9 +820,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
     chatController.replaceStores(pinStore: pins, readCursorStore: reads);
   }
 
+  bool _persistedReloadScheduled = false;
+  bool _persistedReloadRunning = false;
+  bool _persistedReloadQueued = false;
+  Completer<void>? _persistedReloadCompleter;
+
   void _onManagerChanged() {
     _subscribeToActiveService();
-    unawaited(reloadPersistedSessions());
+    // A single open/switch emits several manager notifications in a row.
+    // Coalesce the expensive listing/projection refresh into one microtask
+    // instead of running the whole pipeline per notification.
+    if (!_persistedReloadScheduled) {
+      _persistedReloadScheduled = true;
+      scheduleMicrotask(() {
+        _persistedReloadScheduled = false;
+        if (!mounted) return;
+        unawaited(reloadPersistedSessions());
+      });
+    }
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
@@ -847,7 +862,34 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// names after the first frame and repaints through the manager
   /// listener; this method then runs again and picks them up. The visible
   /// ListView rows — not this whole-corpus reload — request the lazy fill.
-  Future<void> reloadPersistedSessions() async {
+  Future<void> reloadPersistedSessions() {
+    if (_persistedReloadRunning) {
+      // Coalesce callers onto the in-flight runner; the runner performs one
+      // follow-up pass when a caller landed mid-pass (post-delete freshness).
+      _persistedReloadQueued = true;
+      return _persistedReloadCompleter!.future;
+    }
+    _persistedReloadRunning = true;
+    final completer = Completer<void>();
+    _persistedReloadCompleter = completer;
+    () async {
+      try {
+        do {
+          _persistedReloadQueued = false;
+          await _reloadPersistedSessionsPass();
+        } while (_persistedReloadQueued);
+        completer.complete();
+      } on Object catch (error, stack) {
+        completer.completeError(error, stack);
+      } finally {
+        _persistedReloadRunning = false;
+        _persistedReloadCompleter = null;
+      }
+    }();
+    return completer.future;
+  }
+
+  Future<void> _reloadPersistedSessionsPass() async {
     final all = await widget.manager.listPersistedSessions();
     final names = widget.manager.knownSessionNames;
     if (!mounted) return;
@@ -859,6 +901,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
       // stop pinning the selection to an absent id.
       pendingOpenId = null;
     }
+    final changed =
+        !_samePersistedSessions(persistedSessions, all) ||
+        !_sameNames(_jsonlNames, names);
+    if (!changed) return;
     setState(() {
       persistedSessions = all;
       _jsonlNames = names;
@@ -868,6 +914,53 @@ class WideLayoutShellState extends State<WideLayoutShell>
     // the deleted row/preview visible while the center already switched
     // to the fallback session.
     await _refreshChatProjection();
+  }
+
+  static bool _samePersistedSessions(
+    List<SessionMetadata> previous,
+    List<SessionMetadata> next,
+  ) {
+    if (identical(previous, next)) return true;
+    if (previous.length != next.length) return false;
+    for (var i = 0; i < previous.length; i++) {
+      final a = previous[i];
+      final b = next[i];
+      if (a.id != b.id ||
+          a.path != b.path ||
+          a.cwd != b.cwd ||
+          a.createdAt != b.createdAt ||
+          a.lastUpdatedAt != b.lastUpdatedAt ||
+          a.lastMessageAt != b.lastMessageAt ||
+          a.sizeBytes != b.sizeBytes ||
+          a.parentSessionPath != b.parentSessionPath ||
+          !_sameStringDynamicMap(a.metadata, b.metadata)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameStringDynamicMap(
+    Map<String, dynamic>? a,
+    Map<String, dynamic>? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameNames(Map<String, String> a, Map<String, String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   /// The host path of the current project mount (null = Personal / no mount).
@@ -975,19 +1068,80 @@ class WideLayoutShellState extends State<WideLayoutShell>
     });
   }
 
-  /// Rebuilds on run boundaries and non-streaming configuration changes.
+  String? _lastReadSessionId;
+  int _lastReadMarkCount = -1;
+
+  void _scheduleActiveSessionRead() {
+    // Microtask coalescing: initState subscribes before chatController exists
+    // and one open/switch emits several notifications in a row.
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      _markActiveSessionReadNow();
+    });
+  }
+
+  void _markActiveSessionReadNow() {
+    if (!mounted) return;
+    final active = widget.manager.active;
+    if (active == null) return;
+    final count = active.service.messages.length;
+    if (active.id == _lastReadSessionId && count == _lastReadMarkCount) {
+      return;
+    }
+    _lastReadSessionId = active.id;
+    _lastReadMarkCount = count;
+    unawaited(chatController.markLocalSessionRead(active.id, count));
+  }
+
+  static String? _serviceModelKey(AgentService? service) =>
+      service == null ? null : '${service.providerKind}/${service.modelId}';
+
+  /// True when the newest transcript row is a user/assistant bubble. Tool
+  /// records and system notices advance the raw cursor space but add no
+  /// visible unread row, so they need no read-cursor write of their own.
+  static bool _hasVisibleTailMessage(AgentService? service) {
+    final messages = service?.messages;
+    if (messages == null || messages.isEmpty) return false;
+    final last = messages.last;
+    if (last.role != 'user' && last.role != 'assistant') return false;
+    return last.content.trim().isNotEmpty;
+  }
+
+  /// Rebuilds on run boundaries and real message/model changes.
   /// ChatScreen owns partial-token rendering; rebuilding the whole shell and
   /// reloading every persisted preview for each token only multiplies disk
-  /// and JSON work without improving the visible transcript.
+  /// and JSON work without improving the visible transcript. Tool-availability
+  /// and configuration notifications with identical messages/model must not
+  /// trigger a full sidebar listing + projection rebuild.
   void _onServiceChanged() {
-    final streaming = widget.manager.active?.service.isStreaming ?? false;
+    final active = widget.manager.active;
+    final service = active?.service;
+    final streaming = service?.isStreaming ?? false;
     final runBoundary = _lastServiceStreaming != streaming;
     _lastServiceStreaming = streaming;
+    final count = service?.messages.length ?? 0;
+    final modelKey = _serviceModelKey(service);
+    final messagesChanged = count != _lastServiceMessageCount;
+    final modelChanged = modelKey != _lastServiceModelKey;
+    final activeChanged = active?.id != _lastReadSessionId;
+    _lastServiceMessageCount = count;
+    _lastServiceModelKey = modelKey;
+    // The open chat is being read as it streams: keep its read cursor moving
+    // (throttled) so the sidebar never shows a phantom unread badge for the
+    // transcript on screen.
+    if (activeChanged || (messagesChanged && _hasVisibleTailMessage(service))) {
+      _scheduleActiveSessionRead();
+    }
     if (streaming && !runBoundary) return;
-    // Activity/config changes can update persisted stamps and ordering;
-    // decoration-only manager notifications deliberately reuse the short
-    // listing result cache instead.
-    widget.manager.invalidateListing();
+    if (!messagesChanged && !modelChanged && !runBoundary) return;
+    if (!streaming && runBoundary) {
+      // Leaving a run persisted new records: drop the one-second listing
+      // cache once and advance the active read mark. Opening/config
+      // notifications must not invalidate the cache (the previous code ran
+      // a full 500-file scan for every non-streaming service notify).
+      widget.manager.invalidateListing();
+      _scheduleActiveSessionRead();
+    }
     unawaited(_refreshChatProjection());
     if (mounted) setState(() {});
   }
@@ -995,6 +1149,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The service we're currently listening to (for model-change rebuilds).
   AgentService? _listenedService;
   bool? _lastServiceStreaming;
+  int _lastServiceMessageCount = 0;
+  String? _lastServiceModelKey;
 
   void _subscribeToActiveService() {
     final active = widget.manager.active?.service;
@@ -1002,7 +1158,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
     _listenedService?.removeListener(_onServiceChanged);
     _listenedService = active;
     _lastServiceStreaming = active?.isStreaming ?? false;
+    _lastServiceMessageCount = active?.messages.length ?? 0;
+    _lastServiceModelKey = _serviceModelKey(active);
     active?.addListener(_onServiceChanged);
+    if (active != null) _scheduleActiveSessionRead();
   }
 
   @override
@@ -2035,6 +2194,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       await relayOpen(sessionId);
       return;
     }
+    if (widget.manager.active?.id == sessionId) return;
     await widget.manager.switchTo(sessionId);
   }
 
@@ -2072,6 +2232,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     AgentService service,
     SessionMetadata metadata,
   ) async {
+    // Rapid taps on a slow-to-load row must not queue another full disk open
+    // (each tap bumped the selection generation and reacquired the lease).
+    if (pendingOpenId == metadata.id) return;
     if (pendingOpenId != metadata.id) {
       setState(() => pendingOpenId = metadata.id);
     }

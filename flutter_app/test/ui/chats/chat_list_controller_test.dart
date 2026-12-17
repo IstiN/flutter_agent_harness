@@ -16,6 +16,7 @@ ChatListEntry local(
   required DateTime activity,
   int? unread = 0,
   int? messageCount,
+  List<int>? visibleIndexes,
   String? parentId,
   bool isSubagent = false,
 }) => ChatListEntry(
@@ -26,6 +27,7 @@ ChatListEntry local(
   lastActivity: activity,
   unreadCount: unread,
   localMessageCount: messageCount,
+  localVisibleMessageIndexes: visibleIndexes,
   parentId: parentId,
   isSubagent: isSubagent,
 );
@@ -228,6 +230,49 @@ void main() {
       await c.markOpened(c.visibleEntries.single);
       await c.markOpened(c.visibleEntries.single);
       expect(reads.cursorFor(entry.id), 6);
+      expect(c.visibleEntries.single.unreadCount, 0);
+    },
+  );
+
+  test(
+    'local unread counts only visible chat bubbles after the read cursor',
+    () async {
+      final reads = ChatReadCursorStore.inMemory(accountId: 'a');
+      // 50 raw transcript records, but only 6 user/assistant bubbles.
+      final entry = local(
+        'local',
+        activity: t1,
+        messageCount: 50,
+        visibleIndexes: const [0, 1, 2, 10, 20, 49],
+      );
+      final c = await controller([entry], reads: reads);
+      await reads.markRead(entry.id, 3);
+      // Cursor is a raw index: visible bubbles at raw indexes 10/20/49 are
+      // unread — three chat rows, never 47 internal tool/system records.
+      expect(c.visibleEntries.single.unreadCount, 3);
+
+      await c.markLocalSessionRead('local', 50);
+      expect(reads.cursorFor(entry.id), 50);
+      expect(c.visibleEntries.single.unreadCount, 0);
+    },
+  );
+
+  test(
+    'markOpened uses the freshest projected count, not a stale row snapshot',
+    () async {
+      final reads = ChatReadCursorStore.inMemory(accountId: 'a');
+      final stale = local('local', activity: t1, messageCount: 3);
+      final c = await controller([stale], reads: reads);
+      await c.replaceLocalEntries([
+        local(
+          'local',
+          activity: t1,
+          messageCount: 6,
+          visibleIndexes: const [0, 1, 2, 3, 4],
+        ),
+      ]);
+      await c.markOpened(stale);
+      expect(reads.cursorFor(stale.id), 6);
       expect(c.visibleEntries.single.unreadCount, 0);
     },
   );

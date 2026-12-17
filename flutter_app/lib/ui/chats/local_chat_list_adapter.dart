@@ -44,7 +44,24 @@ final class _PreviewWarmState {
   final Map<String, String> byStamp = {};
   final Map<String, DateTime?> activityByStamp = {};
   final Map<String, DateTime?> lastActivityById = {};
+  final Map<String, String?> lastPreviewById = {};
   int generation = 0;
+}
+
+/// Raw message indexes of chat bubbles a user actually sees (same filter as
+/// the row preview): user/assistant rows with real text, never tool/system
+/// records or `<system-notice>` heartbeats. The unread badge counts these
+/// rows only, so an agent's internal tool loop cannot claim «42 unread».
+List<int> localVisibleConversationIndexes(List<FahChatMessage> messages) {
+  final indexes = <int>[];
+  for (var i = 0; i < messages.length; i++) {
+    final message = messages[i];
+    if (message.role != 'user' && message.role != 'assistant') continue;
+    final text = message.content.trim();
+    if (text.isEmpty || isFaSystemNoticeContent(text)) continue;
+    indexes.add(i);
+  }
+  return indexes;
 }
 
 final _previewWarmStates = Expando<_PreviewWarmState>();
@@ -94,6 +111,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
   Map<String, SessionMetadata> _lastPersistedById = const {};
   Map<String, String> _lastPreviewStampById = const {};
   Set<String> _lastLiveIds = const {};
+  Set<String> _lastStreamingLiveIds = const {};
 
   @override
   Listenable get changes =>
@@ -117,6 +135,10 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
       for (final metadata in persisted) metadata.id: _previewStamp(metadata),
     };
     _lastLiveIds = liveIds;
+    _lastStreamingLiveIds = {
+      for (final session in live)
+        if (session.service.isStreaming) session.id,
+    };
     // Names and previews leave BOTH the boot path and the all-corpus
     // background path. Rows render cached/derived values; only the
     // viewport calls [warmVisible] for real transcript/name probes.
@@ -161,6 +183,9 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
           parentId: metadata == null ? null : subagentParentId(metadata),
           isSubagent: isSubagent,
           localMessageCount: session.service.messages.length,
+          localVisibleMessageIndexes: localVisibleConversationIndexes(
+            session.service.messages,
+          ),
         ),
       );
     }
@@ -168,6 +193,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
       if (liveIds.contains(metadata.id)) continue;
       final isSubagent = isSubagentSession(metadata);
       final cached = warm.byStamp[_lastPreviewStampById[metadata.id]];
+      if (cached != null) warm.lastPreviewById[metadata.id] = cached;
       final folder = _folder(metadata.cwd);
       entries.add(
         ChatListEntry(
@@ -217,25 +243,45 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
       if (metadata == null) continue;
       selected.add(metadata);
       final stamp = _lastPreviewStampById[id] ?? _previewStamp(metadata);
+      // A live session that is streaming owns its file and grows it on every
+      // step: re-reading its tail and repainting the whole list for each
+      // stamp change was the «UI hangs while another session works» loop.
+      final streamingLive = _lastStreamingLiveIds.contains(id);
       if (!_lastLiveIds.contains(id) && warm.byStamp[stamp] == null) {
         previewMisses.add(metadata);
       }
-      if (!warm.activityByStamp.containsKey(stamp)) {
+      if (!streamingLive && !warm.activityByStamp.containsKey(stamp)) {
         activityMisses.add(metadata);
       }
     }
     if (selected.isEmpty) return;
+    final previewBefore = {
+      for (final metadata in previewMisses)
+        metadata.id: warm.lastPreviewById[metadata.id],
+    };
+    final activityBefore = {
+      for (final metadata in activityMisses)
+        metadata.id: warm.lastActivityById[metadata.id],
+    };
     await Future.wait([
       manager.warmSessionNames(selected),
       if (previewMisses.isNotEmpty) _warmPreviews(warm, previewMisses),
       if (activityMisses.isNotEmpty) _warmActivities(warm, activityMisses),
       manager.warmSubagentParents(selected, allSessions: _lastPersisted),
     ]);
-    // Preview and activity fills used to notify independently. One settled
-    // viewport batch is one repaint, not two successive full-list rebuilds.
-    if (previewMisses.isNotEmpty || activityMisses.isNotEmpty) {
-      manager.notifySessionListeners();
-    }
+    // Notify only when a warmed value actually changed: an identical
+    // background fill must not re-enter the shell's manager listener loop.
+    final changed =
+        previewMisses.any(
+          (metadata) =>
+              (warm.lastPreviewById[metadata.id] ?? '') !=
+              (previewBefore[metadata.id] ?? ''),
+        ) ||
+        activityMisses.any(
+          (metadata) =>
+              warm.lastActivityById[metadata.id] != activityBefore[metadata.id],
+        );
+    if (changed) manager.notifySessionListeners();
   }
 
   /// The cache key for one persisted session: id + file stamp, so a grown
@@ -263,8 +309,10 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     for (final metadata in enriched) {
       final stamp =
           _lastPreviewStampById[metadata.id] ?? _previewStamp(metadata);
-      warm.activityByStamp[stamp] = metadata.lastMessageAt;
-      warm.lastActivityById[metadata.id] = metadata.lastMessageAt;
+      final at = metadata.lastMessageAt;
+      warm.activityByStamp[stamp] = at;
+      // Never erase a known transcript time with a failed tail probe.
+      if (at != null) warm.lastActivityById[metadata.id] = at;
     }
   }
 
@@ -289,6 +337,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
           warm.byStamp[_lastPreviewStampById[metadata.id] ??
                   _previewStamp(metadata)] =
               preview ?? '';
+          warm.lastPreviewById[metadata.id] = preview ?? '';
           if (preview != null && preview.isNotEmpty) filled++;
         } on Object {
           // Broken or unreadable transcript: cache the miss, never break
@@ -296,6 +345,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
           warm.byStamp[_lastPreviewStampById[metadata.id] ??
                   _previewStamp(metadata)] =
               '';
+          warm.lastPreviewById[metadata.id] = '';
         }
       }
     }
