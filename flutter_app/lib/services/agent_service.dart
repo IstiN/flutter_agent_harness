@@ -75,6 +75,7 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
+import 'package:fa/services/session_workspace_policy.dart';
 import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/session_keys_store.dart';
 import 'package:fa/services/skills_access_store.dart';
@@ -200,6 +201,10 @@ class AgentService extends ChangeNotifier
   /// withEnv uses null to mean the stock, unavailable browser shell relay.
   final WebSearchConfig? webSearchConfig;
 
+  /// Resolves a loaded session's runtime cwd without changing its persisted
+  /// metadata. Clones keep the same product policy across every open path.
+  final SessionWorkspacePolicy workspacePolicy;
+
   /// Production provider functions close over this service's session id for
   /// prompt-cache affinity. Clones must rebuild that closure for their own
   /// session; injected test stream functions are deliberately reused.
@@ -217,6 +222,7 @@ class AgentService extends ChangeNotifier
     SecretRedactor? redactor,
     this.config,
     this.webSearchConfig,
+    this.workspacePolicy = const SessionWorkspacePolicy(),
     this.promptSuffix = '',
     Duration? responseTimeout,
     ApprovalMode? initialApprovalMode,
@@ -489,6 +495,7 @@ class AgentService extends ChangeNotifier
     TrajectorySettingsStore? trajectorySettingsStore,
     @visibleForTesting MediaGateway? mediaGatewayOverride,
     @visibleForTesting WebSearchConfig? webSearchConfigOverride,
+    SessionWorkspacePolicy workspacePolicy = const SessionWorkspacePolicy(),
     @visibleForTesting StreamFunction? streamFunction,
     @visibleForTesting bool watchExternalSessions = true,
     String? sessionsRoot,
@@ -582,6 +589,7 @@ class AgentService extends ChangeNotifier
       webSearchConfig:
           webSearchConfigOverride ??
           _webSearchConfigFor(secretsStore, providerRegistry),
+      workspacePolicy: workspacePolicy,
       initialApprovalMode: savedApprovalMode,
       approvalModeStore: approvalModeStore,
       initialSkillsAccess: savedSkillsAccess ?? SkillsAccess.granted,
@@ -648,6 +656,7 @@ class AgentService extends ChangeNotifier
     ModelCapabilityOverrides? capabilityOverridesOverride,
     SecretRedactor? redactor,
     this.webSearchConfig,
+    this.workspacePolicy = const SessionWorkspacePolicy(),
     StreamFunction? streamFunction,
     bool? recreateStreamFunctionOnClone,
     bool watchExternalSessions = true,
@@ -2382,9 +2391,8 @@ class AgentService extends ChangeNotifier
   /// Id of the session new messages persist to (`null` until [initialize]).
   String? get currentSessionId => sessionId;
 
-  /// The cwd of the OPEN session (from its on-disk metadata): the folder
-  /// that conversation belongs to, regardless of the app's current mount
-  /// (the env is shared across sessions; the session's own folder is not).
+  /// The runtime cwd of the OPEN session. Stock Fa uses its on-disk metadata;
+  /// a shared-workspace product uses the current mount-aware env root instead.
   /// Null until a session materializes.
   String? get currentSessionCwd => sessionCwd;
 

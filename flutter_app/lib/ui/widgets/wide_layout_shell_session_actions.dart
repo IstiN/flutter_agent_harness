@@ -8,6 +8,7 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/project_folder_channel.dart';
 import 'package:fa/services/project_mount_flow.dart';
 import 'package:fa/services/session_names_store.dart';
+import 'package:fa/services/session_workspace_policy.dart';
 
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
@@ -232,9 +233,9 @@ Future<void> persistSessionTitle({
 extension WideLayoutShellSessionActions on WideLayoutShellState {
   /// A picked/current mount is the session's project. Without one, stock Fa
   /// allocates a per-chat sandbox. A Drive product may explicitly opt into a
-  /// shared workspace: every new conversation then uses the same cwd, files
-  /// and memory, matching one persistent local computer. Existing sessions
-  /// keep their recorded cwd; no legacy folder is silently rehomed.
+  /// shared workspace: every conversation then uses the same cwd, files and
+  /// memory, matching one persistent local computer. Existing sessions adopt
+  /// that root at runtime too; their historical metadata is never rewritten.
   Future<void> createSessionInChosenFolder(
     AgentService service,
     AgentConfig config, {
@@ -242,9 +243,9 @@ extension WideLayoutShellSessionActions on WideLayoutShellState {
     String? sessionName,
   }) async {
     final FlutterManagedSession created;
-    final sharedWorkspace = ProductConfigScope.of(
-      context,
-    ).featureFlags.contains('sharedWorkspace');
+    final sharedWorkspace = SessionWorkspacePolicy.fromProduct(
+      ProductConfigScope.of(context),
+    ).sharedWorkspace;
     if (currentMountedPath(service.env) != null || sharedWorkspace) {
       created = await widget.manager.createSession(
         config: config,

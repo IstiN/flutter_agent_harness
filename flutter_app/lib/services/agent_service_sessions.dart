@@ -172,7 +172,7 @@ extension AgentServiceSessions on AgentService {
     final sessionMetadata = await session.getMetadata();
     sessionId = sessionMetadata.id;
     sessionFile = sessionMetadata.path;
-    sessionCwd = sessionMetadata.cwd;
+    sessionCwd = workspacePolicy.cwdForSession(env, sessionMetadata.cwd);
     _alignSessionMessagingRoot(sessionMetadata);
     setMailboxPrefix(sessionMetadata.id);
     // The session id existed before this file did. The manager claims its
@@ -263,6 +263,7 @@ extension AgentServiceSessions on AgentService {
       sessionsRoot: sessionsRoot,
       redactor: redactor,
       webSearchConfig: webSearchConfig,
+      workspacePolicy: workspacePolicy,
       streamFunction: shouldRecreateStreamFunctionOnClone
           ? streamFunctionFor(config)
           : agent.streamFunction,
@@ -404,7 +405,7 @@ extension AgentServiceSessions on AgentService {
     final openSw = Stopwatch()..start();
     sessionId = metadata.id;
     sessionFile = metadata.path;
-    sessionCwd = metadata.cwd;
+    sessionCwd = workspacePolicy.cwdForSession(env, metadata.cwd);
     historyAboveCountValue = null;
     messages.clear();
     notify();
@@ -833,9 +834,7 @@ extension AgentServiceSessions on AgentService {
   /// Id of the session new messages persist to (`null` until [initialize]).
   String? get currentSessionId => sessionId;
 
-  /// The cwd of the OPEN session (from its on-disk metadata): the folder
-  /// that conversation belongs to, regardless of the app's current mount
-  /// (the env is shared across sessions; the session's own folder is not).
+  /// The runtime cwd of the OPEN session, resolved by [workspacePolicy].
   /// Null until a session materializes.
   String? get currentSessionCwd => sessionCwd;
 

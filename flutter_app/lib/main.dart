@@ -43,6 +43,7 @@ import 'package:fa/services/ondevice_config_store.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/session_keys_store.dart';
+import 'package:fa/services/session_workspace_policy.dart';
 import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/skills_access_store.dart';
 import 'package:fa/services/task_models_store.dart';
@@ -875,6 +876,9 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
         createFactory: () => AgentService.create(
           config: config,
           env: env,
+          workspacePolicy: SessionWorkspacePolicy.fromProduct(
+            widget.productConfig,
+          ),
           trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: widget.sessionKeysStore,
           providerRegistry: widget.registry,
@@ -884,6 +888,9 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
         openFactory: () => AgentService.create(
           config: config,
           env: env,
+          workspacePolicy: SessionWorkspacePolicy.fromProduct(
+            widget.productConfig,
+          ),
           trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: widget.sessionKeysStore,
           providerRegistry: widget.registry,
@@ -954,6 +961,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
     AppAnalytics.instance.setupShown('onboarding_done_no_provider');
     return _EmptyManagerHome(
       env: widget.env,
+      productConfig: widget.productConfig,
       registry: widget.registry,
       lastConnectionStore: widget.lastConnectionStore,
       networkMode: widget.networkMode,
@@ -1132,6 +1140,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
 class _EmptyManagerHome extends StatefulWidget {
   const _EmptyManagerHome({
     this.env,
+    this.productConfig = FaProductConfig.stock,
     this.registry,
     this.lastConnectionStore,
     this.networkMode,
@@ -1141,6 +1150,7 @@ class _EmptyManagerHome extends StatefulWidget {
   });
 
   final ExecutionEnv? env;
+  final FaProductConfig productConfig;
   final ProviderRegistry? registry;
   final LastConnectionStore? lastConnectionStore;
 
@@ -1203,6 +1213,9 @@ class _EmptyManagerHomeState extends State<_EmptyManagerHome> {
         serviceFactory: () => AgentService.create(
           config: _EmptyManagerHome.placeholderConfig,
           env: env,
+          workspacePolicy: SessionWorkspacePolicy.fromProduct(
+            widget.productConfig,
+          ),
           trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           providerRegistry: widget.registry,
           mediaModelsStore: widget.mediaModelsStore,
@@ -1394,6 +1407,7 @@ class SetupScreen extends StatelessWidget {
         createFactory: () => AgentService.create(
           config: config,
           env: env,
+          workspacePolicy: SessionWorkspacePolicy.fromProduct(productConfig),
           trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: sessionKeysStore,
           providerRegistry: registry,
@@ -1402,6 +1416,7 @@ class SetupScreen extends StatelessWidget {
         openFactory: () => AgentService.create(
           config: config,
           env: env,
+          workspacePolicy: SessionWorkspacePolicy.fromProduct(productConfig),
           trajectorySettingsStore: TrajectorySettingsScope.maybeOf(context),
           sessionKeys: sessionKeysStore,
           providerRegistry: registry,
