@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-17T02:15:20.557Z",
+  "ticketKey": "gh-2787",
+  "headSha": "7c3a847cfb669e07cc03e87616b6a3dd6d7e40ca",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:2f1025052321cb02",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:43f8254752075950",
+      "size": 6168
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:b5477ee87d53cbb9",
+      "size": 2503
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:54b869079ca4ea5a",
+      "size": 1693
+    },
+    "request.md": {
+      "hash": "fnv1a64:431aa092232584cf",
+      "size": 2290
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:673158e92168a8d0",
+      "size": 720
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:a905e4a0c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:708247539419b3d3",
+      "size": 2370
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:431aa092232584cf",
+      "size": 2290
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7FVs5J",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "office_addin/e2e/office-webview.spec.ts:219",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The new AC4 regression does not pin the ticket's required evidence — `stage=ready attempts=1 installed=true`**\n\nTicket gh-2787 AC4 (`input/gh-2787/ticket.md`, \"Required fix / acceptance\" item 4) demands: *\"Browser deployed-artifact regression: `onReady` hangs, `initialize` fires → `stage=ready attempts=1 installed=true`, in Chromium and WebKit.\"*\n\nThe delivered test proves the handshake mechanics — with this mock (never-rejecting `onReady`, never-resolving Promise) seeing **2** setter calls within the 20 s polls can only follow a completed handshake, since a timeout restores at 60 s — but it never asserts:\n\n- the readiness beacon line `attach stage=ready attempts=1 installed=true`, and\n- that the `outlook.*` late tool family actually installed.\n\nThat second point matters because the #2680 lineage this ticket extends exists precisely for the **ready-without-install mismatch**: a regression where `Office.initialize` unlocks readiness but the late tool-family install fails (missed readiness watch, detached gate) still passes this test green.\n\nImplementation note for the fix: `AppLog.i` lines do **not** reach the browser console (they persist to the web sandbox FS, `logs/app.log`) — so asserting through `boot.console` alone will not see the beacon. Poll the existing `__fahFsGetAll()` helper for the beacon content (or mirror the beacon to the console in the office build), e.g. expect it to contain `stage=ready`, `attempts=1` and `installed=true`.\n\nSame test, same lap — AC2 is only half-pinned too: *\"Preserve any pre-existing `Office.initialize` handler\"* is exercised only for the `undefined` case, because `INITIALIZE_ONLY_MOCK` never seeds a pre-existing handler, so the `previousInitialize` capture/restore path never carries a real function. Seed one in the mock before boot and assert it is restored after the handshake.\n\nNot 🚨 because the production fix itself is correct and verified (`dart analyze` clean, 64/64 `dart test`, CI green including both delivered Playwright legs); this tightens the regression to the exact evidence the ticket mandates."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:ba69472b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The new AC4 regression does not pin the ticket's required evidence — `stage=ready attempts=1 installed=true`**\n\nTicket gh-2787 AC4 (`input/gh-2787/ticket.md`, \"Required fix / acceptance\" item 4) demands: *\"Browser deployed-artifact regression: `onReady` hangs, `initialize` fires → `stage=ready attempts=1 installed=true`, in Chromium and WebKit.\"*\n\nThe delivered test proves the handshake mechanics — with this mock (never-rejecting `onReady`, never-resolving Promise) seeing **2** setter calls within the 20 s polls can only follow a completed handshake, since a timeout restores at 60 s — but it never asserts:\n\n- the readiness beacon line `attach stage=ready attempts=1 installed=true`, and\n- that the `outlook.*` late tool family actually installed.\n\nThat second point matters because the #2680 lineage this ticket extends exists precisely for the **ready-without-install mismatch**: a regression where `Office.initialize` unlocks readiness but the late tool-family install fails (missed readiness watch, detached gate) still passes this test green.\n\nImplementation note for the fix: `AppLog.i` lines do **not** reach the browser console (they persist to the web sandbox FS, `logs/app.log`) — so asserting through `boot.console` alone will not see the beacon. Poll the existing `__fahFsGetAll()` helper for the beacon content (or mirror the beacon to the console in the office build), e.g. expect it to contain `stage=ready`, `attempts=1` and `installed=true`.\n\nSame test, same lap — AC2 is only half-pinned too: *\"Preserve any pre-existing `Office.initialize` handler\"* is exercised only for the `undefined` case, because `INITIALIZE_ONLY_MOCK` never seeds a pre-existing handler, so the `previousInitialize` capture/restore path never carries a real function. Seed one in the mock before boot and assert it is restored after the handshake.\n\nNot 🚨 because the production fix itself is correct and verified (`dart analyze` clean, 64/64 `dart test`, CI green including both delivered Playwright legs); this tightens the regression to the exact evidence the ticket mandates."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:553738ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The `Office.initialize` fallback is correct and fully verified locally (`dart analyze` clean, 64/64 `dart test`, CI green incl. both new Playwright legs) — one rework item: the new regression does not yet pin the ticket AC4 evidence (`stage=ready attempts=1 installed=true`), so the gh-2680-class ready-without-install mismatch would still pass it.\n\n**Key Issues**:\n- ⚠️ `office_addin/e2e/office-webview.spec.ts:219` — AC4 regression gap: assert the readiness beacon (`attach stage=ready attempts=1 installed=true`) via `__fahFsGetAll()` (AppLog persists to the sandbox FS, not the console), and pin AC2's pre-existing-initialize-handler preserve path — the mock never seeds one. Details in the inline thread.\n- 🪶 digest: `scripts/check_install_pin.sh:55` — the wget branch omits `500` from `--retry-on-http-error` (curl retries transient 500s; the wget path still fails closed, just sooner).\n- Note: commits `56a31a423a` (install-pin retry) and `7c3a847cfb` (golden re-capture) are outside the ticket scope and absent from the PR description — both look legitimate (selftest gates 5d/5e; golden-regen loop converged), just mention them.\n\n**Next Steps**:\n1. Add the AC4 beacon assertion (`stage=ready attempts=1 installed=true`, Chromium + WebKit) and seed a pre-existing `Office.initialize` handler in the mock.\n2. Optionally add `500` to the wget retry list.\n3. Real Outlook E2E-READY-1 / E2E-MAIL-1 after deploy remains mandatory per AC5 — correctly not claimed yet."
+    }
+  ]
+}
