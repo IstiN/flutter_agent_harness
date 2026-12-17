@@ -137,7 +137,18 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         baseRevision: baseRevision,
       ),
     );
-    return handle.upload(Stream<List<int>>.value(bytes));
+    try {
+      return await handle.upload(Stream<List<int>>.value(bytes));
+    } on Object {
+      // Match JsrDriveSyncProvider: a failed commit must not leave an open
+      // upload session behind, and an abort failure must not hide its cause.
+      try {
+        await handle.abort();
+      } on Object {
+        // Best effort: the upload failure is the informative one.
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -197,6 +208,11 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
           final meta = await _write(path, claim);
           _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, claim);
           return LeaseAcquired(claim);
+        } on DriveTransientError {
+          // A retryable upload failure (notably HTTP 409 upload_in_progress)
+          // must not immediately open a second upload in this acquire call.
+          // The manager owns the serialized, backed-off retry instead.
+          return LeaseUnenforced(claim);
         } on Object {
           // Someone claimed it between our read and our create.
           final rival = await _find(path);

@@ -278,6 +278,12 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, String> _heldLeasePaths = {};
   final Map<String, Timer> _leaseRetryTimers = {};
   final Map<String, int> _leaseRetryAttempts = {};
+  final Set<String> _leaseRetryInFlight = {};
+  bool _leaseRetryDisposed = false;
+
+  static const Duration _leaseRetryInitialDelay = Duration(seconds: 1);
+  static const Duration _leaseRetryMaxDelay = Duration(seconds: 30);
+  static const int _leaseRetryMaxAttempts = 30;
 
   /// One heartbeat loop refreshes every currently held session lease.
   Timer? _leaseTimer;
@@ -1413,29 +1419,64 @@ final class FlutterSessionManager extends ChangeNotifier {
   }
 
   /// Background retries for a session whose claim could not be taken yet.
-  /// Each session has an independent retry timer and claim slot.
+  /// Each session has an independent retry timer and claim slot. A one-shot
+  /// timer is armed only after the previous acquire finishes, so slow network
+  /// calls cannot pile up every two seconds.
   void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
-    if (leaseStore is! DriveSessionLeaseStore) return;
+    if (leaseStore is! DriveSessionLeaseStore || _leaseRetryDisposed) return;
     _stopDriveLeaseRetry(metadata.id);
     _leaseRetryAttempts[metadata.id] = 0;
-    _leaseRetryTimers[metadata.id] = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => unawaited(debugDriveLeaseRetry(metadata)),
-    );
+    _scheduleNextDriveLeaseRetry(metadata, _leaseRetryInitialDelay);
+  }
+
+  @visibleForTesting
+  void debugScheduleDriveLeaseRetry(SessionMetadata metadata) =>
+      _scheduleDriveLeaseRetry(metadata);
+
+  Duration _driveLeaseRetryDelayAfter(int attempts) {
+    final delay = _leaseRetryInitialDelay * (1 << attempts);
+    return delay >= _leaseRetryMaxDelay ? _leaseRetryMaxDelay : delay;
+  }
+
+  void _scheduleNextDriveLeaseRetry(
+    SessionMetadata metadata,
+    Duration delay,
+  ) {
+    if (leaseStore is! DriveSessionLeaseStore ||
+        _leaseRetryDisposed ||
+        !_leaseRetryAttempts.containsKey(metadata.id) ||
+        _heldLeasePaths.containsKey(metadata.id)) {
+      return;
+    }
+    _leaseRetryTimers.remove(metadata.id)?.cancel();
+    _leaseRetryTimers[metadata.id] = Timer(delay, () {
+      _leaseRetryTimers.remove(metadata.id);
+      if (_leaseRetryInFlight.contains(metadata.id)) {
+        // A manual tick or a restarted schedule may still be running. Defer
+        // this timer rather than overlapping it or losing the retry chain.
+        _scheduleNextDriveLeaseRetry(metadata, delay);
+        return;
+      }
+      unawaited(debugDriveLeaseRetry(metadata));
+    });
   }
 
   /// One bounded retry tick, public only as a deterministic test seam.
   @visibleForTesting
   Future<void> debugDriveLeaseRetry(SessionMetadata metadata) async {
     final store = leaseStore;
+    if (_leaseRetryDisposed || _leaseRetryInFlight.contains(metadata.id)) {
+      return;
+    }
     final attempts = (_leaseRetryAttempts[metadata.id] ?? 0) + 1;
     _leaseRetryAttempts[metadata.id] = attempts;
-    if (attempts > 30 ||
+    if (attempts > _leaseRetryMaxAttempts ||
         _heldLeasePaths.containsKey(metadata.id) ||
         store == null) {
       _stopDriveLeaseRetry(metadata.id);
       return;
     }
+    _leaseRetryInFlight.add(metadata.id);
     try {
       final result = await store.acquire(
         sessionFilePath: metadata.path,
@@ -1444,9 +1485,34 @@ final class FlutterSessionManager extends ChangeNotifier {
         bootId: _leaseBootId,
         pid: appHostPid(),
       );
+      if (_leaseRetryDisposed || _leaseRetryAttempts[metadata.id] != attempts) {
+        // dispose/close stopped this retry while its network call was away.
+        // Do not resurrect a timer or a heartbeat; discard a late claim.
+        if (result is LeaseAcquired) {
+          unawaited(
+            store.release(store.sidecarPath(metadata.path), _leaseBootId),
+          );
+        }
+        return;
+      }
       _applyDriveLeaseRetryResult(metadata, store, result);
+      if (result is LeaseUnenforced) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
     } on Object {
-      // Keep retrying until the budget runs out.
+      // Keep retrying until the budget runs out, unless stopped meanwhile.
+      if (!_leaseRetryDisposed &&
+          _leaseRetryAttempts[metadata.id] == attempts) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
+    } finally {
+      _leaseRetryInFlight.remove(metadata.id);
     }
   }
 
@@ -1535,6 +1601,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// teardown path, where no closeSession ever runs).
   @override
   void dispose() {
+    _leaseRetryDisposed = true;
     _externalContentSub?.cancel();
     _releaseAllDriveLeases();
     super.dispose();

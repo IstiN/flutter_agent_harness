@@ -15,6 +15,10 @@ final class _FakeDrive implements RemoteDriveProvider {
   bool offline = false;
   bool forceHasMore = false;
   int listCalls = 0;
+  int openUploadCalls = 0;
+  int abortCalls = 0;
+  Object? uploadError;
+  Object? abortError;
 
   void _guard() {
     if (offline) throw StateError('drive offline');
@@ -79,6 +83,7 @@ final class _FakeDrive implements RemoteDriveProvider {
   @override
   Future<DriveUploadHandle> openUpload(DriveUploadIntent intent) async {
     _guard();
+    openUploadCalls++;
     final existing = _meta[intent.path];
     if (intent.baseRevision == null) {
       if (existing != null) throw StateError('409 already exists');
@@ -96,6 +101,8 @@ final class _FakeDrive implements RemoteDriveProvider {
     await for (final chunk in body) {
       buffer.add(chunk);
     }
+    final error = uploadError;
+    if (error != null) throw error;
     final revision = 'r${++_seq}';
     final meta = DriveItemMeta(
       id: _meta[intent.path]?.id ?? 'id-$_seq',
@@ -163,7 +170,11 @@ final class _FakeHandle implements DriveUploadHandle {
       _drive.commit(_intent, body);
 
   @override
-  Future<void> abort() async {}
+  Future<void> abort() async {
+    _drive.abortCalls++;
+    final error = _drive.abortError;
+    if (error != null) throw error;
+  }
 }
 
 void main() {
@@ -249,6 +260,35 @@ void main() {
       (await store().inspect('/sessions/s1.jsonl')).state,
       LeaseState.free,
     );
+  });
+
+  test('a failed upload aborts its handle and preserves the original error',
+      () async {
+    await acquire(store(), bootId: 'A');
+    final uploadFailure = StateError('original upload failure');
+    drive.uploadError = uploadFailure;
+    drive.abortError = StateError('abort failure must stay hidden');
+
+    // A fresh store takes the non-cached heartbeat path: exactly one write.
+    final beat = await store().heartbeat('/sessions/s1.jsonl', 'A');
+
+    expect(drive.abortCalls, 1);
+    expect(beat, isA<LeaseBeatIoFailed>());
+    final failure = (beat as LeaseBeatIoFailed).error;
+    expect(failure.message, contains('$uploadFailure'));
+    expect(failure.message, isNot(contains('abort failure')));
+  });
+
+  test('a retryable upload failure opens only one upload per acquire',
+      () async {
+    drive.uploadError = const DriveTransientError(409, 'upload_in_progress');
+
+    final result = await acquire(store(), bootId: 'A');
+
+    expect(result, isA<LeaseUnenforced>());
+    expect(drive.openUploadCalls, 1);
+    expect(drive.abortCalls, 1);
+    expect(drive.listCalls, 1, reason: 'no immediate second acquire loop');
   });
 
   test('two sessions in one store keep independent cached claims', () async {
