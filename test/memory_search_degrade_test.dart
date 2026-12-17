@@ -4,10 +4,11 @@
 
 // gh-1393: `memory_search` crashed on iOS with
 // "Invalid core: OLDER session state read on a NEW session" — a non-
-// StateError escaping KBSearchEngine.searchByText. Memory tools must
-// degrade gracefully: LLM-backed search failures fall back to keyword
-// search; scope-level failures skip that scope. A memory tool NEVER
-// throws.
+// StateError escaping the old KBSearchEngine.searchByText. Memory tools
+// must degrade gracefully: add's LLM enrichment still falls back to the
+// plain store, and a scope-level search failure is skipped. Since 0.3.1
+// search itself is local BM25 and never touches the LLM. A memory tool
+// NEVER throws.
 
 @TestOn('vm')
 library;
@@ -45,24 +46,21 @@ class _BrokenCoreProvider extends LlmProvider {
 }
 
 void main() {
-  test(
-    'memory_search survives a broken LLM core via keyword fallback',
-    () async {
-      final controller = MemoryController(
-        env: MemoryExecutionEnv(),
-        llmProvider: _BrokenCoreProvider(),
-      );
-      await controller.add(text: 'durable keyword fact alpha', tags: ['t']);
+  test('memory_search never touches a broken LLM core', () async {
+    final controller = MemoryController(
+      env: MemoryExecutionEnv(),
+      llmProvider: _BrokenCoreProvider(),
+    );
+    await controller.add(text: 'durable keyword fact alpha', tags: ['t']);
 
-      final results = await controller.search('alpha');
+    final results = await controller.search('alpha');
 
-      expect(
-        results,
-        isNotEmpty,
-        reason: 'the keyword fallback must still find stored entries',
-      );
-    },
-  );
+    expect(
+      results,
+      isNotEmpty,
+      reason: 'local BM25 must still find stored entries',
+    );
+  });
 
   test('memory_list survives a broken project store', () async {
     final controller = MemoryController(
@@ -105,8 +103,9 @@ void main() {
           (await env.listDir('/.fah/memory-b/note')).valueOrNull ?? const [];
       final texts = <String>{
         for (final id in noteIds)
-          (await env.readTextFile('/.fah/memory-b/note/${id.name}'))
-              .valueOrNull!,
+          (await env.readTextFile(
+            '/.fah/memory-b/note/${id.name}',
+          )).valueOrNull!,
       };
       expect(
         texts.join('\n'),
@@ -147,39 +146,45 @@ void main() {
       await Future.wait([first, second]);
 
       final bNoteIds =
-          (await env.listDir('/.fah/memory-race-b/note')).valueOrNull ?? const [];
+          (await env.listDir('/.fah/memory-race-b/note')).valueOrNull ??
+          const [];
       final texts = <String>{
         for (final id in bNoteIds)
-          (await env.readTextFile('/.fah/memory-race-b/note/${id.name}'))
-              .valueOrNull!,
+          (await env.readTextFile(
+            '/.fah/memory-race-b/note/${id.name}',
+          )).valueOrNull!,
       };
       expect(texts.join('\n'), contains('mid-flight note'));
       expect(texts.join('\n'), contains('swap note'));
     },
   );
 
-  test('user-scope add survives a broken LLM core via the plain fallback',
-      () async {
-    // The user-scope half of the `_addNoteAnyhow` fallback: the storage is
-    // rebuilt from the resolved user path when needed (no force-unwrap),
-    // and the note still saves with keyword-only metadata.
-    final env = MemoryExecutionEnv();
-    final controller = MemoryController(
-      env: env,
-      userRoot: '/user-home',
-      llmProvider: _BrokenCoreProvider(),
-    );
-    await controller.add(text: 'user scope fact', scope: 'user');
+  test(
+    'user-scope add survives a broken LLM core via the plain fallback',
+    () async {
+      // The user-scope half of the `_addNoteAnyhow` fallback: the storage is
+      // rebuilt from the resolved user path when needed (no force-unwrap),
+      // and the note still saves with keyword-only metadata.
+      final env = MemoryExecutionEnv();
+      final controller = MemoryController(
+        env: env,
+        userRoot: '/user-home',
+        llmProvider: _BrokenCoreProvider(),
+      );
+      await controller.add(text: 'user scope fact', scope: 'user');
 
-    final noteIds =
-        (await env.listDir('/user-home/.fah/memory/note')).valueOrNull ?? const [];
-    final texts = <String>{
-      for (final id in noteIds)
-        (await env.readTextFile('/user-home/.fah/memory/note/${id.name}'))
-            .valueOrNull!,
-    };
-    expect(texts.join('\n'), contains('user scope fact'));
-  });
+      final noteIds =
+          (await env.listDir('/user-home/.fah/memory/note')).valueOrNull ??
+          const [];
+      final texts = <String>{
+        for (final id in noteIds)
+          (await env.readTextFile(
+            '/user-home/.fah/memory/note/${id.name}',
+          )).valueOrNull!,
+      };
+      expect(texts.join('\n'), contains('user scope fact'));
+    },
+  );
 
   test('search/add degrades are observable through onDegrade', () async {
     // gh-1393 rework: the `on Object {}` swallows are the ticket's intent,
@@ -198,8 +203,10 @@ void main() {
     await controller.search('observable');
     expect(
       degradeLog.length,
-      greaterThan(before),
-      reason: 'the LLM-search degrade fires per scope',
+      before,
+      reason:
+          '0.3.1 search is local BM25 — it never touches the LLM, so no '
+          'search degrade fires',
     );
   });
 }
@@ -226,9 +233,7 @@ class _HangingThenBrokenProvider extends LlmProvider {
     void Function()? onCancel,
   }) async {
     await _release.future;
-    throw Exception(
-      'Invalid core: OLDER session state read on a NEW session',
-    );
+    throw Exception('Invalid core: OLDER session state read on a NEW session');
   }
 
   @override
@@ -238,8 +243,6 @@ class _HangingThenBrokenProvider extends LlmProvider {
     void Function()? onCancel,
   }) async {
     await _release.future;
-    throw Exception(
-      'Invalid core: OLDER session state read on a NEW session',
-    );
+    throw Exception('Invalid core: OLDER session state read on a NEW session');
   }
 }

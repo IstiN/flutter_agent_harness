@@ -106,7 +106,8 @@ const essentialToolIdsByLoadMode = <AgentLoadMode, Set<String>>{
 /// The default partition's ESSENTIAL tool NAMES (GOAL #28, issue #2416 —
 /// the owner's keep-12, pinned 2026-11-25). Name-level, not id-level: the
 /// `memory` id splits (`memory_add` + `memory_search` stay loaded,
-/// `memory_list`/`memory_update`/`memory_delete` defer) and `reply` (a `task`-family
+/// `memory_preview`/`memory_list`/`memory_update`/`memory_merge`/
+/// `memory_delete` defer) and `reply` (a `task`-family
 /// member) stays loaded so subagents deliver natively. Pinned — no scope
 /// can demote them; `off` still disables (`tools: {id: off}`), and
 /// `tools: {id: on}` is the standing mount that keeps any family loaded.

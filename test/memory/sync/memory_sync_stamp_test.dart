@@ -71,13 +71,13 @@ void main() {
     });
 
     test('json round-trip preserves the stamp', () {
-      final stamp = SyncStamp(counter: 7, kind: SyncOpKind.delete, runnerId: 'r1');
+      final stamp = SyncStamp(
+        counter: 7,
+        kind: SyncOpKind.delete,
+        runnerId: 'r1',
+      );
       final json = stamp.toJson();
-      expect(json, {
-        'counter': 7,
-        'kind': 'delete',
-        'runnerId': 'r1',
-      });
+      expect(json, {'counter': 7, 'kind': 'delete', 'runnerId': 'r1'});
       expect(SyncStamp.fromJson(json), stamp);
     });
   });
@@ -178,6 +178,19 @@ void main() {
       expect(del.kind, SyncOpKind.delete);
     });
 
+    test('sensitive survives the event JSON round-trip', () {
+      final clock = MemoryClock(runnerId: 'r', seed: 0);
+      final e = clock.mintAdd(
+        noteId: 'n_0001_abcd',
+        text: 'private fact',
+        sensitive: true,
+      );
+      final decoded = MemorySyncEvent.fromJson(e.toJson());
+      expect(decoded.sensitive, isTrue);
+      expect(decoded, e);
+      expect(decoded.toJson()['sensitive'], isTrue);
+    });
+
     test('equality, hashCode and toString are field-based', () {
       final e = event();
       final twin = MemorySyncEvent(
@@ -206,7 +219,8 @@ void main() {
 
     test('a corrupt queue/stamp json with an unknown kind throws', () {
       expect(
-        () => SyncStamp.fromJson({'counter': 1, 'kind': 'noop', 'runnerId': 'r'}),
+        () =>
+            SyncStamp.fromJson({'counter': 1, 'kind': 'noop', 'runnerId': 'r'}),
         throwsArgumentError,
       );
       expect(
@@ -226,7 +240,10 @@ void main() {
       expect(eq.equals(null, const ['a']), isFalse);
       expect(eq.equals(const ['a'], null), isFalse);
       expect(eq.equals(const ['a'], const ['a', 'b']), isFalse);
-      expect(eq.equals(const ['a', 'b'], const ['a', 'b']), isTrue);
+      expect(
+        eq.equals(const ['a', 'b'], List<String>.of(const ['a', 'b'])),
+        isTrue,
+      );
       expect(eq.equals(const ['a', 'b'], const ['b', 'a']), isFalse);
     });
   });

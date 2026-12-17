@@ -213,6 +213,42 @@ void main() {
     expect(replica.log.where((e) => e.noteId == entry.id), isNotEmpty);
   });
 
+  test('AC: sensitive marking reaches another runner', () async {
+    final a = runner('runner-a').controller;
+    final b = runner('runner-b').controller;
+    final entry = await a.add(text: 'private phone fact', sensitive: true);
+    await b.connectSync();
+
+    final seen = (await b.list(limit: 50)).singleWhere((e) => e.id == entry.id);
+    expect(seen.sensitive, isTrue);
+    await b.update(entry.id, sensitive: false);
+    expect((await b.list(limit: 50)).single.sensitive, isFalse);
+  });
+
+  test('AC: merge syncs the kept union and every dropped tombstone', () async {
+    final a = runner('runner-a').controller;
+    final bRun = runner('runner-b');
+    final b = bRun.controller;
+    final keep = await a.add(text: 'keep tyre fact', tags: ['keep']);
+    final drop = await a.add(text: 'drop tyre fact', tags: ['drop']);
+    await b.connectSync();
+
+    final merged = await a.merge(keep.id, [drop.id]);
+    expect(merged!.entry.tags, containsAll(['keep', 'drop']));
+    expect(merged.removedIds, [drop.id]);
+
+    await b.connectSync();
+    final remaining = await b.list(limit: 50);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    final kept = remaining.singleWhere((e) => e.id == keep.id);
+    expect(kept.tags, containsAll(['keep', 'drop']));
+    final ledger = await bRun.env.readTextFile(
+      '/work-runner-b/.fah/memory/DELETIONS.md',
+    );
+    expect(ledger.valueOrNull ?? '', contains(drop.id));
+  });
+
   test('AC8: delete-by-text syncs one tombstone per removed id', () async {
     final a = runner('runner-a').controller;
     final bRun = runner('runner-b');
