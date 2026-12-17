@@ -118,10 +118,15 @@
   the window). The producer/consumer contract now: the tag train WAITS for
   the set before it signs + publishes — ci.yml `macos-app` probes the
   draft via `scripts/release_macos_app_assets.sh`, adopt-watches an
-  in-flight build-macos run read-only (gh-1903; the first train of the day
-  usually finds the daily pre-stager mid-flight for THIS tag) or dispatches
+  in-flight build-macos run read-only (gh-1903) **only when that run
+  derives THIS tag** (gh-2792: the derived tag is read from the run's
+  `Derive version` job log; the daily pre-stager dispatches on main and
+  derives latest-tag+1, so with overlapping trains a foreign producer
+  stops blocking the dispatch immediately — never adopted, never
+  cancelled) or dispatches
   one pinned to THIS tag (`-f version=<tag> -f create_release=true`, the
-  gh-2637 windows-app precedent), bounded by the leg's timeout-minutes;
+  gh-2637 windows-app precedent), bounded by the leg's timeout-minutes
+  (360, gh-2792 sizing);
   release-provenance needs it for ORDERING so the pre-publish window covers
   the attach and `sha256sum fa-*` signs the DMGs with everything else (no
   signed-checksums drift, gh-2042 AC1 intact); `macos-app-gate` re-probes

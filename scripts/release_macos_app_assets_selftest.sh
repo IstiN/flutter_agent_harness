@@ -79,11 +79,28 @@ check() { # check <desc> <condition-exit-code: 0 = pass>
 #         projection, so a script regression redden THIS test, not the next
 #         release. GH_FLIP_FILE, when non-empty, re-points the served
 #         fixture (the fake watcher's "child attached during the wait").
-#   gh run list … --status in_progress|queued … --jq '<len projection>'
-#       → GH_RUNS_INPROGRESS / GH_RUNS_QUEUED counts; GH_DRAIN_<NAME> = the
-#         run-list call ordinal after which the count drains to 0 (adoption
-#         scenarios). Each run-list call bumps GH_POLL_COUNT_FILE.
-#   anything else → exit 1 (unexpected call = test bug, loud).
+#  gh run list … --status in_progress|queued … --jq '<id projection>'
+#      → GH_RUNS_INPROGRESS / GH_RUNS_QUEUED counts (legacy adoption
+#        scenarios), served as stable synthesized run IDs 9001+ so the
+#        producer classification sees a real candidate; GH_DRAIN_<NAME> =
+#        the run-list call ordinal after which the count drains to 0
+#        (adoption scenarios); GH_RUNS_IDS_<NAME> (newline-separated)
+#        replaces the synthesized IDs for gh-2792 classification
+#        scenarios. Each run-list call bumps GH_POLL_COUNT_FILE.
+#  gh run view <id> --json jobs         (producer classification)
+#      → GH_JOBS_DIR/<id>.jobs when present (the PROJECTED "Derive
+#        version" row "<jobId>|<status>|<conclusion-or->"; conclusion
+#        null projects to "-"), else a synthetic in-progress job row
+#        "Derive version" job (databaseId <id>7, in_progress) — the
+#        legacy scenario shape: a live producer whose tag cannot be
+#        derived yet without the log.
+#  gh run view <id> --job <job> --log   (producer classification)
+#      → GH_LOGS_DIR/<id>.log when present (keyed by the RUN id), or
+#        GH_LOGS_DIR/<id>.absent → rc 1 (log not yet observable); the
+#        synthetic default prints "Using manual version:
+#        $GH_SYNTH_TAG" — the legacy scenarios' daily pre-stager is
+#        building OUR tag.
+#  anything else → exit 1 (unexpected call = test bug, loud).
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -119,7 +136,6 @@ if printf '%s' "$*" | grep -qF 'release view'; then
   if [ -z "$serve" ]; then
     if [ -n "${GH_RELEASE_ABSENT:-}" ]; then
       echo "gh: Could not resolve to a Release with tagName '$3'." >&2
-      exit 1
     fi
     exit 1
   fi
@@ -142,8 +158,54 @@ if printf '%s' "$*" | grep -qF 'run list'; then
   if [ "$drain" -gt 0 ] && [ "$n" -ge "$drain" ]; then
     count=0
   fi
-  printf '%s\n' "$count"
+  # gh-2792: the classification script consumes run IDs, not counts.
+  # GH_RUNS_IDS_<NAME> serves exact per-scenario candidates; the legacy
+  # count fixtures synthesize stable IDs (9001+ — a count's identity
+  # never changes mid-scenario, so producer_class caching stays sound).
+  eval "ids=\${GH_RUNS_IDS_${arm}:-}"
+  if [ -n "$ids" ]; then
+    printf '%s\n' "$ids"
+  else
+    i=1
+    while [ "$i" -le "$count" ]; do
+      printf '900%02d\n' "$i"
+      i=$((i + 1))
+    done
+  fi
   exit 0
+fi
+if [ "${1:-}" = "run" ] && [ "${2:-}" = "view" ]; then
+  # Producer-classification arms (gh-2792): the run's "Derive version"
+  # job list and that job's log — the only places the derived tag is
+  # observable from another run. (gh run view <id> … → $1="run",
+  # $2="view", $3=<run id>.)
+  run_id="${3:-}"
+  if printf '%s' "$*" | grep -qF -- '--json jobs'; then
+    # The stub IS the jq emulator (same discipline as the run-list arm):
+    # the fixture carries the PROJECTED row the script's --jq asks for —
+    # "<jobId>|<status>|<conclusion-or-->" — the classification contract.
+    if [ -n "${GH_JOBS_DIR:-}" ] && [ -f "$GH_JOBS_DIR/$run_id.jobs" ]; then
+      cat "$GH_JOBS_DIR/$run_id.jobs"
+    else
+      printf '%s7|in_progress|-\n' "$run_id"
+    fi
+    exit 0
+  fi
+  if printf '%s' "$*" | grep -qF -- '--job'; then
+    if [ -n "${GH_LOGS_DIR:-}" ] && [ -f "$GH_LOGS_DIR/$run_id.log" ]; then
+      cat "$GH_LOGS_DIR/$run_id.log"
+      exit 0
+    fi
+    if [ -n "${GH_LOGS_DIR:-}" ] && [ -f "$GH_LOGS_DIR/$run_id.absent" ]; then
+      echo "gh: log for job of run $run_id not yet available (stub)" >&2
+      exit 1
+    fi
+    # Synthetic default: the daily pre-stager building OUR tag
+    # (the legacy adoption scenarios' shape).
+    printf 'Derive version\tUNKNOWN STEP\t2026-12-17T00:00:00.000Z Using manual version: %s\n' "${GH_SYNTH_TAG:-}"
+    exit 0
+  fi
+fi
 fi
 echo "unexpected gh call: $*" >&2
 exit 1
@@ -210,6 +272,7 @@ run_sub() { # run_sub <case> <script args...> — the REAL script against the
   # stub; output → $TMP/stdout.<case>, argv log → $TMP/calls.log, rc → $RC
   local case="$1"
   shift
+  mkdir -p "$TMP/jobs" "$TMP/logs"
   : > "$TMP/calls.log"
   : > "$TMP/stdout.$case"
   : > "$TMP/poll_n"
@@ -217,6 +280,9 @@ run_sub() { # run_sub <case> <script args...> — the REAL script against the
   GH_DISPATCH_LOG="$TMP/calls.log" \
     GH_POLL_COUNT_FILE="$TMP/poll_n" \
     GH_FLIP_FILE="$TMP/flip" \
+    GH_JOBS_DIR="${GH_JOBS_DIR:-$TMP/jobs}" \
+    GH_LOGS_DIR="${GH_LOGS_DIR:-$TMP/logs}" \
+    GH_SYNTH_TAG="${GH_SYNTH_TAG:-$TAG}" \
     GITHUB_REPOSITORY="IstiN/flutter_agent_harness" \
     PATH="$TMP/bin:$PATH" \
     FA_DISPATCH_WATCHER="$TMP/bin/fake-watcher.sh" \
@@ -403,6 +469,98 @@ check "pre-stager win reports outcome=attached" \
   "$((has_line "$TMP/out.run_adopt_win" "outcome=attached") && echo 0 || echo 1)"
 check "pre-stager win dispatches nothing" \
   "$(! grep -q '^watcher: ' "$TMP/calls.log" && echo 0 || echo 1)"
+
+# ── AC7: producer-tag correlation (gh-2792 RED) ──────────────────────────
+# The incident: run 4996821771 (train v1.0.890) adopt-watched the daily
+# pre-stager (dispatched on main, deriving latest-tag+1 = v1.0.891 — a
+# FOREIGN tag) for 155 of its 200 budgeted minutes, then dispatched with a
+# remainder no ~160-min fa-m5 child can fit; the job timeout killed the
+# wait, the release published without the set, and the gate redded. The
+# contract: a producer whose derived tag is not OURS never blocks the
+# dispatch — dispatch pinned to THIS tag happens on the FIRST poll.
+echo "AC7 foreign producer (gh-2792) — never adopted, dispatch on poll 1"
+
+jobs_fixture() { # jobs_fixture <run-id> <status> <conclusion> — writes the
+  # PROJECTED "Derive version" row the classification consumes:
+  # "<jobId>|<status>|<conclusion-or-->" (the stub is the jq emulator).
+  printf '%s7|%s|%s\n' "$1" "$2" "$3" > "$TMP/jobs/$1.jobs"
+}
+
+mkdir -p "$TMP/jobs" "$TMP/logs"
+jobs_fixture 77001 completed success
+printf 'Derive version\tUNKNOWN STEP\t2026-12-17T05:27:03.2270915Z Previous tag: v1.0.890 → auto-increment to v1.0.999\n' \
+  > "$TMP/logs/77001.log"
+GH_RELEASE_JSON="$(release_fixture true)" GH_WATCHER_FLIP=1 \
+  GH_RUNS_INPROGRESS=0 GH_RUNS_IDS_INPROGRESS="77001" \
+  run_sub run_foreign run "$TAG" "$TMP/out.run_foreign"
+check "foreign producer → dispatch path exits 0 (the set lands via our child)" \
+  "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "foreign producer → outcome=attached" \
+  "$((has_line "$TMP/out.run_foreign" "outcome=attached") && echo 0 || echo 1)"
+check "foreign producer → ZERO adopt-wait polls (the gh-2792 burn is the bug)" \
+  "$(! grep -qF 'in-flight build-macos run' "$TMP/stdout.run_foreign" && echo 0 || echo 1)"
+check "foreign producer → dispatch pinned THIS tag" \
+  "$(grep -qF -- '-f version=v1.0.862' "$TMP/calls.log" && echo 0 || echo 1)"
+check "foreign producer → exactly one watcher dispatch" \
+  "$([ "$(grep -c '^watcher: ' "$TMP/calls.log")" -eq 1 ] && echo 0 || echo 1)"
+
+# ── AC8: OURS-producer adoption is preserved (the gh-2718 saving) ─────────
+# The daily pre-stager mid-flight for THIS tag (its log derives v1.0.862):
+# the adopt-wait must stay — duplicate-building is what gh-2718 exists to
+# avoid. No drain, no flip: the watch holds to the poll budget, no
+# premature dispatch.
+mkdir -p "$TMP/jobs" "$TMP/logs"
+jobs_fixture 77002 in_progress -
+printf 'Derive version\tUNKNOWN STEP\t2026-12-17T05:27:03.2270915Z Using manual version: v1.0.862\n' \
+  > "$TMP/logs/77002.log"
+GH_RELEASE_JSON="$(release_fixture true)" GH_WATCHER_FLIP= \
+  GH_RUNS_INPROGRESS=0 GH_RUNS_IDS_INPROGRESS="77002" \
+  run_sub run_ours run "$TAG" "$TMP/out.run_ours"
+check "ours producer → adoption keeps waiting (budget exhausted, no dispatch)" \
+  "$([ "$RC" -eq 1 ] && echo 0 || echo 1)"
+check "ours producer → outcome=missed" \
+  "$((has_line "$TMP/out.run_ours" "outcome=missed") && echo 0 || echo 1)"
+check "ours producer → adopt-wait polls happened" \
+  "$(grep -qF 'in-flight build-macos run' "$TMP/stdout.run_ours" && echo 0 || echo 1)"
+check "ours producer → dispatches nothing (no duplicate build)" \
+  "$(! grep -q '^watcher: ' "$TMP/calls.log" && echo 0 || echo 1)"
+
+# ── AC9: undetermined grace — bounded, then dispatch ──────────────────────
+# A producer whose version job is still running (log not yet observable)
+# keeps the adopt-wait for FA_ADOPT_UNKNOWN_MAX_POLS polls (covers the
+# observed ~4 min blobless-checkout derive window) and then dispatches —
+# a grace, never a cancel (gh-1903).
+mkdir -p "$TMP/jobs" "$TMP/logs"
+jobs_fixture 77003 in_progress -
+printf 'deriving…\n' > "$TMP/logs/77003.log" # log body without a derive line
+GH_RELEASE_JSON="$(release_fixture true)" GH_WATCHER_FLIP=1 \
+  GH_RUNS_INPROGRESS=0 GH_RUNS_IDS_INPROGRESS="77003" \
+  FA_ADOPT_UNKNOWN_MAX_POLS=2 \
+  run_sub run_grace run "$TAG" "$TMP/out.run_grace"
+check "undetermined grace → dispatch after the grace window (rc 0)" \
+  "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "undetermined grace → outcome=attached" \
+  "$((has_line "$TMP/out.run_grace" "outcome=attached") && echo 0 || echo 1)"
+check "undetermined grace → exactly FA_ADOPT_UNKNOWN_MAX_POLS adopt-wait polls" \
+  "$([ "$(grep -cF 'in-flight build-macos run' "$TMP/stdout.run_grace")" -eq 2 ] && echo 0 || echo 1)"
+check "undetermined grace → dispatch pinned THIS tag" \
+  "$(grep -qF -- '-f version=v1.0.862' "$TMP/calls.log" && echo 0 || echo 1)"
+
+# ── AC10: dead producer — version job failed → foreign immediately ────────
+# A failed version job kills the child before it builds anything: it can
+# never deliver a set, so it must not enjoy even the undetermined grace.
+mkdir -p "$TMP/jobs" "$TMP/logs"
+jobs_fixture 77004 completed failure
+GH_RELEASE_JSON="$(release_fixture true)" GH_WATCHER_FLIP=1 \
+  GH_RUNS_INPROGRESS=0 GH_RUNS_IDS_INPROGRESS="77004" \
+  FA_ADOPT_UNKNOWN_MAX_POLS=99 \
+  run_sub run_dead run "$TAG" "$TMP/out.run_dead"
+check "dead producer (version job failed) → dispatch on poll 1 despite a 99-poll grace" \
+  "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "dead producer → outcome=attached" \
+  "$((has_line "$TMP/out.run_dead" "outcome=attached") && echo 0 || echo 1)"
+check "dead producer → ZERO adopt-wait polls" \
+  "$(! grep -qF 'in-flight build-macos run' "$TMP/stdout.run_dead" && echo 0 || echo 1)"
 
 # ── AC5: outcome file contract ────────────────────────────────────────────
 echo "AC5 outcome file contract"
