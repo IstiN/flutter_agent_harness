@@ -90,6 +90,33 @@ final class DriveSyncController extends ChangeNotifier {
         !name.endsWith('.lease.json');
   }
 
+  static bool _hasRemoteStorage(DriveFileState state) =>
+      state.remoteRevision != null ||
+      state.remoteSha256 != null ||
+      state.status == DriveSyncStatus.cloudOnly ||
+      (state.status == DriveSyncStatus.synced && !state.dirty);
+
+  /// Only remote storage identity participates in quota invalidation. Local
+  /// revisions, pending operations, sync timestamps and hydration state do
+  /// not consume Drive storage. In particular, `size` is also overwritten
+  /// by a local enqueue, so a real remote size change is represented by its
+  /// revision/content hash instead.
+  static String _storageFingerprintOf(DriveWorkspaceSnapshot snapshot) {
+    final files =
+        snapshot.files.entries
+            .where((entry) => _hasRemoteStorage(entry.value))
+            .toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
+    return jsonEncode(<String, Object?>{
+      for (final entry in files)
+        entry.key: <String, Object?>{
+          'revision': entry.value.remoteRevision,
+          'sha256': entry.value.remoteSha256,
+          'directory': entry.value.isDirectory,
+        },
+    });
+  }
+
   static String _fingerprintOf(DriveWorkspaceSnapshot snapshot) {
     final files =
         snapshot.files.entries
@@ -496,14 +523,36 @@ final class DriveSyncController extends ChangeNotifier {
   int get pendingCount => _snapshot?.pending.length ?? 0;
 
   Future<void> refresh() async {
+    final storageBefore = _snapshot == null
+        ? null
+        : _storageFingerprintOf(_snapshot!);
     try {
       _setSnapshot(await engine.store.load(scope.mountKey));
       lastError = null;
+      await _refreshQuotaIfStorageChanged(
+        storageBefore,
+        allowInitialLoad: true,
+      );
     } catch (error) {
       lastError = error;
     }
-    await _refreshQuota();
     notifyListeners();
+  }
+
+  /// Reads quota only for the first successful sync snapshot or an actual
+  /// remote-storage transition. Local captures and error-path reloads compare
+  /// equal and keep the last good reading without another endpoint call.
+  Future<void> _refreshQuotaIfStorageChanged(
+    String? before, {
+    bool allowInitialLoad = false,
+  }) async {
+    final snapshot = _snapshot;
+    if (snapshot == null || (before == null && !allowInitialLoad)) return;
+    if (before == _storageFingerprintOf(snapshot) &&
+        !(allowInitialLoad && before == null)) {
+      return;
+    }
+    await _refreshQuota();
   }
 
   /// Quota is supplementary to sync correctness: a quota-less/offline
@@ -578,10 +627,16 @@ final class DriveSyncController extends ChangeNotifier {
     bool rethrowUnknown = true,
   }) async {
     if (signedOut) return;
+    final storageBefore = _snapshot == null
+        ? null
+        : _storageFingerprintOf(_snapshot!);
     try {
       _setSnapshot(await action());
       lastError = null;
-      await _refreshQuota();
+      await _refreshQuotaIfStorageChanged(
+        storageBefore,
+        allowInitialLoad: true,
+      );
     } on DriveStoreConcurrencyException {
       await refresh();
     } on DriveProviderException catch (error) {
@@ -636,10 +691,13 @@ final class DriveSyncController extends ChangeNotifier {
       _run(() => engine.resolveConflictAcceptRemote(scope, _identity!, path));
 
   Future<void> _run(Future<DriveWorkspaceSnapshot> Function() action) async {
+    final storageBefore = _snapshot == null
+        ? null
+        : _storageFingerprintOf(_snapshot!);
     try {
       _setSnapshot(await action());
       lastError = null;
-      await _refreshQuota();
+      await _refreshQuotaIfStorageChanged(storageBefore);
     } catch (error) {
       await refresh();
       lastError = error;

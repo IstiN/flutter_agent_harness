@@ -334,8 +334,47 @@ void main() {
     },
   );
 
+  test('unchanged periodic pulls and reloads do not refresh quota', () async {
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return const DriveQuota(used: 10, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+    provider.records[testDrivePath.absolute] = bytesOf('one');
+
+    await controller.refresh();
+    expect(quotaReads, 1, reason: 'the initial successful load reads once');
+    await controller.pull();
+    expect(quotaReads, 2, reason: 'the initial remote addition is real');
+    await controller.pull();
+    await controller.refresh();
+    expect(quotaReads, 2, reason: 'cursor/timestamp-only changes are no-ops');
+    expect(controller.quota!.used, 10);
+  });
+
+  test('local upload/delete captures do not refresh quota', () async {
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return const DriveQuota(used: 10, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+
+    await controller.refresh();
+    await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
+    await controller.enqueueDelete(testDrivePath);
+    expect(quotaReads, 1);
+    expect(provider.uploadCalls, 0);
+    expect(provider.deleteCalls, 0);
+  });
+
   test(
-    'quota refreshes after refresh, pull, local mutation and flush',
+    'one real upload or delete refreshes quota once across flush+pull',
     () async {
       var used = 10;
       var quotaReads = 0;
@@ -348,19 +387,96 @@ void main() {
       addTearDown(controller.dispose);
 
       await controller.refresh();
-      expect(controller.quota!.used, 10);
-      expect(controller.quota!.limit, 100);
+      await controller.enqueueUpload(testDrivePath, bytesOf('uploaded'));
       used = 20;
-      await controller.pull();
-      expect(controller.quota!.used, 20);
-      used = 30;
-      await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
-      expect(controller.quota!.used, 30);
-      used = 40;
-      await controller.flush();
-      expect(controller.quota!.used, 40);
+      await controller.synchronize();
       expect(provider.uploadCalls, 1);
-      expect(quotaReads, 4);
+      expect(quotaReads, 2);
+      expect(controller.quota!.used, 20);
+
+      await controller.enqueueDelete(testDrivePath);
+      expect(quotaReads, 2, reason: 'the delete is still only local');
+      used = 30;
+      await controller.synchronize();
+      expect(provider.deleteCalls, 1);
+      expect(quotaReads, 3);
+      expect(controller.quota!.used, 30);
+    },
+  );
+
+  test('a real remote content change refreshes quota once', () async {
+    var used = 10;
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return DriveQuota(used: used, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+    provider.records[testDrivePath.absolute] = bytesOf('one');
+
+    await controller.pull();
+    expect(quotaReads, 1);
+    used = 20;
+    provider.records[testDrivePath.absolute] = bytesOf('remote edit');
+    await controller.pull();
+    expect(quotaReads, 2);
+    expect(controller.quota!.used, 20);
+    await controller.pull();
+    expect(quotaReads, 2);
+  });
+
+  test(
+    'a transient sync error reload keeps quota without another read',
+    () async {
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          return const DriveQuota(used: 10, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      await controller.pull();
+      expect(quotaReads, 1);
+
+      provider.throwInList = StateError('temporary listing failure');
+      await expectLater(controller.pull(), throwsA(isA<StateError>()));
+      expect(controller.lastError, isA<StateError>());
+      expect(quotaReads, 1);
+      expect(controller.quota!.used, 10);
+      provider.throwInList = null;
+      await controller.refresh();
+      expect(quotaReads, 1);
+    },
+  );
+
+  test(
+    'a quota read error keeps the last good value and does not retry a no-op',
+    () async {
+      var failQuota = false;
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          if (failQuota) throw StateError('quota unavailable');
+          return const DriveQuota(used: 10, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      await controller.pull();
+      expect(controller.quota!.used, 10);
+
+      failQuota = true;
+      provider.records[testDrivePath.absolute] = bytesOf('remote edit');
+      await controller.pull();
+      expect(quotaReads, 2);
+      expect(controller.quota!.used, 10);
+      await controller.pull();
+      expect(quotaReads, 2, reason: 'an unchanged retry is still a no-op');
     },
   );
 

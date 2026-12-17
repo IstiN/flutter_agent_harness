@@ -369,8 +369,18 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
     final name = slash <= 0
         ? extensionPath.substring(1)
         : extensionPath.substring(slash + 1);
-    final page = await _bridge.list(parent, recursive: false);
-    for (final meta in page.items) {
+    final items = await listDrivePages(
+      (offset, pageSize) => _bridge.list(
+        parent,
+        recursive: false,
+        limit: pageSize,
+        offset: offset,
+      ),
+      pageSize: _listPageSize,
+      maxPages: _maxListPages,
+      requireHasMore: true,
+    );
+    for (final meta in items) {
       if (meta.isFolder) continue;
       if (!_validId(meta.id)) continue;
       if (meta.path == extensionPath || meta.name == name) {

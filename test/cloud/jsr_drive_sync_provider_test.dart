@@ -101,6 +101,49 @@ void main() {
     expect(calls, 2);
   });
 
+  test('path lookup finds a page-two session and caches its id', () async {
+    var listCalls = 0;
+    final all = [
+      for (var i = 0; i < 100; i++)
+        itemJson(id: 'f$i', path: '/sessions/a/filler-$i.jsonl'),
+      itemJson(id: 'target-session', path: '/sessions/a/report.md'),
+    ];
+    final provider = JsrDriveSyncProvider(
+      registration: fakeReg((method, args) async {
+        final map = args as Map;
+        if (method == 'list') {
+          listCalls++;
+          expect(map['path'], '/sessions/a');
+          expect(map['recursive'], isFalse);
+          final offset = map['offset'] as int? ?? 0;
+          final limit = map['limit'] as int? ?? 100;
+          final page = all.skip(offset).take(limit).toList();
+          return {'items': page, 'hasMore': offset + page.length < all.length};
+        }
+        expect(map['id'], 'target-session');
+        if (method == 'meta') {
+          return itemJson(id: 'target-session');
+        }
+        expect(method, 'download');
+        return {'base64': base64Encode(utf8.encode('page two'))};
+      }),
+    );
+
+    Future<void> hydrate() async {
+      final result = await provider.download(
+        scopeValue,
+        DrivePath.parse('/drive/sessions/a/report.md'),
+      );
+      expect(result.isOk, isTrue);
+      expect(utf8.decode(result.valueOrNull!.bytes), 'page two');
+    }
+
+    await hydrate();
+    expect(listCalls, 2);
+    await hydrate();
+    expect(listCalls, 2, reason: 'a cached path needs no parent listing');
+  });
+
   test('BR4: sync provider forwards fresh credentials on every call', () async {
     var token = 'jwt-one';
     final seen = <Object?>[];

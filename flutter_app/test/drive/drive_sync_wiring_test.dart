@@ -571,7 +571,11 @@ void main() {
     expect(wiring.controller!.quota!.limit, 524280);
     used = 2048;
     await wiring.controller!.pull();
-    expect(wiring.controller!.quota!.used, 2048);
+    expect(
+      wiring.controller!.quota!.used,
+      1024,
+      reason: 'an unchanged pull must not call the quota endpoint',
+    );
     wiring.dispose();
   });
 
