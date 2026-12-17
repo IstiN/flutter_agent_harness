@@ -704,11 +704,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The ONE selected id every row compares against: the click's pending
   /// id wins while in flight, then the SW's live id (hosted), then the
   /// manager's active slot (local). Pending is REPLACEMENT, not additive —
-  /// exactly one row can ever be highlighted.
+  /// exactly one row can ever be highlighted. A pending id whose row is no
+  /// longer loaded or persisted never masks the manager's active session
+  /// (remote/local deletion can remove the row while an open is pending).
   String? get selectedSessionId {
     final pending = pendingOpenId;
-    if (pending != null) return pending;
+    if (pending != null &&
+        (widget.manager.hostedLiveId.value == pending ||
+            _selectionRowExists(pending))) {
+      return pending;
+    }
     return widget.manager.hostedLiveId.value ?? widget.manager.active?.id;
+  }
+
+  bool _selectionRowExists(String id) {
+    if (widget.manager.sessions.any((session) => session.id == id)) {
+      return true;
+    }
+    return persistedSessions.any((metadata) => metadata.id == id);
   }
 
   Map<String, String> _networkNames() {
@@ -838,6 +851,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final all = await widget.manager.listPersistedSessions();
     final names = widget.manager.knownSessionNames;
     if (!mounted) return;
+    final pending = pendingOpenId;
+    if (pending != null &&
+        !widget.manager.sessions.any((session) => session.id == pending) &&
+        !all.any((metadata) => metadata.id == pending)) {
+      // The row vanished while its open was pending (delete/remote eviction):
+      // stop pinning the selection to an absent id.
+      pendingOpenId = null;
+    }
     setState(() {
       persistedSessions = all;
       _jsonlNames = names;
@@ -1149,6 +1170,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
   Future<void> _reloadActiveAfterRemoteChange({
     Set<String>? changedPaths,
   }) async {
+    // A remote pull can also DELETE session files. Reconcile loaded
+    // sessions against the fresh disk listing first so a deleted chat is
+    // evicted and replaced before this chat reload decides anything.
+    await widget.manager.reconcileRemoteDeletions();
+    if (!mounted) return;
+    await reloadPersistedSessions();
+    if (!mounted) return;
     final managed = widget.manager.active;
     if (managed == null) return;
     if (managed.service.isStreaming) {

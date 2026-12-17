@@ -214,6 +214,7 @@ final class FlutterSessionManager extends ChangeNotifier {
         if (!_firstRemoteContent.isCompleted) _firstRemoteContent.complete();
         invalidateListing();
         notifySessionListeners();
+        unawaited(_scheduleRemoteDeletionReconcile());
       });
     }
   }
@@ -336,6 +337,13 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   final Map<String, FlutterManagedSession> _sessions = {};
 
+  /// Serialized remote-deletion reconciliation. Signals can land while a
+  /// previous fresh listing is still away; the chain keeps ONE pass at a
+  /// time and coalesces queued repeats to the newest signal.
+  Future<void> _remoteReconcileChain = Future<void>.value();
+  int _remoteReconcileGeneration = 0;
+  bool _remoteFallbackSelecting = false;
+
   /// Same-id disk opens share one service factory + load. Selection intent
   /// still belongs to each caller: the LAST tap activates the shared result,
   /// while an older completion can never leave a freshly loaded session
@@ -442,6 +450,222 @@ final class FlutterSessionManager extends ChangeNotifier {
         .whenComplete(() {
           if (identical(_listingInFlight, future)) _listingInFlight = null;
         });
+  }
+
+  /// Invalidates the cached listing, then reconciles loaded sessions
+  /// against a FRESH disk listing. The external Drive content signal and
+  /// the shell's pull handler share this serialized chain: a loaded session
+  /// whose known persisted file is gone from disk is evicted locally (never
+  /// deleted again — it is already gone), while brand-new unsaved chats and
+  /// files still on disk are left alone.
+  Future<void> reconcileRemoteDeletions() {
+    if (_leaseRetryDisposed) return Future<void>.value();
+    invalidateListing();
+    return _scheduleRemoteDeletionReconcile();
+  }
+
+  Future<void> _scheduleRemoteDeletionReconcile() {
+    if (_leaseRetryDisposed) return Future<void>.value();
+    final generation = ++_remoteReconcileGeneration;
+    final next = _remoteReconcileChain.then((_) async {
+      // Only the newest queued signal needs a pass: a repeat while the
+      // previous pass was away is served by the same fresh listing.
+      if (_leaseRetryDisposed || generation != _remoteReconcileGeneration) {
+        return;
+      }
+      try {
+        await _reconcileRemoteDeletions();
+      } on Object catch (error) {
+        debugPrint('[fah][drive] remote reconcile failed: $error');
+      }
+    });
+    _remoteReconcileChain = next;
+    return next;
+  }
+
+  @visibleForTesting
+  Future<void> debugAwaitRemoteReconcile() => _remoteReconcileChain;
+
+  Future<void> _reconcileRemoteDeletions() async {
+    if (_leaseRetryDisposed) return;
+    final List<SessionMetadata> fresh;
+    try {
+      fresh = await _listAcrossRoots();
+    } on Object catch (error) {
+      debugPrint('[fah][drive] remote reconcile: fresh listing failed: $error');
+      return;
+    }
+    if (_leaseRetryDisposed) return;
+    final freshIds = {for (final row in fresh) row.id};
+    final activeHosted = _isHostedListing(active?.service);
+    final orphans = <FlutterManagedSession>[];
+    for (final managed in List<FlutterManagedSession>.of(_sessions.values)) {
+      if (freshIds.contains(managed.id)) continue;
+      // Hosted rows live in the service worker's storage; a local disk
+      // listing cannot prove them deleted.
+      if (managed.service.liveSessionId != null || activeHosted) continue;
+      final metadata = _leaseMetadata[managed.id];
+      final path = metadata?.path ?? managed.service.sessionFile;
+      if (path == null || path.isEmpty) {
+        // A brand-new unsaved chat has no persisted file yet — remote
+        // listing emptiness is not deletion.
+        continue;
+      }
+      bool fileExists;
+      try {
+        fileExists = (await env.exists(path)).valueOrNull ?? false;
+      } on Object {
+        // Cannot prove the file is gone — leave the loaded session alone.
+        continue;
+      }
+      if (_leaseRetryDisposed) return;
+      // A file still on disk is a temporary new-session file (or a listing
+      // snapshot racing the materialise) — never evict it.
+      if (fileExists) continue;
+      if (!identical(_sessions[managed.id], managed)) continue;
+      orphans.add(managed);
+    }
+    if (orphans.isEmpty) return;
+
+    final orphanIds = {for (final managed in orphans) managed.id};
+    final evictedActive = _activeId != null && orphanIds.contains(_activeId);
+    AgentService? cloneSource;
+    if (evictedActive) {
+      for (final managed in orphans) {
+        if (managed.service.configForClone != null) {
+          cloneSource = managed.service;
+          break;
+        }
+      }
+    }
+
+    for (final managed in orphans) {
+      _retiredSessions.add(managed.id);
+      _leaseMetadata.remove(managed.id);
+      _unwatchStreamingBoundary(managed.id);
+      _lastMessageCache.remove(managed.id);
+      _sessions.remove(managed.id);
+    }
+
+    // Claim the replacement selection BEFORE any abort/drain or lease
+    // handoff awaits: the deleted chat must leave the active slot (and the
+    // UI highlight) immediately, then ownership settles in the background.
+    var fallbackSelection = _selectionGeneration;
+    FlutterManagedSession? loadedFallback;
+    SessionMetadata? persistedFallback;
+    if (evictedActive) {
+      fallbackSelection = ++_selectionGeneration;
+      loadedFallback = _pickLoadedFallback(fresh);
+      if (loadedFallback != null) {
+        _activeId = loadedFallback.id;
+        _rememberActive(loadedFallback.id);
+      } else {
+        _activeId = null;
+        _rememberActive(null);
+        persistedFallback = fresh.isEmpty ? null : fresh.first;
+      }
+    }
+    notifyListeners();
+
+    // Suppress the chat screen's "no active session → mint fresh" hook
+    // while the persisted fallback row is being opened: the manager owns
+    // this rescue and must land on the freshest remaining row, not race
+    // a second fresh session.
+    final awaitingFallback = evictedActive && loadedFallback == null;
+    if (awaitingFallback) _remoteFallbackSelecting = true;
+    try {
+      for (final managed in orphans) {
+        await _drainEvictedRemoteSession(managed);
+      }
+      if (_leaseRetryDisposed || !evictedActive) return;
+      if (fallbackSelection != _selectionGeneration) return;
+
+      if (loadedFallback != null) {
+        if (identical(_sessions[loadedFallback.id], loadedFallback)) {
+          try {
+            await _finishOpenSession(loadedFallback, fallbackSelection);
+          } on Object catch (error) {
+            debugPrint(
+              '[fah][drive] remote fallback activation '
+              '${loadedFallback.id} failed: $error',
+            );
+          }
+        }
+        return;
+      }
+      final source = cloneSource;
+      if (persistedFallback != null) {
+        if (source == null) return;
+        try {
+          await openSession(
+            persistedFallback,
+            config: source.configForClone!,
+            serviceFactory: () => source.clone(),
+          );
+        } on Object catch (error) {
+          debugPrint(
+            '[fah][drive] remote fallback open ${persistedFallback.id} '
+            'failed: $error',
+          );
+          _remoteFallbackSelecting = false;
+          if (!_leaseRetryDisposed) notifyListeners();
+        }
+        return;
+      }
+      if (source != null) {
+        _remoteFallbackSelecting = false;
+        try {
+          await ensureActiveSession(
+            config: source.configForClone!,
+            serviceFactory: () async => source.clone(),
+          );
+        } on Object catch (error) {
+          debugPrint('[fah][drive] remote fallback mint failed: $error');
+        }
+      }
+    } finally {
+      _remoteFallbackSelecting = false;
+    }
+  }
+
+  Future<void> _drainEvictedRemoteSession(FlutterManagedSession managed) async {
+    try {
+      managed.service.abort();
+    } on Object {
+      // An already-disposed service must not stop the eviction.
+    }
+    try {
+      await managed.service.waitForIdle();
+    } on Object {
+      // Best-effort drain — never resurrect or re-delete.
+    }
+    try {
+      await _releaseDriveLeaseForId(managed.id);
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote eviction release ${managed.id} failed: $error',
+      );
+    }
+  }
+
+  /// The remaining loaded session to make active, ordered by the FRESH
+  /// listing (newest first). Loaded sessions with no listing row yet
+  /// (temporary new-session files) follow in activity order instead of
+  /// being dropped.
+  FlutterManagedSession? _pickLoadedFallback(List<SessionMetadata>? freshRows) {
+    final seen = <String>{};
+    for (final row in freshRows ?? const <SessionMetadata>[]) {
+      final managed = _sessions[row.id];
+      if (managed != null && seen.add(row.id)) return managed;
+    }
+    final remaining =
+        _sessions.values.where((managed) => seen.add(managed.id)).toList()
+          ..sort((a, b) {
+            final byTime = b.lastUpdatedAt.compareTo(a.lastUpdatedAt);
+            if (byTime != 0) return byTime;
+            return b.id.compareTo(a.id);
+          });
+    return remaining.isEmpty ? null : remaining.first;
   }
 
   /// Drops the shared in-flight listing (and any result it may have
@@ -1933,8 +2157,14 @@ final class FlutterSessionManager extends ChangeNotifier {
     super.dispose();
   }
 
-  /// session becomes active, or none if the manager is empty.
+  /// Closes a session: aborts its run (if any), removes it from the manager,
+  /// and optionally deletes the session file. When the active session
+  /// closes, its replacement is the first REMAINING LOADED session in fresh
+  /// persisted-listing order (never map insertion order), and the active
+  /// slot is claimed before the ownership handoff awaits the network.
   Future<void> closeSession(String sessionId, {bool deleteFile = false}) async {
+    final wasActive = _activeId == sessionId;
+    final selectionAtClose = _selectionGeneration;
     _retiredSessions.add(sessionId);
     _leaseMetadata.remove(sessionId);
     _unwatchStreamingBoundary(sessionId);
@@ -1950,6 +2180,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     // drained; releasing first would reopen the two-writer window.
     await managed.service.waitForIdle();
     await _releaseDriveLeaseForId(sessionId);
+    List<SessionMetadata>? freshRows;
     if (deleteFile) {
       // Issue #2053 AC5: the listing cache is stale the moment the file
       // goes — the next load() must re-list, not share a pre-delete pass.
@@ -1982,11 +2213,9 @@ final class FlutterSessionManager extends ChangeNotifier {
       // stale local listing must never read as success. Pinned to THIS
       // session's service: the slot is already removed, so `active` is
       // unreliable here.
-      final bool stillListed;
+      final List<SessionMetadata> survivingRows;
       try {
-        stillListed = (await _deleteAuthority(
-          managed.service,
-        )).any((m) => m.id == sessionId);
+        survivingRows = await _deleteAuthority(managed.service);
       } on Object catch (error) {
         // An unreachable listing can NEVER read as "gone" (review round
         // 2): fail the delete by name instead of assuming success.
@@ -2002,7 +2231,8 @@ final class FlutterSessionManager extends ChangeNotifier {
               'the delete',
         );
       }
-      if (stillListed) {
+      freshRows = survivingRows;
+      if (survivingRows.any((m) => m.id == sessionId)) {
         const failure = 'still in the session store after the delete';
         debugPrint(
           '[fah][sessions] delete: id=$sessionId outcome=failed ($failure)',
@@ -2021,10 +2251,18 @@ final class FlutterSessionManager extends ChangeNotifier {
       // A session nobody wrote to leaves no file behind.
       await managed.service.deleteSessionIfEmpty();
     }
-    if (_activeId == sessionId) {
+    if (wasActive &&
+        _activeId == sessionId &&
+        selectionAtClose == _selectionGeneration) {
       final selection = ++_selectionGeneration;
-      final fallback = _sessions.isEmpty ? null : _sessions.values.last;
+      final fallback = _pickLoadedFallback(freshRows);
       if (fallback != null) {
+        // Claim the selection BEFORE the lease handoff await: the content
+        // area and sidebar highlight must both point at the replacement
+        // row, never at the deleted chat, while ownership settles.
+        _activeId = fallback.id;
+        _rememberActive(fallback.id);
+        notifyListeners();
         await _finishOpenSession(fallback, selection);
         return;
       }
@@ -2191,7 +2429,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required AgentConfig config,
     required Future<AgentService> Function() serviceFactory,
   }) async {
-    if (active != null) return;
+    if (active != null || _remoteFallbackSelecting) return;
     await createSession(config: config, serviceFactory: serviceFactory);
   }
 

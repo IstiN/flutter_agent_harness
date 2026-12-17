@@ -40,7 +40,10 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
     final active = widget.manager.active;
     final networkEntry = activeNetworkEntry;
     final pendingOpen = pendingOpenId;
+    // selectedSessionId already ignores a pending id whose row no longer
+    // exists — an absent pending id must not keep masking the active chat.
     if (pendingOpen != null &&
+        selectedSessionId == pendingOpen &&
         pendingOpen != active?.id &&
         networkEntry == null) {
       // The pending rail row already names the target. Never pair that
