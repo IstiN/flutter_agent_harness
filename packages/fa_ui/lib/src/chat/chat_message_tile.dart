@@ -24,6 +24,7 @@ import 'media_tool_names.dart';
 import 'system_notice_tile.dart';
 import 'fa_chat_host.dart';
 import 'fa_kaomoji.dart';
+import 'speech_text.dart';
 import 'upload_utils.dart' show isInlineImageMimeType, mimeTypeForUploadName;
 
 /// Builds the leading avatar for a transcript message [role] (`user` /
@@ -226,6 +227,7 @@ class ChatMessageTile extends StatelessWidget {
       context,
       _bubbleContainer(context, isUser),
       alwaysVisible: false,
+      alignEnd: isUser,
     );
     // Chat gives the message tile the full row even though the bubble itself
     // shrink-wraps. Anchor the user's bubble to the right edge of THAT row;
@@ -945,60 +947,132 @@ class ChatMessageTile extends StatelessWidget {
     BuildContext context,
     Widget child, {
     required bool alwaysVisible,
+    required bool alignEnd,
   }) {
     if (message.content.trim().isEmpty) return child;
-    return _HoverCopyWrap(
+    return _HoverMessageActions(
       copy: message.content,
+      speakText: plainSpeechText(message.content),
+      alignEnd: alignEnd,
       alwaysVisible: alwaysVisible,
       child: child,
     );
   }
 }
 
-/// Hover-reveal copy affordance for a message: the button sits at the
-/// bubble's top-right, invisible until the pointer enters the area
-/// (desktop pattern; [alwaysVisible] shows it permanently).
-class _HoverCopyWrap extends StatefulWidget {
-  const _HoverCopyWrap({
+/// Hover-reveal message actions BELOW the bubble: copy + speak (TTS), hidden
+/// until the pointer enters the area (desktop pattern; [alwaysVisible] shows
+/// them permanently). The bubble itself stays clean — the old top-right
+/// overlay clipped the rounded corner and covered the text.
+class _HoverMessageActions extends StatefulWidget {
+  const _HoverMessageActions({
     required this.copy,
+    required this.speakText,
     required this.alwaysVisible,
+    required this.alignEnd,
     required this.child,
   });
 
   final String copy;
+  final String speakText;
   final bool alwaysVisible;
+  final bool alignEnd;
   final Widget child;
 
   @override
-  State<_HoverCopyWrap> createState() => _HoverCopyWrapState();
+  State<_HoverMessageActions> createState() => _HoverMessageActionsState();
 }
 
-class _HoverCopyWrapState extends State<_HoverCopyWrap> {
+class _HoverMessageActionsState extends State<_HoverMessageActions> {
   bool _hovering = false;
 
   @override
   Widget build(BuildContext context) {
     final show = widget.alwaysVisible || _hovering;
+    final color = FahColors.of(context).dim.withValues(alpha: 0.7);
+    final hasSpeech =
+        FaChatHost.speech != null && widget.speakText.trim().isNotEmpty;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),
       onExit: (_) => setState(() => _hovering = false),
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: widget.alignEnd
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
         children: [
           widget.child,
           if (show)
-            Positioned(
-              // Keep the whole 28px hit target inside the bubble's clip
-              // bounds; the previous negative offset cropped the glyph at
-              // rounded corners and at the transcript viewport edge.
-              top: 0,
-              right: 0,
-              child: _CopyIconButton(
-                text: widget.copy,
-                color: FahColors.of(context).dim.withValues(alpha: 0.7),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasSpeech)
+                    _SpeakIconButton(text: widget.speakText, color: color),
+                  _CopyIconButton(text: widget.copy, color: color),
+                ],
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The speaker action: synthesizes the message through the host's TTS slot
+/// (cached under generated/tts) and plays the returned audio bytes.
+class _SpeakIconButton extends StatefulWidget {
+  const _SpeakIconButton({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  State<_SpeakIconButton> createState() => _SpeakIconButtonState();
+}
+
+class _SpeakIconButtonState extends State<_SpeakIconButton> {
+  bool _busy = false;
+
+  Future<void> _speak() async {
+    final speech = FaChatHost.speech;
+    if (speech == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await speech.synthesize(widget.text);
+      await FaChatHost.playSpeech(bytes);
+    } on Object catch (error) {
+      if (!mounted) return;
+      final strings = FaChatStrings.of(context);
+      final message = error is StateError ? error.message : error.toString();
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(strings.chatSpeakMessageFailed(message))),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = FaChatStrings.of(context);
+    return Tooltip(
+      message: strings.chatSpeakMessageTooltip,
+      child: IconButton(
+        key: const ValueKey('chatSpeakMessage'),
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+        padding: const EdgeInsets.all(5),
+        iconSize: 14,
+        color: widget.color,
+        onPressed: _busy ? null : _speak,
+        icon: _busy
+            ? const SizedBox.square(
+                dimension: 12,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.volume_up_outlined),
       ),
     );
   }

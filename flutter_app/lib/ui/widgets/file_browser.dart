@@ -100,6 +100,7 @@ class FileBrowser extends StatefulWidget {
     this.maxUploadBatchBytes = kMaxUploadBatchBytes,
     this.fsRevision,
     this.htmlPreviewBuilder,
+    this.speak,
     this.projectFolderOps,
     this.onProjectMountChanged,
     this.recentFolders,
@@ -173,6 +174,10 @@ class FileBrowser extends StatefulWidget {
   /// Override for the HTML rendering surface; tests inject a fake because
   /// the webview plugin has no platform implementation on the host.
   final HtmlPreviewBuilder? htmlPreviewBuilder;
+
+  /// Optional TTS narrator for text-file previews (speak action next to
+  /// delete). Null hides the speak action.
+  final Future<void> Function(String text)? speak;
 
   /// Native project-folder operations behind the open-folder control
   /// (macOS sandbox flow); defaults to the channel ops when supported.
@@ -788,6 +793,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
             name: info.name,
             htmlPreviewBuilder: widget.htmlPreviewBuilder,
             fsRevision: widget.fsRevision,
+            speak: widget.speak,
             onChanged: _load,
           ),
         ),
@@ -1685,6 +1691,12 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+            FilePreviewSpeakAction(
+              env: widget.env,
+              path: preview.path,
+              name: preview.name,
+              speak: widget.speak,
             ),
             FilePreviewDeleteAction(
               env: widget.env,

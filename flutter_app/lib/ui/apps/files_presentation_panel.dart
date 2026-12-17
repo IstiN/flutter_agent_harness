@@ -25,6 +25,7 @@ final class FilesAppPresentation {
     this.onOpenRecentFolder,
     this.driveSyncController,
     this.drivePathMapper,
+    this.speak,
   });
 
   final ExecutionEnv env;
@@ -56,6 +57,10 @@ final class FilesAppPresentation {
   /// gh-2631 R3: env path → drive-contract path for the per-file badges
   /// (the host owns the sandbox→drive mapping). Null (stock) = no badges.
   final DrivePath? Function(String envPath)? drivePathMapper;
+
+  /// Optional TTS narrator for text-file previews; null hides the speak
+  /// action.
+  final Future<void> Function(String text)? speak;
 }
 
 /// Files presented like an app: a floating glass card (8pt margins,
@@ -122,6 +127,7 @@ final class FilesAppPanel extends StatelessWidget {
         onOpenRecentFolder: presentation.onOpenRecentFolder,
         driveSyncController: presentation.driveSyncController,
         drivePathMapper: presentation.drivePathMapper,
+        speak: presentation.speak,
         showHeader: true,
         surfaceBorder: false,
         onClose: close,

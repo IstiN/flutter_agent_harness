@@ -12,6 +12,15 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+final class _FakeSpeech implements FaChatSpeech {
+  _FakeSpeech(this._onSynthesize);
+
+  final Future<Uint8List> Function(String text) _onSynthesize;
+
+  @override
+  Future<Uint8List> synthesize(String text) => _onSynthesize(text);
+}
+
 void main() {
   SandboxImageResolver images() => SandboxImageResolver(MemoryExecutionEnv());
 
@@ -139,8 +148,8 @@ void main() {
 
   testWidgets('a branded host avatar builder replaces the stock Fa glyph '
       '(gh-2391 addendum 9 item 1)', (tester) async {
-    FaUiHost.brandAvatarBuilder =
-        ({required size, dark}) => const Text('HOST-MARK');
+    FaUiHost.brandAvatarBuilder = ({required size, dark}) =>
+        const Text('HOST-MARK');
     addTearDown(() => FaUiHost.brandAvatarBuilder = null);
     await tester.pumpWidget(
       wrap(
@@ -763,7 +772,7 @@ void main() {
       expect(tester.getSize(find.byType(ChatMessageTile)), Size.zero);
     });
 
-    testWidgets('hover copy action stays inside the bubble clip bounds', (
+    testWidgets('hover copy action sits BELOW the bubble, not overlaying it', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -774,15 +783,56 @@ void main() {
       addTearDown(() => mouse.removePointer());
       await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
       await tester.pump();
-      final positioned = find
-          .ancestor(
-            of: find.byIcon(Icons.copy_rounded),
-            matching: find.byType(Positioned),
-          )
-          .first;
-      final action = tester.widget<Positioned>(positioned);
-      expect(action.top, 0);
-      expect(action.right, 0);
+      expect(
+        find.ancestor(
+          of: find.byIcon(Icons.copy_rounded),
+          matching: find.byType(Positioned),
+        ),
+        findsNothing,
+      );
+      final copy = find.byIcon(Icons.copy_rounded);
+      final bubble = find.byType(MarkdownBody);
+      expect(
+        tester.getTopLeft(copy).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(bubble).dy),
+      );
+    });
+
+    testWidgets('hover shows a speak action that narrates the plain message', (
+      tester,
+    ) async {
+      final synthesized = <String>[];
+      Uint8List? played;
+      FaChatHost.speech = _FakeSpeech((text) async {
+        synthesized.add(text);
+        return Uint8List.fromList([1, 2, 3]);
+      });
+      FaChatHost.speechPlayer = (bytes) async => played = bytes;
+      addTearDown(() {
+        FaChatHost.speech = null;
+        FaChatHost.speechPlayer = null;
+      });
+      await tester.pumpWidget(
+        themedWrap(
+          tile(
+            FaChatMessage(
+              role: 'assistant',
+              content: '## Title\n\n**hello** [world](https://x)',
+            ),
+          ),
+        ),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      final speak = find.byKey(const ValueKey('chatSpeakMessage'));
+      expect(speak, findsOneWidget);
+      await tester.tap(speak);
+      await tester.pumpAndSettle();
+      expect(synthesized, ['Title hello world']);
+      expect(played, [1, 2, 3]);
     });
 
     testWidgets('whitespace output of a named tool keeps its honest stub', (

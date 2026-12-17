@@ -1,0 +1,62 @@
+import 'dart:typed_data';
+
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/media_tools.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'speakCached stores under generated/tts and reuses identical text',
+    () async {
+      final env = MemoryExecutionEnv();
+      var requests = 0;
+      final client = http_testing.MockClient((request) async {
+        requests++;
+        return http.Response.bytes(Uint8List.fromList(List.filled(64, 7)), 200);
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'tts-1',
+          voice: 'alloy',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        httpClient: client,
+      );
+
+      final first = await gateway.speakCached(text: 'Привет, мир');
+      expect(first.path, startsWith('generated/tts/'));
+      expect(first.path, endsWith('.mp3'));
+      expect(first.bytes, hasLength(64));
+      expect(requests, 1);
+      expect((await env.readBinaryFile(first.path)).valueOrNull, hasLength(64));
+
+      final second = await gateway.speakCached(text: 'Привет, мир');
+      expect(second.path, first.path);
+      expect(second.bytes, hasLength(64));
+      expect(requests, 1, reason: 'repeated text must not re-call TTS');
+
+      final other = await gateway.speakCached(text: 'Другой текст');
+      expect(other.path, isNot(first.path));
+      expect(requests, 2);
+    },
+  );
+}

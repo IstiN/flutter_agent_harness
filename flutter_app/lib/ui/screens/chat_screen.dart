@@ -32,6 +32,7 @@ import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/project_mount_flow.dart' show visibleFolderRoot;
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
@@ -234,6 +235,8 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
+  late final fa_ui.FaChatSpeech _chatSpeech;
+
   @override
   void initState() {
     super.initState();
@@ -241,6 +244,18 @@ class _ChatScreenState extends State<ChatScreen> {
     widget.service.chatImageNotice.addListener(_onImageNoticeChanged);
     _installAppLauncher();
     _installDynamicHosts();
+    _installSpeech();
+  }
+
+  void _installSpeech() {
+    _chatSpeech = ServiceChatSpeech(() => widget.manager.active?.service);
+    fa_ui.FaChatHost.speech = _chatSpeech;
+  }
+
+  void _uninstallSpeech() {
+    if (identical(fa_ui.FaChatHost.speech, _chatSpeech)) {
+      fa_ui.FaChatHost.speech = null;
+    }
   }
 
   @override
@@ -256,6 +271,7 @@ class _ChatScreenState extends State<ChatScreen> {
     widget.service.chatImageNotice.removeListener(_onImageNoticeChanged);
     _uninstallAppLauncher();
     _uninstallDynamicHosts();
+    _uninstallSpeech();
     super.dispose();
   }
 
@@ -297,6 +313,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Session switch: the rebuild below hands the shared screen the new
     // active service; it re-subscribes and re-syncs in place.
     _installAppLauncher();
+    fa_ui.FaChatHost.speech ??= _chatSpeech;
     if (mounted) setState(() {});
   }
 
@@ -511,6 +528,7 @@ class _ChatScreenState extends State<ChatScreen> {
           sessionFolder: service.currentSessionCwd,
           fsRevision: service.fsRevision,
           onProjectMountChanged: service.refreshProjectMountPrompt,
+          speak: fileSpeechFor(service),
         ),
         // The wide docked panel previews inline; the narrow end drawer
         // pushes the preview route.

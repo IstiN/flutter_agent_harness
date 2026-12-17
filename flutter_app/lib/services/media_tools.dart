@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -178,6 +179,74 @@ final class MediaGateway {
     );
   }
 
+  /// Synthesizes speech and caches the audio under `generated/tts/`.
+  ///
+  /// The cache key covers the endpoint, model, voice and text, so speaking
+  /// the same chat message or text file twice reuses the stored audio file
+  /// instead of calling the TTS endpoint again. Used by the UI «speak»
+  /// affordances (chat messages, Files previews).
+  Future<GeneratedMediaFile> speakCached({
+    required String text,
+    String? voice,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw StateError('text is required');
+    final endpoint = await _requireEndpoint(MediaSlot.audioTts);
+    final argument = voice?.trim();
+    final configured = endpoint.voice?.trim();
+    final google = _isGoogleEndpoint(endpoint);
+    final usedVoice = _resolveVoice(
+      argument,
+      configured,
+      google ? 'Kore' : 'alloy',
+    );
+    final extension = google ? 'wav' : 'mp3';
+    final key = sha256
+        .convert(
+          utf8.encode(
+            '${endpoint.baseUrl}|${endpoint.modelId}|$usedVoice|'
+            '${google ? 'google' : 'openai'}|$trimmed',
+          ),
+        )
+        .toString();
+    final dir = '$generatedMediaDir/tts';
+    final path = '$dir/$key.$extension';
+    final existing = await env.readBinaryFile(path);
+    final cached = existing.valueOrNull;
+    if (cached != null) {
+      return GeneratedMediaFile(
+        path: path,
+        bytes: cached,
+        detail: 'voice "$usedVoice" (cached)',
+      );
+    }
+    final Uint8List bytes;
+    if (google) {
+      bytes = await _speakGoogleBytes(endpoint, trimmed, usedVoice);
+    } else {
+      final response = await _postSpeech(endpoint, trimmed, usedVoice);
+      bytes = response.bodyBytes;
+    }
+    final dirResult = await env.createDir(dir);
+    if (dirResult.isErr) {
+      throw StateError(
+        'Could not create $dir: ${dirResult.errorOrNull!.message}',
+      );
+    }
+    final result = await env.writeBinaryFile(path, bytes);
+    if (result.isErr) {
+      throw StateError(
+        'Could not store the generated file: ${result.errorOrNull!.message}',
+      );
+    }
+    AppAnalytics.instance.mediaGenerated('speak');
+    return GeneratedMediaFile(
+      path: path,
+      bytes: bytes,
+      detail: 'voice "$usedVoice"',
+    );
+  }
+
   /// Resolves the TTS voice: an explicit [argument], else the slot's
   /// configured [configured] voice, else [fallback].
   static String _resolveVoice(
@@ -233,6 +302,18 @@ final class MediaGateway {
     String text,
     String voice,
   ) async {
+    final bytes = await _speakGoogleBytes(endpoint, text, voice);
+    return _save('speech', 'wav', bytes, detail: 'voice "$voice"');
+  }
+
+  /// Raw Gemini TTS synthesis: `generateContent` answering base64 LINEAR16
+  /// PCM that is wrapped in a WAV header. Shared by [speak] and
+  /// [speakCached].
+  Future<Uint8List> _speakGoogleBytes(
+    MediaEndpoint endpoint,
+    String text,
+    String voice,
+  ) async {
     final decoded = await _postJson(
       endpoint,
       '/models/${endpoint.modelId}:generateContent',
@@ -257,7 +338,7 @@ final class MediaGateway {
       googleApiKey: true,
     );
     final pcm = _googleInlineAudioBytes(decoded, what: 'Speech synthesis');
-    return _save('speech', 'wav', _wrapPcmInWav(pcm), detail: 'voice "$voice"');
+    return _wrapPcmInWav(pcm);
   }
 
   /// Generates music on the [MediaSlot.musicGeneration] endpoint and saves

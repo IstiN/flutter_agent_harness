@@ -78,6 +78,8 @@ abstract class FaChatStrings {
   String get chatMicSettingsAction;
   String chatMicError(String error);
   String chatAsrSpeaker(int number);
+  String get chatSpeakMessageTooltip;
+  String chatSpeakMessageFailed(String error);
   String chatAttachNoName(String name);
   String chatAttachError(String error, String name);
   String chatSendError(String error);
@@ -288,6 +290,10 @@ class FaChatStringsEn extends FaChatStrings {
   String chatMicError(String error) => 'Voice input failed: $error';
   @override
   String chatAsrSpeaker(int number) => 'Speaker $number';
+  @override
+  String get chatSpeakMessageTooltip => 'Speak message';
+  @override
+  String chatSpeakMessageFailed(String error) => 'Could not speak: $error';
   @override
   String chatAttachNoName(String name) =>
       'Could not attach "$name": no usable file name.';
@@ -551,6 +557,10 @@ class FaChatStringsRu extends FaChatStrings {
   String chatMicError(String error) => 'Ошибка голосового ввода: $error';
   @override
   String chatAsrSpeaker(int number) => 'Спикер $number';
+  @override
+  String get chatSpeakMessageTooltip => 'Озвучить сообщение';
+  @override
+  String chatSpeakMessageFailed(String error) => 'Не удалось озвучить: $error';
   @override
   String chatAttachNoName(String name) =>
       'Не удалось прикрепить «$name»: нет подходящего имени файла.';

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/project_mount_flow.dart';
 import 'package:fa/sandbox/env_factory.dart';
@@ -1071,6 +1072,7 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
             onProjectMountChanged: service.refreshProjectMountPrompt,
             recentFolders: widget.filesRecentFolders?.call(),
             onOpenRecentFolder: (next) => unawaited(_openFilesAt(next)),
+            speak: fileSpeechFor(service),
           ),
         ),
       ),
@@ -1115,6 +1117,7 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
             // into the right dock) — replace this route with the same
             // full-page surface rooted at the picked folder.
             onOpenRecentFolder: (path) => unawaited(_openFilesAt(path)),
+            speak: fileSpeechFor(service),
           ),
         ),
       ),

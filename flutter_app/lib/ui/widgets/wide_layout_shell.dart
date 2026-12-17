@@ -28,6 +28,7 @@ import 'package:fa/services/upload.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/launcher_layout_store.dart';
@@ -2376,6 +2377,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
                 Navigator.of(context).maybePop();
                 unawaited(openFiles(recentFolder: path));
               },
+              speak: fileSpeechFor(service),
             ),
           ),
         ),
@@ -2399,6 +2401,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
         onProjectMountChanged: service?.refreshProjectMountPrompt,
         recentFolders: recentChatFolders(),
         onOpenRecentFolder: (path) => unawaited(openFiles(recentFolder: path)),
+        speak: fileSpeechFor(service),
       );
     });
     presentSurface();

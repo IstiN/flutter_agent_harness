@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
+import 'package:fa/services/file_speech.dart';
+import 'package:fa/services/markdown_frontmatter.dart';
 import 'package:fa/ui/widgets/code_viewer.dart';
 import 'package:fa/ui/widgets/html_preview_stub.dart'
     if (dart.library.html) 'package:fa/ui/widgets/html_preview_web.dart';
@@ -13,7 +15,7 @@ import 'package:fa/ui/markdown_style.dart';
 import 'package:fa/ui/widgets/media_player.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:fa_ui/fa_ui.dart'
-    show FaButton, FaButtonVariant, showFahErrorSnack;
+    show FaButton, FaButtonVariant, FaChatStrings, showFahErrorSnack;
 
 /// Files larger than this are never loaded for preview (4 MB).
 const int kPreviewReadCapBytes = 4 * 1024 * 1024;
@@ -445,19 +447,36 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   /// The rendered pane for Markdown/HTML files.
   Widget _buildRichPreview(ThemeData theme) {
     return switch (_richKind) {
-      _RichKind.markdown => SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
-        child: MarkdownBody(
-          data: _text!,
-          selectable: true,
-          styleSheet: fahMarkdownStyleSheet(theme),
-        ),
-      ),
+      _RichKind.markdown => _buildMarkdownPreview(theme),
       _RichKind.html => _buildHtmlPreview(context),
       _RichKind.none => _buildSourceView(
         theme,
       ), // unreachable, keeps switch total
     };
+  }
+
+  /// Markdown body plus a clean YAML-frontmatter metadata card (notes from
+  /// the agent carry `---` metadata blocks that used to render as one mashed
+  /// paragraph above the body).
+  Widget _buildMarkdownPreview(ThemeData theme) {
+    final doc = parseMarkdownFrontmatter(_text!);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (doc.present && doc.fields.isNotEmpty) ...[
+            _FrontmatterCard(fields: doc.fields),
+            const SizedBox(height: 12),
+          ],
+          MarkdownBody(
+            data: doc.body,
+            selectable: true,
+            styleSheet: fahMarkdownStyleSheet(theme),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildHtmlPreview(BuildContext context) {
@@ -603,6 +622,75 @@ class _CenteredMessage extends StatelessWidget {
   }
 }
 
+/// Speak action shared by the inline Files chrome and routed preview app
+/// bar (next to Delete). Reads the text file, strips Markdown frontmatter /
+/// syntax, and narrates it through the host's TTS callback; hidden for
+/// non-text files and when no TTS backend is wired.
+final class FilePreviewSpeakAction extends StatefulWidget {
+  const FilePreviewSpeakAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+    required this.speak,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+  final Future<void> Function(String text)? speak;
+
+  @override
+  State<FilePreviewSpeakAction> createState() => _FilePreviewSpeakActionState();
+}
+
+final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
+  bool _speaking = false;
+
+  Future<void> _speak() async {
+    final speak = widget.speak;
+    if (speak == null || _speaking) return;
+    setState(() => _speaking = true);
+    try {
+      final read = await widget.env.readTextFile(widget.path);
+      final content = read.valueOrNull;
+      if (content == null) {
+        throw StateError(read.errorOrNull?.message ?? 'unreadable file');
+      }
+      final text = speakableFileText(widget.name, content);
+      if (text.isEmpty) return;
+      await speak(text);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        final message = error is StateError ? error.message : error.toString();
+        showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
+      }
+    } finally {
+      if (mounted) setState(() => _speaking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.speak == null || !isSpeakableTextFile(widget.name)) {
+      return const SizedBox.shrink();
+    }
+    final strings = FaChatStrings.of(context);
+    return IconButton(
+      key: const ValueKey('filePreviewSpeak'),
+      tooltip: strings.chatSpeakMessageTooltip,
+      onPressed: _speaking ? null : _speak,
+      icon: _speaking
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.volume_up_outlined),
+    );
+  }
+}
+
 /// Delete action shared by the inline Files chrome and routed preview app
 /// bar. It deliberately removes through the preview's decorated [env], so a
 /// Drive-backed delete enters the same outbox as every other env mutation.
@@ -715,6 +803,7 @@ class FilePreviewScreen extends StatefulWidget {
     this.audioControllerFactory,
     this.videoControllerFactory,
     this.onChanged,
+    this.speak,
   });
 
   /// The environment to read the file from.
@@ -741,6 +830,9 @@ class FilePreviewScreen extends StatefulWidget {
 
   /// Reloads the Files listing behind this route after deletion/staleness.
   final Future<void> Function()? onChanged;
+
+  /// Optional TTS narrator for text files (see [FilePreviewSpeakAction]).
+  final Future<void> Function(String text)? speak;
 
   @override
   State<FilePreviewScreen> createState() => _FilePreviewScreenState();
@@ -769,6 +861,12 @@ final class _FilePreviewScreenState extends State<FilePreviewScreen> {
         context: context,
         title: Text(widget.name, overflow: TextOverflow.ellipsis),
         actions: [
+          FilePreviewSpeakAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+            speak: widget.speak,
+          ),
           FilePreviewDeleteAction(
             env: widget.env,
             path: widget.path,
@@ -800,6 +898,131 @@ final class _FilePreviewScreenState extends State<FilePreviewScreen> {
       videoControllerFactory: widget.videoControllerFactory,
       onClose: _close,
       onStale: widget.onChanged,
+    );
+  }
+}
+
+/// Compact metadata card for a Markdown file's YAML frontmatter.
+class _FrontmatterCard extends StatelessWidget {
+  const _FrontmatterCard({required this.fields});
+
+  final Map<String, Object?> fields;
+
+  static const _preferredKeys = ['type', 'area', 'author', 'date'];
+  static const _hiddenKeys = {
+    'title',
+    'tags',
+    'topics',
+    'rev',
+    'id',
+    'source',
+    'accessCount',
+    'importance',
+  };
+
+  static String _text(Object? value) {
+    if (value is List) return value.join(', ');
+    return value?.toString() ?? '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final title = fields['title'];
+    final tags = fields['tags'];
+    final tagList = <String>[
+      if (tags is List)
+        for (final tag in tags)
+          if (tag.toString().trim().isNotEmpty) tag.toString().trim(),
+    ];
+    final meta = <(String, String)>[
+      for (final key in _preferredKeys)
+        if (fields[key] != null && _text(fields[key]).trim().isNotEmpty)
+          (key, _text(fields[key]).trim()),
+      for (final entry in fields.entries)
+        if (!_hiddenKeys.contains(entry.key) &&
+            entry.value != null &&
+            _text(entry.value).trim().isNotEmpty)
+          (entry.key, _text(entry.value).trim()),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title is String && title.trim().isNotEmpty) ...[
+            Text(
+              title.trim(),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
+            if (meta.isNotEmpty || tagList.isNotEmpty)
+              const SizedBox(height: 8),
+          ],
+          if (meta.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (key, value) in meta)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withValues(
+                        alpha: 0.7,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$key: $value',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          if (tagList.isNotEmpty) ...[
+            if (meta.isNotEmpty) const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in tagList)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      tag.startsWith('#') ? tag : '#$tag',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
