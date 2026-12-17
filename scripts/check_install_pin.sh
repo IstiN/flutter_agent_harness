@@ -52,11 +52,19 @@ ok()  { printf 'ok  %s\n' "$*"; }
 # cover all of them, or some platform installs unverifiable.
 REQUIRED_ASSETS="fa-linux-x64.tar.gz fa-linux-arm64.tar.gz fa-macos-arm64.tar.gz fa-macos-x64.tar.gz fa-windows-x64.zip"
 
-fetch() { # fetch <url> <out>
+fetch() { # fetch <url> <out> — retries TRANSIENT HTTP errors (408/429/5xx,
+         # connection refused/timeouts); a missing asset (404) still fails
+         # immediately and closed. pr-2790 CI: a transient GitHub 504 during
+         # the SHA256SUMS fetch failed the gate although the signed asset was
+         # published — the gate's own "assets are still uploading; retry"
+         # condition, so the gate now does the retrying itself, bounded.
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$1" -o "$2"
+    curl -fsSL --retry 2 --retry-delay 3 --retry-max-time 60 \
+      --retry-connrefused --connect-timeout 15 --max-time 60 "$1" -o "$2"
+  elif wget --help 2>&1 | grep -q -- '--retry-on-http-error'; then
+    wget -qO "$2" --tries=3 --timeout=30 --retry-on-http-error=408,429,502,503,504 "$1"
   else
-    wget -qO "$2" "$1"
+    wget -qO "$2" --tries=3 --timeout=30 "$1"
   fi
 }
 

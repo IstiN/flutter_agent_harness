@@ -150,7 +150,10 @@ bool isDartPubGetStep(YamlMap step) {
 const ciHookConsumerLanes = <String, String>{
   'test-core': 'dart test',
   'integration-mock': 'dart bin/fah.dart',
-  'hostile-env': 'dart test',
+  // gh-2773: the hostile leg's `dart test` lane is the shard matrix now
+  // (`hostile-shards`); the `hostile-env` fan-in runs only the python
+  // duration gate and builds no hooks.
+  'hostile-shards': 'dart test',
   'fa-aot-build': 'dart build cli',
   'pty-integration-linux': 'dart test',
   'pty-visual': 'dart bin/fah.dart',

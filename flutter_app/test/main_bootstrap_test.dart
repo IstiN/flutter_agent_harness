@@ -307,5 +307,37 @@ void main() {
         expect(config!.apiKey, '');
       },
     );
+
+    test('the AIIN entry-scoped key survives a web restart', () async {
+      final env = MemoryExecutionEnv();
+      final seed = await ProviderRegistry.load(env);
+      final entry = await seed.add(
+        name: 'AIIN',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin_flash',
+        kind: 'aiin',
+      );
+      final keyName = CustomProviderRegistry.keyNameFor(
+        entry.baseUrl,
+        providerName: entry.name,
+      );
+      final keys = SessionKeysStore.inMemory({keyName: 'sk-aiin-persisted'});
+      final bootRegistry = await ProviderRegistry.load(env, sessionKeys: keys);
+
+      final config = restorableBootConfig(
+        connection: const LastConnection(
+          providerKind: 'aiin',
+          modelId: 'aiin_flash',
+          baseUrl: 'https://api.aiin.by/v1',
+        ),
+        registry: bootRegistry,
+        sessionKeysStore: keys,
+      );
+
+      expect(config, isNotNull);
+      expect(config!.providerKind, 'aiin');
+      expect(config.modelId, 'aiin_flash');
+      expect(config.apiKey, 'sk-aiin-persisted');
+    });
   });
 }

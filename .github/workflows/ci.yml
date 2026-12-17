@@ -814,6 +814,12 @@ jobs:
       - name: Duration budget gate self-test (gh-1300 AC6)
         run: bash scripts/duration_budget_selftest.sh
 
+      # The repository-global tracker is main-only: validation refs cannot
+      # create/close it, a closed canonical issue is reopened (never
+      # duplicated), and green main waits for the linked fix PR to merge.
+      - name: Duration budget tracker lifecycle self-test
+        run: python3 scripts/duration_budget_tracker_selftest.py
+
       # gh-1364: the flake watcher's issue dedup is fixture-self-tested
       # against a stubbed gh (no network) — a tracker whose title carries
       # the `(#<digits>...` suffix GitHub search silently cannot see is
@@ -870,6 +876,18 @@ jobs:
       # pattern).
       - name: Watchdog trip self-test (gh-2290)
         run: bash scripts/watchdog_trip_selftest.sh
+
+      # gh-2718/gh-2792: the macOS app set contract's outcome verdicts
+      # (already-attached / published-immutable / attached / missed), the
+      # producer-tag correlation (a foreign-tag build-macos producer must
+      # never block the dispatch), the undetermined grace and the
+      # post-publish gate's loud-red semantics — fixture-self-tested so
+      # the train's mac wait cannot rot silently before the next red tag
+      # (#1100 pattern). The selftest was referenced by the macos-app and
+      # macos-app-gate jobs' comments since gh-2718 but never wired into
+      # CI — gh-2792's regression shipped exactly through that gap.
+      - name: macOS app assets self-test (gh-2792)
+        run: bash scripts/release_macos_app_assets_selftest.sh
 
       # #1431: the size-budget gate's own red exits are fixture-tested
       # (#1100 pattern) — an engine rev-hash rename must UPDATE not NEW,
@@ -1261,22 +1279,45 @@ jobs:
   # /providers queue editor tests to the env-wins refusal on the PR head) —
   # the var rides the same hostile block so a future ambient read of it
   # regresses here, not only on the runner.
-  hostile-env:
-    name: Hostile ambient env
-    runs-on: ubuntu-latest
+  hostile-shards:
+    # gh-2773: the four runners of the hostile suite — the leg's wall now
+    # scales with shard count, not with suite size (the unsharded job was
+    # killed by its own timeout at tag time, gh-2769). The split reuses the
+    # proven test-core template: scripts/test_shards.json (the same
+    # file-level manifest, weekly rebalanced) + scripts/shard_files.py
+    # (runtime bin-pack so a NEW test file runs this PR — issue #194 AC5)
+    # + scripts/load_drop_retry.sh (the #2331 loopback-ws heal) on the
+    # same runner class (ubuntu-24.04-arm, the ticket's Q1 default).
+    # NO coverage and NO junit here: coverage stays test-core's job (the
+    # coverage-gate merge reads test-core's shards) and the weekly
+    # rebalance keeps reading test-core's junit — the hostile shards
+    # upload only the dart-json file-reporter output that the fan-in's
+    # duration-budget gate consumes.
+    # NO job-level scope filter: a path-filtered matrix skip posts the
+    # check run with the LITERAL unrendered name (the test-core warning
+    # at the top of that job) — the scope fastpass below green-skips the
+    # real steps in seconds instead, and the `hostile-env` fan-in reports
+    # the required context.
+    name: Hostile shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-24.04-arm
     needs: [release-pending, release-dedupe, changes]
-    if: (needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true') && needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
-    # gh-2769 (v1.0.881 run 49451824971): 25 — the leg's measured wall is
-    # 13m15s-13m19s on the very commit that red'd (runs 49408912138 /
-    # 494761525, commit e0bb7e3), so 15 was ~1.13x and the tag fan-out
-    # (~60 jobs, shared pool: checkout / pub get / LFS materialization
-    # swings by minutes) killed the leg at 15m11s mid-suite with every
-    # completed test GREEN — reding the release gate and leaving the
-    # release draft unsigned (the vpinned advance correctly refused,
-    # E_PIN_PROVENANCE_MISSING). 25 is ~1.9x the wall, in the gh-1778
-    # doctrine band (test-core 20, flutter-tests 20, integration-mock
-    # 25, pty 40); a genuinely hung suite is still killed loudly.
-    timeout-minutes: 25
+    # gh-1551: an empty schedule tick (no commits since the last v* tag)
+    # skips this leg — the release-pending pre-check decides. (The scope
+    # decision is deliberately NOT here — see the job comment above.)
+    if: needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
+    # gh-2769 → gh-2773: 20 — the gh-1778 doctrine budget for THIS suite
+    # on THIS runner class (test-core's own number: sized for the
+    # degraded-cache worst case — the v1.0.621 release run needed ~14 min
+    # cold — not just the warm wall). A hostile shard runs the same
+    # non-integration suite as a test-core shard WITHOUT the coverage
+    # tax, so it can never legitimately need more than test-core; the
+    # interim single-job 25 (v1.0.881's emergency bump for a leg whose
+    # wall was the whole suite) is gone with the single job. Warm shard
+    # walls are expected ≤ ~525 s (test-core run 39703080550); a
+    # genuinely hung shard is still killed loudly, and
+    # check_shard_durations.py (fan-in) reds a shard over its seeded
+    # 630 s budget even when every test is green.
+    timeout-minutes: 20
     permissions:
       contents: read
     env:
@@ -1284,17 +1325,34 @@ jobs:
       FA_PROVIDER_CONFIG: '{"baseUrl":"https://api.z.ai/api/coding/paas/v4","model":"glm-5.3-flash","apiKeyEnvVar":"ZAI_CODE_KEY"}'
       FAH_PROVIDER: zai
       FA_PROVIDERS_QUEUE: '[{"provider_type":"zai","provider_config":{"baseUrl":"https://api.z.ai/api/coding/paas/v4","model":"glm-5.3-flash","apiKeyEnv":"ZAI_CODE_KEY"}}]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
+      - name: Scope fastpass (out-of-scope → green in seconds)
+        if: needs.changes.outputs.core != 'true' && needs.changes.outputs.shared != 'true'
+        run: echo "no core/shared changes — hostile shard green-skipped (the fan-in reports the required context)"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
       - uses: ./.github/actions/materialize-goldens
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
         with:
           include: test/integration/screenshots/omp_ref/**
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
         with:
           sdk: stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        with:
+          python-version: '3.x'
       - run: dart pub get
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
 
       - name: Native-assets hook cache
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .dart_tool/hooks_runner/shared
@@ -1302,8 +1360,174 @@ jobs:
           restore-keys: hooks-shared-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: ./.github/actions/sqlite3-native-assets-prewarm
-      - name: dart test under hostile ambient env
-        run: dart test --exclude-tags integration
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+
+      # gh-2773 (E1): the manifest's union + shard_files.py's runtime
+      # bin-pack guarantee a NEW test file lands in exactly one hostile
+      # shard this PR — no manual list maintenance. The dart-json report
+      # feeds the fan-in's duration gate (assert_shard_manifest.py
+      # re-proves union/disjoint/no-integration-leak there, before the
+      # gate reads the reports).
+      - name: dart test under hostile ambient env (shard ${{ matrix.shard }}/4)
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        run: |
+          targets=$(python3 scripts/shard_files.py scripts/test_shards.json ${{ matrix.shard }})
+          echo "shard targets: $targets"
+          mkdir -p build/test-results
+          bash scripts/load_drop_retry.sh \
+            "build/test-results/dart-hostile-shard-${{ matrix.shard }}.json" \
+            "build/test-results/dart-hostile-shard-${{ matrix.shard }}.retry.json" \
+            -- \
+            dart test --exclude-tags integration \
+            --file-reporter="json:build/test-results/dart-hostile-shard-${{ matrix.shard }}.json" \
+            "$targets"
+
+      # gh-1724: the shard evidence uploads ride the gh-1412 one-shot
+      # retry — run 39432336443 (tag v1.0.611) red'd a test-core shard
+      # with every test GREEN on one transient `Failed to FinalizeArtifact`
+      # from GitHub's blob storage; the same transient must not red a
+      # hostile tag run through the fan-in's missing-report count check.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload_hostile_json
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        with:
+          name: hostile-json-shard-${{ matrix.shard }}
+          path: build/test-results/dart-hostile-shard-${{ matrix.shard }}.json
+          retention-days: 2
+      - name: Retry hostile json upload (transient blob-storage reset, gh-1412)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: >-
+          always() && (needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true')
+          && steps.upload_hostile_json.outcome == 'failure'
+        with:
+          name: hostile-json-shard-${{ matrix.shard }}
+          path: build/test-results/dart-hostile-shard-${{ matrix.shard }}.json
+          retention-days: 2
+          overwrite: true
+
+  # gh-2773: the fan-in — the ONE required check context ("Hostile ambient
+  # env", the name branch protection already requires) and the leg's
+  # aggregate. Job id stays `hostile-env` so quality-gate
+  # (`needs.hostile-env.result` + the "hostile-env:$R_HOSTILE" verdict)
+  # and the watchdog (`needs` keeps hostile-env) keep their wiring
+  # untouched. `always()` is load-bearing: the DEFAULT needs-failure skip
+  # would turn a cancelled/failed shard into a tolerated skipped package
+  # leg — the aggregate below must SEE the red result and fail the leg
+  # loudly (E2). `!cancelled()` is load-bearing too (gh-2462, same
+  # non-verdict rule as the quality-gate/binaries-smoke-gate aggregates):
+  # a CANCELLED RUN is a NON-VERDICT — under plain always() the fan-in
+  # ran against legs concluded `cancelled`, its exit 1 classified the
+  # cancellation as a blocker and the required check concluded FAILURE
+  # off the churn-cancelled run (runs 49797148440/49798183088 — the
+  # #2457 false-park class). !cancelled() skips ONLY the whole-run
+  # cancellation; a genuinely failed shard on a live run still reaches
+  # the aggregate and fails loudly (E2). Out-of-scope diffs fastpass
+  # green in seconds (E3).
+  hostile-env:
+    name: Hostile ambient env
+    runs-on: ubuntu-latest
+    needs: [release-pending, release-dedupe, changes, hostile-shards]
+    if: >-
+      always() && !cancelled() &&
+      needs.release-pending.outputs.pending == 'true' &&
+      needs.release-dedupe.outputs.dedupe != 'true'
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # issues: write files/comments/closes the optimization issue;
+      # pull-requests: read lets the close guard see an open fix PR. A
+      # job-level permissions block drops every unlisted scope to none.
+      pull-requests: read
+      issues: write
+    steps:
+      - name: Aggregate hostile shards (fail loudly on a failed/canceled shard)
+        run: |
+          if [ "${{ needs.changes.outputs.core }}" != "true" ] && [ "${{ needs.changes.outputs.shared }}" != "true" ]; then
+            echo "no core/shared changes — hostile leg green-skipped (required context reported)"
+            exit 0
+          fi
+          result="${{ needs.hostile-shards.result }}"
+          if [ "$result" != "success" ]; then
+            echo "::error::a hostile shard did not succeed (result: $result) — the leg fails loudly (gh-2773 E2)"
+            exit 1
+          fi
+          echo "all hostile shards green"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        with:
+          python-version: '3.x'
+
+      # AC2/E4: the four selections must cover EXACTLY the non-integration
+      # suite (--exclude-tag integration mirrors the run's own tag filter:
+      # union == the `dart test --exclude-tags integration` enumeration),
+      # pairwise disjoint, zero tagged leaks. Fails loudly on manifest
+      # drift BEFORE the duration gate reads shard data.
+      - name: Assert hostile shard manifest (union/disjoint/no integration leak)
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        run: python3 scripts/assert_shard_manifest.py scripts/test_shards.json --shards 4 --exclude-tag integration
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        with:
+          pattern: hostile-json-shard-*
+          path: hostile-json-shards
+
+      # gh-1300: per-SHARD budget (expected runner span + headroom, one
+      # place: scripts/test_shard_budgets.json, keys hostile-0..3 seeded
+      # from the test-core warm walls ×1.2). --shard-prefix namespaces the
+      # ids: the filename digits alone would collide with the pty budgets
+      # keyed 0..2 and read the WRONG budget. Breach fails the job LOUDLY
+      # and writes the [ENH] issue body the filer step below posts —
+      # crossing the line always produces work, never a silent bump.
+      - name: Shard duration budget gate (gh-1300, down-only ratchet)
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        id: shard_budget
+        run: |
+          ls hostile-json-shards/*
+          count=$(ls hostile-json-shards/*/dart-hostile-shard-*.json | wc -l | tr -d ' ')
+          if [ "$count" != "4" ]; then
+            echo "::error::expected 4 hostile shard reports, got $count — a dropped or hollow shard must leave the ratchet loudly"
+            exit 1
+          fi
+          python3 scripts/check_shard_durations.py \
+            --shard-prefix hostile- \
+            --budgets scripts/test_shard_budgets.json \
+            --issue-body duration-budget-hostile-issue.md \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            hostile-json-shards/*/dart-hostile-shard-*.json
+      # Best-effort on forks (their GITHUB_TOKEN cannot write issues);
+      # the gate failure above is the loud part. The hostile label stays
+      # independent of pty, but both channels share the same main-only,
+      # reopen-canonical, wait-for-fix-PR lifecycle.
+      - name: File the hostile duration-budget optimization issue (gh-1300)
+        if: >-
+          always() && steps.shard_budget.outcome == 'failure' &&
+          (needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/duration_budget_tracker.py file \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget-hostile \
+            --title "[ENH] Hostile shard duration budget breach (auto-filed)" \
+            --body duration-budget-hostile-issue.md
+      # Green main closes only after the linked fix PR has merged.
+      - name: Close the hostile duration-budget issue on a fitting run
+        if: >-
+          always() && steps.shard_budget.outcome == 'success' &&
+          (needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/duration_budget_tracker.py close \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget-hostile \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # ─────────────────────────────────────────────────────────────────────────
   # Nightly parity (2026-09-23): the two legs that stayed nightly-only went
@@ -1665,10 +1889,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # gh-1300: issues: write — the duration-budget auto-filer files/
-      # comments/closes the [ENH] optimization issue. A job-level
-      # permissions block drops every unlisted scope to none, so both
-      # scopes are listed explicitly (the filing leg reads nothing else).
+      # issues: write files/comments/closes the optimization issue;
+      # pull-requests: read lets the close guard see an open fix PR. A
+      # job-level permissions block drops every unlisted scope to none.
+      pull-requests: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1731,46 +1955,33 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             integration-json-shards/*/integration-shard-*.json
       # Best-effort on forks (their GITHUB_TOKEN cannot write issues);
-      # the gate failure above is the loud part. Deduped: an open
-      # duration-budget issue is commented with the fresh numbers, not
-      # duplicated (the nightly-red / flake-quarantine pattern).
+      # the gate failure above is the loud part. The tracker itself is
+      # main-only: an ai/gh-* validation neither mints a global issue nor
+      # closes one. Repeated main breaches comment/reopen ONE canonical
+      # issue instead of feeding the factory a fresh issue every lap.
       - name: File the duration-budget optimization issue (gh-1300)
         if: always() && steps.shard_budget.outcome == 'failure'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          repo="$GITHUB_REPOSITORY"
-          gh label create duration-budget --force \
-            --description "PTY/CLI shard over its duration budget (gh-1300)" \
-            --color D93F0B --repo "$repo"
-          title="[ENH] PTY/CLI shard duration budget breach (auto-filed)"
-          existing=$(gh issue list --state open --label duration-budget \
-            --json number --jq '.[0].number' --repo "$repo")
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body-file duration-budget-issue.md \
-              --repo "$repo"
-          else
-            gh issue create --title "$title" --label duration-budget \
-              --body-file duration-budget-issue.md \
-              --assignee ai-teammate --repo "$repo"
-          fi
-      # The auto-filed issue closes only when the run fits under the
-      # budget again — the green path of THIS step is that proof.
+          python3 scripts/duration_budget_tracker.py file \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget \
+            --title "[ENH] PTY/CLI shard duration budget breach (auto-filed)" \
+            --body duration-budget-issue.md
+      # Green main is closure proof only after the linked fix PR merges;
+      # an unrelated validation green must never close the global issue.
       - name: Close the duration-budget issue on a fitting run
         if: always() && steps.shard_budget.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          repo="$GITHUB_REPOSITORY"
-          existing=$(gh issue list --state open --label duration-budget \
-            --json number --jq '.[0].number' --repo "$repo")
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --repo "$repo" \
-              --body "Fits under budget again: ${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID} — closing."
-            gh issue close "$existing" --repo "$repo"
-          fi
+          python3 scripts/duration_budget_tracker.py close \
+            --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            --label duration-budget \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # gh-1005: Terminal visual is platform-independent and pinned to hosted
   # linux arm64. Evidence: every assertion reads the xterm terminal BUFFER /
@@ -5785,11 +5996,27 @@ jobs:
   # error): the pre-publish draft window must cover the mac attach, so
   # `sha256sum fa-*` signs the DMGs with everything else — no
   # signed-checksums drift, gh-2042 AC1 intact (attach <= publish).
+  #
+  # gh-2792 (run 4996821771, v1.0.890): three trains overlapped the daily
+  # pre-stager window; the ref-blind adopt-watch burned 155 of 200 min on
+  # the daily child building v1.0.891, then dispatched with a remainder no
+  # ~160-min fa-m5 child fits — the job timeout killed the wait before the
+  # outcome was written, the release published without the set, and the
+  # gate redded. The script now correlates producers by their derived tag
+  # (foreign producers stop blocking the dispatch immediately), and this
+  # bound moves 200 → 360 with #351's sizing discipline: the leg must
+  # outlive its own child's server-side worst case (version 20 +
+  # build-macos 150×2 + release-macos 15 = 335m + appear/poll margin —
+  # the same arithmetic that sizes the daily cli leg's 360m bound) and
+  # the realistic gh-2792 shape (foreign child remainder ~152m + own
+  # child ~158m + probe slack ≈ 320m). Worst-worst (a full worst-case
+  # foreign child THEN a full worst-case own child) deliberately does not
+  # fit any sane bound: that miss reds loudly and the next train re-ships.
   macos-app:
     name: macOS app set (pre-stage wait)
     runs-on: ubuntu-latest
     needs: [quality-gate]
-    timeout-minutes: 200
+    timeout-minutes: 360
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
