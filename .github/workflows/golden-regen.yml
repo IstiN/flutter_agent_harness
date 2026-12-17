@@ -15,8 +15,11 @@ name: 🖼 golden-regen
 # re-add the label.
 on:
   pull_request:
-    types: [labeled]
+    types: [labeled, closed]
 
+concurrency:
+  group: golden-regen-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 
@@ -24,7 +27,7 @@ jobs:
   check-head:
     name: Golden regen loop guard
     runs-on: ubuntu-latest
-    if: github.event.label.name == 'golden-regen'
+    if: github.event.action == 'labeled' && github.event.label.name == 'golden-regen'
     timeout-minutes: 2
     outputs:
       skip: ${{ steps.head.outputs.skip }}
