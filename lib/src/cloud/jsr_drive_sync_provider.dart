@@ -380,6 +380,10 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
       maxPages: _maxListPages,
       requireHasMore: true,
     );
+    // Resolve every sibling from this walk so boot does not repeat the same
+    // paginated listing for each missing session. Item-wise validation and
+    // the exact path/name fallback below remain unchanged.
+    _itemsFromMetas(items);
     for (final meta in items) {
       if (meta.isFolder) continue;
       if (!_validId(meta.id)) continue;

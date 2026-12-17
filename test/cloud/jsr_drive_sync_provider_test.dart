@@ -101,12 +101,17 @@ void main() {
     expect(calls, 2);
   });
 
-  test('path lookup finds a page-two session and caches its id', () async {
+  test('one parent walk caches two page-two sessions', () async {
     var listCalls = 0;
+    const pathsById = {
+      'target-session': '/sessions/a/report.md',
+      'other-session': '/sessions/a/other.md',
+    };
     final all = [
       for (var i = 0; i < 100; i++)
         itemJson(id: 'f$i', path: '/sessions/a/filler-$i.jsonl'),
-      itemJson(id: 'target-session', path: '/sessions/a/report.md'),
+      for (final entry in pathsById.entries)
+        itemJson(id: entry.key, path: entry.value),
     ];
     final provider = JsrDriveSyncProvider(
       registration: fakeReg((method, args) async {
@@ -120,28 +125,32 @@ void main() {
           final page = all.skip(offset).take(limit).toList();
           return {'items': page, 'hasMore': offset + page.length < all.length};
         }
-        expect(map['id'], 'target-session');
+        final id = map['id'] as String;
+        final path = pathsById[id];
+        expect(path, isNotNull);
         if (method == 'meta') {
-          return itemJson(id: 'target-session');
+          return itemJson(id: id, path: path!);
         }
         expect(method, 'download');
-        return {'base64': base64Encode(utf8.encode('page two'))};
+        return {'base64': base64Encode(utf8.encode(id))};
       }),
     );
 
-    Future<void> hydrate() async {
+    Future<void> hydrate(String id) async {
       final result = await provider.download(
         scopeValue,
-        DrivePath.parse('/drive/sessions/a/report.md'),
+        DrivePath.parse('/drive${pathsById[id]!}'),
       );
       expect(result.isOk, isTrue);
-      expect(utf8.decode(result.valueOrNull!.bytes), 'page two');
+      expect(utf8.decode(result.valueOrNull!.bytes), id);
     }
 
-    await hydrate();
-    expect(listCalls, 2);
-    await hydrate();
-    expect(listCalls, 2, reason: 'a cached path needs no parent listing');
+    await hydrate('target-session');
+    await hydrate('other-session');
+    expect(listCalls, 2, reason: 'both siblings share one two-page walk');
+    await hydrate('target-session');
+    await hydrate('other-session');
+    expect(listCalls, 2, reason: 'cached paths need no parent listing');
   });
 
   test('BR4: sync provider forwards fresh credentials on every call', () async {
