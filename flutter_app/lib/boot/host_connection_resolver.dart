@@ -148,14 +148,13 @@ Future<void> _applyMediaSlotDefaults(
   for (final entry in section.mediaSlots.entries) {
     final existing = mediaModels.overrideFor(entry.key);
     if (existing != null) {
-      // Older AIN builds persisted host-owned overrides without the wire
-      // field (defaulting to Whisper multipart). Once the profile declares
-      // the chat-completions audio transport, migrate that host-owned
-      // default without touching user-selected providers or their model.
+      // Host-owned overrides follow the profile's authoritative transport
+      // in both directions (older persisted rows omitted wire and defaulted
+      // to multipart; an interim chat-audio default may need reverting).
+      // User-selected providers and their model choices stay untouched.
       if (existing.providerId == 'host' &&
           !existing.unsupported &&
-          existing.wire != entry.value.wire &&
-          existing.wire == TranscriptionWire.whisperMultipart) {
+          existing.wire != entry.value.wire) {
         await mediaModels.setOverride(
           entry.key,
           MediaSlotOverride(

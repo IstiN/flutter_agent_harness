@@ -281,7 +281,7 @@ void main() {
     );
 
     test(
-      'migrates a persisted host transcription wire without touching user providers',
+      'reconciles host-owned transcription wire in both directions without touching user providers',
       () async {
         final env = MemoryExecutionEnv();
         final registry = await ProviderRegistry.load(env);
@@ -330,6 +330,26 @@ void main() {
         expect(user.providerId, 'user-provider');
         expect(user.modelId, 'user/music');
         expect(user.wire, TranscriptionWire.whisperMultipart);
+        // A profile that moves back to multipart also reconciles the host row.
+        (section['mediaSlots'] as Map<String, Object?>)['transcription'] = {
+          'model': 'aiin/aiin_transcribe',
+          'wire': 'whisperMultipart',
+        };
+        await resolveHostSession(
+          productConfig: _product(section: section),
+          registry: registry,
+          taskModels: TaskModelsStore.inMemory(),
+          mediaModels: mediaModels,
+          bridge: _FakeBridge({'aiin_agent_session': 'k'}),
+        );
+        expect(
+          mediaModels.overrideFor('transcription')!.wire,
+          TranscriptionWire.whisperMultipart,
+        );
+        expect(
+          mediaModels.overrideFor('musicGeneration')!.providerId,
+          'user-provider',
+        );
       },
     );
 
