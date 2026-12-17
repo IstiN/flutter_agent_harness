@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-17T10:43:05.485Z",
+  "ticketKey": "pr-2793",
+  "headSha": "c5d756783b56f8752ca13783dd36cc2095f1e50a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:044fc33af78d7d4d",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:16c342ac50944425",
+      "size": 5784
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:2373b736d54990f2",
+      "size": 2138
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:47465c3557cef67b",
+      "size": 3557
+    },
+    "request.md": {
+      "hash": "fnv1a64:e9a09cbd081026f8",
+      "size": 3220
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:78a762310bcf4178",
+      "size": 717
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:fb6de5cdc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:64234b50e7a13757",
+      "size": 3290
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e9a09cbd081026f8",
+      "size": 3220
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7FfqXP",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/release_macos_app_assets.sh:105",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: env-var doc block is structurally mangled — FA_ADOPT_UNKNOWN_MAX_POLS is nested inside FA_MAX_POLS's parenthetical**\n\nThe new `FA_ADOPT_UNKNOWN_MAX_POLS` entry was inserted **inside** the `FA_MAX_POLS` parenthesis, interrupting its sentence mid-clause (`scripts/release_macos_app_assets.sh:100-105`):\n\n```\n#      FA_MAX_POLS (default 1000 — test/self-hosted backstop; in CI the\n#      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a\n#      producer whose derived tag is not yet observable: ...\n#      never a cancel, gh-1903),\n#      job's timeout-minutes is the real bound, gh-1903: never cancel),\n```\n\nAs written, `FA_ADOPT_UNKNOWN_MAX_POLS` reads like a sub-clause of `FA_MAX_POLS`, and the `FA_MAX_POLS` sentence loses its subject (\"in CI the … job's timeout-minutes is the real bound\"). This header is the operator-facing contract for the new grace knob — an operator tuning `FA_ADOPT_UNKNOWN_MAX_POLS` should not have to parse nested parentheticals to find which variable a default belongs to. Comment-only, no behavior change; suggested fix:\n\n```\n#      FA_MAX_POLS (default 1000 — test/self-hosted backstop; in CI the\n#      job's timeout-minutes is the real bound, gh-1903: never cancel),\n#      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a\n#      producer whose derived tag is not yet observable: the version job\n#      needs ~4 min for the blobless checkout + derive, run 49983229026;\n#      past the grace the producer stops blocking the dispatch — a bound,\n#      never a cancel, gh-1903),\n```\n\n(Sibling nit folded in: while reflowing, note the run ID at line 103 is one digit short of the recorded incident reference — `49983229026`, per the ticket record.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:761d867c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: env-var doc block is structurally mangled — FA_ADOPT_UNKNOWN_MAX_POLS is nested inside FA_MAX_POLS's parenthetical**\n\nThe new `FA_ADOPT_UNKNOWN_MAX_POLS` entry was inserted **inside** the `FA_MAX_POLS` parenthesis, interrupting its sentence mid-clause (`scripts/release_macos_app_assets.sh:100-105`):\n\n```\n#      FA_MAX_POLS (default 1000 — test/self-hosted backstop; in CI the\n#      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a\n#      producer whose derived tag is not yet observable: ...\n#      never a cancel, gh-1903),\n#      job's timeout-minutes is the real bound, gh-1903: never cancel),\n```\n\nAs written, `FA_ADOPT_UNKNOWN_MAX_POLS` reads like a sub-clause of `FA_MAX_POLS`, and the `FA_MAX_POLS` sentence loses its subject (\"in CI the … job's timeout-minutes is the real bound\"). This header is the operator-facing contract for the new grace knob — an operator tuning `FA_ADOPT_UNKNOWN_MAX_POLS` should not have to parse nested parentheticals to find which variable a default belongs to. Comment-only, no behavior change; suggested fix:\n\n```\n#      FA_MAX_POLS (default 1000 — test/self-hosted backstop; in CI the\n#      job's timeout-minutes is the real bound, gh-1903: never cancel),\n#      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a\n#      producer whose derived tag is not yet observable: the version job\n#      needs ~4 min for the blobless checkout + derive, run 49983229026;\n#      past the grace the producer stops blocking the dispatch — a bound,\n#      never a cancel, gh-1903),\n```\n\n(Sibling nit folded in: while reflowing, note the run ID at line 103 is one digit short of the recorded incident reference — `49983229026`, per the ticket record.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:a159ee17",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Automated Code Review — APPROVE\n\n**Summary**: The gh-2792 fix is correct and verified end-to-end: the producer classification reads exactly the job name and log lines `build-macos.yml` emits (job \"Derive version\" always runs, both pinned and auto shapes), the new AC7–AC10 fixtures reproduce the incident (74/74 checks green locally, `bash -n` and YAML parse clean, neutral-cwd rerun green), the selftest is now actually wired into the CI `static` job, and the 200→360 timeout arithmetic checks out against the real job bounds (version 20 + build-macos 150×2 + release-macos 15 = 335m).\n\n**Key Issues**: none blocking or important. 1 suggestion posted (mangled env-doc block, `release_macos_app_assets.sh:100-105`); 4 digest notes below.\n\n**Digest (ranked, non-blocking)**:\n1. `scripts/release_macos_app_assets.sh:152` — `producer_class` parses `status` but never uses it (dead local; drop it or key the grace on it).\n2. `scripts/release_macos_app_assets.sh:103,125` · `.github/workflows/ci.yml:6000` · `changelog/entries/2792-…md:11` · `scripts/release_macos_app_assets_selftest.sh:474` — the cited incident run IDs are one digit short of the machine record in `input` ticket (4996821771 vs recorded 49968217771; 4998329026 vs recorded 49983229026) — wrong IDs grep nothing when debugging the next red train.\n3. `scripts/release_macos_app_assets_selftest.sh` — AC7–AC10 execute before AC5/AC6 (section IDs out of ascending order; cosmetic).\n4. `scripts/release_macos_app_assets_selftest.sh:140-142` — after the removed `exit 1`, the `GH_RELEASE_ABSENT` branch only echoes before the shared `exit 1` (behavior identical; the if-shape is now pointless).\n\n**Next Steps**:\n1. Fix the env-doc nesting in `release_macos_app_assets.sh` (the suggestion thread).\n2. Optionally correct the run-ID digits and dead locals above in the same polish pass — no rework round required for these."
+    }
+  ]
+}
