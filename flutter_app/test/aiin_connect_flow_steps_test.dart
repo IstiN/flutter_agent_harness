@@ -304,6 +304,32 @@ void main() {
       await tester.pump(const Duration(seconds: 8)); // expire the snacks
       debugDefaultTargetPlatformOverride = null;
     });
+
+    testWidgets('a platform with no browser surface is a visible error — '
+        'never a paste sheet (gh-1044 I4)', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.fuchsia;
+      final registry = ProviderRegistry.inMemory();
+      final context = await _pumpHost(tester);
+      final done = runAiinConnectFlow(
+        context: context,
+        registry: registry,
+        service: null,
+        lastConnectionStore: LastConnectionStore.inMemory(),
+        aiinConnectFn: () async => null,
+      );
+      await tester.pumpAndSettle();
+      // SSO is the only path on a surface without a browser hop: a visible
+      // error — and NO key-paste sheet.
+      expect(
+        find.textContaining('AIIN sign-in did not complete'),
+        findsOneWidget,
+      );
+      expect(find.text('AIIN API key'), findsNothing);
+      expect(await done, isFalse);
+      expect(registry.providers, isEmpty);
+      await tester.pump(const Duration(seconds: 8)); // expire the snacks
+      debugDefaultTargetPlatformOverride = null;
+    });
   });
 
   /// Mocks the iOS `fah/web_auth_session` channel: [behavior] answers the
