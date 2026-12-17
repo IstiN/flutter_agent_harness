@@ -77,10 +77,10 @@ final class CustomProvider {
   final String provenance;
 
   /// The entry's provider identity, saved by the connect flow that created
-  /// it (`chatgpt-codex`, `copilot`, `dial`) — the model-list dispatch's
-  /// identity hint beats URL-shape matching, so a codex entry whose URL was
-  /// later edited/proxied stays on the codex wire. Null for plain
-  /// OpenAI-shaped entries (URL matching is the only signal there).
+  /// it (`chatgpt-codex`, `copilot`, `dial`, `aiin`) — the model-list
+  /// dispatch's identity hint beats URL-shape matching, so a codex entry
+  /// whose URL was later edited/proxied stays on the codex wire. Null for
+  /// plain OpenAI-shaped entries (URL matching is the only signal there).
   final String? kind;
 
   /// JSON form persisted in the registry file.

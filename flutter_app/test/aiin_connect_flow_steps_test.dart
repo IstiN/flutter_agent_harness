@@ -228,7 +228,8 @@ void main() {
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       final registry = ProviderRegistry.inMemory();
-      final context = await _pumpHost(tester);
+      final sessionKeys = SessionKeysStore.inMemory();
+      final context = await _pumpHost(tester, sessionKeys: sessionKeys);
       final done = runAiinConnectFlow(
         context: context,
         registry: registry,
@@ -270,6 +271,11 @@ void main() {
       expect(provider.name, 'user@aiin.by');
       expect(provider.modelId, 'moonshotai/kimi-k2');
       expect(registry.keyFor(provider.id), 'sk-aiin-desktop-000000000000');
+      final keyName = CustomProviderRegistry.keyNameFor(
+        provider.baseUrl,
+        providerName: provider.name,
+      );
+      expect(sessionKeys.valueOf(keyName), 'sk-aiin-desktop-000000000000');
       debugDefaultTargetPlatformOverride = null;
     });
 

@@ -216,14 +216,13 @@ Future<bool> _dispatchAiinConnectFlow({
   final mobile =
       !kIsWeb &&
       (platform == TargetPlatform.iOS || platform == TargetPlatform.android);
-  final fallbackKeys = SessionKeysScope.maybeOf(context);
   if (mobile) {
     return runAiinMobileConnect(
       context: context,
       registry: registry,
       service: service,
       lastConnectionStore: lastConnectionStore,
-      sessionKeysStore: sessionKeysStore ?? fallbackKeys,
+      sessionKeysStore: sessionKeysStore,
       keychainStore: keychainStore,
       aiinConnectFn: aiinConnectFn,
       aiinHttpClient: aiinHttpClient,
@@ -245,7 +244,6 @@ Future<bool> _dispatchAiinConnectFlow({
     service: service,
     lastConnectionStore: lastConnectionStore,
     sessionKeysStore: sessionKeysStore,
-    fallbackKeys: fallbackKeys,
     keychainStore: keychainStore,
     aiinConnectFn: aiinConnectFn,
     aiinModelsFetcher: aiinModelsFetcher,
@@ -325,7 +323,6 @@ Future<bool> _runAiinDesktopConnect(
   required AgentService? service,
   required LastConnectionStore lastConnectionStore,
   required SessionKeysStore? sessionKeysStore,
-  required SessionKeysStore? fallbackKeys,
   required KeychainStore? keychainStore,
   Future<AiinConnectResult?> Function()? aiinConnectFn,
   Future<ModelsEndpointInfo> Function(String baseUrl, {required String apiKey})?
@@ -362,7 +359,7 @@ Future<bool> _runAiinDesktopConnect(
     registry: registry,
     service: service,
     lastConnectionStore: lastConnectionStore,
-    sessionKeysStore: sessionKeysStore ?? fallbackKeys,
+    sessionKeysStore: sessionKeysStore,
     keychainStore: keychainStore,
     result: result,
     aiinModelsFetcher: aiinModelsFetcher,
