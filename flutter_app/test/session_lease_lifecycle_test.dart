@@ -413,6 +413,31 @@ void main() {
   });
 
   test(
+    're-selecting a foreign-owned attached session reuses its loaded view',
+    () async {
+      final a = await persisted('a');
+      final b = await persisted('b');
+      await leases.installForeign(a);
+      final manager = buildManager();
+      final attached = await open(manager, a);
+      expect(attached.service.isRunningAgentAttached, isTrue);
+      final generation = attached.service.loadGeneration;
+      await open(manager, b);
+
+      await manager.switchTo('a');
+
+      expect(manager.activeId, 'a');
+      expect(attached.service.isRunningAgentAttached, isTrue);
+      expect(
+        attached.service.loadGeneration,
+        generation,
+        reason: 'same foreign owner needs no disk reload on switch',
+      );
+      expect(attached.service.runningAgentOwner?.bootId, 'foreign-boot');
+    },
+  );
+
+  test(
     'attached service reloads into a writer after foreign release',
     () async {
       final a = await persisted('a');

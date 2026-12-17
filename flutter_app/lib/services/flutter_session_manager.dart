@@ -1443,8 +1443,26 @@ final class FlutterSessionManager extends ChangeNotifier {
           if (selection != _selectionGeneration || _leaseRetryDisposed) {
             return false;
           }
-          // Re-loading through the ordinary loader also refreshes an already
-          // attached view when ownership moves between foreign hosts.
+          final previousOwner = service.runningAgentOwner;
+          final sameForeignOwner =
+              service.isRunningAgentAttached &&
+              previousOwner != null &&
+              previousOwner.host == error.lease.host &&
+              previousOwner.bootId == error.lease.bootId &&
+              previousOwner.pid == error.lease.pid;
+          if (sameForeignOwner) {
+            // Already a viewer attached to THIS owner: switching back to the
+            // row must be instant. Re-reading the whole transcript every
+            // activation made rapid session clicks take ~0.5s each.
+            service.attachToRunningAgent(
+              input: _runningAgentInputFor(metadata, service.env),
+              owner: error.lease,
+            );
+            return selection == _selectionGeneration;
+          }
+          // Ownership moved to a different foreign host (or this service was
+          // not attached yet): reload through the ordinary loader so the
+          // viewer follows the new writer.
           await _attachLoadedSession(service, metadata, error.lease);
           return selection == _selectionGeneration;
         }

@@ -24,6 +24,7 @@ import 'system_notice_tile.dart';
 import 'fa_glyphs.dart';
 import 'upload_utils.dart';
 import '../widgets/snackbars.dart';
+import 'asr_transcript.dart';
 import 'chat_composer_draft.dart';
 
 /// The chat composer: attachment chips + staging into the sandbox `uploads/`
@@ -483,8 +484,13 @@ class ChatComposerState extends State<ChatComposer>
       _micTranscribing = true;
     });
     try {
-      final transcript = await voiceInput.stopAndTranscribe();
-      if (!mounted || transcript == null || transcript.isEmpty) return;
+      final rawTranscript = await voiceInput.stopAndTranscribe();
+      if (!mounted || rawTranscript == null || rawTranscript.isEmpty) return;
+      final transcript = formatAsrTranscript(
+        rawTranscript,
+        speakerLabel: FaChatStrings.of(context).chatAsrSpeaker,
+      );
+      if (transcript.isEmpty) return;
       final current = _textController.text;
       final spacer = current.isNotEmpty && !current.endsWith(' ') ? ' ' : '';
       _textController.text = '$current$spacer$transcript';
