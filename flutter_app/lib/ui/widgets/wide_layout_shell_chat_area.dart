@@ -111,6 +111,11 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
   /// identity, model chip and quick-apps toggle.
   Widget _buildChatScreen(FahColors colors, FlutterManagedSession active) {
     return ChatScreen(
+      // A session switch must replace the transcript view state, not reuse
+      // the previous session's synced rows/scroll while the new service
+      // loads (delete fallback showed the deleted transcript under the new
+      // highlighted row).
+      key: ValueKey('chat-screen-${active.id}'),
       manager: widget.manager,
       sessionTitle: sessionDisplayTitle(),
       inputHeader: SubagentChatBadge(

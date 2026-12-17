@@ -277,6 +277,8 @@ void main() {
     expect(manager.activeId, fresh.id);
     expect(shell.selectedSessionId, fresh.id);
     expect(shell.selectedSessionId, manager.activeId);
+    expect(find.text('fresh text'), findsWidgets);
+    expect(find.text('gone text'), findsNothing);
     expect(shell.persistedSessions.map((m) => m.id), isNot(contains(gone.id)));
     expect(
       shell.persistedSessions.map((m) => m.id),

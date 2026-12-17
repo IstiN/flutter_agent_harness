@@ -863,7 +863,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
       persistedSessions = all;
       _jsonlNames = names;
     });
-    unawaited(_refreshChatProjection());
+    // The row list and the active transcript must settle from the SAME
+    // fresh snapshot: refreshing the projection in the background left
+    // the deleted row/preview visible while the center already switched
+    // to the fallback session.
+    await _refreshChatProjection();
   }
 
   /// The host path of the current project mount (null = Personal / no mount).
