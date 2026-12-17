@@ -198,6 +198,20 @@ extension AgentServiceSessions on AgentService {
   /// Waits until the agent becomes idle.
   Future<void> waitForIdle() => agent.waitForIdle();
 
+  /// Transitions an attached viewer into THIS process's writer after the
+  /// session manager has acquired the ownership lease. Clearing the forwarding
+  /// channel alone is not sufficient: attachment disarms inbox watching and
+  /// suppresses mailbox registration. A full session reload restores both in
+  /// [_resumeLoadedSession], then [startInboxWatcher] re-arms delivery.
+  Future<void> reloadAsSessionWriter(SessionMetadata metadata) async {
+    if (runningAgentInput == null) return;
+    runningAgentInput = null;
+    runningAgentOwner = null;
+    await loadSession(metadata);
+    if (subagentManagerValue != null) startInboxWatcher();
+    notify();
+  }
+
   /// Clears the in-memory transcript and starts a new session.
   Future<void> reset() async {
     // Any in-flight load/page/fold for the outgoing session goes stale.

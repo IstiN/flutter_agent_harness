@@ -2003,7 +2003,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       await relayOpen(sessionId);
       return;
     }
-    widget.manager.switchTo(sessionId);
+    await widget.manager.switchTo(sessionId);
   }
 
   /// Opens a persisted session row from the sidebar. On a hosted
