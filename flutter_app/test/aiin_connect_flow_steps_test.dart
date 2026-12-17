@@ -13,6 +13,7 @@ import 'package:fa/services/aiin_web_auth.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/services/session_keys_store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -48,16 +49,22 @@ MockClient _mockBackend() => MockClient((request) async {
   return http.Response('not found', 404);
 });
 
-Future<BuildContext> _pumpHost(WidgetTester tester) async {
+Future<BuildContext> _pumpHost(
+  WidgetTester tester, {
+  SessionKeysStore? sessionKeys,
+}) async {
   BuildContext? flowContext;
   await tester.pumpWidget(
     MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (context) {
-            flowContext = context;
-            return const SizedBox.shrink();
-          },
+      home: SessionKeysScope(
+        store: sessionKeys ?? SessionKeysStore.inMemory(),
+        child: Scaffold(
+          body: Builder(
+            builder: (context) {
+              flowContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
         ),
       ),
     ),
@@ -89,7 +96,8 @@ void main() {
     testWidgets('a completed OAuth round-trip connects and saves the '
         'provider', (tester) async {
       final registry = ProviderRegistry.inMemory();
-      final context = await _pumpHost(tester);
+      final sessionKeys = SessionKeysStore.inMemory();
+      final context = await _pumpHost(tester, sessionKeys: sessionKeys);
       final done = runAiinWebConnect(
         context: context,
         registry: registry,
@@ -125,7 +133,13 @@ void main() {
       final provider = registry.providers.single;
       expect(provider.baseUrl, aiinDefaultChatBaseUrl);
       expect(provider.modelId, 'moonshotai/kimi-k2');
+      expect(provider.kind, 'aiin');
       expect(registry.keyFor(provider.id), startsWith('sk-aiin-'));
+      final keyName = CustomProviderRegistry.keyNameFor(
+        provider.baseUrl,
+        providerName: provider.name,
+      );
+      expect(sessionKeys.valueOf(keyName), startsWith('sk-aiin-'));
     });
     testWidgets('a timeout falls back to the paste-key dialog and '
         'completes', (tester) async {
@@ -214,7 +228,8 @@ void main() {
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       final registry = ProviderRegistry.inMemory();
-      final context = await _pumpHost(tester);
+      final sessionKeys = SessionKeysStore.inMemory();
+      final context = await _pumpHost(tester, sessionKeys: sessionKeys);
       final done = runAiinConnectFlow(
         context: context,
         registry: registry,
@@ -256,6 +271,11 @@ void main() {
       expect(provider.name, 'user@aiin.by');
       expect(provider.modelId, 'moonshotai/kimi-k2');
       expect(registry.keyFor(provider.id), 'sk-aiin-desktop-000000000000');
+      final keyName = CustomProviderRegistry.keyNameFor(
+        provider.baseUrl,
+        providerName: provider.name,
+      );
+      expect(sessionKeys.valueOf(keyName), 'sk-aiin-desktop-000000000000');
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -274,6 +294,32 @@ void main() {
       await tester.pumpAndSettle();
       // SSO is the only path: what happened plus the diagnostic bundle —
       // and NO key-paste sheet.
+      expect(
+        find.textContaining('AIIN sign-in did not complete'),
+        findsOneWidget,
+      );
+      expect(find.text('AIIN API key'), findsNothing);
+      expect(await done, isFalse);
+      expect(registry.providers, isEmpty);
+      await tester.pump(const Duration(seconds: 8)); // expire the snacks
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a platform with no browser surface is a visible error — '
+        'never a paste sheet (gh-1044 I4)', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.fuchsia;
+      final registry = ProviderRegistry.inMemory();
+      final context = await _pumpHost(tester);
+      final done = runAiinConnectFlow(
+        context: context,
+        registry: registry,
+        service: null,
+        lastConnectionStore: LastConnectionStore.inMemory(),
+        aiinConnectFn: () async => null,
+      );
+      await tester.pumpAndSettle();
+      // SSO is the only path on a surface without a browser hop: a visible
+      // error — and NO key-paste sheet.
       expect(
         find.textContaining('AIIN sign-in did not complete'),
         findsOneWidget,

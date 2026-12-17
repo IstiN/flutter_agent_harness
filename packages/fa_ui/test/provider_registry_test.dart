@@ -109,6 +109,53 @@ void main() {
     );
   });
 
+  group('ProviderRegistry with the saved-keys fallback (web)', () {
+    test('load hydrates the entry-scoped AIIN key after a restart', () async {
+      final env = MemoryExecutionEnv();
+      final seed = await ProviderRegistry.load(env);
+      final entry = await seed.add(
+        name: 'AIIN',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin_flash',
+        kind: 'aiin',
+      );
+      final keyName = CustomProviderRegistry.keyNameFor(
+        entry.baseUrl,
+        providerName: entry.name,
+      );
+      final keys = SessionKeysStore.inMemory({keyName: 'sk-aiin-persisted'});
+
+      final reloaded = await ProviderRegistry.load(env, sessionKeys: keys);
+
+      expect(reloaded.keyFor(entry.id), 'sk-aiin-persisted');
+      expect(reloaded.providers.single.requiresKey, isTrue);
+      expect(reloaded.providers.single.kind, 'aiin');
+      expect(await reloaded.storedKeyFor(entry.id), 'sk-aiin-persisted');
+    });
+
+    test('remove revokes the entry-scoped saved-keys credential', () async {
+      final env = MemoryExecutionEnv();
+      final seed = await ProviderRegistry.load(env);
+      final entry = await seed.add(
+        name: 'AIIN',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin_flash',
+        kind: 'aiin',
+      );
+      final keyName = CustomProviderRegistry.keyNameFor(
+        entry.baseUrl,
+        providerName: entry.name,
+      );
+      final keys = SessionKeysStore.inMemory({keyName: 'sk-aiin-persisted'});
+      final registry = await ProviderRegistry.load(env, sessionKeys: keys);
+
+      await registry.remove(entry.id);
+
+      expect(registry.providers, isEmpty);
+      expect(keys.valueOf(keyName), isNull);
+    });
+  });
+
   group('ProviderRegistry with a Keychain backend', () {
     const channel = MethodChannel('fah/keychain');
     final backend = <String, String>{};
