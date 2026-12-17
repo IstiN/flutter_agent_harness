@@ -280,6 +280,59 @@ void main() {
       },
     );
 
+    test(
+      'migrates a persisted host transcription wire without touching user providers',
+      () async {
+        final env = MemoryExecutionEnv();
+        final registry = await ProviderRegistry.load(env);
+        final mediaModels = MediaModelsStore.inMemory();
+        await mediaModels.setOverride(
+          'transcription',
+          const MediaSlotOverride(
+            providerKind: 'openai-completions',
+            baseUrl: 'https://api.ain.example/v1',
+            modelId: 'aiin/aiin_transcribe',
+            apiKeyName: 'AIN_HOST',
+            providerId: 'host',
+          ),
+        );
+        await mediaModels.setOverride(
+          'musicGeneration',
+          const MediaSlotOverride(
+            providerKind: 'openai-completions',
+            baseUrl: 'https://user.example/v1',
+            modelId: 'user/music',
+            apiKeyName: 'USER_KEY',
+            providerId: 'user-provider',
+          ),
+        );
+        final section = _section();
+        (section['mediaSlots'] as Map<String, Object?>)['transcription'] = {
+          'model': 'aiin/aiin_transcribe',
+          'wire': 'chatCompletionsAudio',
+        };
+        (section['mediaSlots'] as Map<String, Object?>)['musicGeneration'] = {
+          'model': 'host/music',
+        };
+        await resolveHostSession(
+          productConfig: _product(section: section),
+          registry: registry,
+          taskModels: TaskModelsStore.inMemory(),
+          mediaModels: mediaModels,
+          bridge: _FakeBridge({'aiin_agent_session': 'k'}),
+        );
+        final migrated = mediaModels.overrideFor('transcription')!;
+        expect(migrated.providerId, 'host');
+        expect(migrated.wire, TranscriptionWire.chatCompletionsAudio);
+        expect(migrated.modelId, 'aiin/aiin_transcribe');
+        // A user-owned provider override keeps its legacy dialect.
+        final user = mediaModels.overrideFor('musicGeneration')!;
+        expect(user.providerId, 'user-provider');
+        expect(user.modelId, 'user/music');
+        expect(user.wire, TranscriptionWire.whisperMultipart);
+      },
+    );
+
     test('no bridge on the platform default is safe (non-web boot)', () async {
       final env = MemoryExecutionEnv();
       final registry = await ProviderRegistry.load(env);
