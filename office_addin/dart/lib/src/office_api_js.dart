@@ -31,6 +31,12 @@ external JSAny? _applyFn(JSFunction fn, JSAny? thisArg, JSArray args);
 @JS('Office.onReady')
 external JSPromise<JSAny?> _officeOnReady(JSAny? info);
 
+@JS('Office.initialize')
+external JSFunction? get _officeInitialize;
+
+@JS('Office.initialize')
+external set _officeInitialize(JSFunction? handler);
+
 @JS('Office')
 external JSObject? get _officeRoot;
 
@@ -135,24 +141,41 @@ final class JsOfficeApi implements OfficeApi {
   });
 
   Future<void> _doOnReady() async {
-    if (_officeRoot == null) {
+    final root = _officeRoot;
+    if (root == null) {
       throw OfficeApiException(
         'office_unavailable',
         'Office.js failed to load',
       );
     }
     Object? info;
+    // Office supports TWO official initialization channels. Some host
+    // combinations deliver initialize even when the onReady Promise stays
+    // pending; either one is a real host handshake and must unlock the
+    // same live tool surface. Preserve any pre-existing single handler.
+    final initialized = Completer<JSAny?>();
+    final previousInitialize = _officeInitialize;
+    void onInitialize(JSAny? reason) {
+      if (initialized.isCompleted) return;
+      final context = _obj(_prop(root, 'context'));
+      initialized.complete(context == null ? null : _prop(context, 'host'));
+    }
+
+    _officeInitialize = onInitialize.toJS;
     try {
-      info = (await _officeOnReady(
-        null,
-      ).toDart.timeout(_readyTimeout)).dartify();
+      info = (await Future.any<JSAny?>([
+        _officeOnReady(null).toDart,
+        initialized.future,
+      ]).timeout(_readyTimeout))?.dartify();
     } on TimeoutException {
       throw OfficeApiException(
         'office_unavailable',
-        'Office.js failed to load',
+        'Office.onReady and Office.initialize timed out',
       );
+    } finally {
+      _officeInitialize = previousInitialize;
     }
-    _hostName = info is Map ? _s(info['host']) : null;
+    _hostName = info is Map ? _s(info['host']) : _s(info);
     _readyFired = true;
   }
 

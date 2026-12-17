@@ -393,6 +393,76 @@ grep -q "target override: v0.0.0-test" "$work/pinfix-override.log" || {
   echo "FAIL (pin-gate 5c): target override not logged:"; cat "$work/pinfix-override.log"; exit 1
 }
 echo "ok  (pin-gate 5c): FA_PIN_TARGET verifies a concrete tag past a stale marker"
+# ── pin-gate 5d/5e: transient vs persistent HTTP 5xx during provenance ─────
+# pr-2790 CI: GitHub served a transient 504 for v1.0.887/SHA256SUMS and the
+# gate failed E_PIN_PROVENANCE_MISSING although the signed asset WAS
+# published (the marker/PINNED_VERSION fetch succeeded moments earlier).
+# The gate must retry TRANSIENT server errors (408/429/5xx) and must STILL
+# fail closed when the error persists (real 404/absent assets are covered
+# by the 5c file:// fixtures above).
+flaky_py="$work/flaky_server.py"
+cat > "$flaky_py" <<'PY'
+import http.server, os, socketserver, sys
+os.chdir(sys.argv[1])
+port_file, flaky_limit = sys.argv[2], int(sys.argv[3])
+hits = {"n": 0}
+class H(http.server.SimpleHTTPRequestHandler):
+  def do_GET(self):
+    if self.path.endswith("/SHA256SUMS"):
+      hits["n"] += 1
+      if hits["n"] <= flaky_limit:
+        self.send_error(504, "flaky gateway (fixture)")
+        return
+    super().do_GET()
+  def log_message(self, *a): pass
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", 0), H) as srv:
+  with open(port_file, "w") as f:
+    f.write(str(srv.server_address[1]))
+  srv.serve_forever()
+PY
+start_flaky() { # start_flaky <initial-504-count>
+  : > "$work/flaky.port"
+  python3 "$flaky_py" "$work/pinrels" "$work/flaky.port" "$1" &
+  flaky_pid=$!
+  i=0
+  while [ ! -s "$work/flaky.port" ] && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done
+  [ -s "$work/flaky.port" ] || { echo "FAIL (pin-gate 5d): flaky fixture server did not start"; exit 1; }
+}
+stop_flaky() { kill "$flaky_pid" 2>/dev/null || true; wait "$flaky_pid" 2>/dev/null || true; }
+
+# 5d: SHA256SUMS 504s ONCE, then the real signed bytes → retry, gate passes
+start_flaky 1
+set +e
+FA_PIN_CONFIG="$work/pinfix/config.yaml" FA_PIN_INSTALLER="$work/pinfix/install.sh" \
+  FA_PIN_RELEASE_BASE="http://127.0.0.1:$(cat "$work/flaky.port")" \
+  sh "$PIN_GATE" > "$work/pinfix-flaky-then-good.log" 2>&1
+s=$?
+set -e
+stop_flaky
+if [ "$s" -ne 0 ]; then
+  echo "FAIL (pin-gate 5d): transient 504 not retried — gate failed (exit $s):"
+  cat "$work/pinfix-flaky-then-good.log"; exit 1
+fi
+grep -q "publishes SHA256SUMS + signature" "$work/pinfix-flaky-then-good.log" || {
+  echo "FAIL (pin-gate 5d): provenance not verified after retry:"; cat "$work/pinfix-flaky-then-good.log"; exit 1
+}
+echo "ok  (pin-gate 5d): a transient 504 on SHA256SUMS is retried, gate passes"
+
+# 5e: SHA256SUMS 504s FOREVER → still fail closed with E_PIN_PROVENANCE_MISSING
+start_flaky 999
+set +e
+FA_PIN_CONFIG="$work/pinfix/config.yaml" FA_PIN_INSTALLER="$work/pinfix/install.sh" \
+  FA_PIN_RELEASE_BASE="http://127.0.0.1:$(cat "$work/flaky.port")" \
+  sh "$PIN_GATE" > "$work/pinfix-flaky-always.log" 2>&1
+s=$?
+set -e
+stop_flaky
+if [ "$s" -eq 0 ] || ! grep -q "E_PIN_PROVENANCE_MISSING" "$work/pinfix-flaky-always.log"; then
+  echo "FAIL (pin-gate 5e): persistent 504 not caught fail-closed (exit $s):"
+  cat "$work/pinfix-flaky-always.log"; exit 1
+fi
+echo "ok  (pin-gate 5e): persistent 5xx still fails closed (E_PIN_PROVENANCE_MISSING)"
 
 # ── contract 6: pin_release.sh — marker arithmetic + fixture end-to-end ─────
 # scripts/pin_release.sh advances the vpinned marker to a freshly signed

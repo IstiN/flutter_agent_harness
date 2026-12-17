@@ -30,6 +30,13 @@ declare global {
     __fahFsSet?: (items: Record<string, unknown>) => Promise<null>;
     __fahFsGetAll?: () => Promise<Record<string, unknown>>;
     __fahBootDone?: boolean;
+    __fahE2eSeed?: Promise<void>;
+    __officeOnReadyCalls?: number;
+    __officeInitializeCalls?: number;
+    __officeInitializeFired?: number;
+    __officeInitializeHandler?: unknown;
+    __officeInitializePre?: unknown;
+    __officeInitializePreCalls?: number;
     __inlineRan?: boolean;
   }
 }
@@ -63,8 +70,48 @@ const OFFICE_MOCK = `(() => {
 
 type Boot = { console: string[]; pageErrors: string[] };
 
+// A real Office initialization surface whose PROMISE never completes, but
+// whose legacy (still official) initialize event fires. Regression for the
+// deployed 60 s pending → unavailable handshake: either official channel
+// proves readiness; the tools must not depend on the Promise alone.
+const INITIALIZE_ONLY_MOCK = `(() => {
+  const item = { itemId: 'e2e-item-1', itemType: 'message', attachments: [] };
+  window.__officeOnReadyCalls = 0;
+  window.__officeInitializeCalls = 0;
+  window.__officeInitializeFired = 0;
+  window.Office = {
+    onReady: () => {
+      window.__officeOnReadyCalls++;
+      return new Promise(() => {});
+    },
+    get initialize() {
+      return window.__officeInitializeHandler;
+    },
+    set initialize(fn) {
+      window.__officeInitializeCalls++;
+      window.__officeInitializeHandler = fn;
+      if (typeof fn === 'function') {
+        setTimeout(() => {
+          window.__officeInitializeFired++;
+          fn('documentOpened');
+        }, 0);
+      }
+    },
+    context: { host: 'Outlook', mailbox: { item } },
+  };
+  // AC2 (gh-2787): seed a REAL pre-existing initialize consumer before
+  // the app boots — a plain field write, because the setter above would
+  // auto-fire it. The adapter must capture this exact function and
+  // restore it after its probe.
+  window.__officeInitializePreCalls = 0;
+  window.__officeInitializePre = () => {
+    window.__officeInitializePreCalls = (window.__officeInitializePreCalls ?? 0) + 1;
+  };
+  window.__officeInitializeHandler = window.__officeInitializePre;
+})()`;
+
 /** Boots the app pane: Office mocked, CDN stubbed, console captured. */
-async function openAppPane(page: Page): Promise<Boot> {
+async function openAppPane(page: Page, officeMock = OFFICE_MOCK): Promise<Boot> {
   const lines: string[] = [];
   const pageErrors: string[] = [];
   page.on('console', (m: ConsoleMessage) => lines.push(`[${m.type()}] ${m.text()}`));
@@ -75,9 +122,52 @@ async function openAppPane(page: Page): Promise<Boot> {
   await page.route('https://appsforoffice.microsoft.com/**', (route) =>
     route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* mocked by e2e */' }),
   );
-  await page.addInitScript(OFFICE_MOCK);
+  await page.addInitScript(officeMock);
   await page.goto(`${APP_URL}?t=${Date.now()}`, { waitUntil: 'load' }); // cache-bust: the static server sends Last-Modified
   return { console: lines, pageErrors };
+}
+
+/** Seeds a restorable keyless connection before the app bootstrap runs. */
+async function seedKeylessConnection(page: Page) {
+  const providers = JSON.stringify({
+    version: 1,
+    providers: [{
+      id: 'p1', name: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1',
+      modelId: 'llama3', provenance: 'local',
+    }],
+  });
+  const connection = JSON.stringify({
+    version: 1,
+    connection: {
+      providerKind: 'openai-completions', modelId: 'llama3',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+    },
+  });
+  const snapshot = JSON.stringify({
+    version: 2,
+    dirs: ['/'],
+    files: [providers, connection].map((text, index) => ({
+      path: index === 0 ? '/providers.json' : '/last_connection.json',
+      data: Buffer.from(text).toString('base64'),
+    })),
+  });
+  await page.addInitScript((raw) => {
+    window.__fahE2eSeed = new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('fah_web_fs', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('snapshots');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const txn = req.result.transaction('snapshots', 'readwrite');
+        txn.objectStore('snapshots').put(raw, 'sandbox');
+        txn.oncomplete = () => resolve();
+        txn.onerror = () => reject(txn.error);
+      };
+    });
+  }, snapshot);
+  await page.route('**/flutter_bootstrap.js', async (route) => {
+    await page.evaluate(() => window.__fahE2eSeed);
+    await route.continue();
+  });
 }
 
 /** Waits until the Flutter engine attached its view (JS context up). */
@@ -102,6 +192,24 @@ async function firstFrame(page: Page) {
   });
 }
 
+/** Decodes logs/app.log out of the persisted `sandbox` envelope record
+ * (fs_store.js → IndexedDB `snapshots` store, key `sandbox`): AppLog.i
+ * never reaches the browser console — it persists into the sandbox FS,
+ * base64 inside the envelope's `files` list. The office-readiness beacon
+ * (gh-2787 AC4 evidence) is only observable through this record. */
+async function readSandboxAppLog(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const all = (await window.__fahFsGetAll?.()) ?? {};
+    const raw = all['sandbox'];
+    if (typeof raw !== 'string') return '';
+    const envelope = JSON.parse(raw) as {
+      files?: { path: string; data: string }[];
+    };
+    const entry = envelope.files?.find((f) => f.path.endsWith('logs/app.log'));
+    return entry ? atob(entry.data) : '';
+  });
+}
+
 // NOTE: the office branch itself (FA_HOST=office → outlook.* registry) is
 // compile-time-flagged and pinned by flutter_app's office_wiring_test;
 // canvaskit cannot drive the first-run provider config that would light
@@ -118,6 +226,50 @@ test('app pane boots the fa app inside the office host (zero page errors)', asyn
     })
     .toBe(1);
   expect(boot.pageErrors, `page errors: ${boot.pageErrors.join(' | ')}`).toEqual([]);
+});
+
+test('Office.initialize readies the live pane when onReady hangs', async ({ page }) => {
+  await seedKeylessConnection(page);
+  const boot = await openAppPane(page, INITIALIZE_ONLY_MOCK);
+  await firstFrame(page);
+
+  // Two assignments = install our handler, then restore the previous one
+  // AFTER the initialize completion won the race. A hanging adapter would
+  // stay at one and never restore the pre-existing handler.
+  await expect.poll(
+    () => page.evaluate(() => window.__officeInitializeCalls ?? 0),
+    { timeout: 20_000 },
+  ).toBe(2);
+  // AC2: the mock seeded a REAL pre-existing initialize handler before
+  // boot (not just the undefined case) — the adapter must restore that
+  // exact function, and the host must still deliver initialize to it.
+  expect(
+    await page.evaluate(
+      () => window.__officeInitializeHandler === window.__officeInitializePre,
+    ),
+  ).toBe(true);
+  await expect.poll(
+    () => page.evaluate(() => window.__officeInitializeFired ?? 0),
+    { timeout: 20_000 },
+  ).toBeGreaterThanOrEqual(1);
+  await expect.poll(
+    () => page.evaluate(() => window.__officeInitializePreCalls ?? 0),
+    { timeout: 20_000 },
+  ).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => window.__officeOnReadyCalls)).toBe(1);
+  expect(boot.pageErrors, `page errors: ${boot.pageErrors.join(' | ')}`).toEqual([]);
+
+  // AC4 evidence (gh-2787): the deployed pane must reach
+  // `stage=ready attempts=1 installed=true` — the handshake won on the
+  // FIRST bounded attempt AND the outlook.* late family actually
+  // installed. The gh-2680-class ready-without-install mismatch (a
+  // missed watch / detached gate that unlocks readiness but never
+  // registers the tools) would leave every beacon line `installed=false`
+  // and fail this poll. The beacon lives in the sandbox FS
+  // (logs/app.log), not the console — see readSandboxAppLog.
+  await expect
+    .poll(() => readSandboxAppLog(page), { timeout: 30_000 })
+    .toMatch(/office-readiness\] \w+ stage=ready attempts=1 installed=true/);
 });
 
 test('legacy /outlook/index.html redirects to the app pane', async ({ page }) => {
