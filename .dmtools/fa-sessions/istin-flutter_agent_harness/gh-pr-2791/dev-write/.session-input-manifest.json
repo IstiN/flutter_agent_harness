@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-17T03:44:19.931Z",
+  "ticketKey": "pr-2791",
+  "headSha": "1bad23146a2a23948094a7b4d3c92631d7b4da96",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:3c37c7f74128be28",
+      "size": 99
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:8077d4c6a83ca9ec",
+      "size": 42624
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:c3b832bcbc965d15",
+      "size": 338775
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:0e9acc8aeaecd2d6",
+      "size": 318
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:7f0c2ecec475354f",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:4107d4cfcbc0e7f9",
+      "size": 7266
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1bb4536f67b38de8",
+      "size": 3959
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:7edbbf539e493e35",
+      "size": 2032
+    },
+    "request.md": {
+      "hash": "fnv1a64:956b2083b6cd9fb4",
+      "size": 1677
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:c1de5152bf577586",
+      "size": 622
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:5cf8959ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:d11bc572fd278e80",
+      "size": 1753
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:956b2083b6cd9fb4",
+      "size": 1677
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The AIIN web key-persistence fix is sound: connect flows now resolve the scoped saved-keys store, registry boot hydration probes the CLI's canonical key-slot candidates with Keychain winning on conflict, and AIIN entries retain `kind: 'aiin'`. Verified locally: `provider_registry_test.dart` 19/19, `aiin_connect_flow_steps_test.dart` + `main_bootstrap_test.dart` 26/26, analyzer clean on all changed files.\n\n**Key Issues**: none blocking. Two polish notes (digest, no threads opened):\n- `packages/fa_ui/lib/src/stores/provider_registry.dart:80` — `CustomProvider.kind` doc still lists only `chatgpt-codex`/`copilot`/`dial`; `'ain'` is now a persisted value written by the AIIN flow — extend the example list.\n- `flutter_app/lib/services/aiin_connect_flow.dart:226,365` — the mobile/desktop facades still resolve `SessionKeysScope.maybeOf` as `fallbackKeys`, which `_completeAiinConnect` now resolves itself; one of the two resolutions could be dropped.\n\n**Next Steps**:\n1. None required for merge — the two digest notes are opportunistic polish for a follow-up."
+    },
+    {
+      "id": "thread-2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "# Reply — thread 1 (Automated Code Review — APPROVE, digest polish notes)\n\nThanks for the APPROVE and the two digest notes. Both are picked up in this lap — they were cheap and live in files this PR already touches.\n\n**Note 1 — `packages/fa_ui/lib/src/stores/provider_registry.dart` (`CustomProvider.kind` doc):**\nFixed. The doc example list now reads `chatgpt-codex`, `copilot`, `dial`, `aiin` — matching the value the AIIN flow persists (`kind: 'aiin'` in `_registerAiinProvider` and the `_reauthenticateAiin` re-registration). Doc-only change, no behavior.\n\n**Note 2 — `flutter_app/lib/services/aiin_connect_flow.dart` (facade `SessionKeysScope.maybeOf` fallback):**\nFixed as you suggested: the redundant facade-level resolution is dropped and `_completeAiinConnect`'s own resolution (this PR's `sessionKeysStore ?? SessionKeysScope.maybeOf(context)`) is now the single authority. Removed:\n- `_dispatchAiinConnectFlow`: `final fallbackKeys = SessionKeysScope.maybeOf(context)` and the `sessionKeysStore: sessionKeysStore ?? fallbackKeys` threading into the mobile and desktop branches;\n- `_runAiinDesktopConnect`: the `required SessionKeysStore? fallbackKeys` parameter and its `?? fallbackKeys` at the `_completeAiinConnect` call.\n\nBehavior-preserving: every surface path (web, desktop, mobile) funnels into `_completeAiinConnect`, which resolves the same scope from the same `BuildContext` when no store is passed. Verified with the existing + extended tests below (all green before and after the removal).\n\n**Tests (TDD):**\n- Extended the desktop end-to-end test (`aiin_connect_flow_steps_test.dart`, \"a successful sign-in picks a model and saves the provider\") to pump a known `SessionKeysStore` and assert the entry-scoped key lands in it (`sessionKeys.valueOf(keyName)`), proving the desktop hop still persists through the scoped store after the facade resolution is gone. Green before and after the removal.\n- `flutter test test/provider_registry_test.dart` (packages/fa_ui): 19/19.\n- `flutter test test/aiin_connect_flow_steps_test.dart test/main_bootstrap_test.dart` (flutter_app): 26/26.\n- `dart analyze` on the three touched files: no new issues (the two `deprecated_member_use` infos in the test file predate this PR — pre-existing import).\n- `dart format --set-exit-if-changed`: clean on all touched files."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:4be908ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The AIIN web key-persistence fix is sound: connect flows now resolve the scoped saved-keys store, registry boot hydration probes the CLI's canonical key-slot candidates with Keychain winning on conflict, and AIIN entries retain `kind: 'aiin'`. Verified locally: `provider_registry_test.dart` 19/19, `aiin_connect_flow_steps_test.dart` + `main_bootstrap_test.dart` 26/26, analyzer clean on all changed files.\n\n**Key Issues**: none blocking. Two polish notes (digest, no threads opened):\n- `packages/fa_ui/lib/src/stores/provider_registry.dart:80` — `CustomProvider.kind` doc still lists only `chatgpt-codex`/`copilot`/`dial`; `'ain'` is now a persisted value written by the AIIN flow — extend the example list.\n- `flutter_app/lib/services/aiin_connect_flow.dart:226,365` — the mobile/desktop facades still resolve `SessionKeysScope.maybeOf` as `fallbackKeys`, which `_completeAiinConnect` now resolves itself; one of the two resolutions could be dropped.\n\n**Next Steps**:\n1. None required for merge — the two digest notes are opportunistic polish for a follow-up."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:e74d4fee",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply — thread 1 (Automated Code Review — APPROVE, digest polish notes)\n\nThanks for the APPROVE and the two digest notes. Both are picked up in this lap — they were cheap and live in files this PR already touches.\n\n**Note 1 — `packages/fa_ui/lib/src/stores/provider_registry.dart` (`CustomProvider.kind` doc):**\nFixed. The doc example list now reads `chatgpt-codex`, `copilot`, `dial`, `aiin` — matching the value the AIIN flow persists (`kind: 'aiin'` in `_registerAiinProvider` and the `_reauthenticateAiin` re-registration). Doc-only change, no behavior.\n\n**Note 2 — `flutter_app/lib/services/aiin_connect_flow.dart` (facade `SessionKeysScope.maybeOf` fallback):**\nFixed as you suggested: the redundant facade-level resolution is dropped and `_completeAiinConnect`'s own resolution (this PR's `sessionKeysStore ?? SessionKeysScope.maybeOf(context)`) is now the single authority. Removed:\n- `_dispatchAiinConnectFlow`: `final fallbackKeys = SessionKeysScope.maybeOf(context)` and the `sessionKeysStore: sessionKeysStore ?? fallbackKeys` threading into the mobile and desktop branches;\n- `_runAiinDesktopConnect`: the `required SessionKeysStore? fallbackKeys` parameter and its `?? fallbackKeys` at the `_completeAiinConnect` call.\n\nBehavior-preserving: every surface path (web, desktop, mobile) funnels into `_completeAiinConnect`, which resolves the same scope from the same `BuildContext` when no store is passed. Verified with the existing + extended tests below (all green before and after the removal).\n\n**Tests (TDD):**\n- Extended the desktop end-to-end test (`aiin_connect_flow_steps_test.dart`, \"a successful sign-in picks a model and saves the provider\") to pump a known `SessionKeysStore` and assert the entry-scoped key lands in it (`sessionKeys.valueOf(keyName)`), proving the desktop hop still persists through the scoped store after the facade resolution is gone. Green before and after the removal.\n- `flutter test test/provider_registry_test.dart` (packages/fa_ui): 19/19.\n- `flutter test test/aiin_connect_flow_steps_test.dart test/main_bootstrap_test.dart` (flutter_app): 26/26.\n- `dart analyze` on the three touched files: no new issues (the two `deprecated_member_use` infos in the test file predate this PR — pre-existing import).\n- `dart format --set-exit-if-changed`: clean on all touched files."
+    }
+  ]
+}
