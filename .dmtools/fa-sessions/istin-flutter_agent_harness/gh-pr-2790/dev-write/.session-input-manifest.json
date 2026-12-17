@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-17T06:17:31.751Z",
+  "ticketKey": "pr-2790",
+  "headSha": "0365b53858b19c36bc278202de26e798e3c75374",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:99e181e25c200b5a",
+      "size": 1474
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:2c2f1d932c98d25b",
+      "size": 601
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:376afbdbfb9b0fd2",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:6407dcf162283710",
+      "size": 10652
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:2a70cdda9ca4ea5a",
+      "size": 1693
+    },
+    "request.md": {
+      "hash": "fnv1a64:c7a23c8813a6e33f",
+      "size": 1329
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:121ca801c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:5576bae9e642872e",
+      "size": 1398
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:c7a23c8813a6e33f",
+      "size": 1329
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:f2e82094",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc7FVs5J` — AC4 evidence pin + AC2 pre-existing-handler seed\n\nFixed in commit `6fc544b01a` (`office_addin/e2e/office-webview.spec.ts` only — production code untouched, because the finding is a regression-evidence gap, not a product bug, as the thread itself notes).\n\n## AC4 — the ticket's exact beacon evidence is now pinned\n\nThe same initialize-only regression (`Office.initialize readies the live pane when onReady hangs`) now polls the sandbox FS for the beacon line the ticket mandates:\n\n- New `readSandboxAppLog()` helper decodes `logs/app.log` out of the `sandbox` envelope record returned by the existing `__fahFsGetAll()` helper (`fs_store.js` → IndexedDB `snapshots` store; AppLog.i never reaches the browser console — the thread's implementation note was exactly right).\n- The test requires a line matching `/office-readiness\\] \\w+ stage=ready attempts=1 installed=true/` within 30 s, on **Chromium and WebKit**.\n- That `installed=` field is emitted from `toolsAvailability.hasLateFamily('outlook')` (`flutter_app/lib/services/agent_service_office_readiness.dart::_logReadiness`) — the actual late-family adoption observable — so the gh-2680-class ready-without-install mismatch (initialize unlocks readiness but the `outlook.*` family never lands) now fails this test instead of passing green.\n\n## AC2 — a REAL pre-existing `Office.initialize` handler is seeded\n\n`INITIALIZE_ONLY_MOCK` now installs a real pre-existing initialize consumer before boot (`window.__officeInitializePre`, a plain field write — the setter would auto-fire it). The test asserts:\n\n- the adapter restored **that exact function** (`__officeInitializeHandler === __officeInitializePre`),\n- the host still delivered initialize to it afterwards (`__officeInitializePreCalls >= 1` — the restore assignment re-fires it through the mock's setter),\n- beyond the existing install+restore setter-count check (`__officeInitializeCalls === 2`) — the `undefined`-previous case alone no longer carries AC2.\n\n## Verification (TDD)\n\n- **GREEN (deployed artifact, both engines):** `Office.initialize readies the live pane when onReady hangs` passes on Chromium and WebKit against the assembled `build/pages/root/outlook` bundle.\n- **RED proof (mutation):** with a temporary mutation disabling BOTH late-install paths (`agent_service_host_builder.dart` construction-time list + `_installOfficeSurface`), the handshake assertions still pass (`calls=2`, restored identity, `preCalls >= 1`, `onReady=1`, zero page errors) and **only** the new beacon poll fails at its 30 s timeout — every beacon line reads `installed=false`. Deterministic across the retry. Mutations reverted; `dart analyze` on both touched files clean.\n- **Full suite:** 14/14 Playwright tests, Chromium + WebKit, against the restored production bundle.\n- `dart analyze` (`office_addin/dart`) clean; 64/64 `dart test` unchanged.\n\nAC5 note unchanged: real Outlook E2E-READY-1 / E2E-MAIL-1 after deploy is still required before calling the production incident resolved — not claimed here."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:553738ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The `Office.initialize` fallback is correct and fully verified locally (`dart analyze` clean, 64/64 `dart test`, CI green incl. both new Playwright legs) — one rework item: the new regression does not yet pin the ticket AC4 evidence (`stage=ready attempts=1 installed=true`), so the gh-2680-class ready-without-install mismatch would still pass it.\n\n**Key Issues**:\n- ⚠️ `office_addin/e2e/office-webview.spec.ts:219` — AC4 regression gap: assert the readiness beacon (`attach stage=ready attempts=1 installed=true`) via `__fahFsGetAll()` (AppLog persists to the sandbox FS, not the console), and pin AC2's pre-existing-initialize-handler preserve path — the mock never seeds one. Details in the inline thread.\n- 🪶 digest: `scripts/check_install_pin.sh:55` — the wget branch omits `500` from `--retry-on-http-error` (curl retries transient 500s; the wget path still fails closed, just sooner).\n- Note: commits `56a31a423a` (install-pin retry) and `7c3a847cfb` (golden re-capture) are outside the ticket scope and absent from the PR description — both look legitimate (selftest gates 5d/5e; golden-regen loop converged), just mention them.\n\n**Next Steps**:\n1. Add the AC4 beacon assertion (`stage=ready attempts=1 installed=true`, Chromium + WebKit) and seed a pre-existing `Office.initialize` handler in the mock.\n2. Optionally add `500` to the wget retry list.\n3. Real Outlook E2E-READY-1 / E2E-MAIL-1 after deploy remains mandatory per AC5 — correctly not claimed yet."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:ba69472b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The new AC4 regression does not pin the ticket's required evidence — `stage=ready attempts=1 installed=true`**\n\nTicket gh-2787 AC4 (`input/gh-2787/ticket.md`, \"Required fix / acceptance\" item 4) demands: *\"Browser deployed-artifact regression: `onReady` hangs, `initialize` fires → `stage=ready attempts=1 installed=true`, in Chromium and WebKit.\"*\n\nThe delivered test proves the handshake mechanics — with this mock (never-rejecting `onReady`, never-resolving Promise) seeing **2** setter calls within the 20 s polls can only follow a completed handshake, since a timeout restores at 60 s — but it never asserts:\n\n- the readiness beacon line `attach stage=ready attempts=1 installed=true`, and\n- that the `outlook.*` late tool family actually installed.\n\nThat second point matters because the #2680 lineage this ticket extends exists precisely for the **ready-without-install mismatch**: a regression where `Office.initialize` unlocks readiness but the late tool-family install fails (missed readiness watch, detached gate) still passes this test green.\n\nImplementation note for the fix: `AppLog.i` lines do **not** reach the browser console (they persist to the web sandbox FS, `logs/app.log`) — so asserting through `boot.console` alone will not see the beacon. Poll the existing `__fahFsGetAll()` helper for the beacon content (or mirror the beacon to the console in the office build), e.g. expect it to contain `stage=ready`, `attempts=1` and `installed=true`.\n\nSame test, same lap — AC2 is only half-pinned too: *\"Preserve any pre-existing `Office.initialize` handler\"* is exercised only for the `undefined` case, because `INITIALIZE_ONLY_MOCK` never seeds a pre-existing handler, so the `previousInitialize` capture/restore path never carries a real function. Seed one in the mock before boot and assert it is restored after the handshake.\n\nNot 🚨 because the production fix itself is correct and verified (`dart analyze` clean, 64/64 `dart test`, CI green including both delivered Playwright legs); this tightens the regression to the exact evidence the ticket mandates."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:78e85065",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework commit (`f34ed62ef6`) closes the round-1 ⚠️ thread (F1) exactly as asked — the AC4 beacon `attach stage=ready attempts=1 installed=true` is now polled from the sandbox-FS app log (`readSandboxAppLog()`, format verified against `persistent_web_env.dart`'s base64 files-list envelope) on Chromium + WebKit, and AC2's preserve path now seeds a REAL pre-existing `Office.initialize` handler and asserts restored identity + delivery. Re-verified this round: `dart analyze` clean, 64/64 `dart test`, CI green on head `c5c986573b` (zero failures; js/typescript analyze pass).\n\n**Key Issues**:\n- F1 ✅ fixed — registry disposition: `fixed` (beacon poll + pre-existing-handler seed, spec-only, production code untouched). Note for traceability: the thread reply cites commit `6fc544b01a`, but the rework landed on the head as `f34ed62ef6` (same content, rebased through the origin/main merge).\n- 🪶 digest: `scripts/check_install_pin.sh:55` — the wget branch omits `500` from `--retry-on-http-error` (curl retries transient 500s; the wget path still fails closed, just sooner).\n- The `ci.yml`/`duration_budget_tracker.py` hunks in the re-review scope arrived from origin/main (#2789) via the merge and are not PR-authored — no findings raised on them here.\n\n**Next Steps**:\n1. Merge — no rework items remain. Real Outlook E2E-READY-1 / E2E-MAIL-1 after deploy stays mandatory per AC5 (correctly not claimed yet); the office-addin workflow is dispatch/nightly-triggered, so its first CI run of the new assertions lands post-merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-17:bc3bb72f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The `Office.initialize` fallback is correct and independently re-verified on head `c5c986573b`: `dart analyze office_addin/dart` clean, `dart test` 64/64, both touched shell scripts parse; the round-1 ⚠️ (AC4 beacon + AC2 pre-existing-handler evidence) is confirmed fixed in the delivered spec. No blocking or important findings remain.\n\n**Key Issues**:\n- ✅ F1 fixed (verified on head): `office-webview.spec.ts` polls the sandbox-FS app log for `office-readiness] attach stage=ready attempts=1 installed=true` (format matches `app_log.dart:54` + `_logReadiness`, `installed` = the real late-family adoption) on Chromium + WebKit, and seeds/asserts a REAL pre-existing `Office.initialize` handler restore (`__officeInitializePre` identity + delivery).\n- 💡 digest: `scripts/check_install_pin.sh:65` — the wget branch omits `500` from `--retry-on-http-error` while the `fetch()` comment claims 408/429/5xx; curl retries transient 500s, wget still fails closed, just sooner.\n- 🪶 digest: `office_addin/e2e/office-webview.spec.ts:237` — the comment \"a hanging adapter would stay at one and never restore\" is imprecise: the 60 s timeout's `finally` also restores (setter call 2); what actually discriminates success is the 20 s poll window vs the 60 s bounded timeout.\n- Note: commits `56a31a423a` (install-pin retry) and `7c3a847cfb` (golden-regen LFS pointers) stay outside the ticket scope — legitimate, previously acknowledged; selftest gates 5d/5e cover the retry behavior including the fail-closed path.\n\n**Next Steps**:\n1. Merge — no rework items remain.\n2. Real Outlook E2E-READY-1 / E2E-MAIL-1 after deploy stays mandatory per AC5 (correctly not claimed yet).\n3. The office-addin workflow is dispatch/nightly-triggered — the new regression's first CI run lands post-merge."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-17:792d1f1e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2026-12-17T05:43:55.353Z"
+    }
+  ]
+}
