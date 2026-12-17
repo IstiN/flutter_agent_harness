@@ -35,6 +35,8 @@ declare global {
     __officeInitializeCalls?: number;
     __officeInitializeFired?: number;
     __officeInitializeHandler?: unknown;
+    __officeInitializePre?: unknown;
+    __officeInitializePreCalls?: number;
     __inlineRan?: boolean;
   }
 }
@@ -97,6 +99,15 @@ const INITIALIZE_ONLY_MOCK = `(() => {
     },
     context: { host: 'Outlook', mailbox: { item } },
   };
+  // AC2 (gh-2787): seed a REAL pre-existing initialize consumer before
+  // the app boots — a plain field write, because the setter above would
+  // auto-fire it. The adapter must capture this exact function and
+  // restore it after its probe.
+  window.__officeInitializePreCalls = 0;
+  window.__officeInitializePre = () => {
+    window.__officeInitializePreCalls = (window.__officeInitializePreCalls ?? 0) + 1;
+  };
+  window.__officeInitializeHandler = window.__officeInitializePre;
 })()`;
 
 /** Boots the app pane: Office mocked, CDN stubbed, console captured. */
@@ -181,6 +192,24 @@ async function firstFrame(page: Page) {
   });
 }
 
+/** Decodes logs/app.log out of the persisted `sandbox` envelope record
+ * (fs_store.js → IndexedDB `snapshots` store, key `sandbox`): AppLog.i
+ * never reaches the browser console — it persists into the sandbox FS,
+ * base64 inside the envelope's `files` list. The office-readiness beacon
+ * (gh-2787 AC4 evidence) is only observable through this record. */
+async function readSandboxAppLog(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const all = (await window.__fahFsGetAll?.()) ?? {};
+    const raw = all['sandbox'];
+    if (typeof raw !== 'string') return '';
+    const envelope = JSON.parse(raw) as {
+      files?: { path: string; data: string }[];
+    };
+    const entry = envelope.files?.find((f) => f.path.endsWith('logs/app.log'));
+    return entry ? atob(entry.data) : '';
+  });
+}
+
 // NOTE: the office branch itself (FA_HOST=office → outlook.* registry) is
 // compile-time-flagged and pinned by flutter_app's office_wiring_test;
 // canvaskit cannot drive the first-run provider config that would light
@@ -204,10 +233,6 @@ test('Office.initialize readies the live pane when onReady hangs', async ({ page
   const boot = await openAppPane(page, INITIALIZE_ONLY_MOCK);
   await firstFrame(page);
 
-  await expect.poll(
-    () => page.evaluate(() => window.__officeInitializeFired ?? 0),
-    { timeout: 20_000 },
-  ).toBe(1);
   // Two assignments = install our handler, then restore the previous one
   // AFTER the initialize completion won the race. A hanging adapter would
   // stay at one and never restore the pre-existing handler.
@@ -215,8 +240,36 @@ test('Office.initialize readies the live pane when onReady hangs', async ({ page
     () => page.evaluate(() => window.__officeInitializeCalls ?? 0),
     { timeout: 20_000 },
   ).toBe(2);
+  // AC2: the mock seeded a REAL pre-existing initialize handler before
+  // boot (not just the undefined case) — the adapter must restore that
+  // exact function, and the host must still deliver initialize to it.
+  expect(
+    await page.evaluate(
+      () => window.__officeInitializeHandler === window.__officeInitializePre,
+    ),
+  ).toBe(true);
+  await expect.poll(
+    () => page.evaluate(() => window.__officeInitializeFired ?? 0),
+    { timeout: 20_000 },
+  ).toBeGreaterThanOrEqual(1);
+  await expect.poll(
+    () => page.evaluate(() => window.__officeInitializePreCalls ?? 0),
+    { timeout: 20_000 },
+  ).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate(() => window.__officeOnReadyCalls)).toBe(1);
   expect(boot.pageErrors, `page errors: ${boot.pageErrors.join(' | ')}`).toEqual([]);
+
+  // AC4 evidence (gh-2787): the deployed pane must reach
+  // `stage=ready attempts=1 installed=true` — the handshake won on the
+  // FIRST bounded attempt AND the outlook.* late family actually
+  // installed. The gh-2680-class ready-without-install mismatch (a
+  // missed watch / detached gate that unlocks readiness but never
+  // registers the tools) would leave every beacon line `installed=false`
+  // and fail this poll. The beacon lives in the sandbox FS
+  // (logs/app.log), not the console — see readSandboxAppLog.
+  await expect
+    .poll(() => readSandboxAppLog(page), { timeout: 30_000 })
+    .toMatch(/office-readiness\] \w+ stage=ready attempts=1 installed=true/);
 });
 
 test('legacy /outlook/index.html redirects to the app pane', async ({ page }) => {
