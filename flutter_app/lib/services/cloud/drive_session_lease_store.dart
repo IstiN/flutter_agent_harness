@@ -115,10 +115,18 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
     sessionName: lease.sessionName,
   );
 
-  bool _isLive(SessionLease lease) {
+  bool _isLive(SessionLease lease, DriveItemMeta item) {
     final beat = DateTime.tryParse(lease.heartbeatAt)?.toUtc();
-    if (beat == null) return false;
-    return _now().toUtc().difference(beat) <= staleAfter;
+    final modified = item.modifiedAt?.toUtc();
+    DateTime? lastBeat;
+    for (final candidate in [beat, modified]) {
+      if (candidate != null &&
+          (lastBeat == null || candidate.isAfter(lastBeat))) {
+        lastBeat = candidate;
+      }
+    }
+    if (lastBeat == null) return false;
+    return _now().toUtc().difference(lastBeat) <= staleAfter;
   }
 
   Future<DriveItemMeta> _write(
@@ -159,7 +167,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       final lease = await _read(item);
       // E4: a claim we cannot decode is no claim.
       if (lease == null) return LeaseInspect.free();
-      return _isLive(lease)
+      return _isLive(lease, item)
           ? LeaseInspect.live(lease)
           : LeaseInspect.expired(lease);
     } on Object {
@@ -206,7 +214,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         }
         try {
           final meta = await _write(path, claim);
-          _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, claim);
+          _claims[path] = _DriveLeaseClaim(meta, claim);
           return LeaseAcquired(claim);
         } on DriveTransientError {
           // A retryable upload failure (notably HTTP 409 upload_in_progress)
@@ -232,10 +240,39 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   ) async {
     if (item == null) return null;
     final lease = await _read(item);
-    if (lease == null || lease.bootId == bootId || !_isLive(lease)) {
+    if (lease == null || lease.bootId == bootId || !_isLive(lease, item)) {
       return null;
     }
     return lease;
+  }
+
+  Future<_DriveLeaseClaim> _refresh(
+    String path,
+    SessionLease lease,
+    DriveItemMeta item,
+  ) async {
+    final previousModified = item.modifiedAt?.toUtc();
+    try {
+      final touched = await _provider.rename(
+        item.id,
+        path,
+        ifMatch: item.revision,
+      );
+      final modified = touched.modifiedAt?.toUtc();
+      // A same-path rename is a metadata touch only when the server proves
+      // it by advancing modifiedAt. Older/no-op providers fall through to
+      // the content write rather than silently letting the lease expire.
+      if (previousModified != null &&
+          modified != null &&
+          modified.isAfter(previousModified)) {
+        return _DriveLeaseClaim(touched, lease);
+      }
+    } on Object {
+      // Rename is an optional capability here; retain the upload fallback.
+    }
+    final renewed = _renewed(lease);
+    final meta = await _write(path, renewed, baseRevision: item.revision);
+    return _DriveLeaseClaim(meta, renewed);
   }
 
   @override
@@ -247,9 +284,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       // path so one session can never refresh another session's claim.
       if (cached.lease.bootId != bootId) return LeaseBeatLost(cached.lease);
       try {
-        final next = _renewed(cached.lease);
-        final meta = await _write(path, next, baseRevision: cached.revision);
-        _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, next);
+        _claims[path] = await _refresh(path, cached.lease, cached.meta);
         return const LeaseBeatRenewed();
       } on Object {
         _claims.remove(path);
@@ -261,9 +296,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       final lease = await _read(item);
       if (lease == null) return const LeaseBeatRenewed();
       if (lease.bootId != bootId) return LeaseBeatLost(lease);
-      final renewed = _renewed(lease);
-      final meta = await _write(path, renewed, baseRevision: item.revision);
-      _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, renewed);
+      _claims[path] = await _refresh(path, lease, item);
       return const LeaseBeatRenewed();
     } on Object catch (error) {
       return LeaseBeatIoFailed(
@@ -280,7 +313,10 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       // Never delete another boot's claim through the cached fast path.
       if (cached.lease.bootId != bootId) return;
       try {
-        await _provider.delete(cached.id, baseRevision: cached.revision);
+        await _provider.delete(
+          cached.meta.id,
+          baseRevision: cached.meta.revision,
+        );
         _claims.remove(path);
         return;
       } on Object {
@@ -301,9 +337,8 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
 }
 
 final class _DriveLeaseClaim {
-  const _DriveLeaseClaim(this.id, this.revision, this.lease);
+  const _DriveLeaseClaim(this.meta, this.lease);
 
-  final String id;
-  final String revision;
+  final DriveItemMeta meta;
   final SessionLease lease;
 }

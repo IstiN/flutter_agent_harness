@@ -9,13 +9,18 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// A drive with the platform's create-if-absent + base-revision CAS.
 final class _FakeDrive implements RemoteDriveProvider {
+  _FakeDrive(this.now);
+
+  final DateTime Function() now;
   final Map<String, DriveItemMeta> _meta = <String, DriveItemMeta>{};
   final Map<String, Uint8List> _bytes = <String, Uint8List>{};
   int _seq = 0;
   bool offline = false;
   bool forceHasMore = false;
+  bool supportsMetadataTouch = false;
   int listCalls = 0;
   int openUploadCalls = 0;
+  int renameCalls = 0;
   int abortCalls = 0;
   Object? uploadError;
   Object? abortError;
@@ -33,6 +38,7 @@ final class _FakeDrive implements RemoteDriveProvider {
       isFolder: false,
       size: 1,
       revision: 'seed-$_seq',
+      modifiedAt: now().toUtc(),
     );
     _bytes[id] = Uint8List.fromList([0]);
   }
@@ -59,10 +65,7 @@ final class _FakeDrive implements RemoteDriveProvider {
         if (entry.key.startsWith(prefix)) entry.value,
     ];
     if (forceHasMore && all.isNotEmpty) {
-      return DriveListResult(
-        items: List.filled(100, all.first),
-        hasMore: true,
-      );
+      return DriveListResult(items: List.filled(100, all.first), hasMore: true);
     }
     final start = forceHasMore
         ? 0
@@ -111,6 +114,7 @@ final class _FakeDrive implements RemoteDriveProvider {
       isFolder: false,
       size: buffer.length,
       revision: revision,
+      modifiedAt: now().toUtc(),
     );
     _meta[intent.path] = meta;
     _bytes[meta.id] = buffer.takeBytes();
@@ -153,7 +157,29 @@ final class _FakeDrive implements RemoteDriveProvider {
     String id,
     String newPath, {
     String? ifMatch,
-  }) async => throw UnimplementedError();
+  }) async {
+    _guard();
+    renameCalls++;
+    if (!supportsMetadataTouch) throw UnimplementedError();
+    final entry = _meta.entries.firstWhere((item) => item.value.id == id);
+    if (ifMatch != null && entry.value.revision != ifMatch) {
+      throw StateError('409 revision moved');
+    }
+    if (entry.key != newPath) throw UnimplementedError();
+    final current = entry.value;
+    final touched = DriveItemMeta(
+      id: current.id,
+      path: current.path,
+      name: current.name,
+      isFolder: current.isFolder,
+      size: current.size,
+      revision: current.revision,
+      sha256: current.sha256,
+      modifiedAt: now().toUtc(),
+    );
+    _meta[newPath] = touched;
+    return touched;
+  }
 
   @override
   Future<DriveQuota> quota() async => throw UnimplementedError();
@@ -184,8 +210,8 @@ void main() {
       DriveSessionLeaseStore(provider: () => drive, now: () => clock);
 
   setUp(() {
-    drive = _FakeDrive();
     clock = DateTime.utc(2026, 12, 10);
+    drive = _FakeDrive(() => clock);
   });
 
   Future<LeaseAcquire> acquire(
@@ -225,6 +251,82 @@ void main() {
     expect(await acquire(b, bootId: 'B'), isA<LeaseAcquired>());
   });
 
+  test(
+    'metadata-touch heartbeats avoid uploads and stay foreign-live',
+    () async {
+      drive.supportsMetadataTouch = true;
+      final a = store();
+      expect(await acquire(a, bootId: 'A'), isA<LeaseAcquired>());
+      final originalBytes = drive._bytes.values.single;
+      final originalRevision = drive._meta.values.single.revision;
+      expect(drive.openUploadCalls, 1, reason: 'initial create only');
+
+      // The JSON heartbeat is now stale. Only modifiedAt can keep this owner
+      // live, on both the cached and the read-then-refresh heartbeat paths.
+      clock = clock.add(const Duration(seconds: 70));
+      expect(
+        await a.heartbeat('/sessions/s1.jsonl', 'A'),
+        isA<LeaseBeatRenewed>(),
+      );
+      expect(drive.renameCalls, 1);
+      expect(drive.openUploadCalls, 1, reason: 'cached touch opens no upload');
+      expect(await acquire(store(), bootId: 'B'), isA<LeaseBlocked>());
+
+      clock = clock.add(const Duration(seconds: 10));
+      expect(
+        await store().heartbeat('/sessions/s1.jsonl', 'A'),
+        isA<LeaseBeatRenewed>(),
+      );
+      expect(drive.renameCalls, 2);
+      expect(
+        drive.openUploadCalls,
+        1,
+        reason: 'non-cached touch opens no upload',
+      );
+      expect(drive._bytes.values.single, same(originalBytes));
+      expect(drive._meta.values.single.revision, originalRevision);
+      expect(
+        (await store().inspect('/sessions/s1.jsonl')).state,
+        LeaseState.live,
+      );
+      expect(await acquire(store(), bootId: 'B'), isA<LeaseBlocked>());
+    },
+  );
+
+  test('a non-advancing metadata touch falls back to content upload', () async {
+    drive.supportsMetadataTouch = true;
+    final a = store();
+    await acquire(a, bootId: 'A');
+
+    // No clock advance: rename succeeds but returns the old modifiedAt.
+    expect(
+      await a.heartbeat('/sessions/s1.jsonl', 'A'),
+      isA<LeaseBeatRenewed>(),
+    );
+    expect(drive.renameCalls, 1);
+    expect(drive.openUploadCalls, 2);
+  });
+
+  test('providers without metadata touch retain the upload fallback', () async {
+    final a = store();
+    await acquire(a, bootId: 'A');
+    clock = clock.add(const Duration(seconds: 10));
+    expect(
+      await a.heartbeat('/sessions/s1.jsonl', 'A'),
+      isA<LeaseBeatRenewed>(),
+    );
+    expect(drive.renameCalls, 1);
+    expect(drive.openUploadCalls, 2);
+
+    clock = clock.add(const Duration(seconds: 10));
+    expect(
+      await store().heartbeat('/sessions/s1.jsonl', 'A'),
+      isA<LeaseBeatRenewed>(),
+    );
+    expect(drive.renameCalls, 2);
+    expect(drive.openUploadCalls, 3);
+  });
+
   test('a stale lease is taken over', () async {
     await acquire(store(), bootId: 'A');
     clock = clock.add(const Duration(minutes: 5));
@@ -262,34 +364,38 @@ void main() {
     );
   });
 
-  test('a failed upload aborts its handle and preserves the original error',
-      () async {
-    await acquire(store(), bootId: 'A');
-    final uploadFailure = StateError('original upload failure');
-    drive.uploadError = uploadFailure;
-    drive.abortError = StateError('abort failure must stay hidden');
+  test(
+    'a failed upload aborts its handle and preserves the original error',
+    () async {
+      await acquire(store(), bootId: 'A');
+      final uploadFailure = StateError('original upload failure');
+      drive.uploadError = uploadFailure;
+      drive.abortError = StateError('abort failure must stay hidden');
 
-    // A fresh store takes the non-cached heartbeat path: exactly one write.
-    final beat = await store().heartbeat('/sessions/s1.jsonl', 'A');
+      // A fresh store takes the non-cached heartbeat path: exactly one write.
+      final beat = await store().heartbeat('/sessions/s1.jsonl', 'A');
 
-    expect(drive.abortCalls, 1);
-    expect(beat, isA<LeaseBeatIoFailed>());
-    final failure = (beat as LeaseBeatIoFailed).error;
-    expect(failure.message, contains('$uploadFailure'));
-    expect(failure.message, isNot(contains('abort failure')));
-  });
+      expect(drive.abortCalls, 1);
+      expect(beat, isA<LeaseBeatIoFailed>());
+      final failure = (beat as LeaseBeatIoFailed).error;
+      expect(failure.message, contains('$uploadFailure'));
+      expect(failure.message, isNot(contains('abort failure')));
+    },
+  );
 
-  test('a retryable upload failure opens only one upload per acquire',
-      () async {
-    drive.uploadError = const DriveTransientError(409, 'upload_in_progress');
+  test(
+    'a retryable upload failure opens only one upload per acquire',
+    () async {
+      drive.uploadError = const DriveTransientError(409, 'upload_in_progress');
 
-    final result = await acquire(store(), bootId: 'A');
+      final result = await acquire(store(), bootId: 'A');
 
-    expect(result, isA<LeaseUnenforced>());
-    expect(drive.openUploadCalls, 1);
-    expect(drive.abortCalls, 1);
-    expect(drive.listCalls, 1, reason: 'no immediate second acquire loop');
-  });
+      expect(result, isA<LeaseUnenforced>());
+      expect(drive.openUploadCalls, 1);
+      expect(drive.abortCalls, 1);
+      expect(drive.listCalls, 1, reason: 'no immediate second acquire loop');
+    },
+  );
 
   test('two sessions in one store keep independent cached claims', () async {
     final a = store();
