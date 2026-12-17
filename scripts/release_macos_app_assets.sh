@@ -98,12 +98,12 @@
 # Env: GITHUB_REPOSITORY, GH_TOKEN/GITHUB_TOKEN,
 #      FA_POLL_SECONDS (default 60 — the probe cadence),
 #      FA_MAX_POLLS (default 1000 — test/self-hosted backstop; in CI the
+#      job's timeout-minutes is the real bound, gh-1903: never cancel),
 #      FA_ADOPT_UNKNOWN_MAX_POLS (default 8 — the adopt-wait grace for a
 #      producer whose derived tag is not yet observable: the version job
-#      needs ~4 min for the blobless checkout + derive, run 4998329026;
+#      needs ~4 min for the blobless checkout + derive, run 49983229026;
 #      past the grace the producer stops blocking the dispatch — a bound,
 #      never a cancel, gh-1903),
-#      job's timeout-minutes is the real bound, gh-1903: never cancel),
 #      FA_DISPATCH_WATCHER (default scripts/dispatch_and_watch.sh; test
 #      shim).
 set -euo pipefail
@@ -122,7 +122,7 @@ child_title='build-macos (create_release=true)'
 # own child) or "Previous tag: … → auto-increment to vX.Y.Z" (the daily
 # pre-stager, dispatched on main and deriving latest-tag+1 itself — head
 # branch correlation cannot identify its target, the log line is the first
-# observable verdict, ~4 min after dispatch). gh-2792 (run 4996821771): the
+# observable verdict, ~4 min after dispatch). gh-2792 (run 49968217771): the
 # ref-blind adopt-watch counted a FOREIGN producer — the daily child was
 # building v1.0.891 while train v1.0.890 waited — for 155 of its 200
 # budgeted minutes, then dispatched into a remainder no ~160-min fa-m5
@@ -140,7 +140,7 @@ producer_class() { # producer_class <run-id> <cache-dir> <tag>
   # → ours | foreign | undetermined (stdout). Cached per run: a derived
   # tag never changes, a dead producer never revives.
   local run="$1" cache="$2" tag="$3"
-  local row job status conclusion log derive rc
+  local row job conclusion log derive rc
   if [ -s "$cache/$run.class" ]; then
     cat "$cache/$run.class"
     return 0
@@ -149,9 +149,7 @@ producer_class() { # producer_class <run-id> <cache-dir> <tag>
     --jq '.jobs[] | select(.name == "Derive version") | "\(.databaseId)|\(.status)|\(.conclusion // "-")"' 2>/dev/null | head -1)" || row=""
   job="${row%%|*}"
   if [ -n "$row" ] && [ -n "$job" ]; then
-    status="${row#*|}"
-    conclusion="${status#*|}"
-    status="${status%%|*}"
+    conclusion="${row##*|}"
     if [ "$conclusion" != "-" ] && [ "$conclusion" != "success" ]; then
       # Failed/canceled version job — the child dies before it builds:
       # it can never deliver anything, not even after a grace.
