@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_lease_boot_id.dart';
 import 'package:fa/services/cloud/drive_lease_registry.dart';
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
 import 'package:fa/services/cli_session_presence.dart';
@@ -317,7 +318,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// Per-manager lease identity (E3): pid recycling cannot impersonate a
   /// dead owner because this differs per app launch.
-  late final String _leaseBootId = FileSessionLeaseStore.newBootId();
+  late final String _leaseBootId = driveLeaseBootId();
 
   /// True when [metadata]'s file is over the load budget (unknown size is
   /// allowed — only paths that know the size can guard).
