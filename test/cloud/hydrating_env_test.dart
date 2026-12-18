@@ -665,6 +665,22 @@ void main() {
       expect((await env.exists('/sessions/folder')).getOrThrow(), isTrue);
     },
   );
+  test('large-file captures are deferred and coalesced per path', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    var captures = 0;
+    env.onCaptured = () => captures++;
+    final big = 'x' * (HydratingEnv.kDeferredCaptureThresholdBytes + 128);
+    await env.writeFile('/sessions/big.jsonl', big);
+    expect((await store.load(scope.mountKey)).pending, isEmpty);
+    await env.appendFile('/sessions/big.jsonl', 'a');
+    await env.appendFile('/sessions/big.jsonl', 'b');
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending.length, 1);
+    expect(snapshot.pending.single.delete, isFalse);
+    expect(captures, 1);
+  });
 }
 
 /// Memory inner + the exclusive-create capability the real sandbox envs

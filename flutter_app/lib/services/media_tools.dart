@@ -989,6 +989,11 @@ final class MediaGateway {
     if (data is List && data.isNotEmpty && data.first is Map) {
       return (data.first as Map).cast<String, dynamic>();
     }
+    // AIIN's /v1/images/generations normalizes to `{images:[{url}]}`.
+    final images = decoded['images'];
+    if (images is List && images.isNotEmpty && images.first is Map) {
+      return (images.first as Map).cast<String, dynamic>();
+    }
     throw StateError('$what returned no media payload.');
   }
 
@@ -1005,10 +1010,26 @@ final class MediaGateway {
     }
     final url = entry['url']?.toString();
     if (url != null && url.isNotEmpty) {
+      final parsed = Uri.tryParse(url);
+      final base = Uri.tryParse(endpoint.baseUrl);
+      final uri = parsed == null
+          ? null
+          : parsed.hasScheme
+          ? parsed
+          : base?.resolve(url);
+      if (uri == null) {
+        throw StateError('$what returned an invalid URL: $url');
+      }
+      final sameOrigin = uri.host == base?.host;
       final client = _httpClient ?? http.Client();
       final http.Response response;
       try {
-        response = await client.get(Uri.parse(url));
+        response = await client.get(
+          uri,
+          headers: sameOrigin && endpoint.apiKey.isNotEmpty
+              ? {'authorization': 'Bearer ${endpoint.apiKey}'}
+              : null,
+        );
       } finally {
         if (_httpClient == null) client.close();
       }

@@ -92,6 +92,23 @@ final class HydratingEnv extends ForwardingFs
   final String sandboxRoot;
   final String driveRoot;
 
+  /// Files at or above this size defer drive capture until the write burst
+  /// goes quiet (or the large-file throttle allows the next upload).
+  /// Re-reading/hashing/base64-encoding a multi-MB session JSONL on EVERY
+  /// appendFile blocked the web UI for seconds per agent turn.
+  static const int kDeferredCaptureThresholdBytes = 512 * 1024;
+
+  /// Quiet window before a large file's deferred capture runs.
+  static const Duration kDeferredCaptureDebounce = Duration(milliseconds: 700);
+
+  /// Minimum spacing between successive large-file captures of one path:
+  /// while an agent streams records into a big session, at most one
+  /// capture/upload per interval instead of one per append.
+  static const Duration kLargeCaptureMinInterval = Duration(seconds: 25);
+
+  final Map<String, Timer> _deferredCaptureTimers = {};
+  final Map<String, DateTime> _lastDeferredCaptureAt = {};
+
   bool get _driveWired => engine != null && scope != null && identity != null;
 
   /// Whether [path] is inside the mounted sandbox tree. The default mount
@@ -604,9 +621,53 @@ final class HydratingEnv extends ForwardingFs
   ) async {
     final result = await write();
     if (!result.isOk) return result;
-    final capture = await _captureUpload(path);
+    final capture = await _captureAfterWrite(path);
     if (capture != null) return Err(capture);
     return result;
+  }
+
+  /// Immediate capture for small files (tests and regular files keep the
+  /// existing synchronous-capture contract); large files are coalesced and
+  /// debounced so an append storm (session JSONL streaming) never reads,
+  /// hashes, base64-encodes and stores the whole multi-MB file per append.
+  Future<FileError?> _captureAfterWrite(String path) async {
+    if (!_driveWired) return null;
+    if (_drivePath(path) == null) return null;
+    final info = await delegate.fileInfo(mapPath(path));
+    final size = info.valueOrNull?.size ?? 0;
+    if (size >= kDeferredCaptureThresholdBytes) {
+      _scheduleDeferredCapture(path);
+      return null;
+    }
+    return _captureUpload(path);
+  }
+
+  void _scheduleDeferredCapture(String path) {
+    if (_deferredCaptureTimers.containsKey(path)) return;
+    final now = DateTime.now();
+    final last = _lastDeferredCaptureAt[path];
+    var delay = kDeferredCaptureDebounce;
+    if (last != null) {
+      final remaining = kLargeCaptureMinInterval - now.difference(last);
+      if (remaining > delay) delay = remaining;
+    }
+    _deferredCaptureTimers[path] = Timer(delay, () {
+      _deferredCaptureTimers.remove(path);
+      if (!_driveWired) return;
+      unawaited(_runDeferredCapture(path));
+    });
+  }
+
+  Future<void> _runDeferredCapture(String path) async {
+    _lastDeferredCaptureAt[path] = DateTime.now();
+    try {
+      await _captureUpload(path);
+    } on Object catch (error) {
+      // The next write/flush retries; a background capture must never
+      // surface as an unhandled async error.
+      // ignore: avoid_print
+      print('[fah][drive] deferred capture failed for $path: $error');
+    }
   }
 
   Future<FileError?> _captureUpload(String sandboxPath) async {
@@ -672,6 +733,7 @@ final class HydratingEnv extends ForwardingFs
     bool recursive = false,
     bool force = false,
   }) async {
+    _deferredCaptureTimers.remove(path)?.cancel();
     final result = await delegate.remove(
       mapPath(path),
       recursive: recursive,
@@ -712,6 +774,8 @@ final class HydratingEnv extends ForwardingFs
   /// engine has no move operation and the interface keeps its shape).
   @override
   Future<Result<void, FileError>> renamePath(String from, String to) async {
+    _deferredCaptureTimers.remove(from)?.cancel();
+    _deferredCaptureTimers.remove(to)?.cancel();
     final result = await _delegateRename(from, to);
     if (!result.isOk) return result;
     final failure = await _captureRename(from, to);
