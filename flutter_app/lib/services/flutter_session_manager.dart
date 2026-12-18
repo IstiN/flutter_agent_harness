@@ -147,10 +147,11 @@ SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
     kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
 
 /// Heartbeat cadence sized to the backing store's staleness budget.
-/// File leases expire after 15s; drive leases allow a quieter 20s cadence.
+/// File leases expire after 15s; drive leases use a 15s cadence with a 45s
+/// stale window so a frozen/throttled hidden tab stops renewing reliably.
 Duration sessionLeaseHeartbeatInterval(SessionLeaseStore store) =>
     store is DriveSessionLeaseStore
-    ? const Duration(seconds: 20)
+    ? const Duration(seconds: 15)
     : const Duration(seconds: 5);
 
 enum _LeaseDriveOutcome { acquired, unenforced, invalidated }
@@ -2127,9 +2128,33 @@ final class FlutterSessionManager extends ChangeNotifier {
         // longer receive liveness. Only the active session and real
         // background streams may keep ownership alive.
         if (!_leaseEligible(entry.key)) continue;
-        unawaited(currentStore.heartbeat(entry.value, _leaseBootId));
+        unawaited(
+          currentStore.heartbeat(entry.value, _leaseBootId).then((beat) {
+            if (beat is LeaseBeatLost) {
+              unawaited(_onDriveLeaseLost(entry.key, beat.lease));
+            }
+          }, onError: (Object _) {}),
+        );
       }
     });
+  }
+
+  /// Demotes a tab whose claim was replaced (another tab/device took over
+  /// while this one was hidden/throttled): drop the local ownership and
+  /// become a viewer (or retry when the claim vanished).
+  Future<void> _onDriveLeaseLost(String sessionId, SessionLease? lease) async {
+    if (!_heldLeasePaths.containsKey(sessionId)) return;
+    final metadata = _leaseMetadata[sessionId];
+    await _releaseDriveLeaseForId(sessionId);
+    if (metadata == null || _leaseRetryDisposed) return;
+    if (lease != null) {
+      final managed = _sessions[sessionId];
+      if (managed != null) {
+        await _attachLoadedSession(managed.service, metadata, lease);
+      }
+    } else {
+      _scheduleDriveLeaseRetry(metadata);
+    }
   }
 
   /// Releases one run's lease without touching any other active session.

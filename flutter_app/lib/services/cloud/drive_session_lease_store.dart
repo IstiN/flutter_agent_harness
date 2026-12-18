@@ -29,7 +29,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
     // window forced a 5s heartbeat, and every beat is a create+upload pair
     // on the wire (owner's HAR: 3289 lease uploads in 10 hours — the
     // background load that made sync «тормозить»).
-    this.staleAfter = const Duration(seconds: 60),
+    this.staleAfter = const Duration(seconds: 45),
   }) : _providerOf = provider,
        _now = now ?? DateTime.now;
 

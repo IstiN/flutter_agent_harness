@@ -441,7 +441,7 @@ void main() {
       sessionLeaseHeartbeatInterval(fileStore) < fileStore.staleAfter,
       isTrue,
     );
-    expect(sessionLeaseHeartbeatInterval(store()), const Duration(seconds: 20));
+    expect(sessionLeaseHeartbeatInterval(store()), const Duration(seconds: 15));
   });
 
   test('the claim lives next to the session in the drive namespace', () {
