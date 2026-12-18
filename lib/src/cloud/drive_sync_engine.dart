@@ -515,17 +515,29 @@ final class DriveSyncEngine {
   /// stay current while unread files never cost bytes (I2).
   Future<DriveWorkspaceSnapshot> pull(
     DriveMountScope scope,
-    CloudIdentity identity,
-  ) => _serialize(() => _pull(scope, identity));
+    CloudIdentity identity, {
+    bool forceReconcile = false,
+  }) => _serialize(
+    () => _pull(scope, identity, forceReconcile: forceReconcile),
+  );
 
   Future<DriveWorkspaceSnapshot> _pull(
     DriveMountScope scope,
-    CloudIdentity identity,
-  ) async {
+    CloudIdentity identity, {
+    bool forceReconcile = false,
+  }) async {
     _checkIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
+    // A full metadata replay from the earliest change ignores the stored
+    // cursor: the platform changes feed is an updated_at snapshot, so a
+    // cursor that ever passed a row without applying it (pending race,
+    // mixed clock) would otherwise hide that update forever. Replaying all
+    // rows is cheap (metadata only) and unchanged rows are no-ops.
     final result = await provider.changes(
-      DriveChangesRequest(scope: scope, cursor: snapshot.cursor),
+      DriveChangesRequest(
+        scope: scope,
+        cursor: forceReconcile ? null : snapshot.cursor,
+      ),
     );
     if (!result.isOk) throw result.error!;
     final files = {...snapshot.files};

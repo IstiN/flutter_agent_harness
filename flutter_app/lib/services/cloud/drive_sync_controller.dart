@@ -58,6 +58,23 @@ final class DriveSyncController extends ChangeNotifier {
   /// to listing consumers but must not reload the active transcript.
   var _lastPulledPaths = <String>{};
 
+  /// Force a full metadata replay (`changes` from cursor 0) on the first
+  /// pull after wiring, on window focus when due, and at least every 5 min:
+  /// the updated_at cursor can skip a row that was pending/mixed-clock when
+  /// another poll advanced past it, leaving a device on stale content with
+  /// `changes: []` forever. Metadata replay is cheap and unchanged rows are
+  /// no-ops in the engine.
+  DateTime? _lastReconcileAt;
+  bool _reconcileRequested = true;
+
+  void _requestReconcileIfDue() {
+    final last = _lastReconcileAt;
+    if (last == null ||
+        DateTime.now().difference(last) > const Duration(minutes: 2)) {
+      _reconcileRequested = true;
+    }
+  }
+
   Set<String> get lastPulledPaths => _lastPulledPaths;
 
   static Map<String, Object?> _fileContentJson(DriveFileState state) =>
@@ -279,7 +296,10 @@ final class DriveSyncController extends ChangeNotifier {
   Future<void> _pullQuiet() => _drainSingleFlight(rethrowUnknown: false);
 
   /// Pull trigger: window focus.
-  Future<void> notifyFocus() => pull();
+  Future<void> notifyFocus() {
+    _requestReconcileIfDue();
+    return pull();
+  }
 
   /// Flush trigger: after every captured write, debounced by [flushDebounce]
   /// so a burst of writes coalesces into one flush.
@@ -596,11 +616,24 @@ final class DriveSyncController extends ChangeNotifier {
     final versionBefore = _contentVersion;
     var pulled = false;
     try {
+      final forceReconcile =
+          _reconcileRequested ||
+          _lastReconcileAt == null ||
+          DateTime.now().difference(_lastReconcileAt!) >
+              const Duration(minutes: 5);
       await _guarded(
-        () => engine.pull(scope, _identity!),
+        () => engine.pull(
+          scope,
+          _identity!,
+          forceReconcile: forceReconcile,
+        ),
         rethrowUnknown: rethrowUnknown,
       );
       pulled = lastError == null;
+      if (pulled) {
+        _reconcileRequested = false;
+        _lastReconcileAt = DateTime.now();
+      }
     } finally {
       _lastPulledPaths = pulled
           ? _changedPaths(snapshotBefore, _snapshot)

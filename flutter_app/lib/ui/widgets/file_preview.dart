@@ -28,6 +28,18 @@ import 'package:fa_ui/fa_ui.dart'
 /// Files larger than this are never loaded for preview (4 MB).
 const int kPreviewReadCapBytes = 4 * 1024 * 1024;
 
+/// Image/video previews are read whole (Image.memory / the video player
+/// take bytes): generated PNGs and short clips exceed the 4 MB text cap.
+const int kPreviewMediaReadCapBytes = 50 * 1024 * 1024;
+
+int previewReadCapFor(String name) {
+  final ext = fileExtension(name);
+  if (_kImageExtensions.contains(ext) || _kVideoExtensions.contains(ext)) {
+    return kPreviewMediaReadCapBytes;
+  }
+  return kPreviewReadCapBytes;
+}
+
 /// Displayed text is truncated to this many characters (~512 KB).
 const int kTextPreviewCapChars = 512 * 1024;
 
@@ -225,7 +237,7 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   Future<Uint8List?> _readPreviewBytes() async {
     final info = await _statPreviewFile();
     if (info == null) return null;
-    if (info.size > kPreviewReadCapBytes) {
+    if (info.size > previewReadCapFor(widget.name)) {
       if (!mounted) return null;
       _showInfo(context.l10n.filePreviewTooLarge);
       return null;
@@ -347,36 +359,6 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     });
   }
 
-  Widget _withDownloadAction(
-    BuildContext context,
-    Uint8List bytes,
-    Widget child,
-  ) {
-    return Stack(
-      children: [
-        Positioned.fill(child: child),
-        Positioned(
-          top: 8,
-          right: 8,
-          child: IconButton.filledTonal(
-            key: const ValueKey('filePreviewDownload'),
-            tooltip: context.l10n.filePreviewDownload,
-            icon: const Icon(Icons.download_rounded),
-            onPressed: () async {
-              final saved = await saveDriveFile(widget.name, bytes);
-              if (!saved && context.mounted) {
-                showFahErrorSnack(
-                  context,
-                  context.l10n.filePreviewDownloadFailed(widget.name),
-                );
-              }
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -397,17 +379,13 @@ class _FilePreviewViewState extends State<FilePreviewView> {
         title: widget.name,
         detail: '${formatFileSize(_size)} — $_message',
       ),
-      _PreviewState.image => _withDownloadAction(
-        context,
-        _imageBytes!,
-        InteractiveViewer(
-          child: Center(
-            child: Image.memory(
-              _imageBytes!,
-              errorBuilder: (context, error, stackTrace) => _CenteredMessage(
-                icon: Icons.broken_image_outlined,
-                title: context.l10n.filePreviewDecodeError,
-              ),
+      _PreviewState.image => InteractiveViewer(
+        child: Center(
+          child: Image.memory(
+            _imageBytes!,
+            errorBuilder: (context, error, stackTrace) => _CenteredMessage(
+              icon: Icons.broken_image_outlined,
+              title: context.l10n.filePreviewDecodeError,
             ),
           ),
         ),
@@ -421,17 +399,13 @@ class _FilePreviewViewState extends State<FilePreviewView> {
           ),
         ),
       ),
-      _PreviewState.video => _withDownloadAction(
-        context,
-        _mediaBytes!,
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: SandboxVideoPlayer(
-              path: widget.path,
-              bytes: Future.value(_mediaBytes),
-              controllerFactory: widget.videoControllerFactory,
-            ),
+      _PreviewState.video => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: SandboxVideoPlayer(
+            path: widget.path,
+            bytes: Future.value(_mediaBytes),
+            controllerFactory: widget.videoControllerFactory,
           ),
         ),
       ),
@@ -759,6 +733,71 @@ final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
   }
 }
 
+/// Download action shared by the inline Files chrome and routed preview app
+/// bar: works for every file (including media above the preview size cap).
+final class FilePreviewDownloadAction extends StatefulWidget {
+  const FilePreviewDownloadAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+
+  @override
+  State<FilePreviewDownloadAction> createState() =>
+      _FilePreviewDownloadActionState();
+}
+
+final class _FilePreviewDownloadActionState
+    extends State<FilePreviewDownloadAction> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final cannotRead = context.l10n.filePreviewCannotRead;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.env.readBinaryFile(widget.path);
+      final bytes = result.valueOrNull;
+      if (bytes == null) {
+        throw StateError(result.errorOrNull?.message ?? cannotRead);
+      }
+      final saved = await saveDriveFile(widget.name, bytes);
+      if (!saved && mounted) {
+        showFahErrorSnack(
+          context,
+          context.l10n.filePreviewDownloadFailed(widget.name),
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        showFahErrorSnack(context, error.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('filePreviewDownload'),
+      tooltip: context.l10n.filePreviewDownload,
+      onPressed: _busy ? null : _download,
+      icon: _busy
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.download_rounded),
+    );
+  }
+}
+
 /// Delete action shared by the inline Files chrome and routed preview app
 /// bar. It deliberately removes through the preview's decorated [env], so a
 /// Drive-backed delete enters the same outbox as every other env mutation.
@@ -929,6 +968,11 @@ final class _FilePreviewScreenState extends State<FilePreviewScreen> {
         context: context,
         title: Text(widget.name, overflow: TextOverflow.ellipsis),
         actions: [
+          FilePreviewDownloadAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+          ),
           FilePreviewSpeakAction(
             env: widget.env,
             path: widget.path,

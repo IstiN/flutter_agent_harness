@@ -1693,6 +1693,11 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            FilePreviewDownloadAction(
+              env: widget.env,
+              path: preview.path,
+              name: preview.name,
+            ),
             FilePreviewSpeakAction(
               env: widget.env,
               path: preview.path,
