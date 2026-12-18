@@ -25,44 +25,7 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "issue-2600": [
-    {
-      "leg": "review",
-      "at": "2026-12-04T01:05:12Z",
-      "prompt": 111171,
-      "completion": 13589,
-      "total": 124760,
-      "cacheRead": 1604096,
-      "requests": 38,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
-  "pr-2603": [
-    {
-      "leg": "rework",
-      "at": "2026-12-03T23:58:51Z",
-      "prompt": 230876,
-      "completion": 12053,
-      "total": 242929,
-      "cacheRead": 2503680,
-      "requests": 38,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "issue-2608": [
-    {
-      "leg": "rework",
-      "at": "2026-12-04T00:55:55Z",
-      "prompt": 194292,
-      "completion": 25815,
-      "total": 220107,
-      "cacheRead": 2763712,
-      "requests": 36,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "rework",
       "at": "2026-12-04T02:23:41Z",
@@ -98,39 +61,6 @@
     }
   ],
   "issue-2607": [
-    {
-      "leg": "review",
-      "at": "2026-12-04T00:05:58Z",
-      "prompt": 151232,
-      "completion": 26879,
-      "total": 178111,
-      "cacheRead": 2031744,
-      "requests": 41,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "rework",
-      "at": "2026-12-04T01:07:45Z",
-      "prompt": 4222311,
-      "completion": 75647,
-      "total": 4297958,
-      "cacheRead": 103914688,
-      "requests": 748,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
-      "at": "2026-12-04T01:41:18Z",
-      "prompt": 171670,
-      "completion": 18254,
-      "total": 189924,
-      "cacheRead": 1638528,
-      "requests": 26,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "rework",
       "at": "2026-12-04T05:37:36Z",
@@ -4991,6 +4921,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "50169103234"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-18T01:54:27Z",
+      "prompt": 115501,
+      "completion": 13982,
+      "total": 129483,
+      "cacheRead": 4697472,
+      "requests": 50,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "50200277786"
     }
   ]
 }
