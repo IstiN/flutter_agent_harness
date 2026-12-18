@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/cloud/drive_sync_controller.dart';
 import 'package:fa/ui/apps/presentation_panel_card.dart';
 import 'package:fa/ui/widgets/file_browser.dart';
@@ -60,7 +61,7 @@ final class FilesAppPresentation {
 
   /// Optional TTS narrator for text-file previews; null hides the speak
   /// action.
-  final Future<void> Function(String text)? speak;
+  final FileSpeechAction? speak;
 }
 
 /// Files presented like an app: a floating glass card (8pt margins,

@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -807,10 +808,11 @@ void main() {
         synthesized.add(text);
         return Uint8List.fromList([1, 2, 3]);
       });
-      FaChatHost.speechPlayer = (bytes) async => played = bytes;
+      FaChatHost.speechPlayer = (bytes, {owner}) async => played = bytes;
       addTearDown(() {
         FaChatHost.speech = null;
         FaChatHost.speechPlayer = null;
+        FaSpeechPlayback.activeOwner.value = null;
       });
       await tester.pumpWidget(
         themedWrap(
@@ -859,6 +861,50 @@ void main() {
         beforeTile.height,
       );
       expect(tester.getRect(find.byType(MarkdownBody)), beforeBubble);
+    });
+
+    testWidgets('speak shows generation progress, then toggles to pause/stop', (
+      tester,
+    ) async {
+      final completer = Completer<Uint8List>();
+      var stopped = 0;
+      FaChatHost.speech = _FakeSpeech((_) => completer.future);
+      FaChatHost.speechPlayer = (bytes, {owner}) async {};
+      FaChatHost.speechStopper = () async => stopped++;
+      addTearDown(() {
+        FaChatHost.speech = null;
+        FaChatHost.speechPlayer = null;
+        FaChatHost.speechStopper = null;
+        FaSpeechPlayback.activeOwner.value = null;
+      });
+      await tester.pumpWidget(
+        themedWrap(tile(FaChatMessage(role: 'assistant', content: 'hello'))),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('chatSpeakMessage')));
+      await tester.pump();
+      expect(find.text('Generating audio…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+
+      // Moving the pointer away keeps the progress row visible while busy.
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('chatSpeakMessage')), findsOneWidget);
+
+      completer.complete(Uint8List.fromList([1, 2, 3]));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.volume_up_outlined), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('chatSpeakMessage')));
+      await tester.pumpAndSettle();
+      expect(stopped, 1);
+      expect(FaSpeechPlayback.activeOwner.value, isNull);
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
     });
 
     testWidgets('whitespace output of a named tool keeps its honest stub', (

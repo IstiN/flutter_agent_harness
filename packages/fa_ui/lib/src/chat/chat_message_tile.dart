@@ -24,6 +24,7 @@ import 'media_tool_names.dart';
 import 'system_notice_tile.dart';
 import 'fa_chat_host.dart';
 import 'fa_kaomoji.dart';
+import 'speech_playback.dart';
 import 'speech_text.dart';
 import 'upload_utils.dart' show isInlineImageMimeType, mimeTypeForUploadName;
 
@@ -985,73 +986,54 @@ class _HoverMessageActions extends StatefulWidget {
 
 class _HoverMessageActionsState extends State<_HoverMessageActions> {
   bool _hovering = false;
+  bool _busy = false;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _progressSnack;
 
   @override
-  Widget build(BuildContext context) {
-    final show = widget.alwaysVisible || _hovering;
-    final color = FahColors.of(context).dim.withValues(alpha: 0.7);
-    final hasSpeech =
-        FaChatHost.speech != null && widget.speakText.trim().isNotEmpty;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovering = true),
-      onExit: (_) => setState(() => _hovering = false),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: widget.alignEnd
-            ? CrossAxisAlignment.end
-            : CrossAxisAlignment.start,
-        children: [
-          widget.child,
-          // Reserve the action-strip height ALWAYS: showing the hover
-          // actions must not reflow the transcript (owner: messages jump).
-          SizedBox(
-            height: 30,
-            child: show
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasSpeech)
-                          _SpeakIconButton(
-                            text: widget.speakText,
-                            color: color,
-                          ),
-                        _CopyIconButton(text: widget.copy, color: color),
-                      ],
-                    ),
-                  )
-                : SizedBox(width: hasSpeech ? 56 : 28),
-          ),
-        ],
+  void dispose() {
+    _closeProgress();
+    super.dispose();
+  }
+
+  void _showProgress() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final strings = FaChatStrings.of(context);
+    _closeProgress();
+    _progressSnack = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 2),
+        content: Row(
+          children: [
+            const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(strings.chatSpeakGenerating)),
+          ],
+        ),
       ),
     );
   }
-}
 
-/// The speaker action: synthesizes the message through the host's TTS slot
-/// (cached under generated/tts) and plays the returned audio bytes.
-class _SpeakIconButton extends StatefulWidget {
-  const _SpeakIconButton({required this.text, required this.color});
-
-  final String text;
-  final Color color;
-
-  @override
-  State<_SpeakIconButton> createState() => _SpeakIconButtonState();
-}
-
-class _SpeakIconButtonState extends State<_SpeakIconButton> {
-  bool _busy = false;
+  void _closeProgress() {
+    final snack = _progressSnack;
+    _progressSnack = null;
+    snack?.close();
+  }
 
   Future<void> _speak() async {
     final speech = FaChatHost.speech;
     if (speech == null || _busy) return;
     setState(() => _busy = true);
+    _showProgress();
     try {
-      final bytes = await speech.synthesize(widget.text);
-      await FaChatHost.playSpeech(bytes);
+      final bytes = await speech.synthesize(widget.speakText);
+      if (!mounted) return;
+      await FaChatHost.playSpeech(bytes, owner: this);
     } on Object catch (error) {
+      _closeProgress();
       if (!mounted) return;
       final strings = FaChatStrings.of(context);
       final message = error is StateError ? error.message : error.toString();
@@ -1059,32 +1041,97 @@ class _SpeakIconButtonState extends State<_SpeakIconButton> {
         SnackBar(content: Text(strings.chatSpeakMessageFailed(message))),
       );
     } finally {
+      _closeProgress();
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await FaChatHost.stopSpeech();
+    } on Object {
+      // The playback layer clears its owner even when the platform player
+      // is already gone; stopping must never surface a UI error.
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final color = FahColors.of(context).dim.withValues(alpha: 0.7);
+    final hasSpeech =
+        FaChatHost.speech != null && widget.speakText.trim().isNotEmpty;
     final strings = FaChatStrings.of(context);
-    return Tooltip(
-      message: strings.chatSpeakMessageTooltip,
-      child: IconButton(
-        key: const ValueKey('chatSpeakMessage'),
-        style: IconButton.styleFrom(
-          minimumSize: const Size.square(28),
-          maximumSize: const Size.square(28),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        iconSize: 14,
-        color: widget.color,
-        onPressed: _busy ? null : _speak,
-        icon: _busy
-            ? const SizedBox.square(
-                dimension: 12,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.volume_up_outlined),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: ValueListenableBuilder<Object?>(
+        valueListenable: FaSpeechPlayback.activeOwner,
+        builder: (context, activeOwner, _) {
+          final speaking = identical(activeOwner, this);
+          final show = widget.alwaysVisible || _hovering || _busy || speaking;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: widget.alignEnd
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              widget.child,
+              // Reserve the action-strip height ALWAYS: showing the hover
+              // actions must not reflow the transcript (owner: messages jump).
+              SizedBox(
+                height: 30,
+                child: show
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (hasSpeech)
+                              Tooltip(
+                                message: _busy
+                                    ? strings.chatSpeakGenerating
+                                    : speaking
+                                    ? strings.chatStopSpeakingTooltip
+                                    : strings.chatSpeakMessageTooltip,
+                                child: IconButton(
+                                  key: const ValueKey('chatSpeakMessage'),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size.square(28),
+                                    maximumSize: const Size.square(28),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  iconSize: 14,
+                                  color: color,
+                                  onPressed: _busy
+                                      ? null
+                                      : speaking
+                                      ? _stopSpeech
+                                      : _speak,
+                                  icon: _busy
+                                      ? const SizedBox.square(
+                                          dimension: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : Icon(
+                                          speaking
+                                              ? Icons.pause_rounded
+                                              : Icons.volume_up_outlined,
+                                        ),
+                                ),
+                              ),
+                            _CopyIconButton(text: widget.copy, color: color),
+                          ],
+                        ),
+                      )
+                    : SizedBox(width: hasSpeech ? 56 : 28),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -13,6 +13,7 @@ import 'package:fa/ui/widgets/messenger_section_header.dart'
     show MessengerGlassUnderlay;
 import 'package:fa/ui/widgets/session_search_field.dart'
     show SessionSearchField;
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/cloud/drive_sync_controller.dart';
 import 'package:fa/services/icloud_sync_service.dart';
 import 'package:fa/services/project_folder_channel.dart';
@@ -177,7 +178,7 @@ class FileBrowser extends StatefulWidget {
 
   /// Optional TTS narrator for text-file previews (speak action next to
   /// delete). Null hides the speak action.
-  final Future<void> Function(String text)? speak;
+  final FileSpeechAction? speak;
 
   /// Native project-folder operations behind the open-folder control
   /// (macOS sandbox flow); defaults to the channel ops when supported.

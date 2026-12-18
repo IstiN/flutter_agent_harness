@@ -96,7 +96,11 @@ abstract interface class FaChatSpeech {
 }
 
 /// Plays synthesized speech bytes. Null uses [FaSpeechPlayback.playBytes].
-typedef FaSpeechPlayer = Future<void> Function(Uint8List bytes);
+typedef FaSpeechPlayer =
+    Future<void> Function(Uint8List bytes, {Object? owner});
+
+/// Stops the currently playing speech (tests inject a no-plugin stub).
+typedef FaSpeechStopper = Future<void> Function();
 
 /// Launches a js mini-app referenced by a tool result (fa-only feature).
 typedef FaChatAppLauncher = void Function(BuildContext context, String appId);
@@ -201,9 +205,31 @@ abstract final class FaChatHost {
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
   static FaSpeechPlayer? speechPlayer;
 
-  /// Plays [bytes] through the installed speech player (or the default).
-  static Future<void> playSpeech(Uint8List bytes) =>
-      (speechPlayer ?? FaSpeechPlayback.playBytes)(bytes);
+  /// Stop override for tests/goldens; null uses [FaSpeechPlayback.stop].
+  static FaSpeechStopper? speechStopper;
+
+  /// Plays [bytes] through the installed speech player (or the default),
+  /// publishing [owner] as the speaking action for the pause/stop icon.
+  static Future<void> playSpeech(Uint8List bytes, {Object? owner}) async {
+    final player = speechPlayer;
+    if (player != null) {
+      FaSpeechPlayback.activeOwner.value = owner;
+      await player(bytes, owner: owner);
+      return;
+    }
+    await FaSpeechPlayback.playBytes(bytes, owner: owner);
+  }
+
+  /// Stops the current speech playback and resets the speaking icon.
+  static Future<void> stopSpeech() async {
+    final stopper = speechStopper;
+    if (stopper != null) {
+      await stopper();
+    } else {
+      await FaSpeechPlayback.stop();
+    }
+    FaSpeechPlayback.activeOwner.value = null;
+  }
 
   /// Mini-app launcher for js-app tool results; null hides the affordance.
   static FaChatAppLauncher? appLauncher;

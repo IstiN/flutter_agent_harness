@@ -8,6 +8,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import 'package:fa/services/file_speech.dart';
 import 'package:fa/services/markdown_frontmatter.dart';
+import 'package:fa/services/speech_service.dart' show FileSpeechAction;
 import 'package:fa/ui/widgets/code_viewer.dart';
 import 'package:fa/ui/widgets/html_preview_stub.dart'
     if (dart.library.html) 'package:fa/ui/widgets/html_preview_web.dart';
@@ -15,7 +16,13 @@ import 'package:fa/ui/markdown_style.dart';
 import 'package:fa/ui/widgets/media_player.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:fa_ui/fa_ui.dart'
-    show FaButton, FaButtonVariant, FaChatStrings, showFahErrorSnack;
+    show
+        FaButton,
+        FaButtonVariant,
+        FaChatHost,
+        FaChatStrings,
+        FaSpeechPlayback,
+        showFahErrorSnack;
 
 /// Files larger than this are never loaded for preview (4 MB).
 const int kPreviewReadCapBytes = 4 * 1024 * 1024;
@@ -638,19 +645,55 @@ final class FilePreviewSpeakAction extends StatefulWidget {
   final ExecutionEnv env;
   final String path;
   final String name;
-  final Future<void> Function(String text)? speak;
+  final FileSpeechAction? speak;
 
   @override
   State<FilePreviewSpeakAction> createState() => _FilePreviewSpeakActionState();
 }
 
 final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
-  bool _speaking = false;
+  bool _busy = false;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _progressSnack;
+
+  @override
+  void dispose() {
+    _closeProgress();
+    super.dispose();
+  }
+
+  void _showProgress() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final strings = FaChatStrings.of(context);
+    _closeProgress();
+    _progressSnack = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 2),
+        content: Row(
+          children: [
+            const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(strings.chatSpeakGenerating)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _closeProgress() {
+    final snack = _progressSnack;
+    _progressSnack = null;
+    snack?.close();
+  }
 
   Future<void> _speak() async {
     final speak = widget.speak;
-    if (speak == null || _speaking) return;
-    setState(() => _speaking = true);
+    if (speak == null || _busy) return;
+    setState(() => _busy = true);
+    _showProgress();
     try {
       final read = await widget.env.readTextFile(widget.path);
       final content = read.valueOrNull;
@@ -659,15 +702,25 @@ final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
       }
       final text = speakableFileText(widget.name, content);
       if (text.isEmpty) return;
-      await speak(text);
+      await speak(text, owner: this);
     } on Object catch (error) {
+      _closeProgress();
       if (mounted) {
         final strings = FaChatStrings.of(context);
         final message = error is StateError ? error.message : error.toString();
         showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
       }
     } finally {
-      if (mounted) setState(() => _speaking = false);
+      _closeProgress();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await FaChatHost.stopSpeech();
+    } on Object {
+      // Stopping is best-effort; the playback layer resets its owner.
     }
   }
 
@@ -677,16 +730,30 @@ final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
       return const SizedBox.shrink();
     }
     final strings = FaChatStrings.of(context);
-    return IconButton(
-      key: const ValueKey('filePreviewSpeak'),
-      tooltip: strings.chatSpeakMessageTooltip,
-      onPressed: _speaking ? null : _speak,
-      icon: _speaking
-          ? const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.volume_up_outlined),
+    return ValueListenableBuilder<Object?>(
+      valueListenable: FaSpeechPlayback.activeOwner,
+      builder: (context, activeOwner, _) {
+        final speaking = identical(activeOwner, this);
+        return IconButton(
+          key: const ValueKey('filePreviewSpeak'),
+          tooltip: _busy
+              ? strings.chatSpeakGenerating
+              : speaking
+              ? strings.chatStopSpeakingTooltip
+              : strings.chatSpeakMessageTooltip,
+          onPressed: _busy
+              ? null
+              : speaking
+              ? _stopSpeech
+              : _speak,
+          icon: _busy
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(speaking ? Icons.pause_rounded : Icons.volume_up_outlined),
+        );
+      },
     );
   }
 }
@@ -832,7 +899,7 @@ class FilePreviewScreen extends StatefulWidget {
   final Future<void> Function()? onChanged;
 
   /// Optional TTS narrator for text files (see [FilePreviewSpeakAction]).
-  final Future<void> Function(String text)? speak;
+  final FileSpeechAction? speak;
 
   @override
   State<FilePreviewScreen> createState() => _FilePreviewScreenState();
