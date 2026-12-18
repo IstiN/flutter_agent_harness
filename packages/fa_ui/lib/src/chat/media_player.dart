@@ -688,6 +688,37 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
           const SizedBox(height: 4),
           Row(
             children: [
+              StreamBuilder<bool>(
+                initialData: controller.ready,
+                stream: controller.readyChanges,
+                builder: (context, readySnap) {
+                  final ready = readySnap.data ?? false;
+                  return StreamBuilder<bool>(
+                    initialData: controller.playing,
+                    stream: controller.playingChanges,
+                    builder: (context, playingSnap) {
+                      final playing = playingSnap.data ?? false;
+                      final strings = FaChatStrings.of(context);
+                      return IconButton(
+                        key: const ValueKey('sandboxVideoPlayPause'),
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        tooltip: playing
+                            ? strings.mediaPauseTooltip
+                            : strings.mediaPlayTooltip,
+                        onPressed: ready
+                            ? () => playing
+                                  ? controller.pause()
+                                  : controller.play()
+                            : null,
+                        icon: Icon(
+                          playing ? Icons.pause_rounded : Icons.play_arrow,
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
               Expanded(
                 child: StreamBuilder<Duration>(
                   initialData: controller.position,

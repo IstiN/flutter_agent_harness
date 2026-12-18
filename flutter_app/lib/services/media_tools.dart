@@ -118,6 +118,8 @@ final class MediaGateway {
     String? aspectRatio,
     String? resolution,
     String? quality,
+    String? model,
+    Map<String, Object?>? parameters,
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) throw StateError('prompt is required');
@@ -128,11 +130,15 @@ final class MediaGateway {
         'point the imageGeneration slot at an OpenAI-compatible endpoint.',
       );
     }
+    final usedModel = (model != null && model.trim().isNotEmpty)
+        ? model.trim()
+        : endpoint.modelId;
     final body = <String, Object?>{
-      'model': endpoint.modelId,
+      ...?parameters,
+      'model': usedModel,
       'prompt': trimmed,
-      'n': 1,
-      'response_format': 'b64_json',
+      'n': parameters?['n'] ?? 1,
+      'response_format': parameters?['response_format'] ?? 'b64_json',
       if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
       if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
         'aspect_ratio': aspectRatio.trim(),
@@ -165,12 +171,17 @@ final class MediaGateway {
   Future<GeneratedMediaFile> speak({
     required String text,
     String? voice,
+    String? model,
+    Map<String, Object?>? parameters,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw StateError('text is required');
     final endpoint = await _requireEndpoint(MediaSlot.audioTts);
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
+    final usedModel = (model != null && model.trim().isNotEmpty)
+        ? model.trim()
+        : endpoint.modelId;
     if (_isGoogleEndpoint(endpoint)) {
       return _speakGoogle(
         endpoint,
@@ -178,13 +189,18 @@ final class MediaGateway {
         _resolveVoice(argument, configured, 'Kore'),
       );
     }
-    if (_isManagedSpeechAlias(endpoint)) {
+    final managedModel =
+        usedModel.trim().toLowerCase() == 'aiin/aiin_speech' ||
+        usedModel.trim().toLowerCase() == 'ain/aiin_speech';
+    if (managedModel) {
       final explicit = argument != null && argument.isNotEmpty ? argument : '';
       final response = await _postSpeech(
         endpoint,
         trimmed,
         explicit,
         managed: true,
+        model: usedModel,
+        parameters: parameters,
       );
       final audio = _managedSpeechAudio(response);
       return _save(
@@ -195,7 +211,13 @@ final class MediaGateway {
       );
     }
     final usedVoice = _resolveVoice(argument, configured, 'alloy');
-    final response = await _postSpeech(endpoint, trimmed, usedVoice);
+    final response = await _postSpeech(
+      endpoint,
+      trimmed,
+      usedVoice,
+      model: usedModel,
+      parameters: parameters,
+    );
     return _save(
       'speech',
       'mp3',
@@ -377,14 +399,20 @@ final class MediaGateway {
     String text,
     String voice, {
     bool managed = false,
+    String? model,
+    Map<String, Object?>? parameters,
   }) async {
     final client = _httpClient ?? http.Client();
-    final payload = <String, Object?>{'model': endpoint.modelId, 'input': text};
+    final payload = <String, Object?>{
+      ...?parameters,
+      'model': model ?? endpoint.modelId,
+      'input': text,
+    };
     if (managed) {
       if (voice.isNotEmpty) payload['voice'] = voice;
     } else {
       payload['voice'] = voice;
-      payload['response_format'] = 'mp3';
+      payload['response_format'] = parameters?['response_format'] ?? 'mp3';
     }
     final http.Response response;
     try {
@@ -522,6 +550,8 @@ final class MediaGateway {
     String? size,
     String? resolution,
     String? aspectRatio,
+    String? model,
+    Map<String, Object?>? parameters,
     CancelToken? cancelToken,
   }) async {
     final trimmed = prompt.trim();
@@ -549,11 +579,15 @@ final class MediaGateway {
       );
     }
     final (usedSeconds, usedSize) = _normalizedVideoOptions(seconds, size);
+    final usedModel = (model != null && model.trim().isNotEmpty)
+        ? model.trim()
+        : endpoint.modelId;
     final created = await _postJson(
       endpoint,
       '/videos',
       {
-        'model': endpoint.modelId,
+        ...?parameters,
+        'model': usedModel,
         'prompt': trimmed,
         'duration': ?usedSeconds,
         'size': ?usedSize,
@@ -1208,6 +1242,14 @@ final class MediaGateway {
   }
 }
 
+
+Map<String, Object?>? _asParameters(Object? raw) {
+  if (raw is Map) {
+    return raw.map((key, value) => MapEntry(key.toString(), value));
+  }
+  return null;
+}
+
 /// Name of the agent tool that generates a video clip.
 const generateVideoToolName = 'generate_video';
 
@@ -1259,6 +1301,20 @@ AgentTool generateImageTool(MediaGateway gateway) {
               'Quality hint, e.g. "low", "medium", "high" '
               '(provider-dependent; ignored by providers without it)',
         },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional model/alias override for this call (e.g. an AIIN '
+              'alias from its llms.txt); default: the configured slot model',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim into the '
+              'request body, e.g. input_references (reference images), '
+              'seed, output_format, background. See the model llms.txt.',
+          'additionalProperties': true,
+        },
       },
       'required': ['prompt'],
     },
@@ -1270,6 +1326,8 @@ AgentTool generateImageTool(MediaGateway gateway) {
           aspectRatio: arguments['aspect_ratio']?.toString(),
           resolution: arguments['resolution']?.toString(),
           quality: arguments['quality']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
         );
         return ToolExecutionResult.text(
           'Generated image saved to ${file.path} '
@@ -1312,6 +1370,20 @@ AgentTool speakTool(MediaGateway gateway) {
               'Voice name (provider-dependent, e.g. "alloy", "nova"; '
               'default: the audioTts slot\'s configured voice, else "alloy")',
         },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional TTS model/alias override for this call; default: the '
+              'configured audioTts slot model',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim, e.g. '
+              'response_format, speed, instructions (see the model '
+              'llms.txt).',
+          'additionalProperties': true,
+        },
       },
       'required': ['text'],
     },
@@ -1320,6 +1392,8 @@ AgentTool speakTool(MediaGateway gateway) {
         final file = await gateway.speak(
           text: (arguments['text'] ?? '').toString(),
           voice: arguments['voice']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
         );
         // Rough duration hint: mp3 at ~128 kbps ≈ 16 KB/s; the Google TTS
         // wav (LINEAR16 PCM, 24 kHz mono) is 48 KB/s.
@@ -1445,6 +1519,22 @@ AgentTool generateVideoTool(MediaGateway gateway) {
               'Aspect ratio, e.g. "16:9", "9:16" '
               '(provider-dependent; alternative to size)',
         },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional model/alias override for this call (e.g. '
+              '"bytedance/seedance-2.0-mini" from its llms.txt); default: the '
+              'configured videoGeneration slot model',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim, e.g. '
+              'generate_audio, frame_images, input_references (image/video/'
+              'audio references), seed, callback_url, quality. See the model '
+              'llms.txt for the supported set.',
+          'additionalProperties': true,
+        },
       },
       'required': ['prompt'],
     },
@@ -1457,6 +1547,8 @@ AgentTool generateVideoTool(MediaGateway gateway) {
           size: arguments['size']?.toString(),
           resolution: arguments['resolution']?.toString(),
           aspectRatio: arguments['aspect_ratio']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
           cancelToken: cancelToken,
         );
         return ToolExecutionResult.text(
