@@ -835,6 +835,32 @@ void main() {
       expect(played, [1, 2, 3]);
     });
 
+    testWidgets('hovering reveals actions without reflowing the transcript', (
+      tester,
+    ) async {
+      FaChatHost.speech = _FakeSpeech((text) async => Uint8List.fromList([1]));
+      addTearDown(() => FaChatHost.speech = null);
+      await tester.pumpWidget(
+        themedWrap(tile(FaChatMessage(role: 'assistant', content: 'hello'))),
+      );
+      final beforeTile = tester.getSize(find.byType(ChatMessageTile));
+      final beforeBubble = tester.getRect(find.byType(MarkdownBody));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('chatSpeakMessage')), findsOneWidget);
+      expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
+      // The action strip is pre-reserved: hover reveals icons without
+      // changing the transcript height or shifting the bubble.
+      expect(
+        tester.getSize(find.byType(ChatMessageTile)).height,
+        beforeTile.height,
+      );
+      expect(tester.getRect(find.byType(MarkdownBody)), beforeBubble);
+    });
+
     testWidgets('whitespace output of a named tool keeps its honest stub', (
       tester,
     ) async {

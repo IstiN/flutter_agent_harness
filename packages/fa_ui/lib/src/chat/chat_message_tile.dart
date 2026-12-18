@@ -1002,18 +1002,27 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
             : CrossAxisAlignment.start,
         children: [
           widget.child,
-          if (show)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasSpeech)
-                    _SpeakIconButton(text: widget.speakText, color: color),
-                  _CopyIconButton(text: widget.copy, color: color),
-                ],
-              ),
-            ),
+          // Reserve the action-strip height ALWAYS: showing the hover
+          // actions must not reflow the transcript (owner: messages jump).
+          SizedBox(
+            height: 30,
+            child: show
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasSpeech)
+                          _SpeakIconButton(
+                            text: widget.speakText,
+                            color: color,
+                          ),
+                        _CopyIconButton(text: widget.copy, color: color),
+                      ],
+                    ),
+                  )
+                : SizedBox(width: hasSpeech ? 56 : 28),
+          ),
         ],
       ),
     );
@@ -1061,9 +1070,12 @@ class _SpeakIconButtonState extends State<_SpeakIconButton> {
       message: strings.chatSpeakMessageTooltip,
       child: IconButton(
         key: const ValueKey('chatSpeakMessage'),
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        padding: const EdgeInsets.all(5),
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(28),
+          maximumSize: const Size.square(28),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         iconSize: 14,
         color: widget.color,
         onPressed: _busy ? null : _speak,
@@ -1108,9 +1120,12 @@ class _CopyIconButtonState extends State<_CopyIconButton> {
           ? strings.chatMessageCopiedToClipboard
           : strings.chatCopyMessageTooltip,
       child: IconButton(
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        padding: const EdgeInsets.all(5),
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(28),
+          maximumSize: const Size.square(28),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         iconSize: 14,
         color: widget.color,
         onPressed: _copy,

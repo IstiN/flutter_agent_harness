@@ -169,6 +169,21 @@ final class MediaGateway {
         _resolveVoice(argument, configured, 'Kore'),
       );
     }
+    if (_isManagedSpeechAlias(endpoint)) {
+      final explicit = argument != null && argument.isNotEmpty ? argument : '';
+      final response = await _postSpeech(
+        endpoint,
+        trimmed,
+        explicit,
+        managed: true,
+      );
+      return _save(
+        'speech',
+        _speechExtensionFor(response.bodyBytes),
+        response.bodyBytes,
+        detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
+      );
+    }
     final usedVoice = _resolveVoice(argument, configured, 'alloy');
     final response = await _postSpeech(endpoint, trimmed, usedVoice);
     return _save(
@@ -195,38 +210,61 @@ final class MediaGateway {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final google = _isGoogleEndpoint(endpoint);
-    final usedVoice = _resolveVoice(
-      argument,
-      configured,
-      google ? 'Kore' : 'alloy',
-    );
-    final extension = google ? 'wav' : 'mp3';
+    // AIIN's managed `aiin/aiin_speech` alias picks the upstream leg and its
+    // voice/format server-side (e.g. Gemini TTS wants Kore + wav, Qwen wants
+    // serena + mp3). Sending a hard-coded OpenAI voice ("alloy") +
+    // response_format "mp3" made every Gemini leg answer HTTP 400. Omit both
+    // unless the slot explicitly configured a voice; let the alias decide.
+    final managed = _isManagedSpeechAlias(endpoint);
+    // Ignore a saved OpenAI-style voice on the managed alias: the server
+    // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
+    // stale `alloy` is exactly what made the Gemini leg answer 400.
+    final usedVoice = managed
+        ? (argument != null && argument.isNotEmpty ? argument : null)
+        : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
     final key = sha256
         .convert(
           utf8.encode(
-            '${endpoint.baseUrl}|${endpoint.modelId}|$usedVoice|'
-            '${google ? 'google' : 'openai'}|$trimmed',
+            '${endpoint.baseUrl}|${endpoint.modelId}|${usedVoice ?? ''}|'
+            '${google
+                ? 'google'
+                : managed
+                ? 'managed'
+                : 'openai'}|$trimmed',
           ),
         )
         .toString();
     final dir = '$generatedMediaDir/tts';
-    final path = '$dir/$key.$extension';
-    final existing = await env.readBinaryFile(path);
-    final cached = existing.valueOrNull;
-    if (cached != null) {
-      return GeneratedMediaFile(
-        path: path,
-        bytes: cached,
-        detail: 'voice "$usedVoice" (cached)',
-      );
+    final possibleExtensions = managed
+        ? const ['wav', 'mp3', 'ogg', 'flac']
+        : [google ? 'wav' : 'mp3'];
+    for (final extension in possibleExtensions) {
+      final path = '$dir/$key.$extension';
+      final existing = await env.readBinaryFile(path);
+      final cached = existing.valueOrNull;
+      if (cached != null) {
+        return GeneratedMediaFile(
+          path: path,
+          bytes: cached,
+          detail: 'voice "${usedVoice ?? 'auto'}" (cached)',
+        );
+      }
     }
     final Uint8List bytes;
+    var extension = google ? 'wav' : 'mp3';
     if (google) {
-      bytes = await _speakGoogleBytes(endpoint, trimmed, usedVoice);
+      bytes = await _speakGoogleBytes(endpoint, trimmed, usedVoice ?? 'Kore');
     } else {
-      final response = await _postSpeech(endpoint, trimmed, usedVoice);
+      final response = await _postSpeech(
+        endpoint,
+        trimmed,
+        usedVoice ?? '',
+        managed: managed,
+      );
       bytes = response.bodyBytes;
+      if (managed) extension = _speechExtensionFor(bytes);
     }
+    final path = '$dir/$key.$extension';
     final dirResult = await env.createDir(dir);
     if (dirResult.isErr) {
       throw StateError(
@@ -243,8 +281,43 @@ final class MediaGateway {
     return GeneratedMediaFile(
       path: path,
       bytes: bytes,
-      detail: 'voice "$usedVoice"',
+      detail: 'voice "${usedVoice ?? 'auto'}"',
     );
+  }
+
+  /// Whether [endpoint] is AIIN's managed speech alias, whose server-side
+  /// router chooses per-upstream default voice/format when the request
+  /// leaves them unset.
+  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) {
+    final model = endpoint.modelId.trim().toLowerCase();
+    return model == 'aiin/aiin_speech' || model == 'ain/aiin_speech';
+  }
+
+  /// Sniffs the audio container from the first bytes so managed alias
+  /// responses (Gemini wav vs Qwen mp3) land with the honest extension.
+  static String _speechExtensionFor(Uint8List bytes) {
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46) {
+      return 'wav';
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x4f &&
+        bytes[1] == 0x67 &&
+        bytes[2] == 0x67 &&
+        bytes[3] == 0x53) {
+      return 'ogg';
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x66 &&
+        bytes[1] == 0x4c &&
+        bytes[2] == 0x61 &&
+        bytes[3] == 0x43) {
+      return 'flac';
+    }
+    return 'mp3';
   }
 
   /// Resolves the TTS voice: an explicit [argument], else the slot's
@@ -265,9 +338,17 @@ final class MediaGateway {
   Future<http.Response> _postSpeech(
     MediaEndpoint endpoint,
     String text,
-    String voice,
-  ) async {
+    String voice, {
+    bool managed = false,
+  }) async {
     final client = _httpClient ?? http.Client();
+    final payload = <String, Object?>{'model': endpoint.modelId, 'input': text};
+    if (managed) {
+      if (voice.isNotEmpty) payload['voice'] = voice;
+    } else {
+      payload['voice'] = voice;
+      payload['response_format'] = 'mp3';
+    }
     final http.Response response;
     try {
       response = await client.post(
@@ -276,12 +357,7 @@ final class MediaGateway {
           ..._authHeaders(endpoint),
           'content-type': 'application/json',
         },
-        body: jsonEncode({
-          'model': endpoint.modelId,
-          'input': text,
-          'voice': voice,
-          'response_format': 'mp3',
-        }),
+        body: jsonEncode(payload),
       );
     } finally {
       if (_httpClient == null) client.close();

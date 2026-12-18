@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fa/services/media_models_store.dart';
@@ -59,4 +60,65 @@ void main() {
       expect(requests, 2);
     },
   );
+
+  test('managed aiin speech alias omits voice/format and sniffs wav', () async {
+    final env = MemoryExecutionEnv();
+    var requests = 0;
+    Map<String, dynamic>? body;
+    final wav = Uint8List.fromList([
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x57,
+      0x41,
+      0x56,
+      0x45,
+      0x66,
+      0x6d,
+      0x74,
+      0x20,
+    ]);
+    final client = http_testing.MockClient((request) async {
+      requests++;
+      body = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response.bytes(wav, 200);
+    });
+    final store = MediaModelsStore.inMemory();
+    await store.setOverride(
+      MediaSlot.audioTts,
+      const MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_speech',
+        keyless: true,
+      ),
+    );
+    final gateway = MediaGateway(
+      env: env,
+      fallback: () => const MediaFallback(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'gpt-5',
+        apiKey: '',
+      ),
+      store: store,
+      httpClient: client,
+    );
+
+    final first = await gateway.speakCached(text: 'Привет');
+    expect(body!.containsKey('voice'), isFalse);
+    expect(body!.containsKey('response_format'), isFalse);
+    expect(first.path, endsWith('.wav'));
+    expect(first.bytes, wav);
+    expect(requests, 1);
+
+    final second = await gateway.speakCached(text: 'Привет');
+    expect(second.path, first.path);
+    expect(requests, 1);
+  });
 }
