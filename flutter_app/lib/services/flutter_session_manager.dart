@@ -2084,12 +2084,20 @@ final class FlutterSessionManager extends ChangeNotifier {
           '[fah][lease] ${metadata.id}: blocked on retry — a live '
           'foreign owner holds the session',
         );
-        _stopDriveLeaseRetry(metadata.id);
         final managed = _sessions[metadata.id];
-        if (managed != null &&
-            _activeId == metadata.id &&
-            !managed.service.isRunningAgentAttached) {
+        final active = managed != null && _activeId == metadata.id;
+        if (active && !managed.service.isRunningAgentAttached) {
           await _attachLoadedSession(managed.service, metadata, lease);
+        }
+        // A viewer must keep watching ownership: when the foreign owner
+        // dies (its heartbeat stops), the claim goes stale and THIS client
+        // can take over instead of staying a read-only viewer forever.
+        // Pending forwarded input from the viewer lane is then consumed
+        // by the inbox watcher after reloadAsSessionWriter.
+        if (active) {
+          _scheduleNextDriveLeaseRetry(metadata, const Duration(seconds: 15));
+        } else {
+          _stopDriveLeaseRetry(metadata.id);
         }
       case LeaseUnenforced():
         break;
