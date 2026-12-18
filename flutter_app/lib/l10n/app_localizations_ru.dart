@@ -731,6 +731,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get filePreviewDecodeError => 'Не удалось декодировать изображение';
 
   @override
+  String get filePreviewDownload => 'Скачать';
+
+  @override
+  String filePreviewDownloadFailed(String name) {
+    return 'Не удалось скачать $name';
+  }
+
+  @override
   String filePreviewDeleteConfirmation(Object name) {
     return 'Удалить $name? Это действие нельзя отменить.';
   }

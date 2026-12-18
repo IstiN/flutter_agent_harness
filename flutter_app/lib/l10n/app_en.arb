@@ -278,6 +278,15 @@
   "filePreviewCannotRead": "Cannot read file",
   "filePreviewCannotStat": "Cannot stat file",
   "filePreviewDecodeError": "Could not decode image",
+  "filePreviewDownload": "Download",
+  "filePreviewDownloadFailed": "Could not download {name}",
+  "@filePreviewDownloadFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "filePreviewDeleteConfirmation": "Delete {name}? This cannot be undone.",
   "@filePreviewDeleteConfirmation": {
     "placeholders": {

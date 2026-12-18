@@ -1382,6 +1382,18 @@ abstract class AppLocalizations {
   /// **'Could not decode image'**
   String get filePreviewDecodeError;
 
+  /// No description provided for @filePreviewDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get filePreviewDownload;
+
+  /// No description provided for @filePreviewDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not download {name}'**
+  String filePreviewDownloadFailed(String name);
+
   /// No description provided for @filePreviewDeleteConfirmation.
   ///
   /// In en, this message translates to:

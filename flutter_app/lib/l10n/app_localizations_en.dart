@@ -729,6 +729,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get filePreviewDecodeError => 'Could not decode image';
 
   @override
+  String get filePreviewDownload => 'Download';
+
+  @override
+  String filePreviewDownloadFailed(String name) {
+    return 'Could not download $name';
+  }
+
+  @override
   String filePreviewDeleteConfirmation(Object name) {
     return 'Delete $name? This cannot be undone.';
   }

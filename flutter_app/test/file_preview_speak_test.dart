@@ -78,7 +78,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('filePreviewSpeak')));
     await tester.pump();
-    expect(find.text('Generating audio…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
     completer.complete();
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.pause_rounded), findsOneWidget);

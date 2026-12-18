@@ -887,7 +887,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('chatSpeakMessage')));
       await tester.pump();
-      expect(find.text('Generating audio…'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsWidgets);
 
       // Moving the pointer away keeps the progress row visible while busy.

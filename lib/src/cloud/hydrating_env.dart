@@ -99,15 +99,20 @@ final class HydratingEnv extends ForwardingFs
   static const int kDeferredCaptureThresholdBytes = 512 * 1024;
 
   /// Quiet window before a large file's deferred capture runs.
-  static const Duration kDeferredCaptureDebounce = Duration(milliseconds: 700);
+  static const Duration kDeferredCaptureDebounce = Duration(seconds: 4);
 
   /// Minimum spacing between successive large-file captures of one path:
   /// while an agent streams records into a big session, at most one
   /// capture/upload per interval instead of one per append.
-  static const Duration kLargeCaptureMinInterval = Duration(seconds: 25);
+  static const Duration kLargeCaptureMinInterval = Duration(seconds: 90);
+
+  /// Hard cap: even a continuous append stream (never quiet for the
+  /// debounce window) still gets its big file captured periodically.
+  static const Duration kDeferredCaptureMaxWait = Duration(seconds: 120);
 
   final Map<String, Timer> _deferredCaptureTimers = {};
   final Map<String, DateTime> _lastDeferredCaptureAt = {};
+  final Map<String, DateTime> _deferredCaptureSince = {};
 
   bool get _driveWired => engine != null && scope != null && identity != null;
 
@@ -643,16 +648,23 @@ final class HydratingEnv extends ForwardingFs
   }
 
   void _scheduleDeferredCapture(String path) {
-    if (_deferredCaptureTimers.containsKey(path)) return;
+    // A new write restarts the quiet window instead of letting the timer
+    // from the FIRST append fire mid-stream and re-read the whole 17 MB
+    // session JSONL while the agent is still streaming.
+    _deferredCaptureTimers.remove(path)?.cancel();
     final now = DateTime.now();
+    final since = _deferredCaptureSince.putIfAbsent(path, () => now);
     final last = _lastDeferredCaptureAt[path];
     var delay = kDeferredCaptureDebounce;
     if (last != null) {
       final remaining = kLargeCaptureMinInterval - now.difference(last);
       if (remaining > delay) delay = remaining;
     }
+    final maxWait = kDeferredCaptureMaxWait - now.difference(since);
+    if (maxWait < delay) delay = maxWait.isNegative ? Duration.zero : maxWait;
     _deferredCaptureTimers[path] = Timer(delay, () {
       _deferredCaptureTimers.remove(path);
+      _deferredCaptureSince.remove(path);
       if (!_driveWired) return;
       unawaited(_runDeferredCapture(path));
     });
@@ -734,6 +746,7 @@ final class HydratingEnv extends ForwardingFs
     bool force = false,
   }) async {
     _deferredCaptureTimers.remove(path)?.cancel();
+    _deferredCaptureSince.remove(path);
     final result = await delegate.remove(
       mapPath(path),
       recursive: recursive,
@@ -776,6 +789,8 @@ final class HydratingEnv extends ForwardingFs
   Future<Result<void, FileError>> renamePath(String from, String to) async {
     _deferredCaptureTimers.remove(from)?.cancel();
     _deferredCaptureTimers.remove(to)?.cancel();
+    _deferredCaptureSince.remove(from);
+    _deferredCaptureSince.remove(to);
     final result = await _delegateRename(from, to);
     if (!result.isOk) return result;
     final failure = await _captureRename(from, to);

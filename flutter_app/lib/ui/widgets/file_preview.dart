@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
+import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/file_speech.dart';
 import 'package:fa/services/markdown_frontmatter.dart';
 import 'package:fa/services/speech_service.dart' show FileSpeechAction;
@@ -346,6 +347,36 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     });
   }
 
+  Widget _withDownloadAction(
+    BuildContext context,
+    Uint8List bytes,
+    Widget child,
+  ) {
+    return Stack(
+      children: [
+        Positioned.fill(child: child),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: IconButton.filledTonal(
+            key: const ValueKey('filePreviewDownload'),
+            tooltip: context.l10n.filePreviewDownload,
+            icon: const Icon(Icons.download_rounded),
+            onPressed: () async {
+              final saved = await saveDriveFile(widget.name, bytes);
+              if (!saved && context.mounted) {
+                showFahErrorSnack(
+                  context,
+                  context.l10n.filePreviewDownloadFailed(widget.name),
+                );
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -366,13 +397,17 @@ class _FilePreviewViewState extends State<FilePreviewView> {
         title: widget.name,
         detail: '${formatFileSize(_size)} — $_message',
       ),
-      _PreviewState.image => InteractiveViewer(
-        child: Center(
-          child: Image.memory(
-            _imageBytes!,
-            errorBuilder: (context, error, stackTrace) => _CenteredMessage(
-              icon: Icons.broken_image_outlined,
-              title: context.l10n.filePreviewDecodeError,
+      _PreviewState.image => _withDownloadAction(
+        context,
+        _imageBytes!,
+        InteractiveViewer(
+          child: Center(
+            child: Image.memory(
+              _imageBytes!,
+              errorBuilder: (context, error, stackTrace) => _CenteredMessage(
+                icon: Icons.broken_image_outlined,
+                title: context.l10n.filePreviewDecodeError,
+              ),
             ),
           ),
         ),
@@ -386,13 +421,17 @@ class _FilePreviewViewState extends State<FilePreviewView> {
           ),
         ),
       ),
-      _PreviewState.video => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: SandboxVideoPlayer(
-            path: widget.path,
-            bytes: Future.value(_mediaBytes),
-            controllerFactory: widget.videoControllerFactory,
+      _PreviewState.video => _withDownloadAction(
+        context,
+        _mediaBytes!,
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SandboxVideoPlayer(
+              path: widget.path,
+              bytes: Future.value(_mediaBytes),
+              controllerFactory: widget.videoControllerFactory,
+            ),
           ),
         ),
       ),
@@ -653,47 +692,11 @@ final class FilePreviewSpeakAction extends StatefulWidget {
 
 final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
   bool _busy = false;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _progressSnack;
-
-  @override
-  void dispose() {
-    _closeProgress();
-    super.dispose();
-  }
-
-  void _showProgress() {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    final strings = FaChatStrings.of(context);
-    _closeProgress();
-    _progressSnack = messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(minutes: 2),
-        content: Row(
-          children: [
-            const SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(strings.chatSpeakGenerating)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _closeProgress() {
-    final snack = _progressSnack;
-    _progressSnack = null;
-    snack?.close();
-  }
 
   Future<void> _speak() async {
     final speak = widget.speak;
     if (speak == null || _busy) return;
     setState(() => _busy = true);
-    _showProgress();
     try {
       final read = await widget.env.readTextFile(widget.path);
       final content = read.valueOrNull;
@@ -704,14 +707,12 @@ final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
       if (text.isEmpty) return;
       await speak(text, owner: this);
     } on Object catch (error) {
-      _closeProgress();
       if (mounted) {
         final strings = FaChatStrings.of(context);
         final message = error is StateError ? error.message : error.toString();
         showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
       }
     } finally {
-      _closeProgress();
       if (mounted) setState(() => _busy = false);
     }
   }

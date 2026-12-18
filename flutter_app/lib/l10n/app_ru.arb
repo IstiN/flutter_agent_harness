@@ -257,6 +257,15 @@
   "filePreviewCannotRead": "Не удалось прочитать файл",
   "filePreviewCannotStat": "Не удалось получить сведения о файле",
   "filePreviewDecodeError": "Не удалось декодировать изображение",
+  "filePreviewDownload": "Скачать",
+  "filePreviewDownloadFailed": "Не удалось скачать {name}",
+  "@filePreviewDownloadFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "filePreviewDeleteConfirmation": "Удалить {name}? Это действие нельзя отменить.",
   "@filePreviewDeleteConfirmation": {
     "placeholders": {

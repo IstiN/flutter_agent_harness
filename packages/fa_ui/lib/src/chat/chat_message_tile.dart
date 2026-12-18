@@ -987,53 +987,16 @@ class _HoverMessageActions extends StatefulWidget {
 class _HoverMessageActionsState extends State<_HoverMessageActions> {
   bool _hovering = false;
   bool _busy = false;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _progressSnack;
-
-  @override
-  void dispose() {
-    _closeProgress();
-    super.dispose();
-  }
-
-  void _showProgress() {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    final strings = FaChatStrings.of(context);
-    _closeProgress();
-    _progressSnack = messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(minutes: 2),
-        content: Row(
-          children: [
-            const SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(strings.chatSpeakGenerating)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _closeProgress() {
-    final snack = _progressSnack;
-    _progressSnack = null;
-    snack?.close();
-  }
 
   Future<void> _speak() async {
     final speech = FaChatHost.speech;
     if (speech == null || _busy) return;
     setState(() => _busy = true);
-    _showProgress();
     try {
       final bytes = await speech.synthesize(widget.speakText);
       if (!mounted) return;
       await FaChatHost.playSpeech(bytes, owner: this);
     } on Object catch (error) {
-      _closeProgress();
       if (!mounted) return;
       final strings = FaChatStrings.of(context);
       final message = error is StateError ? error.message : error.toString();
@@ -1041,7 +1004,6 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
         SnackBar(content: Text(strings.chatSpeakMessageFailed(message))),
       );
     } finally {
-      _closeProgress();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -1086,6 +1048,17 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (_busy)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: SizedBox(
+                                  width: 28,
+                                  child: LinearProgressIndicator(
+                                    minHeight: 2,
+                                    borderRadius: BorderRadius.circular(1),
+                                  ),
+                                ),
+                              ),
                             if (hasSpeech)
                               Tooltip(
                                 message: _busy

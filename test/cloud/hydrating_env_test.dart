@@ -675,7 +675,9 @@ void main() {
     expect((await store.load(scope.mountKey)).pending, isEmpty);
     await env.appendFile('/sessions/big.jsonl', 'a');
     await env.appendFile('/sessions/big.jsonl', 'b');
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    await Future<void>.delayed(
+      HydratingEnv.kDeferredCaptureDebounce + const Duration(milliseconds: 200),
+    );
     final snapshot = await store.load(scope.mountKey);
     expect(snapshot.pending.length, 1);
     expect(snapshot.pending.single.delete, isFalse);
