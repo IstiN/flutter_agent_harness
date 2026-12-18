@@ -121,4 +121,38 @@ void main() {
     expect(second.path, first.path);
     expect(requests, 1);
   });
+
+  test('managed raw audio/pcm response is wrapped into playable wav', () async {
+    final env = MemoryExecutionEnv();
+    final pcm = Uint8List.fromList(List.filled(200, 0));
+    final client = http_testing.MockClient(
+      (request) async =>
+          http.Response.bytes(pcm, 200, headers: {'content-type': 'audio/pcm'}),
+    );
+    final store = MediaModelsStore.inMemory();
+    await store.setOverride(
+      MediaSlot.audioTts,
+      const MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_speech',
+        keyless: true,
+      ),
+    );
+    final gateway = MediaGateway(
+      env: env,
+      fallback: () => const MediaFallback(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'gpt-5',
+        apiKey: '',
+      ),
+      store: store,
+      httpClient: client,
+    );
+    final file = await gateway.speakCached(text: 'Привет');
+    expect(file.path, endsWith('.wav'));
+    expect(file.bytes.sublist(0, 4), [0x52, 0x49, 0x46, 0x46]);
+    expect(file.bytes.length, greaterThan(pcm.length));
+  });
 }

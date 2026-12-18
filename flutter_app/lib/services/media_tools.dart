@@ -177,10 +177,11 @@ final class MediaGateway {
         explicit,
         managed: true,
       );
+      final audio = _managedSpeechAudio(response);
       return _save(
         'speech',
-        _speechExtensionFor(response.bodyBytes),
-        response.bodyBytes,
+        audio.extension,
+        audio.bytes,
         detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
       );
     }
@@ -219,8 +220,16 @@ final class MediaGateway {
     // Ignore a saved OpenAI-style voice on the managed alias: the server
     // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
     // stale `alloy` is exactly what made the Gemini leg answer 400.
+    final configuredUsable =
+        configured != null &&
+            configured.isNotEmpty &&
+            configured.toLowerCase() != 'alloy'
+        ? configured
+        : null;
     final usedVoice = managed
-        ? (argument != null && argument.isNotEmpty ? argument : null)
+        ? (argument != null && argument.isNotEmpty
+              ? argument
+              : configuredUsable)
         : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
     final key = sha256
         .convert(
@@ -261,8 +270,11 @@ final class MediaGateway {
         usedVoice ?? '',
         managed: managed,
       );
-      bytes = response.bodyBytes;
-      if (managed) extension = _speechExtensionFor(bytes);
+      final audio = managed
+          ? _managedSpeechAudio(response)
+          : (bytes: response.bodyBytes, extension: 'mp3');
+      bytes = audio.bytes;
+      extension = audio.extension;
     }
     final path = '$dir/$key.$extension';
     final dirResult = await env.createDir(dir);
@@ -291,6 +303,22 @@ final class MediaGateway {
   static bool _isManagedSpeechAlias(MediaEndpoint endpoint) {
     final model = endpoint.modelId.trim().toLowerCase();
     return model == 'aiin/aiin_speech' || model == 'ain/aiin_speech';
+  }
+
+  /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
+  /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
+  /// is wrapped into a playable WAV; otherwise the container is sniffed.
+  static ({Uint8List bytes, String extension}) _managedSpeechAudio(
+    http.Response response,
+  ) {
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    final raw = response.bodyBytes;
+    if (contentType.startsWith('audio/pcm') ||
+        contentType.contains('audio/l16') ||
+        contentType.contains('linear16')) {
+      return (bytes: _wrapPcmInWav(raw), extension: 'wav');
+    }
+    return (bytes: raw, extension: _speechExtensionFor(raw));
   }
 
   /// Sniffs the audio container from the first bytes so managed alias
