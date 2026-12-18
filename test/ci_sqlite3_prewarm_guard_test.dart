@@ -90,7 +90,10 @@ const sqlite3PrewarmJobs = <String, List<String>>{
     'cube-kernel-live',
     'integration-mock',
     'installer-portability',
-    'hostile-env',
+    // gh-2773: the hostile leg is now a shard matrix (`hostile-shards`)
+    // plus a fan-in (`hostile-env`) — the fan-in runs only python gates
+    // and builds no hooks, so the prewarm pin moves to the shard job.
+    'hostile-shards',
     'fa-aot-build',
     'pty-integration-linux',
     'pty-visual',

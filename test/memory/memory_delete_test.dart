@@ -80,6 +80,6 @@ void main() {
     expect(content(miss), contains('error: no memory entry'));
 
     final noId = await tool.execute({}, null, null);
-    expect(content(noId), contains('error: id is required'));
+    expect(content(noId), contains('error: exactly one of id or text'));
   });
 }

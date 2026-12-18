@@ -124,12 +124,13 @@ flutter_app/lib/firebase_options.dart`).
   `--dart-define=FA_HOST=office`) — the OWA sandbox reproduction
   ([#202](https://github.com/IstiN/flutter_agent_harness/issues/202)):
   a history-less iframe installs the no-op URL strategy, and the
-  onReady-first boot seam memoizes one handshake and fails cleanly into
-  `office_unavailable` when Office.js is absent.
+  onReady/initialize boot seam accepts either official host handshake and
+  fails cleanly into `office_unavailable` when Office.js is absent.
 - `e2e/` — Playwright chromium + webkit over the assembled pane: app
   boot + office beacon + zero page errors, redirect shim, asset shape
   (no legacy agent, canvaskit mirror), CSP gates (CDN allowed, inline
-  refused), IndexedDB FS persistence across reloads, and the
+  refused), IndexedDB FS persistence across reloads, the
+  initialize-only handshake installing tools when onReady hangs, and the
   history-less OWA iframe reaching the first frame.
 - CI: `.github/workflows/office-addin.yml` runs all of the above and
   uploads `build/pages/root/outlook/` as the `office-addin` artifact.

@@ -28,8 +28,8 @@ const hostProviderProvenance = 'host';
 ///
 /// Definitions are non-secret (name, endpoint, default model) and are
 /// persisted by [ProviderRegistry]; the API key is NOT part of the
-/// definition — keys live in memory for the session only (see
-/// [ProviderRegistry.rememberKey]).
+/// definition — the live key rides [ProviderRegistry.rememberKey] and its
+/// persistent backends, never this non-secret JSON.
 final class CustomProvider {
   const CustomProvider({
     required this.id,
@@ -77,10 +77,10 @@ final class CustomProvider {
   final String provenance;
 
   /// The entry's provider identity, saved by the connect flow that created
-  /// it (`chatgpt-codex`, `copilot`, `dial`) — the model-list dispatch's
-  /// identity hint beats URL-shape matching, so a codex entry whose URL was
-  /// later edited/proxied stays on the codex wire. Null for plain
-  /// OpenAI-shaped entries (URL matching is the only signal there).
+  /// it (`chatgpt-codex`, `copilot`, `dial`, `aiin`) — the model-list
+  /// dispatch's identity hint beats URL-shape matching, so a codex entry
+  /// whose URL was later edited/proxied stays on the codex wire. Null for
+  /// plain OpenAI-shaped entries (URL matching is the only signal there).
   final String? kind;
 
   /// JSON form persisted in the registry file.
@@ -113,9 +113,9 @@ final class CustomProvider {
 /// sandbox filesystem ([ExecutionEnv.cwd]) — on web that file rides the
 /// IndexedDB snapshot of the persistent env, on IO it is a plain file in the
 /// sandbox/app-documents directory; the env abstraction makes both the same
-/// code path. API keys are never persisted: [rememberKey] keeps them in
-/// process memory for the session, so a reload requires re-entry (matching
-/// the app's existing key policy).
+/// code path. Secret values never enter this JSON: [rememberKey] keeps the
+/// live value in process memory, while boot hydration restores it from the
+/// Keychain or the portable [SessionKeysStore] fallback used on web.
 class ProviderRegistry extends ChangeNotifier {
   ProviderRegistry._(this._env, [this._keychain, this._sessionKeysStore]);
 
@@ -140,10 +140,10 @@ class ProviderRegistry extends ChangeNotifier {
   final KeychainStore? _keychain;
   var _useKeychain = false;
 
-  /// The saved-keys store (Keys settings section): the fallback backend a
-  /// Copilot connect writes the entry-scoped GitHub token to when no
-  /// Keychain is available. Only read back on delete — the registry never
-  /// writes through it.
+  /// The saved-keys store: the portable fallback backend connect flows
+  /// use when no Keychain is available (the ONLY persistent key backend on
+  /// web). Boot hydration and [storedKeyFor] read it; explicit connect
+  /// flows own the writes.
   final SessionKeysStore? _sessionKeysStore;
   final List<CustomProvider> _providers = [];
   final Map<String, String> _sessionKeys = {};
@@ -228,11 +228,12 @@ class ProviderRegistry extends ChangeNotifier {
   /// crashes. The empty string for an unknown [id] or a registry without
   /// a secure backend (the in-memory instance).
   Future<String> storedKeyFor(String id) async {
-    final keychain = _keychain;
     final provider = _providers.where((p) => p.id == id).firstOrNull;
-    if (keychain == null || provider == null) return '';
+    if (provider == null) return '';
     try {
-      final secure = await keychain.readAll();
+      final secure = _savedKeysSnapshot();
+      final keychain = _keychain;
+      if (keychain != null) secure.addAll(await keychain.readAll());
       return _secureKeyFor(secure, provider) ?? '';
     } on Object {
       return '';
@@ -386,8 +387,9 @@ class ProviderRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Removes the provider with [id] and its key (Keychain slot included).
-  /// A Copilot entry's GitHub token also lives entry-scoped
+  /// Removes the provider with [id] and every canonical key slot (Keychain
+  /// and the saved-keys fallback, host- and entry-scoped). A Copilot entry's
+  /// GitHub token also has its dedicated entry-scoped
   /// (`FA_KEY_COPILOT_<NAME>`, the CLI contract) — that slot is removed
   /// from the Keychain AND the saved-keys store (the connect flow's
   /// Keychain-first/saved-keys-fallback write). Every delete call degrades
@@ -398,8 +400,17 @@ class ProviderRegistry extends ChangeNotifier {
     _providers.removeWhere((p) => p.id == id);
     _sessionKeys.remove(id);
     if (removed != null) {
+      final keyNames = CustomProviderRegistry.keySlotCandidates(
+        removed.baseUrl,
+        providerName: removed.name,
+      );
       if (_useKeychain) {
-        await _keychain?.delete(keyNameFor(removed.baseUrl));
+        for (final name in keyNames) {
+          await _keychain?.delete(name);
+        }
+      }
+      for (final name in keyNames) {
+        await _sessionKeysStore?.delete(name);
       }
       if (isCopilotBaseUrl(removed.baseUrl)) {
         final entryKey = CustomProviderRegistry.copilotEntryKeyName(
@@ -469,15 +480,30 @@ class ProviderRegistry extends ChangeNotifier {
       entry.value is String &&
       (entry.value as String).isNotEmpty;
 
-  /// Hydrates per-provider keys from the Keychain backend. This runs even
-  /// without a registry file (fresh installs): the file is not the source
-  /// of truth for keys.
+  /// Hydrates per-provider keys from the saved-keys fallback and Keychain.
+  /// Web has no Keychain: `session_keys.json` is the persistent backend
+  /// there, so returning early on a missing Keychain loses every saved
+  /// custom-provider key at restart. Keychain values win on conflict.
   Future<void> _hydrateKeys() async {
+    final secure = _savedKeysSnapshot();
     final keychain = _keychain;
-    if (keychain == null || !await keychain.isAvailable()) return;
-    _useKeychain = true;
-    final secure = await keychain.readAll();
+    if (keychain != null && await keychain.isAvailable()) {
+      _useKeychain = true;
+      secure.addAll(await keychain.readAll());
+    }
     if (_hydrateProviderKeys(secure)) await _save();
+  }
+
+  /// A value snapshot of the portable saved-keys backend (never logged).
+  Map<String, String> _savedKeysSnapshot() {
+    final store = _sessionKeysStore;
+    if (store == null) return <String, String>{};
+    final values = <String, String>{};
+    for (final name in store.names) {
+      final value = store.valueOf(name);
+      if (value != null && value.isNotEmpty) values[name] = value;
+    }
+    return values;
   }
 
   /// Hydrates every provider's key from [secure]; returns true when a
@@ -513,16 +539,20 @@ class ProviderRegistry extends ChangeNotifier {
     return false;
   }
 
-  /// The secure-store key for [provider]: host-scoped normally; Copilot
-  /// entries fall back to the entry-scoped GitHub token slot (see
-  /// [_copilotEntryKey]).
+  /// The secure-store key for [provider]. Connect flows may persist an
+  /// entry-scoped slot (several accounts on one endpoint), while older and
+  /// manual flows use the host-scoped slot. Probe the SAME canonical
+  /// candidates as the CLI or an AIIN key is present but invisible after
+  /// restart. Copilot additionally has its own entry-scoped contract.
   String? _secureKeyFor(Map<String, String> secure, CustomProvider provider) {
-    final value = secure[keyNameFor(provider.baseUrl)];
-    if (value == null || value.isEmpty) {
-      final scoped = _copilotEntryKey(secure, provider);
-      if (scoped != null) return scoped;
+    for (final name in CustomProviderRegistry.keySlotCandidates(
+      provider.baseUrl,
+      providerName: provider.name,
+    )) {
+      final value = secure[name];
+      if (value != null && value.isNotEmpty) return value;
     }
-    return value;
+    return _copilotEntryKey(secure, provider);
   }
 
   /// Copilot entries persist the GitHub token ENTRY-scoped
