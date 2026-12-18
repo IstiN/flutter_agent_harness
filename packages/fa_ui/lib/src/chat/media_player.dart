@@ -13,6 +13,8 @@ import 'package:video_player/video_player.dart';
 
 import '../theme/app_theme.dart';
 import 'chat_strings.dart';
+import 'video_object_url_stub.dart'
+    if (dart.library.js_interop) 'video_object_url_web.dart';
 
 /// Audio file extensions rendered as an inline player in the chat.
 const audioFileExtensions = ['mp3', 'wav', 'm4a'];
@@ -232,6 +234,14 @@ Future<SandboxVideoController> defaultVideoControllerFactory(
   String path,
   Uint8List bytes,
 ) async {
+  if (kIsWeb) {
+    final url = await createVideoObjectUrl(path, bytes);
+    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    return VideoPlayerSandboxController.fromController(
+      controller,
+      onDispose: () => revokeVideoObjectUrl(url),
+    );
+  }
   final tmp = await getTemporaryDirectory();
   final name = path.split('/').last;
   final file = File('${tmp.path}/fah_media_$name');
@@ -245,11 +255,24 @@ Future<SandboxVideoController> defaultVideoControllerFactory(
 final class VideoPlayerSandboxController implements SandboxVideoController {
   /// Creates a controller playing [file]; initialization runs in the
   /// background and flips [ready] via [readyChanges].
-  VideoPlayerSandboxController(File file) {
-    unawaited(_initialize(file));
+  VideoPlayerSandboxController(File file) : _onDispose = null {
+    final controller = VideoPlayerController.file(file);
+    _controller = controller;
+    unawaited(_initialize(controller));
+  }
+
+  /// Wraps an already-created [controller] (e.g. a web blob-URL network
+  /// source); [onDispose] releases the URL when the controller goes away.
+  VideoPlayerSandboxController.fromController(
+    VideoPlayerController controller, {
+    void Function()? onDispose,
+  }) : _onDispose = onDispose {
+    _controller = controller;
+    unawaited(_initialize(controller));
   }
 
   VideoPlayerController? _controller;
+  final void Function()? _onDispose;
 
   final StreamController<bool> _readyChanges =
       StreamController<bool>.broadcast();
@@ -265,9 +288,7 @@ final class VideoPlayerSandboxController implements SandboxVideoController {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
-  Future<void> _initialize(File file) async {
-    final controller = VideoPlayerController.file(file);
-    _controller = controller;
+  Future<void> _initialize(VideoPlayerController controller) async {
     try {
       await controller.initialize();
     } on Object {
@@ -352,7 +373,10 @@ final class VideoPlayerSandboxController implements SandboxVideoController {
     if (_ready) {
       _controller!.removeListener(_onValue);
       await _controller!.dispose();
+    } else if (_disposed) {
+      await _controller?.dispose();
     }
+    _onDispose?.call();
     unawaited(_readyChanges.close());
     unawaited(_playingChanges.close());
     unawaited(_positionChanges.close());
@@ -554,20 +578,16 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
   SandboxVideoController? _controller;
   bool _missing = false;
 
-  /// The web has no file sources — with no injected factory there is
-  /// nothing honest to play.
-  bool get _unsupported => kIsWeb && widget.controllerFactory == null;
-
   @override
   void initState() {
     super.initState();
-    if (!_unsupported) unawaited(_load());
+    unawaited(_load());
   }
 
   @override
   void didUpdateWidget(covariant SandboxVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.bytes != widget.bytes && !_unsupported) {
+    if (oldWidget.bytes != widget.bytes) {
       unawaited(_controller?.dispose());
       _controller = null;
       _missing = false;
@@ -600,13 +620,6 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
   @override
   Widget build(BuildContext context) {
     final palette = FahColors.of(context);
-    if (_unsupported) {
-      return _noteLine(
-        context,
-        palette,
-        FaChatStrings.of(context).mediaVideoUnsupportedWeb,
-      );
-    }
     if (_missing) return _missingLine(context, palette);
     final controller = _controller;
     if (controller == null) {

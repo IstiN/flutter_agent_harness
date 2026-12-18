@@ -46,6 +46,7 @@ dependencies:
 
   # Opens the OpenRouter OAuth authorization page in the system browser.
   url_launcher: ^6.3.1
+  web: ^1.1.1
 
   # Brand SVG marks (provider tiles, see providers/provider_marks.dart).
   flutter_svg: ^2.3.0

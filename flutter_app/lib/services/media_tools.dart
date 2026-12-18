@@ -115,6 +115,9 @@ final class MediaGateway {
   Future<GeneratedMediaFile> generateImage({
     required String prompt,
     String? size,
+    String? aspectRatio,
+    String? resolution,
+    String? quality,
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) throw StateError('prompt is required');
@@ -131,6 +134,12 @@ final class MediaGateway {
       'n': 1,
       'response_format': 'b64_json',
       if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
+      if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
+        'aspect_ratio': aspectRatio.trim(),
+      if (resolution != null && resolution.trim().isNotEmpty)
+        'resolution': resolution.trim(),
+      if (quality != null && quality.trim().isNotEmpty)
+        'quality': quality.trim(),
     };
     final decoded = await _postJson(
       endpoint,
@@ -511,6 +520,8 @@ final class MediaGateway {
     required String prompt,
     int? seconds,
     String? size,
+    String? resolution,
+    String? aspectRatio,
     CancelToken? cancelToken,
   }) async {
     final trimmed = prompt.trim();
@@ -546,6 +557,10 @@ final class MediaGateway {
         'prompt': trimmed,
         'duration': ?usedSeconds,
         'size': ?usedSize,
+        if (resolution != null && resolution.trim().isNotEmpty)
+          'resolution': resolution.trim(),
+        if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
+          'aspect_ratio': aspectRatio.trim(),
       },
       what: 'Video generation',
       okStatuses: const {200, 202},
@@ -1226,6 +1241,24 @@ AgentTool generateImageTool(MediaGateway gateway) {
               'Image size, e.g. "1024x1024", "1024x1792", "1792x1024" '
               '(provider-dependent; default: provider default)',
         },
+        'aspect_ratio': {
+          'type': 'string',
+          'description':
+              'Aspect ratio, e.g. "1:1", "16:9", "9:16", "4:3" '
+              '(provider-dependent; alternative to size)',
+        },
+        'resolution': {
+          'type': 'string',
+          'description':
+              'Resolution tier, e.g. "1K", "2K", "4K" '
+              '(provider-dependent; default: provider default)',
+        },
+        'quality': {
+          'type': 'string',
+          'description':
+              'Quality hint, e.g. "low", "medium", "high" '
+              '(provider-dependent; ignored by providers without it)',
+        },
       },
       'required': ['prompt'],
     },
@@ -1234,6 +1267,9 @@ AgentTool generateImageTool(MediaGateway gateway) {
         final file = await gateway.generateImage(
           prompt: (arguments['prompt'] ?? '').toString(),
           size: arguments['size']?.toString(),
+          aspectRatio: arguments['aspect_ratio']?.toString(),
+          resolution: arguments['resolution']?.toString(),
+          quality: arguments['quality']?.toString(),
         );
         return ToolExecutionResult.text(
           'Generated image saved to ${file.path} '
@@ -1397,6 +1433,18 @@ AgentTool generateVideoTool(MediaGateway gateway) {
               '(landscape) or "720x1280" (portrait; provider-dependent, '
               'default: provider default)',
         },
+        'resolution': {
+          'type': 'string',
+          'description':
+              'Resolution tier/short side, e.g. "360p", "720p", "1080p" '
+              '(provider-dependent; alternative to size)',
+        },
+        'aspect_ratio': {
+          'type': 'string',
+          'description':
+              'Aspect ratio, e.g. "16:9", "9:16" '
+              '(provider-dependent; alternative to size)',
+        },
       },
       'required': ['prompt'],
     },
@@ -1407,6 +1455,8 @@ AgentTool generateVideoTool(MediaGateway gateway) {
           prompt: (arguments['prompt'] ?? '').toString(),
           seconds: seconds?.toInt(),
           size: arguments['size']?.toString(),
+          resolution: arguments['resolution']?.toString(),
+          aspectRatio: arguments['aspect_ratio']?.toString(),
           cancelToken: cancelToken,
         );
         return ToolExecutionResult.text(
