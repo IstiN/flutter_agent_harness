@@ -299,7 +299,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, Future<LeaseAcquire?>> _leaseAcquisitions = {};
   final Map<String, Future<void>> _leaseReleases = {};
   final Map<String, Future<void>> _leaseDrains = {};
-  final Map<String, int> _leaseHandoffs = {};
+  final Map<String, int> _leaseHandoffCounts = {};
 
   final Map<String, Timer> _leaseRetryTimers = {};
   final Map<String, int> _leaseRetryAttempts = {};
@@ -1528,7 +1528,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       }
       return selection == _selectionGeneration;
     }
-    _leaseHandoffs[id] = (_leaseHandoffs[id] ?? 0) + 1;
+    _leaseHandoffCounts[id] = (_leaseHandoffCounts[id] ?? 0) + 1;
     try {
       while (!_leaseRetryDisposed &&
           selection == _selectionGeneration &&
@@ -1592,11 +1592,11 @@ final class FlutterSessionManager extends ChangeNotifier {
       }
       return false;
     } finally {
-      final remaining = (_leaseHandoffs[id] ?? 1) - 1;
+      final remaining = (_leaseHandoffCounts[id] ?? 1) - 1;
       if (remaining == 0) {
-        _leaseHandoffs.remove(id);
+        _leaseHandoffCounts.remove(id);
       } else {
-        _leaseHandoffs[id] = remaining;
+        _leaseHandoffCounts[id] = remaining;
       }
     }
   }
@@ -1610,7 +1610,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     for (final id in ids) {
       final managed = _sessions[id];
       if (_leaseEligible(id) ||
-          _leaseHandoffs.containsKey(id) ||
+          _leaseHandoffCounts.containsKey(id) ||
           (managed?.service.isStreaming ?? false)) {
         continue;
       }
@@ -1630,7 +1630,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       // A close/reopen may have replaced the claim while an older idle wait
       // was away. Do not let that replacement strand without its own drain.
       if (!_leaseRetryDisposed &&
-          !_leaseHandoffs.containsKey(sessionId) &&
+          !_leaseHandoffCounts.containsKey(sessionId) &&
           !_leaseEligible(sessionId) &&
           (_heldLeasePaths.containsKey(sessionId) ||
               _leaseRetryAttempts.containsKey(sessionId))) {
@@ -1648,7 +1648,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     }
     if (_leaseRetryDisposed ||
         generation != _leaseGeneration(sessionId) ||
-        _leaseHandoffs.containsKey(sessionId) ||
+        _leaseHandoffCounts.containsKey(sessionId) ||
         _leaseEligible(sessionId) ||
         (managed != null && managed.service.isStreaming)) {
       return;

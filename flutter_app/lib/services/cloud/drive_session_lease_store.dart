@@ -201,7 +201,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       for (var attempt = 0; attempt < 2; attempt++) {
         final item = await _find(path);
         if (item != null) {
-          final lease = await _foreignLiveLease(item, bootId);
+          final lease = await _foreignLiveLease(item, bootId, path);
           if (lease != null) return LeaseBlocked(lease);
           // Ours, or stale: drop it and claim with create-if-absent. A
           // delete that loses the race means someone else just acted on
@@ -224,7 +224,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         } on Object {
           // Someone claimed it between our read and our create.
           final rival = await _find(path);
-          final lease = await _foreignLiveLease(rival, bootId);
+          final lease = await _foreignLiveLease(rival, bootId, path);
           if (lease != null) return LeaseBlocked(lease);
         }
       }
@@ -237,11 +237,19 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   Future<SessionLease?> _foreignLiveLease(
     DriveItemMeta? item,
     String bootId,
+    String path,
   ) async {
     if (item == null) return null;
     final lease = await _read(item);
-    if (lease == null || lease.bootId == bootId || !_isLive(lease, item)) {
-      return null;
+    if (lease == null || !_isLive(lease, item)) return null;
+    if (lease.bootId == bootId) {
+      // A duplicated browser tab inherits the same sessionStorage bootId
+      // but has its own empty in-memory claim table. Only a live claim that
+      // THIS store context actually wrote may shortcut; a copied bootId
+      // must stay blocked until the claim goes stale.
+      final own = _claims[path];
+      if (own != null && own.meta.id == item.id) return null;
+      return lease;
     }
     return lease;
   }

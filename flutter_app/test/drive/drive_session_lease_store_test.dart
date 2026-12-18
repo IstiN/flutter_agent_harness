@@ -227,6 +227,20 @@ void main() {
   );
 
   test(
+    'a duplicated tab with the same bootId cannot steal a live claim',
+    () async {
+      final a = store();
+      final b = store();
+      expect(await acquire(a, bootId: 'tab-copy'), isA<LeaseAcquired>());
+      final blocked = await acquire(b, bootId: 'tab-copy');
+      expect(blocked, isA<LeaseBlocked>());
+      // Same bootId still reclaims once the claim is stale.
+      clock = clock.add(const Duration(seconds: 60));
+      expect(await acquire(b, bootId: 'tab-copy'), isA<LeaseAcquired>());
+    },
+  );
+
+  test(
     'a second driver is blocked while the first holds a live lease',
     () async {
       final a = store();

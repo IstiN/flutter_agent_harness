@@ -387,18 +387,21 @@ final class DriveSyncEngine {
             );
           }
         }
-        result =
-            appended ??
-            await provider.upload(
-              DriveUploadRequest(
-                scope: scope,
-                path: operation.path,
-                bytes: operation.bytes,
-                operationId: operation.operationId,
-                baseRevision: baseRevision,
-                authGeneration: identity.authGeneration,
-              ),
-            );
+        // A failed append (older extension without the method, file moved,
+        // transient error) must never block the whole-file upload fallback —
+        // otherwise the outbox retries the same stale append forever.
+        result = (appended != null && appended.isOk)
+            ? appended
+            : await provider.upload(
+                DriveUploadRequest(
+                  scope: scope,
+                  path: operation.path,
+                  bytes: operation.bytes,
+                  operationId: operation.operationId,
+                  baseRevision: baseRevision,
+                  authGeneration: identity.authGeneration,
+                ),
+              );
       }
       // Deleting an already-absent remote item is the desired end state,
       // not a retryable failure. Parking this op blocks every later upload

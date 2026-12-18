@@ -1075,6 +1075,35 @@ void main() {
       expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
     },
   );
+
+  test('failed append falls back to full upload instead of looping', () async {
+    final remote = FakeRemoteDriveProvider();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-append-fail-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/fail.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('base\n'));
+    await engine.flush(scope, identity);
+    remote.appendError = const DriveProviderException(
+      DriveErrorKind.transient,
+      'append unsupported',
+    );
+    await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('base\nextra\n'),
+    );
+    final snapshot = await engine.flush(scope, identity);
+    expect(remote.appendCalls, 1);
+    expect(remote.uploadCalls, 2);
+    expect(remote.textAt(scope, session), 'base\nextra\n');
+    expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+  });
 }
 
 DriveSyncEngine _engine(
@@ -1262,6 +1291,7 @@ final class FakeRemoteDriveProvider
   int successfulUploads = 0;
   DriveProviderException? forcedError;
   bool failConflictBackups = false;
+  DriveProviderException? appendError;
 
   Map<String, _RemoteRecord> _files(DriveMountScope scope) =>
       accounts.putIfAbsent(scope.mountKey, () => {});
@@ -1343,6 +1373,7 @@ final class FakeRemoteDriveProvider
     DriveAppendRequest request,
   ) async {
     appendCalls++;
+    if (appendError != null) return DriveResult.failure(appendError!);
     final current = _files(request.scope)[request.path.absolute];
     final currentRevision = int.tryParse(
       (current?.item.revision ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
