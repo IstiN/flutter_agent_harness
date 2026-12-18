@@ -242,6 +242,40 @@ final class RemoteDriveDownload {
   final Uint8List bytes;
 }
 
+/// Lazy append-only update: [bytes] is the suffix appended to the remote
+/// file at [baseRevision]; the final content is remote-prefix + suffix.
+final class DriveAppendRequest {
+  DriveAppendRequest({
+    required this.scope,
+    required this.path,
+    required this.bytes,
+    required this.baseRevision,
+    this.authGeneration = 1,
+  }) : sha256 = cryptoSha256(bytes) {
+    if (baseRevision < 0) {
+      throw ArgumentError.value(baseRevision, 'baseRevision');
+    }
+    if (bytes.isEmpty) {
+      throw ArgumentError.value(bytes.length, 'bytes');
+    }
+    scope.mountKey;
+    scope._validateIds();
+  }
+
+  final DriveMountScope scope;
+  final DrivePath path;
+  final Uint8List bytes;
+  final int baseRevision;
+  final int authGeneration;
+  final String sha256;
+}
+
+/// Optional provider capability: append a suffix to an existing file without
+/// re-uploading the whole content (session JSONL lazy sync).
+abstract interface class DriveAppendProvider {
+  Future<DriveResult<RemoteDriveItem>> append(DriveAppendRequest request);
+}
+
 final class DriveUploadRequest {
   DriveUploadRequest({
     required this.scope,

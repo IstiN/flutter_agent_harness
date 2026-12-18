@@ -156,6 +156,7 @@ final class DriveSyncEngine {
       localSha256: operation.sha256,
       remoteRevision: previous?.remoteRevision,
       remoteSha256: previous?.remoteSha256,
+      remoteSize: previous?.remoteSize,
       status: DriveSyncStatus.syncing,
       dirty: true,
       contentLocal: true,
@@ -360,16 +361,44 @@ final class DriveSyncEngine {
         );
         result = deleted;
       } else {
-        result = await provider.upload(
-          DriveUploadRequest(
-            scope: scope,
-            path: operation.path,
-            bytes: operation.bytes,
-            operationId: operation.operationId,
-            baseRevision: baseRevision,
-            authGeneration: identity.authGeneration,
-          ),
-        );
+        DriveResult<RemoteDriveItem>? appended;
+        final appendProvider = provider is DriveAppendProvider
+            ? provider as DriveAppendProvider
+            : null;
+        final remoteSize = file?.remoteSize;
+        final remoteSha = file?.remoteSha256;
+        final parsedBase = _driveRevisionNumber(baseRevision);
+        if (appendProvider != null &&
+            parsedBase != null &&
+            remoteSize != null &&
+            remoteSize > 0 &&
+            remoteSha != null &&
+            operation.bytes.length > remoteSize) {
+          final prefix = Uint8List.sublistView(operation.bytes, 0, remoteSize);
+          if (cryptoSha256(prefix) == remoteSha) {
+            appended = await appendProvider.append(
+              DriveAppendRequest(
+                scope: scope,
+                path: operation.path,
+                bytes: Uint8List.sublistView(operation.bytes, remoteSize),
+                baseRevision: parsedBase,
+                authGeneration: identity.authGeneration,
+              ),
+            );
+          }
+        }
+        result =
+            appended ??
+            await provider.upload(
+              DriveUploadRequest(
+                scope: scope,
+                path: operation.path,
+                bytes: operation.bytes,
+                operationId: operation.operationId,
+                baseRevision: baseRevision,
+                authGeneration: identity.authGeneration,
+              ),
+            );
       }
       // Deleting an already-absent remote item is the desired end state,
       // not a retryable failure. Parking this op blocks every later upload
@@ -421,6 +450,7 @@ final class DriveSyncEngine {
             : current.localSha256,
         remoteRevision: remote.revision,
         remoteSha256: remote.sha256,
+        remoteSize: remote.size,
         status: stillDirty ? DriveSyncStatus.syncing : DriveSyncStatus.synced,
         dirty: stillDirty,
         providerDetails: null,
@@ -517,9 +547,8 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity, {
     bool forceReconcile = false,
-  }) => _serialize(
-    () => _pull(scope, identity, forceReconcile: forceReconcile),
-  );
+  }) =>
+      _serialize(() => _pull(scope, identity, forceReconcile: forceReconcile));
 
   Future<DriveWorkspaceSnapshot> _pull(
     DriveMountScope scope,
@@ -1286,4 +1315,12 @@ final class DriveSyncEngine {
     final seed = '${DateTime.now().microsecondsSinceEpoch}';
     return 'op-${sha256.convert(utf8.encode(seed)).toString().substring(0, 24)}';
   }
+}
+
+int? _driveRevisionNumber(String? raw) {
+  if (raw == null) return null;
+  final direct = int.tryParse(raw);
+  if (direct != null) return direct;
+  final match = RegExp(r'(\d+)$').firstMatch(raw);
+  return match == null ? null : int.tryParse(match.group(1)!);
 }

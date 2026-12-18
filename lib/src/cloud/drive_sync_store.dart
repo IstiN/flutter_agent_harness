@@ -117,6 +117,7 @@ final class DriveFileState {
     this.contentLocal = true,
     this.size,
     this.modifiedAt,
+    this.remoteSize,
     this.mime,
     this.lastHydratedAt,
     this.isDirectory = false,
@@ -147,6 +148,10 @@ final class DriveFileState {
 
   /// Cloud modification timestamp for placeholders.
   final DateTime? modifiedAt;
+
+  /// Last uploaded remote size (bytes) — lazy append computes the suffix
+  /// start from it; null for legacy rows (append falls back to full upload).
+  final int? remoteSize;
 
   /// Cloud media type for placeholders.
   final String? mime;
@@ -187,6 +192,7 @@ final class DriveFileState {
     bool? contentLocal,
     int? size,
     DateTime? modifiedAt,
+    int? remoteSize,
     String? mime,
     DateTime? lastHydratedAt,
     bool? isDirectory,
@@ -211,6 +217,7 @@ final class DriveFileState {
     contentLocal: contentLocal ?? this.contentLocal,
     size: size ?? this.size,
     modifiedAt: modifiedAt ?? this.modifiedAt,
+    remoteSize: remoteSize ?? this.remoteSize,
     mime: mime ?? this.mime,
     lastHydratedAt: lastHydratedAt ?? this.lastHydratedAt,
     isDirectory: isDirectory ?? this.isDirectory,
@@ -231,6 +238,7 @@ final class DriveFileState {
     'contentLocal': contentLocal,
     'size': size,
     'modifiedAt': modifiedAt?.toUtc().toIso8601String(),
+    'remoteSize': remoteSize,
     'mime': mime,
     'lastHydratedAt': lastHydratedAt?.toUtc().toIso8601String(),
     'isDirectory': isDirectory,
@@ -257,6 +265,7 @@ final class DriveFileState {
     modifiedAt: json['modifiedAt'] is String
         ? DateTime.parse(json['modifiedAt']! as String).toUtc()
         : null,
+    remoteSize: json['remoteSize'] as int?,
     mime: json['mime'] as String?,
     // Legacy (pre-lazy) snapshots decode contentLocal=true with no
     // lastHydratedAt — without a backfill the evictable getter (which

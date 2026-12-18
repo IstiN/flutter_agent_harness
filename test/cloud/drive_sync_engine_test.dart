@@ -1018,6 +1018,63 @@ void main() {
       throwsStateError,
     );
   });
+  test('append-only session upload sends only the new suffix', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-append-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/s.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
+    var snapshot = await engine.flush(scope, identity);
+    expect(remote.uploadCalls, 1);
+    expect(remote.appendCalls, 0);
+    snapshot = await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('{"a":1}\n{"b":2}\n'),
+    );
+    snapshot = await engine.flush(scope, identity);
+    expect(remote.uploadCalls, 1);
+    expect(remote.appendCalls, 1);
+    expect(remote.appendOrder, ['{"b":2}\n']);
+    expect(remote.textAt(scope, session), '{"a":1}\n{"b":2}\n');
+    expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+  });
+
+  test(
+    'append falls back to full upload when the local prefix changed',
+    () async {
+      final remote = FakeRemoteDriveProvider();
+      var ids = 0;
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: MemoryDriveSyncStore(),
+        env: MemoryExecutionEnv(),
+        operationId: () => 'op-fallback-${++ids}',
+      );
+      final session = DrivePath.parse('/drive/sessions/f.jsonl');
+      await engine.enqueueUpload(scope, identity, session, _bytes('old-a\n'));
+      await engine.flush(scope, identity);
+      // New local content does not start with the remote bytes → full upload.
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        session,
+        _bytes('other\nnew\n'),
+      );
+      final snapshot = await engine.flush(scope, identity);
+      expect(remote.appendCalls, 0);
+      expect(remote.uploadCalls, 2);
+      expect(remote.textAt(scope, session), 'other\nnew\n');
+      expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+    },
+  );
 }
 
 DriveSyncEngine _engine(
@@ -1177,7 +1234,8 @@ final class DownloadFailProvider extends FakeRemoteDriveProvider {
   );
 }
 
-final class FakeRemoteDriveProvider implements DriveSyncProvider {
+final class FakeRemoteDriveProvider
+    implements DriveSyncProvider, DriveAppendProvider {
   @override
   String get providerId => 'fake-drive';
 
@@ -1199,6 +1257,8 @@ final class FakeRemoteDriveProvider implements DriveSyncProvider {
   final dedup = <String, _OperationRecord>{};
   final uploadOrder = <String>[];
   int uploadCalls = 0;
+  int appendCalls = 0;
+  final appendOrder = <String>[];
   int successfulUploads = 0;
   DriveProviderException? forcedError;
   bool failConflictBackups = false;
@@ -1276,6 +1336,29 @@ final class FakeRemoteDriveProvider implements DriveSyncProvider {
     uploadOrder.add(utf8.decode(request.bytes));
     successfulUploads++;
     return DriveResult.ok(item);
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> append(
+    DriveAppendRequest request,
+  ) async {
+    appendCalls++;
+    final current = _files(request.scope)[request.path.absolute];
+    final currentRevision = int.tryParse(
+      (current?.item.revision ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+    );
+    if (currentRevision != request.baseRevision) {
+      return const DriveResult.failure(
+        DriveProviderException(
+          DriveErrorKind.preconditionFailed,
+          'base mismatch',
+        ),
+      );
+    }
+    final merged = Uint8List.fromList([...current!.bytes, ...request.bytes]);
+    seed(request.scope, request.path, merged);
+    appendOrder.add(utf8.decode(request.bytes));
+    return DriveResult.ok(itemAt(request.scope, request.path));
   }
 
   @override

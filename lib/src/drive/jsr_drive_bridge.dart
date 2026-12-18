@@ -145,6 +145,7 @@ final class JsrDriveBridge {
     'uploadChunk',
     'commitUpload',
     'abortUpload',
+    'append',
   ];
 
   /// The declared method names, from a map (name → handle) or a list.
@@ -527,6 +528,20 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
       );
     }
     return _JsrUploadHandle(this, uploadId, intent);
+  }
+
+  /// Appends base64-encoded suffix bytes to a file at [baseRevision].
+  Future<DriveItemMeta> appendContent(
+    String id, {
+    required int baseRevision,
+    required String base64,
+  }) async {
+    final result = await _call('append', {
+      'id': id,
+      'baseRevision': baseRevision,
+      'base64': base64,
+    });
+    return _parseItem(result, context: 'append');
   }
 
   Future<DriveItemMeta> commitUpload(String uploadId) async {

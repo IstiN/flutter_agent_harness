@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../drive/drive_provider.dart';
@@ -22,7 +23,8 @@ import 'drive_contract.dart';
 /// The extension declares its methods in the registration descriptor;
 /// `changes` lands with ain #217 — until then the adapter falls back to a
 /// capped full listing (the same E4 behavior the platform client had).
-final class JsrDriveSyncProvider implements DriveSyncProvider {
+final class JsrDriveSyncProvider
+    implements DriveSyncProvider, DriveAppendProvider {
   JsrDriveSyncProvider({
     required JsrDriveProviderRegistration registration,
     ConnectionCredentials? credentials,
@@ -192,6 +194,25 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
         }
         rethrow;
       }
+    } on DriveProviderError catch (error) {
+      return DriveResult.failure(_failureFor(error));
+    }
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> append(
+    DriveAppendRequest request,
+  ) async {
+    final extensionPath = _extensionPath(request.path);
+    try {
+      final id = await _requireId(extensionPath);
+      final meta = await _bridge.appendContent(
+        id,
+        baseRevision: request.baseRevision,
+        base64: base64Encode(request.bytes),
+      );
+      _cache(_absoluteOf(extensionPath), meta.id);
+      return DriveResult.ok(_itemFromMeta(meta));
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));
     }
