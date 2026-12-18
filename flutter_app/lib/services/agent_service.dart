@@ -2407,7 +2407,7 @@ class AgentService extends ChangeNotifier
 
   Future<bool> _confirmWriterForSend() async {
     final ensure = ensureWriteOwnership;
-    if (ensure == null || runningAgentInput != null) return true;
+    if (ensure == null) return true;
     final ok = await ensure();
     if (!ok && runningAgentInput == null) {
       error = 'Could not take ownership of this session — try again.';
@@ -2547,6 +2547,21 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    if (!await _confirmWriterForSend()) {
+      final ownerInput = runningAgentInput;
+      if (ownerInput != null) {
+        clearError();
+        try {
+          final id = currentSessionId;
+          if (id == null) throw StateError('attached session has no id');
+          await ownerInput.send(id, trimmed);
+        } on Object catch (sendError) {
+          error = 'Could not send to the running agent: $sendError';
+          notifyListeners();
+        }
+      }
+      return;
+    }
     final ownerInput = runningAgentInput;
     if (ownerInput != null) {
       clearError();
@@ -2583,18 +2598,6 @@ class AgentService extends ChangeNotifier
     // A fresh user text gets a fresh over-window auto-continuation budget.
     overWindowAutoResumed = false;
     clearError();
-    if (!await _confirmWriterForSend()) {
-      final forward = runningAgentInput;
-      if (forward != null) {
-        try {
-          await forward.send(currentSessionId!, trimmed);
-        } on Object catch (sendError) {
-          error = 'Could not send to the running agent: $sendError';
-          notifyListeners();
-        }
-      }
-      return;
-    }
     if (agent.state.isStreaming) {
       agent.steer(UserMessage.text(trimmed));
       pendingSteerTexts.add(trimmed);

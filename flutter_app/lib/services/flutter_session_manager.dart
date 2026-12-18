@@ -1181,6 +1181,9 @@ final class FlutterSessionManager extends ChangeNotifier {
         input: _runningAgentInputFor(metadata, service.env),
         owner: error.lease,
       );
+      if (_isPerTurnDriveLease) {
+        _scheduleDriveLeaseRetry(metadata);
+      }
       return false;
     }
   }
@@ -1365,10 +1368,14 @@ final class FlutterSessionManager extends ChangeNotifier {
     // DRIVING. Open the SAME ordinary AgentService chat in input-forwarding
     // mode — no second writer, no separate viewer model, no popup.
     SessionLease? runningOwner;
-    try {
-      await _acquireDriveLease(metadata);
-    } on SessionDrivenElsewhereException catch (error) {
-      runningOwner = error.lease;
+    if (_isPerTurnDriveLease) {
+      runningOwner = await _liveForeignDriveLease(metadata);
+    } else {
+      try {
+        await _acquireDriveLease(metadata);
+      } on SessionDrivenElsewhereException catch (error) {
+        runningOwner = error.lease;
+      }
     }
     final leaseMs = openWatch.elapsedMilliseconds;
     final service = await serviceFactory();
@@ -1492,6 +1499,25 @@ final class FlutterSessionManager extends ChangeNotifier {
   ) async {
     final id = managed.id;
     final service = managed.service;
+    if (_isPerTurnDriveLease) {
+      final owner = await _liveForeignDriveLease(metadata);
+      if (selection != _selectionGeneration || _leaseRetryDisposed) {
+        return false;
+      }
+      if (owner != null) {
+        final sameForeignOwner =
+            service.isRunningAgentAttached &&
+            service.runningAgentOwner != null &&
+            service.runningAgentOwner!.bootId == owner.bootId;
+        if (sameForeignOwner) return true;
+        await _attachLoadedSession(service, metadata, owner);
+        return selection == _selectionGeneration;
+      }
+      if (service.isRunningAgentAttached) {
+        await service.reloadAsSessionWriter(metadata);
+      }
+      return selection == _selectionGeneration;
+    }
     _leaseHandoffs[id] = (_leaseHandoffs[id] ?? 0) + 1;
     try {
       while (!_leaseRetryDisposed &&
@@ -1902,6 +1928,22 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// [LeaseRefusedException] (never a second writer), and a null store —
   /// possible only on web or a test-only construction now that every
   /// bootstrap wires [defaultLeaseStore] — proceeds but LOUDLY.
+  bool get _isPerTurnDriveLease => leaseStore is DriveSessionLeaseStore;
+
+  /// Inspects the web drive lease without claiming it: a live foreign owner
+  /// (another tab/device currently running a turn) means this opener is a
+  /// viewer; an idle session has no claim at all under the per-turn model.
+  Future<SessionLease?> _liveForeignDriveLease(SessionMetadata metadata) async {
+    final store = leaseStore;
+    if (store is! DriveSessionLeaseStore) return null;
+    final path = store.sidecarPath(metadata.path);
+    final found = await store.inspect(path);
+    final lease = found.lease;
+    if (found.state != LeaseState.live || lease == null) return null;
+    if (lease.bootId == _leaseBootId) return null;
+    return lease;
+  }
+
   Future<_LeaseDriveOutcome> _acquireDriveLease(
     SessionMetadata metadata,
   ) async {
