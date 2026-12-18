@@ -2399,6 +2399,23 @@ class AgentService extends ChangeNotifier
   /// Internal: shared across the agent_service facade files.
   String? sessionCwd;
 
+  /// Ownership hook installed by the session manager: called before a local
+  /// prompt when this tab may not hold the drive lease (released after the
+  /// previous turn ended). Returning false means another owner drives the
+  /// session and [runningAgentInput] has been armed to forward the input.
+  Future<bool> Function()? ensureWriteOwnership;
+
+  Future<bool> _confirmWriterForSend() async {
+    final ensure = ensureWriteOwnership;
+    if (ensure == null || runningAgentInput != null) return true;
+    final ok = await ensure();
+    if (!ok && runningAgentInput == null) {
+      error = 'Could not take ownership of this session — try again.';
+      notifyListeners();
+    }
+    return ok;
+  }
+
   /// The inbox watcher: incoming inter-agent mail while IDLE wakes the
   /// agent into a turn (mid-run mail is already delivered by the steering
   /// poll). This is what makes two Fa instances chat live.
@@ -2566,6 +2583,18 @@ class AgentService extends ChangeNotifier
     // A fresh user text gets a fresh over-window auto-continuation budget.
     overWindowAutoResumed = false;
     clearError();
+    if (!await _confirmWriterForSend()) {
+      final forward = runningAgentInput;
+      if (forward != null) {
+        try {
+          await forward.send(currentSessionId!, trimmed);
+        } on Object catch (sendError) {
+          error = 'Could not send to the running agent: $sendError';
+          notifyListeners();
+        }
+      }
+      return;
+    }
     if (agent.state.isStreaming) {
       agent.steer(UserMessage.text(trimmed));
       pendingSteerTexts.add(trimmed);
@@ -2665,6 +2694,18 @@ class AgentService extends ChangeNotifier
     // inflates by ~4/3, so a 3 MB PNG becomes a 4 MB payload. Cap at
     // 3 MB so the backend never sees an oversized inlineData (its
     // 'Unable to process input image' 400 is unhelpful).
+    if (!await _confirmWriterForSend()) {
+      final forward = runningAgentInput;
+      if (forward != null) {
+        try {
+          await forward.send(currentSessionId!, fullText);
+        } on Object catch (sendError) {
+          error = 'Could not send to the running agent: $sendError';
+          notifyListeners();
+        }
+      }
+      return;
+    }
     const maxInlineBytes = 3 * 1024 * 1024;
     final oversized = images.where((a) => a.bytes.length > maxInlineBytes);
     if (oversized.isNotEmpty) {
@@ -2708,6 +2749,21 @@ class AgentService extends ChangeNotifier
     if (rowProblem != null) {
       error = rowProblem;
       notifyListeners();
+      return;
+    }
+    if (!await _confirmWriterForSend()) {
+      final forward = runningAgentInput;
+      if (forward != null) {
+        try {
+          await forward.send(
+            currentSessionId!,
+            text.isEmpty ? '[image]' : '<image attached> $text',
+          );
+        } on Object catch (sendError) {
+          error = 'Could not send to the running agent: $sendError';
+          notifyListeners();
+        }
+      }
       return;
     }
     final content = <ContentBlock>[

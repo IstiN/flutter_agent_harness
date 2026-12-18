@@ -586,6 +586,7 @@ class SandboxVideoPlayer extends StatefulWidget {
 class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
   SandboxVideoController? _controller;
   bool _missing = false;
+  bool _fullscreenOpen = false;
 
   @override
   void initState() {
@@ -626,6 +627,20 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
     super.dispose();
   }
 
+  void _openFullscreen(SandboxVideoController controller) {
+    if (_fullscreenOpen) return;
+    setState(() => _fullscreenOpen = true);
+    final route = MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => _VideoFullscreenPage(controller: controller),
+    );
+    unawaited(
+      Navigator.of(context, rootNavigator: true).push(route).whenComplete(() {
+        if (mounted) setState(() => _fullscreenOpen = false);
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = FahColors.of(context);
@@ -634,6 +649,10 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
     if (controller == null) {
       return _loadingPanel(context, palette, height: 120);
     }
+    // The fullscreen route renders the SAME controller; unloading this
+    // surface while it is open keeps one video element/audio track alive
+    // (no second controller, no paused clone with ghost audio).
+    if (_fullscreenOpen) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Column(
@@ -709,90 +728,10 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
             ),
           ),
           const SizedBox(height: 4),
-          Row(
-            children: [
-              StreamBuilder<bool>(
-                initialData: controller.ready,
-                stream: controller.readyChanges,
-                builder: (context, readySnap) {
-                  final ready = readySnap.data ?? false;
-                  return StreamBuilder<bool>(
-                    initialData: controller.playing,
-                    stream: controller.playingChanges,
-                    builder: (context, playingSnap) {
-                      final playing = playingSnap.data ?? false;
-                      final strings = FaChatStrings.of(context);
-                      return IconButton(
-                        key: const ValueKey('sandboxVideoPlayPause'),
-                        iconSize: 20,
-                        visualDensity: VisualDensity.compact,
-                        tooltip: playing
-                            ? strings.mediaPauseTooltip
-                            : strings.mediaPlayTooltip,
-                        onPressed: ready
-                            ? () => playing
-                                  ? controller.pause()
-                                  : controller.play()
-                            : null,
-                        icon: Icon(
-                          playing ? Icons.pause_rounded : Icons.play_arrow,
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              Expanded(
-                child: StreamBuilder<Duration>(
-                  initialData: controller.position,
-                  stream: controller.positionChanges,
-                  builder: (context, snapshot) {
-                    final position = snapshot.data ?? Duration.zero;
-                    final duration = controller.duration;
-                    return LinearProgressIndicator(
-                      value: duration > Duration.zero
-                          ? (position.inMilliseconds / duration.inMilliseconds)
-                                .clamp(0.0, 1.0)
-                          : 0,
-                      minHeight: 3,
-                      backgroundColor: palette.border,
-                      valueColor: AlwaysStoppedAnimation(palette.teal),
-                    );
-                  },
-                ),
-              ),
-              _MuteButton(controller: controller),
-              IconButton(
-                key: const ValueKey('sandboxVideoFullscreen'),
-                iconSize: 20,
-                visualDensity: VisualDensity.compact,
-                tooltip: widget.fullscreen
-                    ? FaChatStrings.of(context).mediaExitFullscreenTooltip
-                    : FaChatStrings.of(context).mediaFullscreenTooltip,
-                onPressed: () {
-                  if (widget.fullscreen) {
-                    Navigator.of(context).maybePop();
-                  } else {
-                    unawaited(
-                      Navigator.of(context, rootNavigator: true).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => _VideoFullscreenPage(
-                            path: widget.path,
-                            bytes: widget.bytes,
-                            controllerFactory: widget.controllerFactory,
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                },
-                icon: Icon(
-                  widget.fullscreen
-                      ? Icons.fullscreen_exit
-                      : Icons.fullscreen,
-                ),
-              ),
-            ],
+          _VideoControls(
+            controller: controller,
+            fullscreen: false,
+            onFullscreen: () => _openFullscreen(controller),
           ),
         ],
       ),
@@ -801,31 +740,162 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
 }
 
 class _VideoFullscreenPage extends StatelessWidget {
-  const _VideoFullscreenPage({
-    required this.path,
-    required this.bytes,
-    this.controllerFactory,
-  });
+  const _VideoFullscreenPage({required this.controller});
 
-  final String path;
-  final Future<Uint8List?> bytes;
-  final SandboxVideoControllerFactory? controllerFactory;
+  final SandboxVideoController controller;
 
   @override
   Widget build(BuildContext context) {
+    final palette = FahColors.of(context);
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Center(
-          child: SandboxVideoPlayer(
-            path: path,
-            bytes: bytes,
-            controllerFactory: controllerFactory,
-            fullscreen: true,
-            maxHeight: double.infinity,
-          ),
+        child: Column(
+          children: [
+            Expanded(
+              child: SizedBox.expand(
+                child: StreamBuilder<bool>(
+                  initialData: controller.ready,
+                  stream: controller.readyChanges,
+                  builder: (context, readySnapshot) {
+                    final ready = readySnapshot.data ?? false;
+                    if (!ready) {
+                      return Center(
+                        child: CircularProgressIndicator(color: palette.dim),
+                      );
+                    }
+                    return StreamBuilder<bool>(
+                      initialData: controller.playing,
+                      stream: controller.playingChanges,
+                      builder: (context, playingSnapshot) {
+                        final playing = playingSnapshot.data ?? false;
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Center(child: controller.buildSurface(context)),
+                            Positioned.fill(
+                              child: PointerInterceptor(
+                                child: GestureDetector(
+                                  key: const ValueKey(
+                                    'sandboxVideoFullscreenTap',
+                                  ),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => playing
+                                      ? controller.pause()
+                                      : controller.play(),
+                                  child: Center(
+                                    child: playing
+                                        ? const SizedBox.shrink()
+                                        : Icon(
+                                            Icons.play_circle_outline,
+                                            size: 64,
+                                            color: palette.onAccent.withValues(
+                                              alpha: 0.85,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: _VideoControls(
+                controller: controller,
+                fullscreen: true,
+                onFullscreen: () => Navigator.of(context).maybePop(),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+class _VideoControls extends StatelessWidget {
+  const _VideoControls({
+    required this.controller,
+    required this.fullscreen,
+    required this.onFullscreen,
+  });
+
+  final SandboxVideoController controller;
+  final bool fullscreen;
+  final VoidCallback onFullscreen;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = FahColors.of(context);
+    return Row(
+      children: [
+        StreamBuilder<bool>(
+          initialData: controller.ready,
+          stream: controller.readyChanges,
+          builder: (context, readySnap) {
+            final ready = readySnap.data ?? false;
+            return StreamBuilder<bool>(
+              initialData: controller.playing,
+              stream: controller.playingChanges,
+              builder: (context, playingSnap) {
+                final playing = playingSnap.data ?? false;
+                final strings = FaChatStrings.of(context);
+                return IconButton(
+                  key: const ValueKey('sandboxVideoPlayPause'),
+                  iconSize: 20,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: playing
+                      ? strings.mediaPauseTooltip
+                      : strings.mediaPlayTooltip,
+                  onPressed: ready
+                      ? () => playing ? controller.pause() : controller.play()
+                      : null,
+                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow),
+                );
+              },
+            );
+          },
+        ),
+        Expanded(
+          child: StreamBuilder<Duration>(
+            initialData: controller.position,
+            stream: controller.positionChanges,
+            builder: (context, snapshot) {
+              final position = snapshot.data ?? Duration.zero;
+              final duration = controller.duration;
+              return LinearProgressIndicator(
+                value: duration > Duration.zero
+                    ? (position.inMilliseconds / duration.inMilliseconds).clamp(
+                        0.0,
+                        1.0,
+                      )
+                    : 0,
+                minHeight: 3,
+                backgroundColor: palette.border,
+                valueColor: AlwaysStoppedAnimation(palette.teal),
+              );
+            },
+          ),
+        ),
+        _MuteButton(controller: controller),
+        IconButton(
+          key: const ValueKey('sandboxVideoFullscreen'),
+          iconSize: 20,
+          visualDensity: VisualDensity.compact,
+          tooltip: fullscreen
+              ? FaChatStrings.of(context).mediaExitFullscreenTooltip
+              : FaChatStrings.of(context).mediaFullscreenTooltip,
+          onPressed: onFullscreen,
+          icon: Icon(fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+        ),
+      ],
     );
   }
 }

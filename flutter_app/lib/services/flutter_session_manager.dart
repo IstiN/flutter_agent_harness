@@ -309,6 +309,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// One listener per managed service releases an inactive lease only at the
   /// real agent-idle boundary, after its final persistence drain.
   final Map<String, VoidCallback> _streamingBoundaryListeners = {};
+  final Map<String, bool> _sawStreaming = {};
 
   static const Duration _leaseRetryInitialDelay = Duration(seconds: 1);
   static const Duration _leaseRetryMaxDelay = Duration(seconds: 30);
@@ -1088,11 +1089,30 @@ final class FlutterSessionManager extends ChangeNotifier {
     final id = managed.id;
     if (_streamingBoundaryListeners.containsKey(id)) return;
     final service = managed.service;
+    service.ensureWriteOwnership = () => _ensureWriteOwnership(id, service);
     void listener() {
       if (_leaseRetryDisposed || !identical(_sessions[id]?.service, service)) {
         return;
       }
-      if (service.isStreaming || _activeId == id) return;
+      if (service.isStreaming) {
+        _sawStreaming[id] = true;
+        return;
+      }
+      final sawStreaming = _sawStreaming[id] == true;
+      if (!sawStreaming && _activeId == id) {
+        // Never started a turn in this tab: keep the open-time claim.
+        return;
+      }
+      if (sawStreaming) {
+        _sawStreaming[id] = false;
+        // A turn just ended: release the session even though the tab stays
+        // open, so another tab can take over immediately.
+        if (_heldLeasePaths.containsKey(id)) {
+          unawaited(_releaseLeaseAfterTurnEnd(id));
+          return;
+        }
+      }
+      if (_activeId == id) return;
       if (!_heldLeasePaths.containsKey(id) &&
           !_leaseRetryAttempts.containsKey(id)) {
         return;
@@ -1117,6 +1137,52 @@ final class FlutterSessionManager extends ChangeNotifier {
     return managed != null &&
         !_retiredSessions.contains(sessionId) &&
         (_activeId == sessionId || managed.service.isStreaming);
+  }
+
+  Future<void> _releaseLeaseAfterTurnEnd(String sessionId) async {
+    final generation = _leaseGeneration(sessionId);
+    final managed = _sessions[sessionId];
+    if (managed == null) return;
+    await managed.service.waitForIdle();
+    if (_leaseRetryDisposed ||
+        generation != _leaseGeneration(sessionId) ||
+        managed.service.isStreaming) {
+      return;
+    }
+    await _releaseDriveLeaseForId(sessionId);
+  }
+
+  /// Acquires writer ownership right before a user prompt (the lease was
+  /// released at the previous turn's end). If a foreign owner is live the
+  /// service becomes a viewer/forwarder instead and the caller forwards.
+  Future<bool> _ensureWriteOwnership(
+    String sessionId,
+    AgentService service,
+  ) async {
+    if (_leaseRetryDisposed) return true;
+    if (_heldLeasePaths.containsKey(sessionId)) return true;
+    final metadata = _leaseMetadata[sessionId];
+    if (metadata == null) return true;
+    if (_retiredSessions.contains(sessionId)) return true;
+    try {
+      final outcome = await _acquireDriveLease(metadata);
+      switch (outcome) {
+        case _LeaseDriveOutcome.acquired:
+          if (service.isRunningAgentAttached) {
+            await service.reloadAsSessionWriter(metadata);
+          }
+          return true;
+        case _LeaseDriveOutcome.unenforced:
+        case _LeaseDriveOutcome.invalidated:
+          return true;
+      }
+    } on SessionDrivenElsewhereException catch (error) {
+      service.attachToRunningAgent(
+        input: _runningAgentInputFor(metadata, service.env),
+        owner: error.lease,
+      );
+      return false;
+    }
   }
 
   /// Creates a new session and makes it active.
@@ -2219,6 +2285,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     final selectionAtClose = _selectionGeneration;
     _retiredSessions.add(sessionId);
     _leaseMetadata.remove(sessionId);
+    _sawStreaming.remove(sessionId);
     _unwatchStreamingBoundary(sessionId);
     final managed = _sessions.remove(sessionId);
     if (managed == null) {
