@@ -2407,8 +2407,16 @@ class AgentService extends ChangeNotifier
 
   Future<bool> _confirmWriterForSend() async {
     final ensure = ensureWriteOwnership;
-    if (ensure == null) return true;
+    if (ensure == null) {
+      debugPrint('[fah][send] no ownership hook wired — local writer');
+      return true;
+    }
     final ok = await ensure();
+    debugPrint(
+      '[fah][send] ensure ownership -> writer=$ok '
+      'runningAgentInput=${runningAgentInput != null} '
+      'session=$currentSessionId',
+    );
     if (!ok && runningAgentInput == null) {
       error = 'Could not take ownership of this session — try again.';
       notifyListeners();
@@ -2549,13 +2557,18 @@ class AgentService extends ChangeNotifier
     if (trimmed.isEmpty) return;
     if (!await _confirmWriterForSend()) {
       final ownerInput = runningAgentInput;
+      debugPrint(
+        '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
+      );
       if (ownerInput != null) {
         clearError();
         try {
           final id = currentSessionId;
           if (id == null) throw StateError('attached session has no id');
           await ownerInput.send(id, trimmed);
+          debugPrint('[fah][send] forwarded to owner session=$id');
         } on Object catch (sendError) {
+          debugPrint('[fah][send] forward failed: $sendError');
           error = 'Could not send to the running agent: $sendError';
           notifyListeners();
         }

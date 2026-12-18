@@ -1164,8 +1164,13 @@ final class FlutterSessionManager extends ChangeNotifier {
     final metadata = _leaseMetadata[sessionId];
     if (metadata == null) return true;
     if (_retiredSessions.contains(sessionId)) return true;
+    debugPrint(
+      '[fah][lease] ${sessionId}: ensure-writer attempt (held=$_heldLeasePaths '
+      'retry=${_leaseRetryAttempts[sessionId]} viewer=${service.isRunningAgentAttached})',
+    );
     try {
       final outcome = await _acquireDriveLease(metadata);
+      debugPrint('[fah][lease] ${sessionId}: ensure-writer outcome=$outcome');
       switch (outcome) {
         case _LeaseDriveOutcome.acquired:
           if (service.isRunningAgentAttached) {
@@ -1177,6 +1182,11 @@ final class FlutterSessionManager extends ChangeNotifier {
           return true;
       }
     } on SessionDrivenElsewhereException catch (error) {
+      debugPrint(
+        '[fah][lease] ${sessionId}: ensure-writer BLOCKED by '
+        '${error.lease.host}/${error.lease.pid}/${error.lease.bootId}/'
+        '${error.lease.heartbeatAt} — attaching viewer + scheduling retry',
+      );
       service.attachToRunningAgent(
         input: _runningAgentInputFor(metadata, service.env),
         owner: error.lease,
@@ -1939,6 +1949,11 @@ final class FlutterSessionManager extends ChangeNotifier {
     final path = store.sidecarPath(metadata.path);
     final found = await store.inspect(path);
     final lease = found.lease;
+    debugPrint(
+      '[fah][lease] ${metadata.id}: inspect state=${found.state.name} '
+      'owner=${lease == null ? 'none' : '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt}'} '
+      'self=$_leaseBootId',
+    );
     if (found.state != LeaseState.live || lease == null) return null;
     if (lease.bootId == _leaseBootId) return null;
     return lease;
@@ -2188,11 +2203,14 @@ final class FlutterSessionManager extends ChangeNotifier {
             return;
           }
         }
-        debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
+        debugPrint(
+          '[fah][lease] ${metadata.id}: acquired on retry — viewer=${managed?.service.isRunningAgentAttached ?? false}',
+        );
       case LeaseBlocked(:final lease):
         debugPrint(
-          '[fah][lease] ${metadata.id}: blocked on retry — a live '
-          'foreign owner holds the session',
+          '[fah][lease] ${metadata.id}: blocked on retry — owner '
+          '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt} '
+          'active=${_activeId == metadata.id} managed=${_sessions.containsKey(metadata.id)}',
         );
         final managed = _sessions[metadata.id];
         final active = managed != null && _activeId == metadata.id;
