@@ -162,6 +162,8 @@ abstract class FaChatStrings {
   String get mediaPauseTooltip;
   String get mediaMuteTooltip;
   String get mediaUnmuteTooltip;
+  String get mediaFullscreenTooltip;
+  String get mediaExitFullscreenTooltip;
   String get mediaFileMissing;
   String get mediaVideoUnsupportedWeb;
 
@@ -448,6 +450,10 @@ class FaChatStringsEn extends FaChatStrings {
   @override
   String get mediaUnmuteTooltip => 'Unmute';
   @override
+  String get mediaFullscreenTooltip => 'Fullscreen';
+  @override
+  String get mediaExitFullscreenTooltip => 'Exit fullscreen';
+  @override
   String get mediaFileMissing => 'Media file not found';
   @override
   String get mediaVideoUnsupportedWeb =>
@@ -733,6 +739,10 @@ class FaChatStringsRu extends FaChatStrings {
   String get mediaMuteTooltip => 'Выключить звук';
   @override
   String get mediaUnmuteTooltip => 'Включить звук';
+  @override
+  String get mediaFullscreenTooltip => 'Во весь экран';
+  @override
+  String get mediaExitFullscreenTooltip => 'Выйти из полноэкранного режима';
   @override
   String get mediaFileMissing => 'Медиафайл не найден';
   @override

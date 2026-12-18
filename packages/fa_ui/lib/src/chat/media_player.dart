@@ -560,6 +560,8 @@ class SandboxVideoPlayer extends StatefulWidget {
     required this.path,
     required this.bytes,
     this.controllerFactory,
+    this.fullscreen = false,
+    this.maxHeight = 320,
   });
 
   /// Sandbox path the bytes came from (names the temp staging file).
@@ -570,6 +572,12 @@ class SandboxVideoPlayer extends StatefulWidget {
 
   /// Playback engine factory; null uses [defaultVideoControllerFactory].
   final SandboxVideoControllerFactory? controllerFactory;
+
+  /// True inside the fullscreen route (the button becomes an exit action).
+  final bool fullscreen;
+
+  /// Surface height cap; the fullscreen route lifts it.
+  final double maxHeight;
 
   @override
   State<SandboxVideoPlayer> createState() => _SandboxVideoPlayerState();
@@ -634,7 +642,7 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Container(
-              constraints: const BoxConstraints(maxHeight: 320),
+              constraints: BoxConstraints(maxHeight: widget.maxHeight),
               color: palette.bgAlt,
               child: StreamBuilder<bool>(
                 initialData: controller.ready,
@@ -754,9 +762,69 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
                 ),
               ),
               _MuteButton(controller: controller),
+              IconButton(
+                key: const ValueKey('sandboxVideoFullscreen'),
+                iconSize: 20,
+                visualDensity: VisualDensity.compact,
+                tooltip: widget.fullscreen
+                    ? FaChatStrings.of(context).mediaExitFullscreenTooltip
+                    : FaChatStrings.of(context).mediaFullscreenTooltip,
+                onPressed: () {
+                  if (widget.fullscreen) {
+                    Navigator.of(context).maybePop();
+                  } else {
+                    unawaited(
+                      Navigator.of(context, rootNavigator: true).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => _VideoFullscreenPage(
+                            path: widget.path,
+                            bytes: widget.bytes,
+                            controllerFactory: widget.controllerFactory,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                },
+                icon: Icon(
+                  widget.fullscreen
+                      ? Icons.fullscreen_exit
+                      : Icons.fullscreen,
+                ),
+              ),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VideoFullscreenPage extends StatelessWidget {
+  const _VideoFullscreenPage({
+    required this.path,
+    required this.bytes,
+    this.controllerFactory,
+  });
+
+  final String path;
+  final Future<Uint8List?> bytes;
+  final SandboxVideoControllerFactory? controllerFactory;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Center(
+          child: SandboxVideoPlayer(
+            path: path,
+            bytes: bytes,
+            controllerFactory: controllerFactory,
+            fullscreen: true,
+            maxHeight: double.infinity,
+          ),
+        ),
       ),
     );
   }
