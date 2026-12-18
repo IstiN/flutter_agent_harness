@@ -118,8 +118,8 @@ void main() {
       final env = MemoryExecutionEnv();
       final controller = MemoryController(env: env);
       await controller.add(text: 'test note');
-      // searchByText throws StateError without an LLM provider; the
-      // controller falls back to keyword-only search, which finds the note.
+      // The 0.3.0 store.search path is local (no LLM provider needed); the
+      // same query must still find the note.
       final results = await controller.search('test');
       expect(results, hasLength(1));
       expect(results.single.text, 'test note');

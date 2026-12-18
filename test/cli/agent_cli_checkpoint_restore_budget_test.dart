@@ -57,16 +57,16 @@ void main() {
       JsonlSessionCreateOptions(cwd: '/work', metadata: {'agent': 'cli'}),
     );
     await seed.appendSessionName('restore-budget-target');
-    // 13 × ~1k-token messages: with the merged gh-2411 estimator pricing
-    // (the slim manifest's overhead at ~6-9k estimated tokens of the
-    // 24,576 trigger, vs ~3.9k at the pre-merge density) 17 seeds pushed
-    // the BOOT itself to the trigger and the GENERIC pre-flight pass —
-    // not the AC4 guard — capped the context before the detour could
-    // fire (no `[checkpoint]` receipt, the guard degenerated). 13 seeds
-    // hold main's shape: run 3's submission lands just UNDER the trigger
-    // (no generic pass), the read pushes it over, and the stale-
-    // checkpoint auto-close hands the cap to the AC4 guard.
-    for (var i = 0; i < 13; i++) {
+    // 12 × ~1k-token messages: the gh-2800 memory surface added two
+    // tools (`memory_preview`/`memory_merge`) to the request overhead;
+    // the 13-seed shape then landed ~60 tokens OVER the 24,576 trigger,
+    // so the GENERIC pre-flight pass — not the AC4 guard — capped the
+    // context before the detour could fire (no `[checkpoint]` receipt,
+    // the guard degenerated). 12 seeds restore the intended shape: run
+    // 3's submission lands just UNDER the trigger (no generic pass), the
+    // read pushes it over, and the stale-checkpoint auto-close hands the
+    // cap to the AC4 guard.
+    for (var i = 0; i < 12; i++) {
       await seed.appendMessage(UserMessage.text('seed$i ${'a' * 4000}'));
     }
   }

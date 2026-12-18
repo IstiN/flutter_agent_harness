@@ -872,9 +872,12 @@
 - `lib/src/memory/` — long-term memory: `MemoryController` over the
   `flutter_agent_memory` package (hosted pub.dev dep),
   `execution_env_kb_storage` (KbStorage → ExecutionEnv), `memory_add`/
-  `memory_search`/`memory_list`/`memory_update`/`memory_delete` tools
-  (`memoryTools(controller, onChanged:)`), with ids in every result,
-  in-place update, delete-by-id-or-text and tag/scope/all listing,
+  `memory_preview`/`memory_search`/`memory_list`/`memory_update`/
+  `memory_merge`/`memory_delete` tools (`memoryTools(controller,
+  onChanged:)`), with ids in every result, honest remember
+  (`created`/`matchedBy`), preview, first-class `sensitive`, in-place
+  update, merge, delete-by-id-or-text, tag/scope/all listing, and 0.3.0
+  BM25 retrieval (`store.search`, RU/EN normalization + alias hook),
   and the `<memory>` prompt section: `formatPromptSection()` (BOTH scopes,
   entities parsed via `KBFileParser` — the raw file's first line is the
   `---` delimiter, not the fact) is cached by the host and recomposed into

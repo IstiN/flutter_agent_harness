@@ -1,6 +1,6 @@
 /// Session-scoped facade over the `flutter_agent_memory` package.
 ///
-/// Owns two [KbStorage]+[KBSearchEngine] pairs (project + user scope),
+/// Owns two [KbStorage]+[KBMemoryStore] pairs (project + user scope),
 /// created lazily from an [ExecutionEnv]. Exposes `add`/`search`/`list` for
 /// the memory tools and `formatPromptSection` for the system prompt.
 library;
@@ -63,6 +63,9 @@ final class MemoryEntry {
     this.tags = const [],
     this.importance = 0.5,
     this.scope = 'project',
+    this.sensitive = false,
+    this.matchKind,
+    this.score,
   });
 
   final String id;
@@ -72,14 +75,55 @@ final class MemoryEntry {
   final double importance;
   final String scope;
 
+  /// First-class `sensitive: true` flag, or the interim `sensitive` tag
+  /// (the package folds both into the same boolean, 0.3.0).
+  final bool sensitive;
+
+  /// Retrieval hint on search results (`exact`/`token`/`lemma`/`alias`/
+  /// `bm25`); null for list entries.
+  final String? matchKind;
+
+  /// BM25 score on search results; null for list entries.
+  final double? score;
+
   String get displayLine {
     final tagStr = tags.isNotEmpty ? ' [${tags.join(',')}]' : '';
-    return '($type) $text$tagStr';
+    final sensitiveStr = sensitive ? ' (sensitive)' : '';
+    return '($type) $text$tagStr$sensitiveStr';
   }
 
   /// Tool-facing line: the stable id is what update/delete take, so it must
   /// never be omitted from a search/list result (owner feedback 2026-12-17).
   String get toolLine => 'id=$id $displayLine';
+
+  /// Search tool line: id + content + how the query matched.
+  String get searchLine {
+    final kind = matchKind == null ? '' : ' [match=$matchKind]';
+    return '$toolLine$kind';
+  }
+}
+
+/// A memory write's honest outcome (0.2.6 `remember*` contract): whether a
+/// record was created or an existing one matched, and by what.
+final class MemoryWriteOutcome {
+  const MemoryWriteOutcome({
+    required this.entry,
+    required this.created,
+    this.matchedBy,
+  });
+
+  final MemoryEntry entry;
+  final bool created;
+  final String? matchedBy;
+}
+
+/// A merge result: the kept entry and the ids actually tombstoned (unknown
+/// or self-referential drop ids are not claimed as removed).
+final class MemoryMergeOutcome {
+  const MemoryMergeOutcome({required this.entry, required this.removedIds});
+
+  final MemoryEntry entry;
+  final List<String> removedIds;
 }
 
 /// Result of deleting memory entries by their exact normalized text.
@@ -374,8 +418,6 @@ final class MemoryController {
   KBMemoryStore? _userStore;
   KBMemoryStore? _projectPlainStore;
   KBMemoryStore? _userPlainStore;
-  KBSearchEngine? _projectSearch;
-  KBSearchEngine? _userSearch;
 
   /// Lazily initializes the project-scope store + search engine.
   Future<KBMemoryStore> get projectStore async {
@@ -392,7 +434,6 @@ final class MemoryController {
     await MemoryRepoInit(_projectStorage!).ensureGitSupport();
     await ensureHarnessMergeDrivers(_projectStorage!);
     _projectStore = KBMemoryStore(_projectStorage!, provider: _llmProvider);
-    _projectSearch = KBSearchEngine(_projectStorage!, provider: _llmProvider);
     // Git file layer (AC8): the checkout feeds the store BEFORE its first
     // use — a fresh runner leg sees prior legs' memory with no backend —
     // then one pass projects the merged state back (idempotent no-op when
@@ -436,7 +477,6 @@ final class MemoryController {
     _userStorage = ExecutionEnvKbStorage(_env, _resolvedUserPath());
     await _userStorage!.initialize();
     _userStore = KBMemoryStore(_userStorage!, provider: _llmProvider);
-    _userSearch = KBSearchEngine(_userStorage!, provider: _llmProvider);
     return _userStore!;
   }
 
@@ -490,11 +530,9 @@ final class MemoryController {
     _userStoragePath = next.userPath;
     _projectStorage = null;
     _projectStore = null;
-    _projectSearch = null;
     _projectPlainStore = null;
     _userStorage = null;
     _userStore = null;
-    _userSearch = null;
     _userPlainStore = null;
     // The store generation changed — the next project store build re-runs
     // the git boot import against the NEW location.
@@ -518,22 +556,45 @@ final class MemoryController {
     List<String> tags = const [],
     double importance = 0.5,
     String scope = 'project',
-  }) => _redirectPackagePrints(
-    () => _addImpl(
-      text: text,
-      type: type,
-      tags: tags,
-      importance: importance,
-      scope: scope,
-    ),
-  );
+    bool sensitive = false,
+  }) async => (await remember(
+    text: text,
+    type: type,
+    tags: tags,
+    importance: importance,
+    scope: scope,
+    sensitive: sensitive,
+  )).entry;
 
-  Future<MemoryEntry> _addImpl({
+  /// Upsert a durable note and report honestly whether it was created
+  /// (0.2.6 `rememberNote`): an identical normalized fact returns the
+  /// EXISTING record with `created=false` and its stable id, never a
+  /// phantom save. `add` is the entry-only compatibility wrapper.
+  Future<MemoryWriteOutcome> remember({
     required String text,
     String type = 'note',
     List<String> tags = const [],
     double importance = 0.5,
     String scope = 'project',
+    bool sensitive = false,
+  }) => _redirectPackagePrints(
+    () => _rememberImpl(
+      text: text,
+      type: type,
+      tags: tags,
+      importance: importance,
+      scope: scope,
+      sensitive: sensitive,
+    ),
+  );
+
+  Future<MemoryWriteOutcome> _rememberImpl({
+    required String text,
+    required String type,
+    required List<String> tags,
+    required double importance,
+    required String scope,
+    required bool sensitive,
   }) async {
     await _refreshConfig();
     // The redaction guard runs FIRST (AC6): the masked text is what the
@@ -542,43 +603,107 @@ final class MemoryController {
     final maskedTags = [for (final tag in tags) _redaction.redact(tag)];
     final store = scope == 'user' ? await userStore : await projectStore;
     if (store == null) {
-      return MemoryEntry(
-        id: 'no-store',
-        type: type,
-        text: masked,
-        tags: maskedTags,
-        importance: importance,
-        scope: scope,
+      return MemoryWriteOutcome(
+        entry: MemoryEntry(
+          id: 'no-store',
+          type: type,
+          text: masked,
+          tags: maskedTags,
+          importance: importance,
+          scope: scope,
+          sensitive: sensitive,
+        ),
+        created: false,
+        matchedBy: 'no-store',
       );
     }
-    final record = await _addNoteAnyhow(
+    final result = await _rememberNoteAnyhow(
       store,
       scope: scope,
       text: masked,
       tags: maskedTags,
       importance: importance,
+      sensitive: sensitive,
     );
-    if (scope == 'project') {
+    if (scope == 'project' && result.created) {
       await _replicateOrDegrade(
         () async {
           await syncController?.replicateAdd(
-            noteId: record.id,
-            text: masked,
-            tags: maskedTags,
+            noteId: result.record.id,
+            text: result.record.text,
+            tags: result.record.tags,
+            sensitive: result.record.sensitive,
           );
         },
         what: 'memory_add: sync rejected the note',
-        noteId: record.id,
+        noteId: result.record.id,
       );
       await _runGitMirrorPass();
     }
-    return MemoryEntry(
-      id: record.id,
-      type: type,
+    return MemoryWriteOutcome(
+      entry: _fromRecord(result.record, scope),
+      created: result.created,
+      matchedBy: result.matchedBy,
+    );
+  }
+
+  /// Dry-run the exact note write (0.2.6 `previewNote`): enrichment runs,
+  /// nothing is stored, replicated, or mirrored. `created=false` means the
+  /// text already matches an existing record.
+  Future<MemoryWriteOutcome> preview({
+    required String text,
+    List<String> tags = const [],
+    double importance = 0.5,
+    String scope = 'project',
+    bool sensitive = false,
+  }) => _redirectPackagePrints(
+    () => _previewImpl(
+      text: text,
+      tags: tags,
+      importance: importance,
+      scope: scope,
+      sensitive: sensitive,
+    ),
+  );
+
+  Future<MemoryWriteOutcome> _previewImpl({
+    required String text,
+    required List<String> tags,
+    required double importance,
+    required String scope,
+    required bool sensitive,
+  }) async {
+    await _refreshConfig();
+    final masked = _redaction.redact(text);
+    final maskedTags = [for (final tag in tags) _redaction.redact(tag)];
+    final store = scope == 'user' ? await userStore : await projectStore;
+    if (store == null) {
+      return MemoryWriteOutcome(
+        entry: MemoryEntry(
+          id: 'no-store',
+          type: 'note',
+          text: masked,
+          tags: maskedTags,
+          importance: importance,
+          scope: scope,
+          sensitive: sensitive,
+        ),
+        created: false,
+        matchedBy: 'no-store',
+      );
+    }
+    final result = await _previewNoteAnyhow(
+      store,
+      scope: scope,
       text: masked,
       tags: maskedTags,
       importance: importance,
-      scope: scope,
+      sensitive: sensitive,
+    );
+    return MemoryWriteOutcome(
+      entry: _fromRecord(result.record, scope),
+      created: result.created,
+      matchedBy: result.matchedBy,
     );
   }
 
@@ -608,43 +733,37 @@ final class MemoryController {
   /// mid-flight (never a force-unwrap crash on the never-throw path);
   /// the plain stores are cached per config generation and reset by
   /// [_applyConfig].
-  Future<MemoryRecord> _addNoteAnyhow(
+  Future<MemoryWriteResult> _rememberNoteAnyhow(
     KBMemoryStore store, {
     required String scope,
     required String text,
     required List<String> tags,
     required double importance,
+    required bool sensitive,
   }) async {
     try {
-      return await store.addNote(
-        text: text,
+      return await store.rememberNote(
+        text,
         tags: tags,
         area: scope,
         importance: importance,
         author: 'agent',
+        sensitive: sensitive,
       );
     } on Object catch (error) {
       onDegrade?.call(
         'memory_add: LLM enrichment failed, saving without it '
         '($scope): $error',
       );
-      final plain = scope == 'user'
-          ? (_userPlainStore ??= KBMemoryStore(
-              _userStorage ??= ExecutionEnvKbStorage(_env, _resolvedUserPath()),
-            ))
-          : (_projectPlainStore ??= KBMemoryStore(
-              _projectStorage ??= ExecutionEnvKbStorage(
-                _env,
-                _resolvedProjectPath(),
-              ),
-            ));
+      final plain = _plainStoreFor(scope);
       try {
-        return await plain.addNote(
-          text: text,
+        return await plain.rememberNote(
+          text,
           tags: tags,
           area: scope,
           importance: importance,
           author: 'agent',
+          sensitive: sensitive,
         );
       } on Object catch (fallbackError) {
         onDegrade?.call(
@@ -655,6 +774,50 @@ final class MemoryController {
       }
     }
   }
+
+  Future<MemoryWriteResult> _previewNoteAnyhow(
+    KBMemoryStore store, {
+    required String scope,
+    required String text,
+    required List<String> tags,
+    required double importance,
+    required bool sensitive,
+  }) async {
+    try {
+      return await store.previewNote(
+        text,
+        tags: tags,
+        area: scope,
+        importance: importance,
+        author: 'agent',
+        sensitive: sensitive,
+      );
+    } on Object catch (error) {
+      onDegrade?.call(
+        'memory_add: preview enrichment failed, using the plain store '
+        '($scope): $error',
+      );
+      return _plainStoreFor(scope).previewNote(
+        text,
+        tags: tags,
+        area: scope,
+        importance: importance,
+        author: 'agent',
+        sensitive: sensitive,
+      );
+    }
+  }
+
+  KBMemoryStore _plainStoreFor(String scope) => scope == 'user'
+      ? (_userPlainStore ??= KBMemoryStore(
+          _userStorage ??= ExecutionEnvKbStorage(_env, _resolvedUserPath()),
+        ))
+      : (_projectPlainStore ??= KBMemoryStore(
+          _projectStorage ??= ExecutionEnvKbStorage(
+            _env,
+            _resolvedProjectPath(),
+          ),
+        ));
 
   /// Deletes a memory entry by id. With no explicit [scope], scans project
   /// then user storage. Returns the scope it was deleted from, or null when
@@ -714,8 +877,15 @@ final class MemoryController {
     String? text,
     List<String>? tags,
     String? scope,
+    bool? sensitive,
   }) => _redirectPackagePrints(
-    () => _updateImpl(id, text: text, tags: tags, scope: scope),
+    () => _updateImpl(
+      id,
+      text: text,
+      tags: tags,
+      scope: scope,
+      sensitive: sensitive,
+    ),
   );
 
   Future<MemoryEntry?> _updateImpl(
@@ -723,6 +893,7 @@ final class MemoryController {
     String? text,
     List<String>? tags,
     String? scope,
+    bool? sensitive,
   }) async {
     await _refreshConfig();
     final candidateScopes = <String>[
@@ -753,6 +924,7 @@ final class MemoryController {
         id,
         text: maskedText,
         tags: maskedTags,
+        sensitive: sensitive,
       );
       if (s == 'project') {
         await _replicateOrDegrade(
@@ -761,6 +933,7 @@ final class MemoryController {
               noteId: id,
               text: updated.text,
               tags: updated.tags,
+              sensitive: updated.sensitive,
             );
           },
           what: 'memory_update: sync rejected the update',
@@ -769,6 +942,101 @@ final class MemoryController {
         await _runGitMirrorPass();
       }
       return _fromRecord(updated, s);
+    }
+    return null;
+  }
+
+  /// Merges duplicate entries into [keepId] (0.2.6 `mergeRecords`): tags
+  /// and relations union, dropped ids are tombstoned recoverably, and the
+  /// project-scope merge replicates the kept upsert + every removed id.
+  /// Returns null when no scope holds [keepId].
+  Future<MemoryMergeOutcome?> merge(
+    String keepId,
+    List<String> dropIds, {
+    bool mergeTags = true,
+    bool mergeRelations = true,
+    bool appendText = false,
+    String? scope,
+  }) => _redirectPackagePrints(
+    () => _mergeImpl(
+      keepId,
+      dropIds,
+      mergeTags: mergeTags,
+      mergeRelations: mergeRelations,
+      appendText: appendText,
+      scope: scope,
+    ),
+  );
+
+  Future<MemoryMergeOutcome?> _mergeImpl(
+    String keepId,
+    List<String> dropIds, {
+    required bool mergeTags,
+    required bool mergeRelations,
+    required bool appendText,
+    String? scope,
+  }) async {
+    await _refreshConfig();
+    final candidateScopes = <String>[
+      if (scope != null)
+        scope
+      else ...[
+        'project',
+        if (_userRoot != null) 'user',
+      ],
+    ];
+    for (final s in candidateScopes) {
+      final KbStorage? storage;
+      if (s == 'user') {
+        if (await userStore == null) continue;
+        storage = _userStorage;
+      } else {
+        await projectStore;
+        storage = _projectStorage;
+      }
+      if (storage == null) continue;
+      final store = _kbStoreFor(s, storage);
+      if (await store.findById(keepId) == null) continue;
+      final existingDrops = <String>[];
+      for (final id in dropIds.toSet()) {
+        if (id == keepId) continue;
+        if (await store.findById(id) != null) existingDrops.add(id);
+      }
+      final merged = await store.mergeRecords(
+        keepId,
+        existingDrops,
+        mergeTags: mergeTags,
+        mergeRelations: mergeRelations,
+        appendText: appendText,
+      );
+      if (s == 'project' && existingDrops.isNotEmpty) {
+        await _replicateOrDegrade(
+          () async {
+            await syncController?.replicateAdd(
+              noteId: keepId,
+              text: merged.text,
+              tags: merged.tags,
+              sensitive: merged.sensitive,
+            );
+          },
+          what: 'memory_merge: sync rejected the kept upsert',
+          noteId: keepId,
+        );
+        for (final id in existingDrops) {
+          await _replicateOrDegrade(
+            () async {
+              await syncController?.replicateDelete(id);
+            },
+            what: 'memory_merge: sync rejected the tombstone',
+            noteId: id,
+          );
+        }
+        await _runGitMirrorPass();
+      }
+      return MemoryMergeOutcome(
+        entry: _fromRecord(merged, s),
+        removedIds: existingDrops,
+      );
     }
     return null;
   }
@@ -824,14 +1092,25 @@ final class MemoryController {
     return MemoryTextDeletion(ids: ids, scopes: deletedScopes);
   }
 
-  /// Searches both scopes (project first, then user).
+  /// Searches both scopes (project first, then user) via the package's
+  /// 0.3.0 BM25 retrieval (RU/EN normalization + alias hook), not the old
+  /// LLM-backed `KBSearchEngine`. Every hit carries its id and match kind.
+  ///
+  /// [sensitive] null = all, true = only sensitive, false = exclude.
   Future<List<MemoryEntry>> search(
     String query, {
     int limit = 10,
     String? scope,
     List<String>? tags,
+    bool? sensitive,
   }) => _redirectPackagePrints(
-    () => _searchImpl(query, limit: limit, scope: scope, tags: tags),
+    () => _searchImpl(
+      query,
+      limit: limit,
+      scope: scope,
+      tags: tags,
+      sensitive: sensitive,
+    ),
   );
 
   Future<List<MemoryEntry>> _searchImpl(
@@ -839,28 +1118,31 @@ final class MemoryController {
     int limit = 10,
     String? scope,
     List<String>? tags,
+    bool? sensitive,
   }) async {
     await _refreshConfig();
     final results = <MemoryEntry>[];
     await projectStore; // ensure initialized
     if (scope == null || scope == 'project') {
       await _searchScope(
-        _projectSearch,
+        _projectStore,
         query,
         limit,
         'project',
         tags,
+        sensitive,
         results,
       );
     }
     if ((scope == null || scope == 'user') && results.length < limit) {
       await userStore;
       await _searchScope(
-        _userSearch,
+        _userStore,
         query,
         limit - results.length,
         'user',
         tags,
+        sensitive,
         results,
       );
     }
@@ -869,53 +1151,39 @@ final class MemoryController {
 
   /// Searches one scope and appends matching results to [results].
   Future<void> _searchScope(
-    KBSearchEngine? engine,
+    KBMemoryStore? store,
     String query,
     int limit,
     String scope,
     List<String>? tags,
+    bool? sensitive,
     List<MemoryEntry> results,
   ) async {
-    if (engine == null) return;
-    // gh-1393: a memory tool NEVER throws. The LLM-backed path can fail
-    // with more than a StateError (the iOS "Invalid core: OLDER session
-    // state read on a NEW session" crash family) — every failure degrades
-    // to keyword-only search for this scope; a broken keyword path skips
-    // the scope instead of crashing the session.
+    if (store == null) return;
     try {
-      final found = await engine.searchByText(query);
-      results.addAll(
-        found.results
-            .where((r) => _matchesTags(r.note?.tags ?? const [], tags))
-            .take(limit)
-            .map((r) => _fromSearchResult(r, scope)),
+      // `sensitive: true` is a post-filter in the package API: ask for a
+      // wide page, then keep only flagged records up to the caller limit.
+      final hits = await store.search(
+        query,
+        limit: sensitive == true ? 1000 : limit,
+        tags: tags,
+        includeSensitive: sensitive != false,
       );
-      return;
+      for (final hit in hits) {
+        if (results.length >= limit) break;
+        final entry = _fromRecord(
+          hit.record,
+          scope,
+          matchKind: hit.kind.name,
+          score: hit.score,
+        );
+        if (sensitive == true && !entry.sensitive) continue;
+        results.add(entry);
+      }
     } on Object catch (error) {
-      // LLM-backed search unusable — fall through to keyword-only search.
-      onDegrade?.call(
-        'memory_search: $scope scope degraded to keywords: $error',
-      );
-    }
-    try {
-      final found = await engine.searchByKeywords(query);
-      results.addAll(
-        found
-            .where((r) => _matchesTags(r.note?.tags ?? const [], tags))
-            .take(limit)
-            .map((r) => _fromSearchResult(r, scope)),
-      );
-    } on Object catch (error) {
-      // scope unusable — skip it, the other scope may still answer
+      // A memory tool NEVER throws: skip this scope, the other may answer.
       onDegrade?.call('memory_search: $scope scope skipped: $error');
     }
-  }
-
-  /// Any-of tag matching, case-insensitive (null/empty = no filter).
-  bool _matchesTags(List<String> entryTags, List<String>? requested) {
-    if (requested == null || requested.isEmpty) return true;
-    final normalized = entryTags.map((t) => t.toLowerCase()).toSet();
-    return requested.any((t) => normalized.contains(t.toLowerCase()));
   }
 
   /// Lists entries from both scopes (project first, then user).
@@ -927,27 +1195,44 @@ final class MemoryController {
     int? limit = 20,
     String? scope,
     List<String>? tags,
+    bool? sensitive,
   }) => _redirectPackagePrints(
-    () => _listImpl(limit: limit, scope: scope, tags: tags),
+    () =>
+        _listImpl(limit: limit, scope: scope, tags: tags, sensitive: sensitive),
   );
 
   Future<List<MemoryEntry>> _listImpl({
     int? limit = 20,
     String? scope,
     List<String>? tags,
+    bool? sensitive,
   }) async {
     if (limit != null && limit <= 0) return const [];
     await _refreshConfig();
     final results = <MemoryEntry>[];
     await projectStore;
     if (scope == null || scope == 'project') {
-      await _listScope(_projectStore, 'project', limit, tags, results);
+      await _listScope(
+        _projectStore,
+        'project',
+        limit,
+        tags,
+        sensitive,
+        results,
+      );
     }
     if (scope == null || scope == 'user') {
       await userStore;
       final remaining = limit == null ? null : limit - results.length;
       if (remaining == null || remaining > 0) {
-        await _listScope(_userStore, 'user', remaining, tags, results);
+        await _listScope(
+          _userStore,
+          'user',
+          remaining,
+          tags,
+          sensitive,
+          results,
+        );
       }
     }
     return results;
@@ -959,6 +1244,7 @@ final class MemoryController {
     String scope,
     int? limit,
     List<String>? tags,
+    bool? sensitive,
     List<MemoryEntry> results,
   ) async {
     if (store == null || limit == 0) return;
@@ -967,17 +1253,26 @@ final class MemoryController {
       tags: tags,
       sortBy: 'lastAccessed',
       limit: limit,
+      sensitive: sensitive,
     );
     results.addAll(records.map((record) => _fromRecord(record, scope)));
   }
 
-  MemoryEntry _fromRecord(MemoryRecord record, String scope) => MemoryEntry(
+  MemoryEntry _fromRecord(
+    MemoryRecord record,
+    String scope, {
+    String? matchKind,
+    double? score,
+  }) => MemoryEntry(
     id: record.id,
     type: record.entityType,
     text: record.text,
     tags: record.tags,
     importance: record.importance,
     scope: scope,
+    sensitive: record.sensitive,
+    matchKind: matchKind,
+    score: score,
   );
 
   /// Formats a ≤2 KiB `<memory>` block for the system prompt.
@@ -1082,18 +1377,6 @@ final class MemoryController {
   /// threshold was just crossed (host should schedule maintenance).
   bool noteAddForMaintenance() =>
       ++_addsSinceMaintenance >= addsBeforeMaintenance;
-
-  MemoryEntry _fromSearchResult(KBSearchResult r, String scope) {
-    final note = r.note;
-    return MemoryEntry(
-      id: note?.id ?? r.path,
-      type: note != null ? 'note' : 'entity',
-      text: note?.text ?? r.path,
-      tags: note?.tags ?? const [],
-      importance: note?.importance ?? 0.5,
-      scope: scope,
-    );
-  }
 
   String _firstLine(String text) {
     final idx = text.indexOf('\n');

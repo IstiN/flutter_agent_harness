@@ -101,6 +101,7 @@ final class MemorySyncController {
     required String noteId,
     required String text,
     List<String> tags = const [],
+    bool sensitive = false,
   }) async {
     if (utf8.encode(text).length > maxNoteBytes) {
       throw ArgumentError.value(
@@ -110,7 +111,12 @@ final class MemorySyncController {
             'error, never truncation)',
       );
     }
-    final event = _clock.mintAdd(noteId: noteId, text: text, tags: tags);
+    final event = _clock.mintAdd(
+      noteId: noteId,
+      text: text,
+      tags: tags,
+      sensitive: sensitive,
+    );
     _state.apply(event);
     await _mintAndPush(event);
   }
