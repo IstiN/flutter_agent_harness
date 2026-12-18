@@ -527,7 +527,17 @@ final class MediaGateway {
     }, what: 'Music generation');
     final first = _firstDataEntry(decoded, what: 'Music generation');
     final bytes = await _payloadBytes(first, endpoint, what: 'Music');
-    return _save('music', 'mp3', bytes, detail: '$duration s requested');
+    // Some providers return WAV/PCM (Lyria) while others return MP3 — keep
+    // the saved extension in sync with the actual bytes so playback works.
+    final ext =
+        bytes.length >= 4 &&
+            bytes[0] == 0x52 &&
+            bytes[1] == 0x49 &&
+            bytes[2] == 0x46 &&
+            bytes[3] == 0x46
+        ? 'wav'
+        : 'mp3';
+    return _save('music', ext, bytes, detail: '$duration s requested');
   }
 
   /// Generates a video clip on the [MediaSlot.videoGeneration] endpoint and
