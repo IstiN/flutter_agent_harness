@@ -746,7 +746,8 @@ AgentTool generateImageTool({
         '(optional, e.g. "1024x1024"), quality (optional), images '
         '(optional, list of reference images: sandbox paths, http(s) URLs, '
         'or base64 — supported by OpenRouter image endpoints that accept '
-        'image input).',
+        'image input). Call model_docs(category: "image", model: ...) to read '
+        'the model llms.txt for supported request fields/enums.',
     parameters: const {
       'type': 'object',
       'properties': {

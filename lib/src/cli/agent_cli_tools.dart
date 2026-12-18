@@ -28,6 +28,7 @@ import '../tools/generate_video.dart';
 import '../tools/inspect_image.dart';
 import '../tools/load_modes.dart';
 import '../tools/media_slot_configs.dart';
+import '../tools/model_docs.dart';
 import '../tools/others_tool.dart';
 import '../types.dart';
 
@@ -722,6 +723,24 @@ extension AgentCliTools on AgentCli {
         resolveKey: resolveMediaKey,
       ),
     );
+    // Per-model llms.txt docs (issue #347): the LLM reads real request
+    // fields/enums before passing custom `parameters` to the media tools.
+    _syncOneConditionalTool(
+      'model_docs',
+      wanted:
+          mediaGenerationSlotCapability(
+            config.modelsConfig,
+            'videoGeneration',
+          ).present ||
+          mediaGenerationSlotCapability(
+            config.modelsConfig,
+            'imageGeneration',
+          ).present,
+      build: () => modelDocsTool(
+        resolve: (category, override) =>
+            _resolveModelDocsTarget(category, override),
+      ),
+    );
     // decide (GOAL #28): the call-time provider gate in decide_tool.dart
     // becomes the registration predicate — the same live source, so the
     // registration can never contradict the call-time refusal.
@@ -734,6 +753,49 @@ extension AgentCliTools on AgentCli {
         mainApiKey: () => apiKey,
       ),
     );
+  }
+
+  /// Resolves the llms.txt target for [category] from the configured media
+  /// slot, applying an optional per-call model override.
+  Future<ModelDocsTarget?> _resolveModelDocsTarget(
+    ModelDocsCategory category,
+    String? override,
+  ) async {
+    final modelsConfig = config.modelsConfig;
+    final model = (override ?? '').trim();
+    switch (category) {
+      case ModelDocsCategory.video:
+        final endpoint = await resolveVideoGenerationEndpoint(
+          modelsConfig,
+          mainBaseUrl: agent.state.model.baseUrl,
+          mainModelId: agent.state.model.id,
+          mainApiKey: apiKey,
+          resolveKey: resolveMediaKey,
+        );
+        if (endpoint == null) return null;
+        return ModelDocsTarget(
+          baseUrl: endpoint.baseUrl,
+          modelId: model.isNotEmpty ? model : endpoint.modelId,
+          apiKey: endpoint.apiKey,
+        );
+      case ModelDocsCategory.image:
+        final endpoint = await resolveImageGenerationEndpoint(
+          modelsConfig,
+          mainBaseUrl: agent.state.model.baseUrl,
+          mainModelId: agent.state.model.id,
+          mainApiKey: apiKey,
+          resolveKey: resolveMediaKey,
+        );
+        if (endpoint == null) return null;
+        return ModelDocsTarget(
+          baseUrl: endpoint.baseUrl,
+          modelId: model.isNotEmpty ? model : endpoint.modelId,
+          apiKey: endpoint.apiKey,
+        );
+      case ModelDocsCategory.speech:
+      case ModelDocsCategory.music:
+        return null;
+    }
   }
 
   /// Aligns ONE conditional tool's registration with [wanted]: registers

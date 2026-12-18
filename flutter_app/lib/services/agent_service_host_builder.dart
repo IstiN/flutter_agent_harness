@@ -25,6 +25,7 @@ import 'package:fa/services/home_tool.dart';
 import 'package:fa/services/icloud_sync_service.dart';
 import 'package:fa/services/icloud_sync_tool.dart';
 import 'package:fa/services/media_tools.dart';
+import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/mobile/mobile_services.dart';
 import 'package:fa/services/notify_service.dart';
 import 'package:fa/services/notify_tool.dart';
@@ -229,6 +230,25 @@ extension AgentServiceHostBuilder on AgentService {
         speakTool(mediaGatewayValue!),
         generateMusicTool(mediaGatewayValue!),
         generateVideoTool(mediaGatewayValue!),
+        modelDocsTool(
+          resolve: (category, override) async {
+            final slot = switch (category) {
+              ModelDocsCategory.video => MediaSlot.videoGeneration,
+              ModelDocsCategory.image => MediaSlot.imageGeneration,
+              ModelDocsCategory.speech => MediaSlot.audioTts,
+              ModelDocsCategory.music => MediaSlot.musicGeneration,
+            };
+            final endpoint = await mediaGatewayValue!.endpointFor(slot);
+            if (endpoint == null) return null;
+            final model = (override ?? '').trim();
+            return ModelDocsTarget(
+              baseUrl: endpoint.baseUrl,
+              modelId: model.isNotEmpty ? model : endpoint.modelId,
+              apiKey: endpoint.apiKey,
+            );
+          },
+          httpClient: mediaGatewayValue!.httpClient,
+        ),
         // Video reading through the `vision` slot (or the main connection
         // when its model accepts images); frames come from the `fah/video`
         // channel — the tool reports a clean note where unsupported.

@@ -1242,7 +1242,6 @@ final class MediaGateway {
   }
 }
 
-
 Map<String, Object?>? _asParameters(Object? raw) {
   if (raw is Map) {
     return raw.map((key, value) => MapEntry(key.toString(), value));
@@ -1269,7 +1268,8 @@ AgentTool generateImageTool(MediaGateway gateway) {
         'provider explicitly). Saves a PNG into '
         'the sandbox generated/ folder and returns its path — reference it '
         'in your reply as ![alt](<path>) to display it inline in the chat, '
-        'or from a JS app.',
+        'or from a JS app. Call model_docs for the model\'s llms.txt before '
+        'passing provider-specific parameters.',
     parameters: const {
       'type': 'object',
       'properties': {
@@ -1524,7 +1524,7 @@ AgentTool generateVideoTool(MediaGateway gateway) {
           'description':
               'Optional model/alias override for this call (e.g. '
               '"bytedance/seedance-2.0-mini" from its llms.txt); default: the '
-              'configured videoGeneration slot model',
+              'configured videoGeneration slot model. Call model_docs(category: "video", model: ...) for the model\'s llms.txt to see supported request fields/enums.',
         },
         'parameters': {
           'type': 'object',

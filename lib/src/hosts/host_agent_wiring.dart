@@ -98,6 +98,7 @@ import '../tools/bash_auto_background.dart';
 import '../tools/builtin_tools.dart';
 import '../tools/generate_image.dart';
 import '../tools/generate_video.dart';
+import '../tools/model_docs.dart';
 import '../tools/inspect_image.dart';
 import '../tools/media_slot_configs.dart';
 import '../tools/obligation_tool.dart';
@@ -1018,6 +1019,44 @@ List<AgentTool> _buildCoreTools({
                     ),
                   ]
                 : null,
+            modelDocsTool(
+              resolve: (category, override) async {
+                final model = (override ?? '').trim();
+                switch (category) {
+                  case ModelDocsCategory.video:
+                    final endpoint = await resolveVideoGenerationEndpoint(
+                      media.modelsConfig,
+                      mainBaseUrl: currentAgent()!.state.model.baseUrl,
+                      mainModelId: currentAgent()!.state.model.id,
+                      mainApiKey: media.mainApiKey(),
+                      resolveKey: media.resolveKey,
+                    );
+                    if (endpoint == null) return null;
+                    return ModelDocsTarget(
+                      baseUrl: endpoint.baseUrl,
+                      modelId: model.isNotEmpty ? model : endpoint.modelId,
+                      apiKey: endpoint.apiKey,
+                    );
+                  case ModelDocsCategory.image:
+                    final endpoint = await resolveImageGenerationEndpoint(
+                      media.modelsConfig,
+                      mainBaseUrl: currentAgent()!.state.model.baseUrl,
+                      mainModelId: currentAgent()!.state.model.id,
+                      mainApiKey: media.mainApiKey(),
+                      resolveKey: media.resolveKey,
+                    );
+                    if (endpoint == null) return null;
+                    return ModelDocsTarget(
+                      baseUrl: endpoint.baseUrl,
+                      modelId: model.isNotEmpty ? model : endpoint.modelId,
+                      apiKey: endpoint.apiKey,
+                    );
+                  case ModelDocsCategory.speech:
+                  case ModelDocsCategory.music:
+                    return null;
+                }
+              },
+            ),
           ],
     // gh-1844: structured decisions via OpenRouter's Decisions API —
     // rides the main connection when (and only when) the main provider
