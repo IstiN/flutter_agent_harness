@@ -114,6 +114,9 @@ final class _FakeVideoController implements SandboxVideoController {
   }
 
   @override
+  Future<void> seek(Duration value) async {}
+
+  @override
   Future<void> setMuted(bool value) async => muteCalls.add(value);
 
   @override

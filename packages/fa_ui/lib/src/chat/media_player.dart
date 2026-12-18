@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:video_player/video_player.dart';
@@ -129,6 +130,9 @@ abstract interface class SandboxVideoController {
 
   /// Pauses playback.
   Future<void> pause();
+
+  /// Seeks to [position] within the media duration.
+  Future<void> seek(Duration position);
 
   /// Mutes/unmutes the audio track.
   Future<void> setMuted(bool muted);
@@ -351,6 +355,11 @@ final class VideoPlayerSandboxController implements SandboxVideoController {
   @override
   Future<void> pause() async {
     if (_ready) await _controller!.pause();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    if (_ready) await _controller!.seekTo(position);
   }
 
   @override
@@ -673,38 +682,40 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
                     stream: controller.playingChanges,
                     builder: (context, playingSnapshot) {
                       final playing = playingSnapshot.data ?? false;
-                      return Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          if (ready)
-                            controller.buildSurface(context)
-                          else
-                            SizedBox(
-                              height: 180,
-                              child: Center(
-                                child: SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: palette.dim,
+                      return GestureDetector(
+                        key: const ValueKey('sandboxVideoTapLayer'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: ready
+                            ? () => playing
+                                  ? controller.pause()
+                                  : controller.play()
+                            : null,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (ready)
+                              controller.buildSurface(context)
+                            else
+                              SizedBox(
+                                height: 180,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: palette.dim,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          // The web <video> element is a platform view that
-                          // swallows pointer events; PointerInterceptor puts
-                          // a Flutter hit layer above it so tapping the
-                          // picture toggles play/pause.
-                          if (ready)
-                            Positioned.fill(
-                              child: PointerInterceptor(
-                                child: GestureDetector(
-                                  key: const ValueKey('sandboxVideoTapLayer'),
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => playing
-                                      ? controller.pause()
-                                      : controller.play(),
+                            // The web <video> element is a platform view that
+                            // swallows pointer events; PointerInterceptor puts
+                            // a Flutter hit layer above it so tapping the
+                            // picture toggles play/pause.
+                            if (ready)
+                              Positioned.fill(
+                                child: PointerInterceptor(
                                   child: Center(
                                     child: playing
                                         ? const SizedBox.shrink()
@@ -718,8 +729,8 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       );
                     },
                   );
@@ -749,71 +760,108 @@ class _VideoFullscreenPage extends StatelessWidget {
     final palette = FahColors.of(context);
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SizedBox.expand(
-                child: StreamBuilder<bool>(
-                  initialData: controller.ready,
-                  stream: controller.readyChanges,
-                  builder: (context, readySnapshot) {
-                    final ready = readySnapshot.data ?? false;
-                    if (!ready) {
-                      return Center(
-                        child: CircularProgressIndicator(color: palette.dim),
-                      );
-                    }
-                    return StreamBuilder<bool>(
-                      initialData: controller.playing,
-                      stream: controller.playingChanges,
-                      builder: (context, playingSnapshot) {
-                        final playing = playingSnapshot.data ?? false;
-                        return Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Center(child: controller.buildSurface(context)),
-                            Positioned.fill(
-                              child: PointerInterceptor(
-                                child: GestureDetector(
-                                  key: const ValueKey(
-                                    'sandboxVideoFullscreenTap',
-                                  ),
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => playing
-                                      ? controller.pause()
-                                      : controller.play(),
-                                  child: Center(
-                                    child: playing
-                                        ? const SizedBox.shrink()
-                                        : Icon(
-                                            Icons.play_circle_outline,
-                                            size: 64,
-                                            color: palette.onAccent.withValues(
-                                              alpha: 0.85,
-                                            ),
-                                          ),
-                                  ),
+      body: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            Navigator.of(context).maybePop();
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: SafeArea(
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    Expanded(
+                      child: SizedBox.expand(
+                        child: StreamBuilder<bool>(
+                          initialData: controller.ready,
+                          stream: controller.readyChanges,
+                          builder: (context, readySnapshot) {
+                            final ready = readySnapshot.data ?? false;
+                            if (!ready) {
+                              return Center(
+                                child: CircularProgressIndicator(
+                                  color: palette.dim,
                                 ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
+                              );
+                            }
+                            return StreamBuilder<bool>(
+                              initialData: controller.playing,
+                              stream: controller.playingChanges,
+                              builder: (context, playingSnapshot) {
+                                final playing = playingSnapshot.data ?? false;
+                                return Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Center(
+                                      child: controller.buildSurface(context),
+                                    ),
+                                    Positioned.fill(
+                                      child: PointerInterceptor(
+                                        child: GestureDetector(
+                                          key: const ValueKey(
+                                            'sandboxVideoFullscreenTap',
+                                          ),
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => playing
+                                              ? controller.pause()
+                                              : controller.play(),
+                                          child: Center(
+                                            child: playing
+                                                ? const SizedBox.shrink()
+                                                : Icon(
+                                                    Icons.play_circle_outline,
+                                                    size: 64,
+                                                    color: palette.onAccent
+                                                        .withValues(
+                                                          alpha: 0.85,
+                                                        ),
+                                                  ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _VideoControls(
+                        controller: controller,
+                        fullscreen: true,
+                        seekable: true,
+                        onFullscreen: () => Navigator.of(context).maybePop(),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Material(
+                    color: Colors.black54,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      key: const ValueKey('sandboxVideoFullscreenClose'),
+                      color: Colors.white,
+                      tooltip: FaChatStrings.of(
+                        context,
+                      ).mediaExitFullscreenTooltip,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _VideoControls(
-                controller: controller,
-                fullscreen: true,
-                onFullscreen: () => Navigator.of(context).maybePop(),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -825,11 +873,13 @@ class _VideoControls extends StatelessWidget {
     required this.controller,
     required this.fullscreen,
     required this.onFullscreen,
+    this.seekable = false,
   });
 
   final SandboxVideoController controller;
   final bool fullscreen;
   final VoidCallback onFullscreen;
+  final bool seekable;
 
   @override
   Widget build(BuildContext context) {
@@ -870,16 +920,45 @@ class _VideoControls extends StatelessWidget {
             builder: (context, snapshot) {
               final position = snapshot.data ?? Duration.zero;
               final duration = controller.duration;
+              final maxMillis = duration.inMilliseconds;
+              final value = maxMillis > 0
+                  ? position.inMilliseconds.clamp(0, maxMillis).toDouble()
+                  : 0.0;
+              if (seekable) {
+                return Slider(
+                  key: const ValueKey('sandboxVideoSeekBar'),
+                  value: value,
+                  max: maxMillis > 0 ? maxMillis.toDouble() : 1,
+                  activeColor: palette.teal,
+                  onChanged: maxMillis > 0
+                      ? (next) => controller.seek(
+                          Duration(milliseconds: next.round()),
+                        )
+                      : null,
+                );
+              }
               return LinearProgressIndicator(
-                value: duration > Duration.zero
-                    ? (position.inMilliseconds / duration.inMilliseconds).clamp(
-                        0.0,
-                        1.0,
-                      )
+                value: maxMillis > 0
+                    ? (position.inMilliseconds / maxMillis).clamp(0.0, 1.0)
                     : 0,
                 minHeight: 3,
                 backgroundColor: palette.border,
                 valueColor: AlwaysStoppedAnimation(palette.teal),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: StreamBuilder<Duration>(
+            initialData: controller.position,
+            stream: controller.positionChanges,
+            builder: (context, snapshot) {
+              final position = snapshot.data ?? Duration.zero;
+              return Text(
+                '${formatMediaDuration(position)} / '
+                '${formatMediaDuration(controller.duration)}',
+                style: palette.mono(color: palette.dim, fontSize: 11),
               );
             },
           ),
