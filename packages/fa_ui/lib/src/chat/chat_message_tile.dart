@@ -683,6 +683,10 @@ class ChatMessageTile extends StatelessWidget {
               content,
               isError,
               isLight,
+              downloadPath: generatedImagePath ??
+                  (toolMedia?.kind == SandboxMediaKind.video
+                      ? toolMedia!.path
+                      : null),
             ),
           _toolTileBody(context, palette, toolName, content, isError),
           ..._toolTileMedia(
@@ -777,8 +781,9 @@ class ChatMessageTile extends StatelessWidget {
     String toolName,
     String content,
     bool isError,
-    bool isLight,
-  ) {
+    bool isLight, {
+    String? downloadPath,
+  }) {
     return [
       Row(
         children: [
@@ -804,6 +809,13 @@ class ChatMessageTile extends StatelessWidget {
             color: palette.dim.withValues(alpha: 0.5),
           ),
           const SizedBox(width: 8),
+          if (downloadPath != null &&
+              FaChatHost.mediaDownloader != null)
+            _ToolMediaDownloadButton(
+              path: downloadPath,
+              images: images,
+              color: palette.dim.withValues(alpha: 0.7),
+            ),
           // Copy the RAW tool output (the whole body, not a
           // selection) — tool output is the thing users most often
           // need verbatim.
@@ -1172,6 +1184,71 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
 }
 
 /// The copy icon itself: Clipboard.setData + a transient "copied" tick.
+class _ToolMediaDownloadButton extends StatefulWidget {
+  const _ToolMediaDownloadButton({
+    required this.path,
+    required this.images,
+    required this.color,
+  });
+
+  final String path;
+  final SandboxImageResolver images;
+  final Color color;
+
+  @override
+  State<_ToolMediaDownloadButton> createState() =>
+      _ToolMediaDownloadButtonState();
+}
+
+class _ToolMediaDownloadButtonState extends State<_ToolMediaDownloadButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    final saver = FaChatHost.mediaDownloader;
+    if (saver == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await widget.images.load(widget.path);
+      if (bytes == null) throw StateError('asset not found: ${widget.path}');
+      await saver(widget.path.split('/').last, bytes);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(strings.chatDownloadMediaFailed(error.toString())),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('toolMediaDownload'),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(28),
+        maximumSize: const Size.square(28),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      iconSize: 14,
+      color: widget.color,
+      tooltip: FaChatStrings.of(context).chatDownloadMediaTooltip,
+      onPressed: _busy ? null : _download,
+      icon: _busy
+          ? const SizedBox.square(
+              dimension: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.download_rounded),
+    );
+  }
+}
+
 class _CopyIconButton extends StatefulWidget {
   const _CopyIconButton({required this.text, required this.color});
 

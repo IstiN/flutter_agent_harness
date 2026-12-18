@@ -9,6 +9,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:video_player/video_player.dart';
 
 import '../theme/app_theme.dart';
@@ -645,39 +646,53 @@ class _SandboxVideoPlayerState extends State<SandboxVideoPlayer> {
                     stream: controller.playingChanges,
                     builder: (context, playingSnapshot) {
                       final playing = playingSnapshot.data ?? false;
-                      return GestureDetector(
-                        onTap: ready
-                            ? () => playing
-                                  ? controller.pause()
-                                  : controller.play()
-                            : null,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            if (ready)
-                              controller.buildSurface(context)
-                            else
-                              SizedBox(
-                                height: 180,
-                                child: Center(
-                                  child: SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: palette.dim,
-                                    ),
+                      return Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (ready)
+                            controller.buildSurface(context)
+                          else
+                            SizedBox(
+                              height: 180,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: palette.dim,
                                   ),
                                 ),
                               ),
-                            if (ready && !playing)
-                              Icon(
-                                Icons.play_circle_outline,
-                                size: 48,
-                                color: palette.onAccent.withValues(alpha: 0.85),
+                            ),
+                          // The web <video> element is a platform view that
+                          // swallows pointer events; PointerInterceptor puts
+                          // a Flutter hit layer above it so tapping the
+                          // picture toggles play/pause.
+                          if (ready)
+                            Positioned.fill(
+                              child: PointerInterceptor(
+                                child: GestureDetector(
+                                  key: const ValueKey('sandboxVideoTapLayer'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => playing
+                                      ? controller.pause()
+                                      : controller.play(),
+                                  child: Center(
+                                    child: playing
+                                        ? const SizedBox.shrink()
+                                        : Icon(
+                                            Icons.play_circle_outline,
+                                            size: 48,
+                                            color: palette.onAccent.withValues(
+                                              alpha: 0.85,
+                                            ),
+                                          ),
+                                  ),
+                                ),
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       );
                     },
                   );
@@ -761,7 +776,9 @@ class _MuteButtonState extends State<_MuteButton> {
 
   @override
   Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurface;
     return IconButton(
+      color: color,
       icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, size: 18),
       tooltip: _muted
           ? FaChatStrings.of(context).mediaUnmuteTooltip
