@@ -1887,15 +1887,18 @@ class WideLayoutShellState extends State<WideLayoutShell>
         context.l10n.chatFilterUnread,
         badge: unreadChats,
       ),
-      MessengerRailDestination(
-        rowKey: const ValueKey('messengerPrimaryNav-local'),
-        icon: Icons.folder_outlined,
-        label: context.l10n.wideNavLocal,
-        selected: section == WideShellSection.local,
-        badge: runningSessions,
-        badgeMuted: true,
-        onTap: (_) => selectSection(WideShellSection.local),
-      ),
+      if (!ProductConfigScope.of(
+        context,
+      ).featureFlags.contains('hideLocalSection'))
+        MessengerRailDestination(
+          rowKey: const ValueKey('messengerPrimaryNav-local'),
+          icon: Icons.folder_outlined,
+          label: context.l10n.wideNavLocal,
+          selected: section == WideShellSection.local,
+          badge: runningSessions,
+          badgeMuted: true,
+          onTap: (_) => selectSection(WideShellSection.local),
+        ),
       if (networksVisible)
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-network'),
