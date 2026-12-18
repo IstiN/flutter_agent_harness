@@ -79,6 +79,8 @@ abstract class FaChatStrings {
   String chatMicError(String error);
   String chatAsrSpeaker(int number);
   String get chatSpeakMessageTooltip;
+  String get chatDownloadMediaTooltip;
+  String chatDownloadMediaFailed(String error);
   String get chatSpeakGenerating;
   String get chatStopSpeakingTooltip;
   String chatSpeakMessageFailed(String error);
@@ -294,6 +296,10 @@ class FaChatStringsEn extends FaChatStrings {
   String chatAsrSpeaker(int number) => 'Speaker $number';
   @override
   String get chatSpeakMessageTooltip => 'Speak message';
+  @override
+  String get chatDownloadMediaTooltip => 'Download image/video';
+  @override
+  String chatDownloadMediaFailed(String error) => 'Could not download: $error';
   @override
   String get chatSpeakGenerating => 'Generating audio…';
   @override
@@ -565,6 +571,10 @@ class FaChatStringsRu extends FaChatStrings {
   String chatAsrSpeaker(int number) => 'Спикер $number';
   @override
   String get chatSpeakMessageTooltip => 'Озвучить сообщение';
+  @override
+  String get chatDownloadMediaTooltip => 'Скачать изображение/видео';
+  @override
+  String chatDownloadMediaFailed(String error) => 'Не удалось скачать: $error';
   @override
   String get chatSpeakGenerating => 'Генерирую аудио…';
   @override

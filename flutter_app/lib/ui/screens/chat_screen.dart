@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
@@ -24,6 +25,7 @@ import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:fa/services/agent_network_transport.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/codemie_sso_flow.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/dap_enrollment_service.dart';
@@ -250,9 +252,13 @@ class _ChatScreenState extends State<ChatScreen> {
   void _installSpeech() {
     _chatSpeech = ServiceChatSpeech(() => widget.manager.active?.service);
     fa_ui.FaChatHost.speech = _chatSpeech;
+    fa_ui.FaChatHost.mediaDownloader = saveChatMediaFile;
   }
 
   void _uninstallSpeech() {
+    if (identical(fa_ui.FaChatHost.mediaDownloader, saveChatMediaFile)) {
+      fa_ui.FaChatHost.mediaDownloader = null;
+    }
     if (identical(fa_ui.FaChatHost.speech, _chatSpeech)) {
       fa_ui.FaChatHost.speech = null;
     }
@@ -679,3 +685,8 @@ void _openSystemSettings(String permission) {
     ),
   );
 }
+
+
+/// Saves a chat media asset through the browser/app save flow.
+Future<bool> saveChatMediaFile(String name, Uint8List bytes) =>
+    saveDriveFile(name, bytes);

@@ -1073,4 +1073,43 @@ void main() {
       );
     });
   });
+    testWidgets('media asset in a message gets a download icon next to copy', (
+      tester,
+    ) async {
+      final env = MemoryExecutionEnv();
+      await env.writeBinaryFile(
+        'generated/car.png',
+        Uint8List.fromList([1, 2, 3, 4]),
+      );
+      String? savedName;
+      List<int>? savedBytes;
+      FaChatHost.mediaDownloader = (name, bytes) async {
+        savedName = name;
+        savedBytes = bytes;
+        return true;
+      };
+      addTearDown(() => FaChatHost.mediaDownloader = null);
+      await tester.pumpWidget(
+        wrap(
+          ChatMessageTile(
+            message: FaChatMessage(
+              role: 'assistant',
+              content: 'Готово\n\n![car](generated/car.png)',
+            ),
+            images: SandboxImageResolver(env),
+          ),
+        ),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('chatDownloadMedia')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('chatDownloadMedia')));
+      await tester.pumpAndSettle();
+      expect(savedName, 'car.png');
+      expect(savedBytes, [1, 2, 3, 4]);
+    });
+
 }

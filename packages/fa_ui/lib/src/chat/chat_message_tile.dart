@@ -954,6 +954,8 @@ class ChatMessageTile extends StatelessWidget {
     return _HoverMessageActions(
       copy: message.content,
       speakText: plainSpeechText(message.content),
+      mediaAssetPath: _messageMediaAssetPath(message.content),
+      images: images,
       alignEnd: alignEnd,
       alwaysVisible: alwaysVisible,
       child: child,
@@ -969,6 +971,8 @@ class _HoverMessageActions extends StatefulWidget {
   const _HoverMessageActions({
     required this.copy,
     required this.speakText,
+    this.mediaAssetPath,
+    required this.images,
     required this.alwaysVisible,
     required this.alignEnd,
     required this.child,
@@ -976,6 +980,8 @@ class _HoverMessageActions extends StatefulWidget {
 
   final String copy;
   final String speakText;
+  final String? mediaAssetPath;
+  final SandboxImageResolver images;
   final bool alwaysVisible;
   final bool alignEnd;
   final Widget child;
@@ -987,6 +993,7 @@ class _HoverMessageActions extends StatefulWidget {
 class _HoverMessageActionsState extends State<_HoverMessageActions> {
   bool _hovering = false;
   bool _busy = false;
+  bool _downloading = false;
 
   Future<void> _speak() async {
     final speech = FaChatHost.speech;
@@ -1005,6 +1012,32 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
       );
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadMedia() async {
+    final saver = FaChatHost.mediaDownloader;
+    final path = widget.mediaAssetPath;
+    if (saver == null || path == null || _downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final bytes = await widget.images.load(path);
+      if (bytes == null) {
+        throw StateError('asset not found: $path');
+      }
+      final name = path.split('/').last;
+      await saver(name, bytes);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(strings.chatDownloadMediaFailed(error.toString())),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
     }
   }
 
@@ -1096,6 +1129,34 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
                                         ),
                                 ),
                               ),
+                            if (widget.mediaAssetPath != null &&
+                                FaChatHost.mediaDownloader != null)
+                              Tooltip(
+                                message: strings.chatDownloadMediaTooltip,
+                                child: IconButton(
+                                  key: const ValueKey('chatDownloadMedia'),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size.square(28),
+                                    maximumSize: const Size.square(28),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  iconSize: 14,
+                                  color: color,
+                                  onPressed: _downloading
+                                      ? null
+                                      : _downloadMedia,
+                                  icon: _downloading
+                                      ? const SizedBox.square(
+                                          dimension: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.download_rounded),
+                                ),
+                              ),
                             _CopyIconButton(text: widget.copy, color: color),
                           ],
                         ),
@@ -1153,6 +1214,29 @@ class _CopyIconButtonState extends State<_CopyIconButton> {
       ),
     );
   }
+}
+
+const _imageAssetExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+
+/// First local image/video asset referenced by the message: a markdown
+/// image/link target (`![car](generated/image-….png)`, `[clip](….mp4)`) or
+/// a bare sandbox path token with an image/video extension.
+String? _messageMediaAssetPath(String content) {
+  final link = RegExp(r'!?\[[^\]]*\]\(([^)\s]+)');
+  for (final match in link.allMatches(content)) {
+    final target = match.group(1);
+    if (target == null) continue;
+    final clean = target.startsWith('/') ? target.substring(1) : target;
+    if (sandboxMediaKind(clean) != null ||
+        _imageAssetExtensions.any(
+          (ext) => clean.toLowerCase().endsWith('.$ext'),
+        )) {
+      return clean;
+    }
+  }
+  final video = mediaPathInText(content, videoFileExtensions);
+  if (video != null) return video;
+  return mediaPathInText(content, _imageAssetExtensions);
 }
 
 /// Extracts the saved sandbox path from a `generate_image` tool result

@@ -201,6 +201,11 @@ abstract final class FaChatHost {
   /// speaker button next to Copy.
   static FaChatSpeech? speech;
 
+  /// Saves a chat media asset (image/video) bytes under [name]; null hides
+  /// the download icon in the message action row.
+  static Future<bool> Function(String name, Uint8List bytes)?
+  mediaDownloader;
+
   /// Playback override for synthesized speech bytes (tests/goldens); null
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
   static FaSpeechPlayer? speechPlayer;
