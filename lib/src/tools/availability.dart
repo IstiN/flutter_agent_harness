@@ -71,6 +71,7 @@ const knownToolIds = <String>{
   'rewind',
   'generate_image',
   'generate_video',
+  'model_docs',
   'inspect_image',
   'transcribe_audio',
   'dap',
@@ -170,6 +171,7 @@ const coreToolFamilies = <String, Set<String>>{
   'decide': {'decide'},
   'generate_image': {'generate_image'},
   'generate_video': {'generate_video'},
+  'model_docs': {'model_docs'},
   'transcribe_audio': {'transcribe_audio'},
   'inspect_image': {'inspect_image'},
   'browser': {
