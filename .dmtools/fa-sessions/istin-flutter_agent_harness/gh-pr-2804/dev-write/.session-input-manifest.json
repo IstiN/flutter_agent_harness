@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-19T17:29:52.980Z",
+  "ticketKey": "pr-2804",
+  "headSha": "93b3ef61693d02da0f83ea656371bcf7039bdff7",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b02ae38ac8fcf39f",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:14e9d0e0117c0da3",
+      "size": 5451
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:97988cd606749805",
+      "size": 1936
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:496784b0366259e2",
+      "size": 3934
+    },
+    "request.md": {
+      "hash": "fnv1a64:04363e4424828680",
+      "size": 3597
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:80050a071869dfff",
+      "size": 723
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:600380c7c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2b1d134f4a1b1fe1",
+      "size": 3671
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:04363e4424828680",
+      "size": 3597
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7GhvmV",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/compaction/structured/engine.dart:518",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the carried basis adjusts by a raw, uncalibrated delta — \"same-basis\" is same-family, not same-scale**\n\n`carried = beforeRunBasis - (preRawValue - postRaw)` (engine.dart:518): `preRaw`/`postRaw` come from `estimateContextTokens(resetLoadedUsageAnchors(...))` — plain chars/4, no calibration — while `beforeRunBasis` is the provider-earned anchored number from `_requestTokens()`. With this session's first-anchor calibration (~0.71 on the incident session) the raw delta overstates the honest anchored delta by ~1.4×, so the carried basis under-reports the resident context by roughly `(1 - cal) / cal × removed`:\n\n- incident shape (2-record hide ≈ 0.5% of ~360k): ~0.2% skew — noise, harmless;\n- the skew grows toward the `_anchorVouchFraction` boundary: a near-50% minority removal on a strongly miscalibrated session (cal ≈ 0.5) would carry a basis understated by ~half the removed size — the same phantom direction this PR removes, just bounded and one turn long.\n\nThe next live turn stamps the provider's fresh anchor, so the error self-corrects within one turn and cannot loop — precision polish, not a loop regression. Two cheap options: scale the removed delta by `state.overheadCalibration` (or the anchored/raw ratio measured at arm time), and/or note the approximation in the `_refreshAndRebase` doc — \"adjusted by the same-basis delta the pass removed\" currently reads as exact.\n\nWould raise to ⚠️ if your fleet telemetry shows minority folds approaching the vouch cap on heavily miscalibrated sessions."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-19:d9699c27",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-19",
+      "updatedAt": "2026-12-19",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the carried basis adjusts by a raw, uncalibrated delta — \"same-basis\" is same-family, not same-scale**\n\n`carried = beforeRunBasis - (preRawValue - postRaw)` (engine.dart:518): `preRaw`/`postRaw` come from `estimateContextTokens(resetLoadedUsageAnchors(...))` — plain chars/4, no calibration — while `beforeRunBasis` is the provider-earned anchored number from `_requestTokens()`. With this session's first-anchor calibration (~0.71 on the incident session) the raw delta overstates the honest anchored delta by ~1.4×, so the carried basis under-reports the resident context by roughly `(1 - cal) / cal × removed`:\n\n- incident shape (2-record hide ≈ 0.5% of ~360k): ~0.2% skew — noise, harmless;\n- the skew grows toward the `_anchorVouchFraction` boundary: a near-50% minority removal on a strongly miscalibrated session (cal ≈ 0.5) would carry a basis understated by ~half the removed size — the same phantom direction this PR removes, just bounded and one turn long.\n\nThe next live turn stamps the provider's fresh anchor, so the error self-corrects within one turn and cannot loop — precision polish, not a loop regression. Two cheap options: scale the removed delta by `state.overheadCalibration` (or the anchored/raw ratio measured at arm time), and/or note the approximation in the `_refreshAndRebase` doc — \"adjusted by the same-basis delta the pass removed\" currently reads as exact.\n\nWould raise to ⚠️ if your fleet telemetry shows minority folds approaching the vouch cap on heavily miscalibrated sessions."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-19:ee076c08",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-19",
+      "updatedAt": "2026-12-19",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: gh-2803's one-basis-per-run fix is correct and well-tested: every gate, margin, verdict and receipt now reads the carried `_runTokens()` basis, `_refreshAndRebase` keeps the provider-earned basis across anchor-loss boundaries (signed `basisReadTokens`), a ladder that ends still over the trigger exits `false` with a named exhaustion diagnostic, and T1/T2 pin all of it (new tests green; `dart analyze` clean on all changed files). Ticket ACs verified: no cross-basis `ok=true` receipt on the incident shape, the honest thin margin reaches the fragile-band escalation the phantom used to suppress, the 01a288d1 loop shape cannot re-arm silently, and non-flip receipt formats stay byte-identical.\n\n**Key Issues**: none blocking. One 💡 suggestion thread: the carried basis adjusts by a raw (uncalibrated) delta — engine.dart:518.\n\n**Next Steps** (polish only — none gate the merge):\n1. Digest — engine.dart:492: the unanchored→anchored adopt branch reports a signed delta that can be negative on anchor *gain*, while the docs define \"negative = anchor-loss drop\"; consider direction-neutral wording (\"basis switched, signed delta\").\n2. Digest — engine.dart:540-557: `_stampCarriedAnchor` silently no-ops when the newest assistant is aborted/errored (`_assistantUsage` rejects those stop reasons) or when `carried ≤ suffix`; the resident transcript then stays unanchored for that turn and the phantom path reappears at the edges — worth a naming comment or debug log.\n3. Digest — auto_compactor.dart:162: doc still says \"renders as `basis re-read: +N`\"; the value is signed since this PR.\n4. Digest — docs/compaction.md (gh-2803 section): the majority-removal reset branch deliberately keeps the legacy anchored-before → unanchored-after receipt without a flip flag (gh-2759 parity); one sentence making that asymmetry explicit would preempt the next reader filing it as a regression."
+    }
+  ]
+}
