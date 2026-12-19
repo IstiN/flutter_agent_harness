@@ -57,8 +57,17 @@ import 'hand_over.dart';
 import 'hand_over_dispose.dart';
 import 'hand_over_ladder.dart';
 import '../../exceptions.dart' show CompactionException;
+import 'ledger_projection.dart';
+import 'pass.dart';
+
+export 'pass.dart' show HandOverPassMetrics, StructuredCompactionPass, StructuredCompactorHooks;
 
 part 'engine_hand_over.dart';
+
+/// gh-2803: what a mid-run refresh+rebase reports — the run-carried basis
+/// after the refresh and the SIGNED basis change the re-read revealed
+/// (negative = the anchor-loss drop; positive = projection growth).
+typedef RebasedBasis = ({int tokens, int? basisReadTokens});
 
 typedef IntSetIntTriple = (int, Set<String>, int);
 typedef SetIntBoolTriple = (Set<String>, int, bool);
@@ -73,132 +82,6 @@ typedef BudgetSpentCancelledErrorSummarizerCalls = ({
 });
 typedef SummarizedVisible = ({int summarizedCount, int visibleMessages});
 typedef TextSummarizerCalls = ({String? text, int summarizerCalls});
-
-/// Progress surface for the structured engine.
-abstract interface class StructuredCompactorHooks {
-  /// The judge/summary stream tail (busy-row echo).
-  void onDelta(String delta);
-
-  /// A completed hide or checkpoint pass.
-  void onPass(StructuredCompactionPass pass);
-}
-
-/// One hide or checkpoint pass outcome.
-final class StructuredCompactionPass {
-  const StructuredCompactionPass({
-    required this.kind,
-    required this.pass,
-    required this.tokensBefore,
-    required this.tokensAfter,
-    required this.ok,
-    this.error,
-    this.judgeCalls = 0,
-    this.hiddenCount = 0,
-    this.summarizedCount = 0,
-    this.summary,
-    this.marginTokens,
-    this.bandTokens,
-    this.hideableRemaining,
-    this.judgeInputEntries,
-    this.judgeInputTokens,
-    this.judgeElapsedMs,
-    this.judgeLatched = false,
-    this.basisReadTokens,
-    this.durationMs,
-    this.usage,
-    this.handOver,
-  });
-
-  /// `'hand-over'` (GOAL #2394 merged pass), `'hide'`, `'hide-fallback'`,
-  /// `'hide-lru'`, `'checkpoint'`,
-  /// `'checkpoint-escalation'`, or `'skipped:judge-latch'`.
-  final String kind;
-
-  /// 1-based pass number within the run.
-  final int pass;
-
-  /// Estimated tokens before the pass.
-  final int tokensBefore;
-
-  /// Estimated tokens after the pass.
-  final int tokensAfter;
-
-  /// Whether the pass appended state.
-  final bool ok;
-
-  /// The error that failed the pass, when [ok] is `false`.
-  final Object? error;
-
-  /// LLM calls this pass consumed (AC5 instrumentation).
-  final int judgeCalls;
-
-  /// Records hidden this pass (hide passes).
-  final int hiddenCount;
-
-  /// Message records folded into the checkpoint (checkpoint passes).
-  final int summarizedCount;
-
-  /// The checkpoint text this pass wrote; `null` for hide passes.
-  final String? summary;
-
-  /// gh-2044 fragile-band escalation (optional metadata, never content):
-  /// the settled margin `trigger - tokensBefore` that triggered the
-  /// escalation pass. Null on every other pass kind.
-  final int? marginTokens;
-
-  /// gh-2044: the band the margin was measured against
-  /// (`settings.reserveTokens`). Null on every other pass kind.
-  final int? bandTokens;
-
-  /// gh-2044: remaining hideable-entry count at escalation time — a
-  /// diagnostic count only (the rejected "hides exhausted" gate must not
-  /// grow back as a hidden precondition). Null on every other pass kind.
-  final int? hideableRemaining;
-
-  /// gh-2096 timeout diagnosis (judge-failure and probe receipts): the
-  /// attempt shape — the rendered judge input's entry count. Null on
-  /// every other pass kind.
-  final int? judgeInputEntries;
-
-  /// gh-2096: the rendered judge input's estimated token size. Null on
-  /// every other pass kind.
-  final int? judgeInputTokens;
-
-  /// gh-2096: the wall-clock time the judged attempt consumed. Null on
-  /// every other pass kind.
-  final int? judgeElapsedMs;
-
-  /// gh-2096: whether this pass was decided by the cross-run judge-health
-  /// latch (a latched skip or a probe receipt). Never content — a count
-  /// and a flag only, like the escalation metadata above.
-  final bool judgeLatched;
-
-  /// gh-2097: the upward basis jump this pass's post-append re-read
-  /// revealed. A pass appends only shrinkers (hidden ranges, a
-  /// checkpoint), so an after-count above its before-count is the
-  /// session projection holding MORE than the in-memory view did at
-  /// measurement time (a second writer appending between the two
-  /// measurements) — a measurement-basis change, never a compaction
-  /// regression. The report renders it as `basis re-read: +N` instead
-  /// of a clamped `0 freed`. Null when the re-read landed on the same
-  /// basis. A count only, never content.
-  final int? basisReadTokens;
-
-  /// gh-2101: the pass's wall-clock duration (milliseconds) — the
-  /// one-line report's latency metric. Null on unmeasured receipts.
-  final int? durationMs;
-
-  /// gh-2101: the metered usage of the LM calls this pass consumed (call
-  /// count, token breakdown, cost) — the details report's cost/cache-hit
-  /// metrics. Null when the pass made no metered call (or no usage was
-  /// reported).
-  final CompactionUsageTotals? usage;
-
-  /// GOAL #2394 (AC14): the merged hand-over pass's metrics (mode,
-  /// bucket, real calls, cache, the hide list's buckets, nudges, budget
-  /// retries). Null on every other pass kind.
-  final HandOverPassMetrics? handOver;
-}
 
 /// Rebuilds [state.messages] from the session projection. gh-2237: the
 /// projection is the single anchor authority — `buildContextMessages`
@@ -490,9 +373,7 @@ final class StructuredCompactor {
   ///     depends on it — a reopened session reads exactly that), and the
   ///     receipt keeps the legacy shape. Not a seam: the content really
   ///     left.
-  Future<({int tokens, int? basisReadTokens})> _refreshAndRebase(
-    int beforeRunBasis,
-  ) async {
+  Future<RebasedBasis> _refreshAndRebase(int beforeRunBasis) async {
     final preRaw = _runBasisAnchored
         ? estimateContextTokens(resetLoadedUsageAnchors(state.messages)).tokens
         : null;
@@ -587,9 +468,8 @@ final class StructuredCompactor {
       }
     }
     if (index < 0) return;
-    final suffix = estimateContextTokens(
-      state.messages.sublist(index + 1),
-    ).tokens;
+    final suffix = estimateContextTokens(state.messages.sublist(index + 1))
+        .tokens;
     final anchored = carried - suffix;
     if (anchored <= 0) return;
     final message = state.messages[index] as AssistantMessage;
@@ -684,7 +564,7 @@ final class StructuredCompactor {
       exitReason =
           'ladder exhausted: basis ${_runTokens()} still over trigger '
           '$trigger '
-          '(${view == null ? 'no projection view' : 'largest remaining record: ${_largestEntry(view.ledger)}'})';
+          '(${view == null ? 'no projection view' : 'largest remaining record: ${largestEntry(view.ledger)}'})';
     }
     return settled;
   }
@@ -780,7 +660,7 @@ final class StructuredCompactor {
   /// The visible expand-carrier groups oldest-first — the LRU eviction
   /// candidates (issue #1379 tier 2): every visible assistant carrier of
   /// a compact_expand call as its whole pair group, newest last.
-  List<IntSetIntTriple> _rehideCandidates(_LedgerView view) {
+  List<IntSetIntTriple> _rehideCandidates(LedgerView view) {
     final byId = {for (final record in view.path) record.id: record};
     final candidates = <(int, Set<String>, int)>[];
     for (final record in view.path) {
@@ -808,7 +688,7 @@ final class StructuredCompactor {
   /// at all — a visible assistant record (never hidden, never
   /// checkpoint-covered). Null otherwise.
   AssistantMessage? _rehideCandidateMessage(
-    _LedgerView view,
+    LedgerView view,
     SessionRecord record,
   ) {
     final message = record is MessageRecord ? record.message : null;
@@ -826,7 +706,7 @@ final class StructuredCompactor {
   /// The candidate's whole pair group with its token weight and whether a
   /// result message rode along (#85 pair integrity).
   SetIntBoolTriple _carrierGroupWeight(
-    _LedgerView view,
+    LedgerView view,
     Map<String, SessionRecord> byId,
     String carrierId,
   ) {
@@ -924,8 +804,10 @@ final class StructuredCompactor {
 
   /// A missing projection and a projection with no hide candidates are both
   /// successful terminal verdicts for the hide ladder.
-  _LedgerView? _viewWithHideableEntries(_LedgerView? view) =>
-      view == null || _hideableEntries(view.ledger).isEmpty ? null : view;
+  LedgerView? _viewWithHideableEntries(LedgerView? view) =>
+      view == null || hideableEntries(view.ledger, protectLastN).isEmpty
+      ? null
+      : view;
 
   Future<bool> _runHidePasses(int trigger) async {
     // gh-2096: the consecutive-failure counter is PERSISTED per session —
@@ -999,7 +881,7 @@ final class StructuredCompactor {
   /// iterating.
   Future<KilledDecided> _runHideAttempt(
     int trigger,
-    _LedgerView view,
+    LedgerView view,
     int before,
     Stopwatch watch,
     CompactionUsageTotals? usageBefore,
@@ -1122,7 +1004,7 @@ final class StructuredCompactor {
   /// and every later call failed in ~75 ms). The attempt's measured
   /// shape — input entries, estimated tokens, elapsed — rides every
   /// failure receipt.
-  Future<Attempt> _callJudge(_LedgerView view) async {
+  Future<Attempt> _callJudge(LedgerView view) async {
     final ledgerText = view.ledger.render();
     final perCall = CancelTokenSource();
     // gh-2096: forward the run-wide token's cancel (a user abort, a
@@ -1320,7 +1202,7 @@ final class StructuredCompactor {
   /// drift between them. Ids are sorted (the session-file contract).
   Future<void> _appendConsolidatedHide(
     Iterable<String> recordIds, {
-    required _LedgerView view,
+    required LedgerView view,
   }) async {
     final ids = recordIds.toList()..sort();
     await session.appendHiddenRange(
@@ -1367,11 +1249,7 @@ final class StructuredCompactor {
       // Pair integrity (#85/D6): a group hides whole or never — the
       // veto lives in the token helper below.
       final group = ledger.groupOf(entry.recordId);
-      final groupTokens = _hideableGroupTokens(
-        tokensById,
-        group,
-        protectedTail,
-      );
+      final groupTokens = hideableGroupTokens(tokensById, group, protectedTail);
       if (groupTokens == null) continue;
       // Tier 2 pin (issue #1379): the fallback never hides a pinned group.
       if (group.any(view.state.pinnedRecordIds.contains)) continue;
@@ -1391,7 +1269,7 @@ final class StructuredCompactor {
           error: CompactionException(
             'deterministic fallback found nothing hideable past the '
             'recency floor; largest remaining record: '
-            '${_largestEntry(ledger)}',
+            '${largestEntry(ledger)}',
           ),
         ),
       );
@@ -1423,28 +1301,6 @@ final class StructuredCompactor {
       ),
     );
     return true;
-  }
-
-  String _largestEntry(ContextLedger ledger) {
-    LedgerEntry largest = ledger.entries.first;
-    for (final entry in ledger.entries) {
-      if (entry.tokens > largest.tokens) largest = entry;
-    }
-    return '[${largest.seq}] ${largest.kind} ~${largest.tokens}tok';
-  }
-
-  /// Returns the group's token weight, or null when vetoed.
-  int? _hideableGroupTokens(
-    Map<String, int> tokensById,
-    Iterable<String> group,
-    Set<String> protectedTail,
-  ) {
-    var groupTokens = 0;
-    for (final id in group) {
-      if (protectedTail.contains(id)) return null;
-      groupTokens += tokensById[id] ?? 0;
-    }
-    return groupTokens;
   }
 
   /// The named judge-timeout error (issue #541 AC3): role, model and
@@ -1665,7 +1521,7 @@ final class StructuredCompactor {
   /// (issue #1085 — a cancelled run is never a mere failed pass);
   /// [error] is the failure-safety receipt error, `null` on success.
   Future<BudgetSpentCancelledErrorSummarizerCalls> _runEscalationFold(
-    _CkptRange range,
+    CkptRange range,
   ) async {
     final flattened = _flattenForDepthCap(range);
     final String? text;
@@ -1788,15 +1644,15 @@ final class StructuredCompactor {
   );
 
   /// Diagnostic count only — never rendered content.
-  int _hideableRemainingOf(_LedgerView? view) =>
-      view == null ? 0 : _hideableEntries(view.ledger).length;
+  int _hideableRemainingOf(LedgerView? view) =>
+      view == null ? 0 : hideableEntries(view.ledger, protectLastN).length;
 
   /// Failure-safety append: returns the append error, or `null` on
   /// success. A [TimeoutException] still propagates (issue #515 — the
   /// budget kill is the factory's outcome, never an ordinary append
   /// failure).
   Future<Object?> _appendEscalationCheckpoint(
-    _CkptRange range,
+    CkptRange range,
     List<CompactCheckpointRecord> flattened,
     String text,
   ) async {
@@ -1819,7 +1675,7 @@ final class StructuredCompactor {
   /// Covered MessageRecord count and the covered-and-visible message
   /// count the receipt's real `judgeCalls` decision reads (gh-2044 review
   /// thread 4).
-  SummarizedVisible _escalationCounts(_CkptRange range) {
+  SummarizedVisible _escalationCounts(CkptRange range) {
     var summarizedCount = 0;
     for (final id in range.coveredRecordIds) {
       final seq = range.seqs.seqOf(id);
@@ -1836,23 +1692,13 @@ final class StructuredCompactor {
     return (summarizedCount: summarizedCount, visibleMessages: visibleMessages);
   }
 
-  List<LedgerEntry> _hideableEntries(ContextLedger ledger) {
-    final tailStart = ledger.entries.length - protectLastN < 0
-        ? 0
-        : ledger.entries.length - protectLastN;
-    return [
-      for (var i = 0; i < tailStart; i++)
-        if (!ledger.entries[i].exempt) ledger.entries[i],
-    ];
-  }
-
-  Future<_LedgerView?> _buildView() async {
+  Future<LedgerView?> _buildView() async {
     final (:branch, :seqs) = await session.branchCompleteBasis();
     final path = classicTransform(branch);
     final viewState = buildStructuredViewState(path);
     final visible = visibleStructuredPath(path, viewState);
     if (visible.isEmpty) return null;
-    return _LedgerView(
+    return LedgerView(
       buildContextLedger(visiblePath: visible, seqs: seqs, cache: _ledgerCache),
       viewState,
       visible,
@@ -1891,26 +1737,6 @@ final class StructuredCompactor {
     return delta.calls == 0 ? null : delta;
   }
 
-  /// Projects the view path into sized entries: visible records at their
-  /// full token cost, hidden ones at their marker's (issue #387 - a
-  /// checkpoint must see the marker bytes it would consolidate).
-  List<_ProjectedEntry> _projectedEntries(_LedgerView view) {
-    final projected = <_ProjectedEntry>[];
-    for (final record in view.path) {
-      if (!view.state.isCovered(record.id) && projectsStructured(record)) {
-        final seq = view.seqs.seqOf(record.id) ?? 0;
-        final hidden = view.state.hiddenRecordIds.contains(record.id);
-        projected.add(
-          _ProjectedEntry(
-            record.id,
-            hidden ? hiddenMarkerTokens(record, seq) : recordTokens(record),
-          ),
-        );
-      }
-    }
-    return projected;
-  }
-
   /// Picks the next checkpoint range: the oldest PROJECTED records up to
   /// the keep-recent boundary, snapped inward to pair groups. The
   /// gh-2044 escalation passes its own prebuilt [view] so the range and
@@ -1930,8 +1756,8 @@ final class StructuredCompactor {
   /// the trigger). Ladder passes waive the decline — they run only over
   /// the trigger, where the fold IS the relief (UT-ESC-13).
   bool _wholeWorldDeclines(
-    _LedgerView view_,
-    List<_ProjectedEntry> foldable,
+    LedgerView view_,
+    List<ProjectedEntry> foldable,
     bool wholeWorldDeclines,
   ) {
     if (!wholeWorldDeclines) return false;
@@ -1939,23 +1765,23 @@ final class StructuredCompactor {
     return foldable.any((entry) => !hiddenIds.contains(entry.recordId));
   }
 
-  Future<_CkptRange?> _pickCheckpointRange({
-    _LedgerView? view,
+  Future<CkptRange?> _pickCheckpointRange({
+    LedgerView? view,
     required bool wholeWorldDeclines,
   }) async {
     final view_ = view ?? await _buildView();
     if (view_ == null) return null;
-    final projected = _projectedEntries(view_);
+    final projected = projectedEntries(view_);
     if (projected.isEmpty) return null;
     final userTurn = newestUserTurnRecordIds(view_.path);
     final openMail = unansweredInboundMailRecordIds(view_.path);
-    final foldable = _foldableEntries(view_, projected, userTurn, openMail);
+    final foldable = foldableEntries(view_, projected, userTurn, openMail);
     if (foldable.isEmpty) return null;
-    final cut = _keepRecentCut(
+    final cut = keepRecentCut(
       foldable,
       _keepRecentSeedBudget(view_, userTurn, wholeWorldDeclines),
     );
-    // gh-2044 rework (CI regression): when the walk in [_keepRecentCut]
+    // gh-2044 rework (CI regression): when the walk in [keepRecentCut]
     // never exhausts its budget, the ENTIRE foldable path fits INSIDE the
     // keep-recent region — the default `cut = foldable.length` then folds
     // everything and keeps zero recent context, swallowing the live tail
@@ -1970,13 +1796,13 @@ final class StructuredCompactor {
       return null;
     }
     // Snap inward at group boundaries: a range never splits a pair.
-    final snapped = _snapInwardAtGroupBoundary(foldable, cut, view_.ledger);
+    final snapped = snapInwardAtGroupBoundary(foldable, cut, view_.ledger);
     final members = foldable.take(snapped).toList();
     if (members.isEmpty) return null;
-    return _CkptRange(
+    return CkptRange(
       firstRecordId: members.first.recordId,
       lastRecordId: members.last.recordId,
-      coveredRecordIds: _coveredRecordIds(view_.ledger, members).toList()
+      coveredRecordIds: coveredRecordIds(view_.ledger, members).toList()
         ..sort(),
       state: view_.state,
       visible: view_.visible,
@@ -1984,42 +1810,7 @@ final class StructuredCompactor {
     );
   }
 
-  /// The foldable prefix: pins and their whole pair groups drop out
-  /// BEFORE the keep-recent walk (issue #1379 tier 2 rework). They
-  /// can never fold, so they consume no keep-recent budget and never
-  /// clamp the window — the walk measures foldable bytes only. A deep
-  /// pin cannot starve checkpointing: every pass still folds the
-  /// oldest unpinned content wherever the pin sits, while pinned
-  /// records keep rendering at their positions, unswallowed and
-  /// unsummarized. The only stall left is an empty foldable prefix —
-  /// the same honest nothing-to-fold an exempt range gives, never a
-  /// pin-induced fallback to the lossy classic path (the judge,
-  /// deterministic and LRU passes still run).
-  /// gh-2411: the newest real user turn is non-foldable the same way —
-  /// the incident's checkpoints listed the question itself in
-  /// `coversRecordIds` ("dropped by the local trim"), and the model saw
-  /// only its record tag. Tool groups of the same turn stay foldable
-  /// (a long agentic turn still checkpoints); coverage is by explicit
-  /// ids, so the turn keeps rendering between the folds around it.
-  /// PR #2435 addendum: unanswered inbound inter-agent mail is open
-  /// data — never folds (mirrors the user-turn pin; folds once a reply
-  /// lands). The group-aware check keeps a mail pinned through any
-  /// carrier/result group it ends up inside.
-  List<_ProjectedEntry> _foldableEntries(
-    _LedgerView view,
-    List<_ProjectedEntry> projected,
-    Set<String> userTurn,
-    Set<String> openMail,
-  ) {
-    return [
-      for (final entry in projected)
-        if (!_nonFoldable(view, entry.recordId, userTurn) &&
-            !_isProtectedMail(view, entry.recordId, openMail))
-          entry,
-    ];
-  }
-
-  /// The keep-recent seed for the checkpoint walk (see [_keepRecentCut]).
+  /// The keep-recent seed for the checkpoint walk (see [keepRecentCut]).
   /// gh-2411 × the keep-recent walk (the flutter_app compaction ITs, the
   /// agent_service twin of the CLI seam): the protected turn never enters
   /// `foldable`, but its weight still consumes keep-recent budget — the
@@ -2042,7 +1833,7 @@ final class StructuredCompactor {
   /// where gh-2044 semantic 5 forbids folding the live tail, and its
   /// chunker calibration (UT-ESC-11) is pinned to the unseeded walk.
   int _keepRecentSeedBudget(
-    _LedgerView view,
+    LedgerView view,
     Set<String> userTurn,
     bool wholeWorldDeclines,
   ) {
@@ -2067,88 +1858,11 @@ final class StructuredCompactor {
         : settings.keepRecentTokens - protectedTurnTokens;
   }
 
-  /// The keep-recent walk over the FOLDABLE path only: walk backward from
-  /// the newest foldable entry until [seededBudget] is exhausted; the cut
-  /// lands on the first entry that no longer fits. A non-positive seed
-  /// (the protected turn outweighed the budget) keeps nothing foldable —
-  /// the whole foldable prefix folds.
-  int _keepRecentCut(List<_ProjectedEntry> foldable, int seededBudget) {
-    if (seededBudget <= 0) return foldable.length;
-    var tailBudget = seededBudget;
-    for (var i = foldable.length - 1; i >= 0; i--) {
-      tailBudget -= foldable[i].tokens;
-      if (tailBudget <= 0) return i;
-    }
-    return foldable.length;
-  }
-
-  /// Snap a walk cut inward at group boundaries: a range never splits a
-  /// pair.
-  int _snapInwardAtGroupBoundary(
-    List<_ProjectedEntry> foldable,
-    int cut,
-    ContextLedger ledger,
-  ) {
-    var snapped = cut;
-    while (snapped > 1 && _sharesGroup(foldable, snapped, ledger)) {
-      snapped--;
-    }
-    return snapped;
-  }
-
-  /// The ids a checkpoint range covers: every member plus each member's
-  /// whole pair group.
-  Set<String> _coveredRecordIds(
-    ContextLedger ledger,
-    List<_ProjectedEntry> members,
-  ) {
-    final coveredIds = <String>{};
-    for (final member in members) {
-      coveredIds.add(member.recordId);
-      coveredIds.addAll(ledger.groupOf(member.recordId));
-    }
-    return coveredIds;
-  }
-
-  /// Whether [recordId]'s whole pair group can never fold into a
-  /// checkpoint: a pin (issue #1379 tier 2) or the newest real user turn
-  /// (gh-2411).
-  bool _nonFoldable(_LedgerView view, String recordId, Set<String> userTurn) {
-    final group = view.ledger.groupOf(recordId);
-    return group.any(
-      (id) => view.state.pinnedRecordIds.contains(id) || userTurn.contains(id),
-    );
-  }
-
-  /// PR #2435 addendum: whether [recordId]'s pair group covers an
-  /// unanswered inbound mail id — group-aware like [_nonFoldable], so
-  /// hiding a carrier never folds the mail parked next to it.
-  bool _isProtectedMail(
-    _LedgerView view,
-    String recordId,
-    Set<String> openMail,
-  ) {
-    if (openMail.isEmpty) return false;
-    final group = view.ledger.groupOf(recordId);
-    return group.any(openMail.contains);
-  }
-
-  bool _sharesGroup(
-    List<_ProjectedEntry> entries,
-    int cut,
-    ContextLedger ledger,
-  ) {
-    if (cut >= entries.length) return false;
-    return ledger
-        .groupOf(entries[cut - 1].recordId)
-        .contains(entries[cut].recordId);
-  }
-
   /// Depth-cap flattening (D5): when the new checkpoint would nest deeper
   /// than [depthCap], the covered checkpoints already at the cap fold
   /// their text into the new prompt; their ids persist as flattened and
   /// become dead nodes for future depth computation.
-  List<CompactCheckpointRecord> _flattenForDepthCap(_CkptRange range) {
+  List<CompactCheckpointRecord> _flattenForDepthCap(CkptRange range) {
     final byId = {for (final ckpt in range.state.checkpoints) ckpt.id: ckpt};
     final covered = range.coveredRecordIds.toSet();
     return [
@@ -2183,7 +1897,7 @@ final class StructuredCompactor {
   /// fold — so pass receipts can report actual work instead of a hardcoded
   /// `1` (gh-2044 review thread 4).
   Future<TextSummarizerCalls> _summarizeRange(
-    _CkptRange range,
+    CkptRange range,
     List<CompactCheckpointRecord> flattened,
   ) async {
     final rangeRecords = <MessageRecord>[
@@ -2428,51 +2142,4 @@ List<SessionRecord> classicTransform(List<SessionRecord> path) {
     entries.add(path[i]);
   }
   return entries;
-}
-
-final class _LedgerView {
-  const _LedgerView(
-    this.ledger,
-    this.state,
-    this.visible,
-    this.seqs,
-    this.path,
-  );
-
-  final ContextLedger ledger;
-  final StructuredViewState state;
-  final List<SessionRecord> visible;
-  final RecordSeqIndex seqs;
-
-  /// The whole (post-classic-transform) branch: visible AND hidden
-  /// records. The checkpoint walk projects this to weigh hidden records
-  /// at their marker size (issue #387 consolidation).
-  final List<SessionRecord> path;
-}
-
-/// One record in the projected checkpoint walk: its id and its wire
-/// cost (payload tokens for visible records, marker tokens for hidden).
-final class _ProjectedEntry {
-  const _ProjectedEntry(this.recordId, this.tokens);
-
-  final String recordId;
-  final int tokens;
-}
-
-final class _CkptRange {
-  const _CkptRange({
-    required this.firstRecordId,
-    required this.lastRecordId,
-    required this.coveredRecordIds,
-    required this.state,
-    required this.visible,
-    required this.seqs,
-  });
-
-  final String firstRecordId;
-  final String lastRecordId;
-  final List<String> coveredRecordIds;
-  final StructuredViewState state;
-  final List<SessionRecord> visible;
-  final RecordSeqIndex seqs;
 }
