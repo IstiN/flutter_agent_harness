@@ -36,55 +36,7 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "issue-2645": [
-    {
-      "leg": "rework",
-      "at": "2026-12-05T23:01:00Z",
-      "prompt": 451992,
-      "completion": 11532,
-      "total": 463524,
-      "cacheRead": 8944256,
-      "requests": 72,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
-  "issue-2642": [
-    {
-      "leg": "rework",
-      "at": "2026-12-05T22:57:42Z",
-      "prompt": 1391411,
-      "completion": 46606,
-      "total": 1438017,
-      "cacheRead": 17871808,
-      "requests": 248,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "issue-2647": [
-    {
-      "leg": "dev",
-      "at": "2026-12-05T22:46:00Z",
-      "prompt": 948486,
-      "completion": 37385,
-      "total": 985871,
-      "cacheRead": 32376192,
-      "requests": 451,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "dev",
-      "at": "2026-12-05T23:02:43Z",
-      "prompt": 763633,
-      "completion": 18147,
-      "total": 781780,
-      "cacheRead": 42290816,
-      "requests": 346,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "review",
       "at": "2026-12-05T23:25:11Z",
@@ -3902,6 +3854,18 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "50542384277"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-19T23:10:30Z",
+      "prompt": 336441,
+      "completion": 34158,
+      "total": 370599,
+      "cacheRead": 13632064,
+      "requests": 96,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "50548127051"
     }
   ],
   "pr-2804": [
