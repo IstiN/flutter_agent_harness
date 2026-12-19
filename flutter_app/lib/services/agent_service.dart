@@ -2167,37 +2167,41 @@ class AgentService extends ChangeNotifier
   FahChatMessage? currentAssistantMessage;
   /// Internal: shared across the agent_service facade files.
   FahChatMessage? currentThinkingMessage;
-
   /// gh-2472: the streaming echo-hygiene filter — the model-facing `m<N>`
   /// record tags a reply echoes are classified at LINE boundaries and
   /// never accumulate into the live chat bubble, even when the tag's
   /// bytes split across deltas. Flushed at message finalize.
   final RecordTagEchoStreamFilter recordTagEcho = RecordTagEchoStreamFilter();
-
   /// Id of the session new messages persist to (`null` until [initialize]).
   String? get currentSessionId => sessionId;
-
   /// The runtime cwd of the OPEN session. Stock Fa uses its on-disk metadata;
   /// a shared-workspace product uses the current mount-aware env root instead.
   /// Null until a session materializes.
   String? get currentSessionCwd => sessionCwd;
-
   /// Internal: shared across the agent_service facade files.
   String? sessionCwd;
-
   /// Ownership hook installed by the session manager: called before a local
   /// prompt when this tab may not hold the drive lease (released after the
   /// previous turn ended). Returning false means another owner drives the
   /// session and [runningAgentInput] has been armed to forward the input.
-  Future<bool> Function()? ensureWriteOwnership;
-
-  Future<bool> _confirmWriterForSend() async {
+  FutureOr<bool> Function()? ensureWriteOwnership;
+  FutureOr<bool> _confirmWriterForSend() {
     final ensure = ensureWriteOwnership;
     if (ensure == null) {
       debugPrint('[fah][send] no ownership hook wired — local writer');
       return true;
     }
-    final ok = await ensure();
+    final result = ensure();
+    if (result is bool) {
+      _recordOwnershipResult(result);
+      return result;
+    }
+    return result.then((ok) {
+      _recordOwnershipResult(ok);
+      return ok;
+    });
+  }
+  void _recordOwnershipResult(bool ok) {
     debugPrint(
       '[fah][send] ensure ownership -> writer=$ok '
       'runningAgentInput=${runningAgentInput != null} '
@@ -2207,36 +2211,28 @@ class AgentService extends ChangeNotifier
       error = 'Could not take ownership of this session — try again.';
       notifyListeners();
     }
-    return ok;
   }
-
   /// The inbox watcher: incoming inter-agent mail while IDLE wakes the
   /// agent into a turn (mid-run mail is already delivered by the steering
   /// poll). This is what makes two Fa instances chat live.
   /// Internal: shared across the agent_service facade files.
   Timer? inboxWatchTimer;
-
   /// Internal: shared across the agent_service facade files.
   var inboxWakeRunning = false;
-
   /// Internal: shared across the agent_service facade files.
   var disposed = false;
-
   /// Background `task` job settlements (issue #958): each one re-enters the
   /// conversation as an async-result notice (see `onTaskJobCompleted`).
   /// Internal: shared across the agent_service facade files.
   StreamSubscription<TaskJob>? taskCompletionsSub;
-
   /// JS app error-channel deliveries (gh-1164 Part B): gated render/
   /// runtime/load notices re-enter the conversation (see `onJsAppError`).
   /// Internal: shared across the agent_service facade files.
   StreamSubscription<JsAppErrorNotice>? jsAppErrorSub;
-
   /// Opt-in for the real app bootstrap (main.dart): the periodic watcher
   /// never starts in tests (a pending periodic Timer fails flutter_test's
   /// invariants), so it is off by default.
   static bool enableInboxWatcher = false;
-
   /// The idle inbox-wake lane policy (gh-1180, issue #2226): user-kind
   /// mail always wakes; delivered scheduled self-mail is exempt from
   /// every bound; and foreign agent-to-agent chatter is bounded by the
@@ -2249,7 +2245,6 @@ class AgentService extends ChangeNotifier
   InboxWakePolicy inboxWakePolicy = AgentService._policyFor(
     const MessagingConfig(),
   );
-
   /// The one policy construction (issue #2226): cap + chain guard from
   /// the messaging section.
   static InboxWakePolicy _policyFor(MessagingConfig config) => InboxWakePolicy(
@@ -2261,7 +2256,6 @@ class AgentService extends ChangeNotifier
       enabled: config.loopDetection.enabled,
     ),
   );
-
   /// Test seam: observe/reset the inbox-wake streak without driving ten
   /// real runs — the same seam name the CLI keeps; the streak lives in
   /// [inboxWakePolicy] (one source of truth).
@@ -2269,15 +2263,12 @@ class AgentService extends ChangeNotifier
   int get inboxWakeStreakForTest => inboxWakePolicy.streak;
   @visibleForTesting
   set inboxWakeStreakForTest(int value) => inboxWakePolicy.streak = value;
-
   /// Test seam: the persisted receipt trail (queue-side AND wake-path
   /// events, gh-1180 AC4).
   @visibleForTesting
   ScheduledReceiptLog get scheduledReceiptsForTest => scheduledReceipts;
-
   /// Internal: shared across the agent_service facade files.
   var fabricHeartbeatTick = 0;
-
   /// Whether the over-window guard's one-shot auto-continuation was used
   /// for the current user text (reset on every real [sendText] entry).
   var overWindowAutoResumed = false;
@@ -2341,25 +2332,28 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
-      final ownerInput = runningAgentInput;
-      debugPrint(
-        '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
-      );
-      if (ownerInput != null) {
-        clearError();
-        try {
-          final id = currentSessionId;
-          if (id == null) throw StateError('attached session has no id');
-          await ownerInput.send(id, trimmed);
-          debugPrint('[fah][send] forwarded to owner session=$id');
-        } on Object catch (sendError) {
-          debugPrint('[fah][send] forward failed: $sendError');
-          error = 'Could not send to the running agent: $sendError';
-          notifyListeners();
+    if (ensureWriteOwnership != null) {
+      final ownership = _confirmWriterForSend();
+      if (ownership is bool ? !ownership : !await ownership) {
+        final ownerInput = runningAgentInput;
+        debugPrint(
+          '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
+        );
+        if (ownerInput != null) {
+          clearError();
+          try {
+            final id = currentSessionId;
+            if (id == null) throw StateError('attached session has no id');
+            await ownerInput.send(id, trimmed);
+            debugPrint('[fah][send] forwarded to owner session=$id');
+          } on Object catch (sendError) {
+            debugPrint('[fah][send] forward failed: $sendError');
+            error = 'Could not send to the running agent: $sendError';
+            notifyListeners();
+          }
         }
+        return;
       }
-      return;
     }
     final ownerInput = runningAgentInput;
     if (ownerInput != null) {
@@ -2496,17 +2490,20 @@ class AgentService extends ChangeNotifier
     // inflates by ~4/3, so a 3 MB PNG becomes a 4 MB payload. Cap at
     // 3 MB so the backend never sees an oversized inlineData (its
     // 'Unable to process input image' 400 is unhelpful).
-    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
-      final forward = runningAgentInput;
-      if (forward != null) {
-        try {
-          await forward.send(currentSessionId!, fullText);
-        } on Object catch (sendError) {
-          error = 'Could not send to the running agent: $sendError';
-          notifyListeners();
+    if (ensureWriteOwnership != null) {
+      final ownership = _confirmWriterForSend();
+      if (ownership is bool ? !ownership : !await ownership) {
+        final forward = runningAgentInput;
+        if (forward != null) {
+          try {
+            await forward.send(currentSessionId!, fullText);
+          } on Object catch (sendError) {
+            error = 'Could not send to the running agent: $sendError';
+            notifyListeners();
+          }
         }
+        return;
       }
-      return;
     }
     const maxInlineBytes = 3 * 1024 * 1024;
     final oversized = images.where((a) => a.bytes.length > maxInlineBytes);
@@ -2553,20 +2550,23 @@ class AgentService extends ChangeNotifier
       notifyListeners();
       return;
     }
-    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
-      final forward = runningAgentInput;
-      if (forward != null) {
-        try {
-          await forward.send(
-            currentSessionId!,
-            text.isEmpty ? '[image]' : '<image attached> $text',
-          );
-        } on Object catch (sendError) {
-          error = 'Could not send to the running agent: $sendError';
-          notifyListeners();
+    if (ensureWriteOwnership != null) {
+      final ownership = _confirmWriterForSend();
+      if (ownership is bool ? !ownership : !await ownership) {
+        final forward = runningAgentInput;
+        if (forward != null) {
+          try {
+            await forward.send(
+              currentSessionId!,
+              text.isEmpty ? '[image]' : '<image attached> $text',
+            );
+          } on Object catch (sendError) {
+            error = 'Could not send to the running agent: $sendError';
+            notifyListeners();
+          }
         }
+        return;
       }
-      return;
     }
     final content = <ContentBlock>[
       if (text.isNotEmpty) TextContent(text: text),

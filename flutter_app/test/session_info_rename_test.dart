@@ -125,5 +125,10 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    // Dispose the service + manager explicitly so the 2s session watch timer
+    // and lease heartbeat are cancelled before the pending-timer invariant.
+    service.dispose();
+    manager.dispose();
+    await tester.pump();
   });
 }

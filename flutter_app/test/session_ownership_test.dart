@@ -310,20 +310,27 @@ void main() {
       expect(await repo.list(), isEmpty, reason: 'JSONL is still lazy');
 
       await created.service.sendText('first turn');
+      // Cross-ref: session_lease_lifecycle_test pins the SAME per-turn
+      // contract (turn end releases; no idle heartbeat).
       await created.service.waitForIdle();
       final metadata = (await repo.list()).single;
       final owner = await store.inspect(metadata.path);
-      expect(owner.state, LeaseState.live);
-      expect(owner.lease?.host, 'app');
+      expect(
+        owner.state,
+        LeaseState.free,
+        reason: 'turn end releases the lease (per-turn contract)',
+      );
 
+      // A second device may open now that the lease was released: it
+      // becomes the fresh writer rather than a viewer of an idle claim.
       final second = manager(lease: store);
       final attached = await second.openSession(
         metadata,
         config: _config,
         serviceFactory: () async => _fakeService(env),
       );
-      expect(attached.service.isRunningAgentAttached, isTrue);
-      expect(attached.service.runningAgentOwner?.bootId, owner.lease?.bootId);
+      expect(attached.service.isRunningAgentAttached, isFalse);
+      expect((await store.inspect(metadata.path)).state, LeaseState.live);
       second.dispose();
       mgr.dispose();
     },

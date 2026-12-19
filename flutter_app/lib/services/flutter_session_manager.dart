@@ -1140,9 +1140,8 @@ final class FlutterSessionManager extends ChangeNotifier {
   }
 
   Future<void> _releaseLeaseAfterTurnEnd(String sessionId) async {
-    // Per-turn release is the web drive-lease contract. Desktop/file leases
-    // keep ownership until close (session_ownership pinned AC).
-    if (!_isPerTurnDriveLease) return;
+    // Per-turn release everywhere (owner contract): a turn-end frees the
+    // lease so another device can open; the next local send re-acquires.
     final generation = _leaseGeneration(sessionId);
     final managed = _sessions[sessionId];
     if (managed == null) return;
@@ -1158,15 +1157,23 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// Acquires writer ownership right before a user prompt (the lease was
   /// released at the previous turn's end). If a foreign owner is live the
   /// service becomes a viewer/forwarder instead and the caller forwards.
-  Future<bool> _ensureWriteOwnership(
+  FutureOr<bool> _ensureWriteOwnership(
     String sessionId,
     AgentService service,
-  ) async {
+  ) {
     if (_leaseRetryDisposed) return true;
     if (_heldLeasePaths.containsKey(sessionId)) return true;
     final metadata = _leaseMetadata[sessionId];
     if (metadata == null) return true;
     if (_retiredSessions.contains(sessionId)) return true;
+    return _ensureWriteOwnershipAsync(sessionId, service, metadata);
+  }
+
+  Future<bool> _ensureWriteOwnershipAsync(
+    String sessionId,
+    AgentService service,
+    SessionMetadata metadata,
+  ) async {
     debugPrint(
       '[fah][lease] ${sessionId}: ensure-writer attempt (held=$_heldLeasePaths '
       'retry=${_leaseRetryAttempts[sessionId]} viewer=${service.isRunningAgentAttached})',
