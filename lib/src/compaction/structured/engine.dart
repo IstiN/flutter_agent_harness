@@ -460,8 +460,20 @@ final class StructuredCompactor {
   ///     at least [CompactionSettings.reserveTokens] deep (the 01a288d1
   ///     shape: 2 records of ~700, ~0.5% of a ~360k survivor) — the
   ///     anchor still vouches for the surviving context. The run KEEPS
-  ///     its provider-earned basis, adjusted by the same-basis delta the
-  ///     pass removed (`carried = before − (rawBefore − rawAfter)`); the
+  ///     its provider-earned basis, scaled by the raw fraction the
+  ///     transcript kept (`carried = before × rawAfter / rawBefore`):
+  ///     the raw heuristic delta prices the removed records at chars/4
+  ///     scale, while `before` is the provider-earned number — a
+  ///     session whose anchor sits above (or below) its raw heuristic
+  ///     would carry the basis off-family by up to the vouch fraction
+  ///     of the mismatch. Scaling by the anchored/raw ratio measured at
+  ///     the re-read itself (this ratio IS the arm ratio while no other
+  ///     writer touches the projection) keeps the carry in the family
+  ///     the basis was earned in; what remains approximate is the
+  ///     record MIX (the ratio is a whole-transcript average, the
+  ///     removed records are mostly pre-anchor) — bounded by the vouch
+  ///     fraction and self-corrected by the next live anchor (the next
+  ///     turn stamps the provider's fresh report). The
   ///     calibration-scaled re-derivation never becomes the run's
   ///     number, and the resident transcript is re-anchored at the
   ///     carried value so every consumer outside the engine (the
@@ -489,6 +501,12 @@ final class StructuredCompactor {
     final afterLive = _requestTokens();
     if (estimate.lastUsageIndex != null) {
       if (!_runBasisAnchored) {
+        // Unanchored → anchored: a fresh provider-earned anchor joined
+        // the projection. Adopt it, flagged — `basisReadTokens` is the
+        // SIGNED delta of the switch, direction-neutral: negative when
+        // the new anchor prices BELOW the basis the unanchored run
+        // carried (an anchor gain can drop the number), positive when
+        // it prices above.
         _runBasisTokens = afterLive;
         return (tokens: afterLive, basisReadTokens: afterLive - beforeRunBasis);
       }
@@ -499,6 +517,31 @@ final class StructuredCompactor {
             ? afterLive - beforeRunBasis
             : null,
       );
+    }
+    if (!_runBasisAnchored) {
+      _runBasisTokens = afterLive;
+      return (
+        tokens: afterLive,
+        basisReadTokens: afterLive > beforeRunBasis
+            ? afterLive - beforeRunBasis
+            : null,
+      );
+    }
+    final postRaw = estimate.tokens;
+    final preRawValue = preRaw ?? 0;
+    final anchorLost =
+        preRawValue <= 0 ||
+        (preRawValue - postRaw) > preRawValue * _anchorVouchFraction ||
+        postRaw < settings.reserveTokens;
+    // gh-2803 follow-up: scale the carry, don't subtract raw. The
+    // removed raw delta is chars/4-priced; the basis is provider-earned
+    // — carry the basis by the raw FRACTION the transcript kept so the
+    // arithmetic stays on the family `beforeRunBasis` was earned in
+    // (see the doc above for the bound on what stays approximate).
+    // Both factors are positive here: `anchorLost` already filtered
+    // `preRawValue <= 0`, and `postRaw < reserveTokens` never reaches
+    // the carry.
+    final carried = (beforeRunBasis * postRaw / preRawValue).round();
     }
     if (!_runBasisAnchored) {
       _runBasisTokens = afterLive;

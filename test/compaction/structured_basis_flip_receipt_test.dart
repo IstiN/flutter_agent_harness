@@ -326,4 +326,111 @@ void main() {
     expect(compactor.exitReason, contains('exhausted'));
     expect(compactor.exitReason, contains('trigger'));
   });
+
+  /// A session whose provider-earned anchor prices the transcript
+  /// HIGHER than its raw chars/4 heuristic (the overhead/real-tokenizer
+  /// direction): the anchored basis sits above the raw estimate, so a
+  /// raw (uncalibrated) removed-delta under-states what the pass really
+  /// bought off the provider-earned basis.
+  Future<(Session, AgentState)> mismatchedScaleSession({
+    required int anchorTokens,
+  }) async {
+    final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+    await session.appendMessage(UserMessage.text('fix the crash'));
+    await session.appendMessage(
+      _assistant(
+        'deep probe',
+        calls: [ToolCall(id: 'c0', name: 'read', arguments: const {})],
+      ),
+    );
+    await session.appendMessage(_result('c0', 'read', 'd' * 1200));
+    for (var i = 0; i < 10; i++) {
+      await session.appendMessage(
+        _assistant(
+          'filler $i',
+          calls: [ToolCall(id: 'f$i', name: 'grep', arguments: const {})],
+        ),
+      );
+      await session.appendMessage(_result('f$i', 'grep', 'f' * 100));
+    }
+    await session.appendMessage(
+      _assistant('anchored reply', anchorTokens: anchorTokens),
+    );
+    await session.appendMessage(_assistant('closing'));
+    await session.appendMessage(UserMessage.text('go on'));
+    final state = stateFor(await session.buildContextMessages());
+    return (session, state);
+  }
+
+  test('T3: the carried basis scales the removed delta to the anchored '
+      'family — the raw heuristic delta must not under-report the freed '
+      'tokens', () async {
+    final (session, state) = await mismatchedScaleSession(anchorTokens: 900);
+    // Fixture check: the anchor prices the transcript ~1.5× ABOVE its
+    // raw chars/4 heuristic (anchored ≈ 904, whole-transcript raw ≈
+    // 606) — the overhead/real-tokenizer direction. A removed delta
+    // taken raw off the provider-earned basis under-states the freed
+    // tokens by ~1/1.5 — the same family mismatch this PR closed at the
+    // after-read, now on the carry arithmetic itself.
+    final anchored = estimateContextTokens(state.messages).tokens;
+    final rawWhole = estimateContextTokens(
+      resetLoadedUsageAnchors(state.messages),
+    ).tokens;
+    expect(
+      anchored / rawWhole,
+      greaterThan(1.4),
+      reason: 'fixture: the anchored family prices above raw',
+    );
+
+    final hooks = _Hooks();
+    final compactor = StructuredCompactor(
+      session: session,
+      state: state,
+      window: 800,
+      settings: _settings,
+      judge: _deadJudge,
+      summarize: (request) async => SummarizationResult.failure('no ckpt'),
+      checkpointPrompt: 'P',
+      hooks: hooks,
+      protectLastN: 2,
+      attemptBudget: const Duration(milliseconds: 150),
+    );
+
+    final settled = await compactor.run();
+    expect(settled, isTrue, reason: 'the honest carry settles the run');
+
+    final pass = hooks.passes
+        .where((p) => p.kind == 'hide-fallback' && p.ok)
+        .first;
+    expect(pass.tokensBefore, anchored, reason: 'the run armed on it');
+    // The freed pair must be priced at the family the run armed on:
+    // the raw heuristic delta (~295 here) scaled UP by the
+    // anchored/raw ratio (~1.49) → ~440 freed, NOT the raw 295.
+    final rawFreed = 295;
+    final scaledFloor = (rawFreed * (anchored / rawWhole) * 0.9).round();
+    final scaledCeil = (rawFreed * (anchored / rawWhole) + 25).round();
+    expect(
+      pass.tokensBefore - pass.tokensAfter,
+      inInclusiveRange(scaledFloor, scaledCeil),
+      reason:
+          'gh-2803 follow-up: the carry must scale the removed delta '
+          'to the anchored family '
+          '(expected $scaledFloor..$scaledCeil, '
+          'got ${pass.tokensBefore} → ${pass.tokensAfter} — '
+          'a raw carry under-reports the freed tokens)',
+    );
+    // The flip note stays signed and negative, and the resident
+    // transcript carries the honest number (never the phantom).
+    expect(pass.basisReadTokens, isNotNull);
+    expect(pass.basisReadTokens, isNegative);
+    final liveAfter = estimateRequestTokens(
+      state.messages,
+      calibration: state.overheadCalibration,
+    );
+    expect(
+      liveAfter,
+      greaterThan(600 - _settings.reserveTokens),
+      reason: 'the resident basis must not collapse to the phantom',
+    );
+  });
 }
