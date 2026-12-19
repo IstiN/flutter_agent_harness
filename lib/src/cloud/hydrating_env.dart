@@ -662,10 +662,14 @@ final class HydratingEnv extends ForwardingFs
     }
     final maxWait = kDeferredCaptureMaxWait - now.difference(since);
     if (maxWait < delay) delay = maxWait.isNegative ? Duration.zero : maxWait;
+    print(
+      '[fah][drive] deferred capture scheduled $path in ${delay.inMilliseconds}ms',
+    );
     _deferredCaptureTimers[path] = Timer(delay, () {
       _deferredCaptureTimers.remove(path);
       _deferredCaptureSince.remove(path);
       if (!_driveWired) return;
+      print('[fah][drive] deferred capture firing $path');
       unawaited(_runDeferredCapture(path));
     });
   }

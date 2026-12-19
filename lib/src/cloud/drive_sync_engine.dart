@@ -710,7 +710,7 @@ final class DriveSyncEngine {
       expectedStorageRevision: snapshot.storageRevision,
     );
     final saveMs = sw.elapsedMilliseconds - loadMs - changesMs - mergeMs;
-    await _applyPullMutations(mutations);
+    await _applyPullMutations(snapshot, mutations);
     print(
       '[fah][drive] engine.pull: load=${loadMs}ms changes=${changesMs}ms '
       'items=${items.length} fullListing=${page.fullListing} '
@@ -774,8 +774,26 @@ final class DriveSyncEngine {
     return changed;
   }
 
-  Future<void> _applyPullMutations(List<DrivePullMutation> mutations) async {
+  Future<void> _applyPullMutations(
+    DriveWorkspaceSnapshot before,
+    List<DrivePullMutation> mutations,
+  ) async {
     for (final DrivePullMutation(:path, :bytes) in mutations) {
+      final old = before.files[path.absolute];
+      final hasPending = before.pending.any(
+        (op) => op.path.absolute == path.absolute,
+      );
+      if (old?.size != null && !hasPending) {
+        final info = await env.fileInfo(path.absolute);
+        final localSize = info.valueOrNull?.size;
+        if (localSize != null && localSize != old!.size) {
+          print(
+            '[fah][drive] pull: preserve local newer ${path.absolute} '
+            '(local=$localSize snapshot=${old.size}) — skip remote write',
+          );
+          continue;
+        }
+      }
       if (bytes == null) {
         (await env.remove(path.absolute, force: true)).getOrThrow();
       } else {

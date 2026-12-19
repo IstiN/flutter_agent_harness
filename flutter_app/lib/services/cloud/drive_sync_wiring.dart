@@ -647,8 +647,18 @@ final class DriveSyncWiring extends ChangeNotifier
   ) async {
     final drivePath = _adoptableDrivePath(entry);
     if (drivePath == null) return _AdoptEntryOutcome.ignored;
-    if (snapshot.files.containsKey(drivePath.absolute)) {
-      return _AdoptEntryOutcome.alreadyInCloud;
+    final existing = snapshot.files[drivePath.absolute];
+    if (existing != null) {
+      final pending = snapshot.pending.any(
+        (op) => op.path.absolute == drivePath.absolute,
+      );
+      if (pending || existing.size == entry.size) {
+        return _AdoptEntryOutcome.alreadyInCloud;
+      }
+      debugPrint(
+        '[fah][drive] adopt: ${entry.path} local size differs '
+        '(${entry.size} vs snapshot ${existing.size}) — uploading local copy',
+      );
     }
     if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
       debugPrint(
