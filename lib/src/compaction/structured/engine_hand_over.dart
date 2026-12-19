@@ -109,7 +109,7 @@ Future<ViewRange?> _handOverRange(
   required bool force,
   required bool softTriggered,
 }) async {
-  final before = c._requestTokens();
+  final before = c._runTokens();
   if (!force && !softTriggered && before <= trigger) {
     c.exitReason = 'basis $before below trigger $trigger (hand-over gate)';
     return null;
@@ -375,6 +375,7 @@ StructuredCompactionPass _handOverPassReport(
   required RequestSnapshot snapshot,
   required int before,
   required int after,
+  required int? basisReadTokens,
   required String? transfer,
   required int summarizedCount,
   required int durationMs,
@@ -389,7 +390,9 @@ StructuredCompactionPass _handOverPassReport(
   hiddenCount: verdict.recordIds.length,
   summarizedCount: summarizedCount,
   summary: transfer,
-  basisReadTokens: c._basisFlip(before, after),
+  // gh-2803: the rebase's signed basis flip — the merged pass's append
+  // is a projection boundary like any other.
+  basisReadTokens: basisReadTokens ?? c._basisFlip(before, after),
   durationMs: durationMs,
   usage: usage,
   handOver: HandOverPassMetrics(
@@ -418,7 +421,7 @@ Future<bool> _runHandOverPass(
 }) async {
   final handOver = c.handOver!;
   final snapshot = c.requestSnapshot!;
-  final before = c._requestTokens();
+  final before = c._runTokens();
   final armed = await _handOverRange(
     c,
     trigger: trigger,
@@ -497,7 +500,9 @@ Future<bool> _runHandOverPass(
   )) {
     return false;
   }
-  final after = await c._refreshState();
+  // gh-2803: the merged pass's append is a projection boundary like any
+  // other — the re-read rebases onto the run's ONE basis.
+  final (:tokens, :basisReadTokens) = await c._refreshAndRebase(before);
   c.hooks?.onPass(
     _handOverPassReport(
       c,
@@ -505,7 +510,8 @@ Future<bool> _runHandOverPass(
       verdict: verdict,
       snapshot: snapshot,
       before: before,
-      after: after,
+      after: tokens,
+      basisReadTokens: basisReadTokens,
       transfer: transfer.transfer,
       summarizedCount: transfer.transfer == null
           ? 0

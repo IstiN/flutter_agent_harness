@@ -402,6 +402,172 @@ final class StructuredCompactor {
     calibration: state.overheadCalibration,
   );
 
+  /// gh-2803: the ONE measurement basis of this run, carried across the
+  /// passes (gh-2237). Set once at arm time from the live estimate
+  /// (anchored when a provider-usage anchor prices the transcript, else
+  /// the calibration-scaled heuristic) and adjusted after every pass by
+  /// the SAME-BASIS delta the pass actually removed. A pass whose append
+  /// resets the projection's usage anchors (every fold record is a
+  /// boundary — gh-2237/gh-2759) would otherwise re-derive its
+  /// after-count unanchored × OverheadCalibration: a downward basis
+  /// flip that priced a ~375k provider-anchored context at ~256k,
+  /// rendered `ok=true`, suppressed the fragile-band escalation and the
+  /// classic fallback, and looped the session forever (01a288d1). The
+  /// carried basis keeps every gate, receipt and verdict on the family
+  /// the run armed on — the unanchored re-derivation never decides.
+  int _runBasisTokens = 0;
+
+  /// Whether [_runBasisTokens] is anchored. False for the legacy
+  /// unanchored runs, whose every measurement stays byte-identical to
+  /// the pre-gh-2803 engine (the rebase below is a no-op there).
+  bool _runBasisAnchored = false;
+
+  /// The run basis, read by every gate, margin, verdict and receipt of
+  /// this run.
+  int _runTokens() => _runBasisTokens;
+
+  /// Seeds the run basis from the live estimate (after the gh-2097
+  /// refresh, before any trigger/over math).
+  void _seedRunBasis() {
+    final estimate = estimateContextTokens(state.messages);
+    _runBasisAnchored = estimate.lastUsageIndex != null;
+    _runBasisTokens = _requestTokens();
+  }
+
+  /// gh-2803: the largest fraction of the priced transcript a pass may
+  /// remove while the provider-earned anchor still vouches for the
+  /// surviving context. Beyond it the anchor prices a context that no
+  /// longer exists and gh-2759's designed reset applies (the unanchored
+  /// re-derivation becomes the basis — resume parity reads exactly
+  /// that). The field defect's folds removed ~0.5% of a ~375k context;
+  /// whole-world/deep folds remove most of it.
+  static const double _anchorVouchFraction = 0.5;
+
+  /// The post-append re-read every pass ends with: rebuilds the state
+  /// from the projection and re-measures ON THE RUN'S BASIS.
+  ///
+  /// - Same basis after the refresh: adopt the live count (an upward
+  ///   delta still flags gh-2097's second-writer growth, on both the
+  ///   anchored and the unanchored run).
+  /// - Unanchored → anchored: a fresh provider-earned anchor joined the
+  ///   projection (the gh-2237 live-turn rule) — adopt it, flagged.
+  /// - Anchored → unanchored: the append was a projection boundary and
+  ///   the anchor curation reset what the before-read priced. HOW the
+  ///   run keeps ONE honest basis splits by what the fold removed
+  ///   (gh-2237: "an anchor the resident tail cannot vouch for travels
+  ///   reset"):
+  ///   - A MINORITY of the priced transcript with a surviving raw tail
+  ///     at least [CompactionSettings.reserveTokens] deep (the 01a288d1
+  ///     shape: 2 records of ~700, ~0.5% of a ~360k survivor) — the
+  ///     anchor still vouches for the surviving context. The run KEEPS
+  ///     its provider-earned basis, adjusted by the same-basis delta the
+  ///     pass removed (`carried = before − (rawBefore − rawAfter)`); the
+  ///     calibration-scaled re-derivation never becomes the run's
+  ///     number, and the resident transcript is re-anchored at the
+  ///     carried value so every consumer outside the engine (the
+  ///     post-hide notice, the ctx meter, the next arming gate) reads
+  ///     the ONE honest basis. `basisReadTokens` reports the signed
+  ///     switch (negative = the anchor-loss drop between the raw
+  ///     re-derivation and the carried basis, positive = growth) — the
+  ///     receipt pair never silently crosses bases.
+  ///   - Otherwise (gh-2759's whole-world/deep folds, a survivor under
+  ///     the reserve — mostly overhead and markers) — the anchor prices
+  ///     a context that no longer
+  ///     exists. The designed reset applies: the post-fold basis IS the
+  ///     unanchored re-derivation of the new projection (resume parity
+  ///     depends on it — a reopened session reads exactly that), and the
+  ///     receipt keeps the legacy shape. Not a seam: the content really
+  ///     left.
+  Future<({int tokens, int? basisReadTokens})> _refreshAndRebase(
+    int beforeRunBasis,
+  ) async {
+    final preRaw = _runBasisAnchored
+        ? estimateContextTokens(resetLoadedUsageAnchors(state.messages)).tokens
+        : null;
+    await _refreshState();
+    final estimate = estimateContextTokens(state.messages);
+    final afterLive = _requestTokens();
+    if (estimate.lastUsageIndex != null) {
+      if (!_runBasisAnchored) {
+        _runBasisTokens = afterLive;
+        return (tokens: afterLive, basisReadTokens: afterLive - beforeRunBasis);
+      }
+      _runBasisTokens = afterLive;
+      return (
+        tokens: afterLive,
+        basisReadTokens: afterLive > beforeRunBasis
+            ? afterLive - beforeRunBasis
+            : null,
+      );
+    }
+    if (!_runBasisAnchored) {
+      _runBasisTokens = afterLive;
+      return (
+        tokens: afterLive,
+        basisReadTokens: afterLive > beforeRunBasis
+            ? afterLive - beforeRunBasis
+            : null,
+      );
+    }
+    final postRaw = estimate.tokens;
+    final preRawValue = preRaw ?? 0;
+    final anchorLost =
+        preRawValue <= 0 ||
+        (preRawValue - postRaw) > preRawValue * _anchorVouchFraction ||
+        postRaw < settings.reserveTokens;
+    final carried = max(0, beforeRunBasis - (preRawValue - postRaw));
+    if (anchorLost) {
+      // Majority / sub-reserve (or unassessable) removal: gh-2759's
+      // designed reset — the unanchored re-derivation of the new
+      // projection is the ONE
+      // basis; the run adopts it and the run basis is unanchored from
+      // here on.
+      _runBasisAnchored = false;
+      _runBasisTokens = afterLive;
+      return (tokens: afterLive, basisReadTokens: null);
+    }
+    _runBasisTokens = carried;
+    _stampCarriedAnchor(carried);
+    return (tokens: carried, basisReadTokens: afterLive - carried);
+  }
+
+  /// Re-anchors the resident transcript at the carried basis (gh-2803):
+  /// the newest assistant message is stamped with a usage report derived
+  /// from the provider-earned basis minus the suffix's raw estimate, so
+  /// `estimateContextTokens` prices the transcript anchored again. In
+  /// memory only — the session records keep their curated (reset)
+  /// anchors, and the next live turn stamps the provider's fresh report.
+  void _stampCarriedAnchor(int carried) {
+    var index = -1;
+    for (var i = state.messages.length - 1; i >= 0; i--) {
+      if (state.messages[i] is AssistantMessage) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return;
+    final suffix = estimateContextTokens(
+      state.messages.sublist(index + 1),
+    ).tokens;
+    final anchored = carried - suffix;
+    if (anchored <= 0) return;
+    final message = state.messages[index] as AssistantMessage;
+    state.messages = [
+      ...state.messages.sublist(0, index),
+      message.copyWith(
+        usage: Usage(
+          input: anchored,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: anchored,
+          cost: message.usage.cost,
+        ),
+      ),
+      ...state.messages.sublist(index + 1),
+    ];
+  }
+
   /// Runs both passes; returns whether the context settled at or below
   /// the trigger — `true` when the pressure is resolved, `false` when
   /// residual overflow remains and the host falls back to the classic
@@ -422,6 +588,9 @@ final class StructuredCompactor {
     // the run under-sized against it. One projection build, bounded by
     // the ledger cache (O(changed records)).
     await _refreshState();
+    // gh-2803: seed the run's ONE measurement basis from the refreshed
+    // state — every gate, pass, receipt and verdict below reads it.
+    _seedRunBasis();
     final trigger = window - settings.reserveTokens;
     if (_triggerGateDeclines(
       trigger,
@@ -451,8 +620,32 @@ final class StructuredCompactor {
       );
     }
     if (!await _runHidePasses(trigger)) return false;
-    if (!await _runCheckpointPasses(trigger)) return false;
-    return _escalateIfFragile(trigger, force: force);
+    if (!await _runCheckpointPasses(trigger)) {
+      // gh-2803: a false run names why — the summarizer produced nothing
+      // while the basis is still over the trigger; the host escalates to
+      // the classic compactor with the diagnostic at hand.
+      if (!_ladderTerminated) {
+        exitReason =
+            'checkpoint summarizer produced no text; basis '
+            '${_runTokens()} still over trigger $trigger';
+      }
+      return false;
+    }
+    final settled = await _escalateIfFragile(trigger, force: force);
+    if (!settled && !_ladderTerminated) {
+      // gh-2803: exhaustion, not success — the ladder spent every rung
+      // (hide, fallback, checkpoint, escalation) and the honest basis is
+      // STILL over the trigger. Name it: the host escalates to the
+      // classic compactor or reports the failure; the deterministic
+      // fallback's minimal hide (issue #541) can never again read as a
+      // fictional win that loops the session.
+      final view = await _buildView();
+      exitReason =
+          'ladder exhausted: basis ${_runTokens()} still over trigger '
+          '$trigger '
+          '(${view == null ? 'no projection view' : 'largest remaining record: ${_largestEntry(view.ledger)}'})';
+    }
+    return settled;
   }
 
   /// The trigger gate (gh-2237): `true` when the run ends here with the
@@ -466,7 +659,7 @@ final class StructuredCompactor {
     required bool softTriggered,
   }) {
     if (force || (softTriggered && handOver != null)) return false;
-    final basis = _requestTokens();
+    final basis = _runTokens();
     if (basis > trigger) return false;
     exitReason = 'basis $basis below trigger $trigger (trigger gate)';
     return true;
@@ -484,14 +677,14 @@ final class StructuredCompactor {
   /// at or below the trigger.
   Future<bool> _escalateIfFragile(int trigger, {required bool force}) async {
     if (!force && maxCheckpointPasses > 0) {
-      final margin = trigger - _requestTokens();
+      final margin = trigger - _runTokens();
       if (margin >= 0 && margin < settings.reserveTokens) {
         if (!await _runCheckpointEscalationPass(trigger, margin)) {
           return false;
         }
       }
     }
-    return _requestTokens() <= trigger;
+    return _runTokens() <= trigger;
   }
 
   /// Tier 2 LRU re-hide (issue #1379): after an expand storm, the oldest
@@ -504,7 +697,7 @@ final class StructuredCompactor {
   /// is untouched.
   Future<void> _runLruRehidePasses(int trigger) async {
     if (_ladderTerminated) return;
-    final before = _requestTokens();
+    final before = _runTokens();
     final over = before - trigger;
     if (over <= 0) return;
     final view = await _buildView();
@@ -526,17 +719,17 @@ final class StructuredCompactor {
     // record written-but-unprojected — skip the refresh and the receipt;
     // the factory's local trim stays the tail (resume replays the record).
     if (_ladderTerminated) return;
-    final after = await _refreshState();
+    final (:tokens, :basisReadTokens) = await _refreshAndRebase(before);
     hooks?.onPass(
       StructuredCompactionPass(
         kind: 'hide-lru',
         pass: ++_pass,
         tokensBefore: before,
-        tokensAfter: after,
+        tokensAfter: tokens,
         ok: true,
         judgeCalls: 0,
         hiddenCount: evictions.length,
-        basisReadTokens: _basisFlip(before, after),
+        basisReadTokens: basisReadTokens,
         durationMs: watch.elapsedMilliseconds,
         usage: _usageDelta(usageBefore),
       ),
@@ -705,7 +898,7 @@ final class StructuredCompactor {
     for (var i = 0; i < maxHidePasses; i++) {
       // #2258: the verdict may have landed between iterations.
       if (_ladderTerminated) return false;
-      final before = _requestTokens();
+      final before = _runTokens();
       if (before <= trigger) {
         exitReason =
             'basis $before below trigger $trigger '
@@ -817,17 +1010,17 @@ final class StructuredCompactor {
     // #2258: see _runLruRehidePasses — written-but-unprojected stops
     // here; the verdict's local trim stays the tail.
     if (_ladderTerminated) return (killed: true, decided: false);
-    final after = await _refreshState();
+    final (:tokens, :basisReadTokens) = await _refreshAndRebase(before);
     hooks?.onPass(
       StructuredCompactionPass(
         kind: 'hide',
         pass: ++_pass,
         tokensBefore: before,
-        tokensAfter: after,
+        tokensAfter: tokens,
         ok: true,
         judgeCalls: 1,
         hiddenCount: ids.length,
-        basisReadTokens: _basisFlip(before, after),
+        basisReadTokens: basisReadTokens,
         durationMs: watch.elapsedMilliseconds,
         usage: _usageDelta(usageBefore),
       ),
@@ -951,7 +1144,7 @@ final class StructuredCompactor {
     bool latched = false,
   }) async {
     _consecutiveJudgeFailures++;
-    final tokens = _requestTokens();
+    final tokens = _runTokens();
     hooks?.onPass(
       StructuredCompactionPass(
         kind: 'hide',
@@ -1115,7 +1308,7 @@ final class StructuredCompactor {
     final view = await _buildView();
     if (view == null) return false;
     final ledger = view.ledger;
-    final before = _requestTokens();
+    final before = _runTokens();
     final over = before - trigger;
     final protectedTail = protectedTailIds(ledger, protectLastN);
     final tokensById = {
@@ -1170,16 +1363,20 @@ final class StructuredCompactor {
     // #2258: see _runLruRehidePasses — written-but-unprojected stops
     // here; the verdict's local trim stays the tail.
     if (_ladderTerminated) return false;
-    final after = await _refreshState();
+    // gh-2803: the fallback's append is a projection boundary — the
+    // re-read rebases onto the run's ONE basis and reports the switch;
+    // the phantom unanchored×calibration number never becomes the
+    // receipt's after-count (01a288d1: 375654→256632 ok=true).
+    final (:tokens, :basisReadTokens) = await _refreshAndRebase(before);
     hooks?.onPass(
       StructuredCompactionPass(
         kind: 'hide-fallback',
         pass: ++_pass,
         tokensBefore: before,
-        tokensAfter: after,
+        tokensAfter: tokens,
         ok: true,
         hiddenCount: ids.length,
-        basisReadTokens: _basisFlip(before, after),
+        basisReadTokens: basisReadTokens,
         durationMs: watch.elapsedMilliseconds,
         usage: _usageDelta(usageBefore),
       ),
@@ -1226,7 +1423,7 @@ final class StructuredCompactor {
     for (var i = 0; i < maxCheckpointPasses; i++) {
       // #2258: the verdict may have landed between iterations.
       if (_ladderTerminated) return false;
-      final before = _requestTokens();
+      final before = _runTokens();
       if (before <= trigger) {
         exitReason =
             'basis $before below trigger $trigger '
@@ -1272,7 +1469,7 @@ final class StructuredCompactor {
       // #2258: see _runLruRehidePasses — written-but-unprojected stops
       // here; the verdict's local trim stays the tail.
       if (_ladderTerminated) return false;
-      final after = await _refreshState();
+      final (:tokens, :basisReadTokens) = await _refreshAndRebase(before);
       var summarizedCount = 0;
       for (final id in range.coveredRecordIds) {
         final seq = range.seqs.seqOf(id);
@@ -1285,12 +1482,12 @@ final class StructuredCompactor {
           kind: 'checkpoint',
           pass: ++_pass,
           tokensBefore: before,
-          tokensAfter: after,
+          tokensAfter: tokens,
           ok: true,
           judgeCalls: 1,
           summarizedCount: summarizedCount,
           summary: text,
-          basisReadTokens: _basisFlip(before, after),
+          basisReadTokens: basisReadTokens,
           durationMs: watch.elapsedMilliseconds,
           usage: _usageDelta(usageBefore),
         ),
@@ -1331,7 +1528,7 @@ final class StructuredCompactor {
   Future<bool> _runCheckpointEscalationPass(int trigger, int margin) async {
     if (_ladderTerminated) return false;
     final band = settings.reserveTokens;
-    final before = _requestTokens();
+    final before = _runTokens();
     // gh-2101: the escalation's measured window — the watch and the usage
     // snapshot bracket the fold work below.
     final watch = Stopwatch()..start();
@@ -1346,6 +1543,7 @@ final class StructuredCompactor {
       int judgeCalls = 0,
       int summarizedCount = 0,
       String? summary,
+      int? basisReadTokens,
     }) {
       hooks?.onPass(
         _escalationReceipt(
@@ -1359,6 +1557,7 @@ final class StructuredCompactor {
           margin: margin,
           band: band,
           hideableRemaining: hideableRemaining,
+          basisReadTokens: basisReadTokens,
           durationMs: watch.elapsedMilliseconds,
           usage: _usageDelta(usageBefore),
         ),
@@ -1401,10 +1600,10 @@ final class StructuredCompactor {
     // this continuation ran. Never rebuild state or emit a success receipt
     // across that boundary; a user abort still surfaces as false.
     if (_ladderTerminated) return _totalBudgetSpent;
-    final after = await _refreshState();
+    final (:tokens, :basisReadTokens) = await _refreshAndRebase(before);
     final (:summarizedCount, :visibleMessages) = _escalationCounts(range);
     emit(
-      after: after,
+      after: tokens,
       ok: true,
       // The REAL call count: 0 for the marker-only deterministic
       // consolidation (issue #387, gh-2044 semantic 9), 1 for a single
@@ -1413,6 +1612,7 @@ final class StructuredCompactor {
       judgeCalls: visibleMessages == 0 ? 0 : outcome.summarizerCalls,
       summarizedCount: summarizedCount,
       summary: outcome.text,
+      basisReadTokens: basisReadTokens,
     );
     return true;
   }
@@ -1523,6 +1723,7 @@ final class StructuredCompactor {
     int judgeCalls = 0,
     int summarizedCount = 0,
     String? summary,
+    int? basisReadTokens,
     int? durationMs,
     CompactionUsageTotals? usage,
   }) => StructuredCompactionPass(
@@ -1538,7 +1739,9 @@ final class StructuredCompactor {
     marginTokens: margin,
     bandTokens: band,
     hideableRemaining: hideableRemaining,
-    basisReadTokens: _basisFlip(before, after),
+    // gh-2803: the rebase's signed flip when the caller refreshed;
+    // otherwise the legacy upward-only detection over the same pair.
+    basisReadTokens: basisReadTokens ?? _basisFlip(before, after),
     durationMs: durationMs,
     usage: usage,
   );
@@ -1617,18 +1820,21 @@ final class StructuredCompactor {
     );
   }
 
-  /// Rebuilds `state.messages` from the session projection, zeroing usage
-  /// anchors on rebuilt transcripts (the classic engine's convention —
-  /// rebuilt messages carry no trustworthy usage).
+  /// Rebuilds `state.messages` from the session projection. gh-2237: the
+  /// projection is the single anchor authority — the rebuild carries the
+  /// curated anchors exactly (`refreshAgentState`), which is WHY a pass
+  /// append (a fold boundary) can flip the live basis; the passes re-read
+  /// through [_refreshAndRebase] to stay on the run's ONE basis (gh-2803).
   Future<int> _refreshState() async {
     await refreshAgentState(session, state);
     return _requestTokens();
   }
 
-  /// gh-2097: the upward basis jump an after-measurement revealed over
-  /// [before] — null when the re-read landed on the same basis. Pass
-  /// appends are shrink-only, so growth here is a second writer's
-  /// records entering the projection between the two measurements.
+  /// Legacy upward-only basis-jump detection over one already-measured
+  /// pair — the receipt default where no rebase ran (gh-2097: pass
+  /// appends are shrink-only, so growth here is a second writer's records
+  /// entering the projection between the two measurements). The signed
+  /// anchor-loss direction (gh-2803) is reported by [_refreshAndRebase].
   int? _basisFlip(int before, int after) =>
       after > before ? after - before : null;
 

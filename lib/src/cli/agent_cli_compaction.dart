@@ -531,9 +531,21 @@ List<String> formatCompactionReport(
   // session projection holding more than the in-memory view did at
   // measurement time (a second writer), not a compaction regression.
   // «0 freed · 0%» used to read the first honest measurement as one.
-  final outcome = pass.basisReadTokens != null
-      ? 'basis re-read: +${formatTokens(pass.basisReadTokens)}'
-      : '$freed freed · $pct%';
+  // gh-2803: the flip is SIGNED — a negative value is the anchor-loss
+  // drop (the boundary reset re-derived the after-count unanchored), so
+  // the note renders the sign instead of gluing `+` onto a minus.
+  final basisNote = pass.basisReadTokens == null
+      ? null
+      : pass.basisReadTokens! < 0
+      ? 'basis re-read: ${formatTokens(pass.basisReadTokens)}'
+      : 'basis re-read: +${formatTokens(pass.basisReadTokens)}';
+  // gh-2803: a flip pass that ALSO freed tokens shows both — the honest
+  // relief (the receipt pair is same-basis) and the basis switch.
+  final outcome = basisNote == null
+      ? '$freed freed · $pct%'
+      : freed > 0
+      ? '$freed freed · $pct% · $basisNote'
+      : basisNote;
   final engine = pass.fallback == null ? '' : ' · ${pass.fallback}';
   final passSuffix = pass.pass == 1 ? '' : ' · pass ${pass.pass}';
   // gh-2507: an exit pass names itself (`compacted at exit`) instead of
