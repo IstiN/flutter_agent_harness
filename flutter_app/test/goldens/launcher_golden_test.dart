@@ -6,6 +6,8 @@
 /// no emoji glyphs (see `apps_golden_test.dart`).
 library;
 
+import 'dart:convert';
+
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_app_engine.dart';
@@ -415,10 +417,14 @@ final class _FakeTileEngine extends JsAppEngine {
 
   @override
   Future<void> start() async {
+    // Deep-copy the static fixture per tile: js_widget_runtime keys nodes by
+    // object identity, and const canonicalization would share identical
+    // sub-maps between siblings (duplicate jsr:n keys in one Column).
     tree.value = switch (app.id) {
-      'weather' => _weatherTree,
-      'reminders' => _remindersTree,
-      'steps' => _stepsTree,
+      'weather' => jsonDecode(jsonEncode(_weatherTree)) as Map<String, dynamic>,
+      'reminders' =>
+        jsonDecode(jsonEncode(_remindersTree)) as Map<String, dynamic>,
+      'steps' => jsonDecode(jsonEncode(_stepsTree)) as Map<String, dynamic>,
       _ => const {'type': 'text', 'data': 'TILE'},
     };
   }

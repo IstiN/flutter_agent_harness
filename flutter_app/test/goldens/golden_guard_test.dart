@@ -239,6 +239,10 @@ const _exempt = <String, String>{
       'cannot bake it, see memory n_1018_80a7)',
   'lib/ui/screens/app_launcher_screen.dart':
       'test/goldens/launcher_golden_test.dart',
+  'lib/services/web_camera_capture.dart':
+      'web-only getUserMedia camera dialog; behavior covered by '
+      'test/web_camera_capture_test.dart and chat_composer_web_camera_test.dart '
+      '(MediaStream cannot render in a golden host)',
   'lib/ui/widgets/apps_panel.dart': 'test/goldens/apps_panel_golden_test.dart',
   'lib/ui/widgets/drive_panel.dart':
       'test/goldens/drive_panel_golden_test.dart',
