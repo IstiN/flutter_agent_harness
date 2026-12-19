@@ -250,6 +250,7 @@
   "cacheNoticeDeleteFailed": "Failed to delete {name}: {error}",
   "cacheNoticeDeleted": "Deleted {name}.",
   "cacheNoticeLoadedModel": "{name} was the loaded model — it downloads again on next use.",
+  "errorRequestAborted": "Request was aborted",
   "chatAbortTooltip": "Abort",
   "chatAttachError": "Could not attach {name}: {error}",
   "chatAttachFile": "Attach file",

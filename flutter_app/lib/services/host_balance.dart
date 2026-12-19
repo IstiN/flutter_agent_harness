@@ -32,6 +32,7 @@ class HostBalanceController extends ChangeNotifier {
   double? _amountByn;
   bool _loading = false;
   String? _error;
+  Timer? _refreshTimer;
 
   /// Last successfully fetched amount, null until the first success.
   double? get amountByn => _amountByn;
@@ -113,6 +114,14 @@ class HostBalanceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Keeps the rail balance fresh while the shell is mounted (the host
+  /// debits credits asynchronously on agent turns, so a one-shot boot fetch
+  /// goes stale). Re-entrant ticks are ignored by [refresh].
+  void startAutoRefresh({Duration interval = const Duration(seconds: 30)}) {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(interval, (_) => unawaited(refresh()));
+  }
+
   /// Test seam: seed a rendered amount without the (web-only) host config.
   @visibleForTesting
   void debugAmount(double? amount) {
@@ -122,6 +131,7 @@ class HostBalanceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _client.close();
     super.dispose();
   }

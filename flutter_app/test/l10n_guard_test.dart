@@ -82,6 +82,34 @@ void main() {
       );
     });
 
+    test('aborted-run copy is localized (no raw English leaks)', () {
+      final violations = <String>[];
+      final rawAbort = RegExp(
+        r'''(?:'Run aborted'|"Run aborted"|'Request was aborted'|"Request was aborted")''',
+      );
+      for (final file in _libFiles()) {
+        final path = file.path.replaceAll('\\', '/');
+        final lines = file.readAsLinesSync();
+        if (lines.isNotEmpty && lines.first.contains('l10n:ignore-file')) {
+          continue;
+        }
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].trimLeft().startsWith('//')) continue;
+          if (lines[i].contains('// l10n:ignore')) continue;
+          if (rawAbort.hasMatch(lines[i])) {
+            violations.add('$path:${i + 1}: ${lines[i].trim()}');
+          }
+        }
+      }
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Aborted runs must use processL10n().errorRequestAborted, '
+            'not a raw English literal:\n${violations.join('\n')}',
+      );
+    });
+
     test('en and ru arb files carry identical key sets', () {
       final en =
           json.decode(File('lib/l10n/app_en.arb').readAsStringSync())

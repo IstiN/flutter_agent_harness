@@ -1191,6 +1191,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     appsStore = widget.appsStore ?? AppsStore(widget.manager.env);
     if (loadInjectedProductConfig().railBalance != null) {
       unawaited(hostBalance.refresh());
+      hostBalance.startAutoRefresh();
     }
     chatController = ChatListController(
       localAdapter: _makeLocalChatAdapter(),

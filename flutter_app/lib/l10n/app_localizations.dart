@@ -1214,6 +1214,12 @@ abstract class AppLocalizations {
   /// **'{name} was the loaded model — it downloads again on next use.'**
   String cacheNoticeLoadedModel(Object name);
 
+  /// No description provided for @errorRequestAborted.
+  ///
+  /// In en, this message translates to:
+  /// **'Request was aborted'**
+  String get errorRequestAborted;
+
   /// No description provided for @chatAbortTooltip.
   ///
   /// In en, this message translates to:

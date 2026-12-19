@@ -229,6 +229,7 @@
   "cacheNoticeDeleteFailed": "Не удалось удалить {name}: {error}",
   "cacheNoticeDeleted": "{name} удалена.",
   "cacheNoticeLoadedModel": "{name} была загружена — она скачается снова при следующем использовании.",
+  "errorRequestAborted": "Запрос прерван",
   "chatAbortTooltip": "Прервать",
   "chatAttachError": "Не удалось прикрепить {name}: {error}",
   "chatAttachFile": "Прикрепить файл",

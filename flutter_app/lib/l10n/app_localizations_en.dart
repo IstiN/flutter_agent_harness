@@ -632,6 +632,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get errorRequestAborted => 'Request was aborted';
+
+  @override
   String get chatAbortTooltip => 'Abort';
 
   @override

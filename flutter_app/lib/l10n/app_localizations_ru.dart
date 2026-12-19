@@ -634,6 +634,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get errorRequestAborted => 'Запрос прерван';
+
+  @override
   String get chatAbortTooltip => 'Прервать';
 
   @override

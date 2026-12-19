@@ -21,6 +21,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fa/l10n/l10n_ext.dart' show processL10n;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 /// Accumulating state and event emission for one streamed on-device turn.
@@ -148,7 +149,9 @@ final class OnDeviceStreamTurn {
     final aborted =
         error is CancelledException || (cancelToken?.isCancelled ?? false);
     _stopReason = aborted ? StopReason.aborted : StopReason.error;
-    final rawMessage = aborted ? 'Request was aborted' : formatError(error);
+    final rawMessage = aborted
+        ? processL10n().errorRequestAborted
+        : formatError(error);
     final formatUser = formatUserError;
     final userMessage = formatUser != null && !aborted
         ? formatUser(rawMessage)

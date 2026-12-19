@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
+import 'package:fake_async/fake_async.dart';
 import 'package:fa/services/host_balance.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -107,6 +108,26 @@ void main() {
       controller.dispose();
     });
 
+    test('auto refresh polls the balance until disposed', () {
+      var calls = 0;
+      fakeAsync((async) {
+        final controller = HostBalanceController(
+          endpointOverride: endpoint,
+          headersOverride: (_) => const {},
+          client: MockClient((request) async {
+            calls++;
+            return http.Response('{"balance_byn":"1.25"}', 200);
+          }),
+        );
+        controller.startAutoRefresh(interval: const Duration(seconds: 10));
+        async.elapse(const Duration(seconds: 31));
+        expect(calls, greaterThanOrEqualTo(3));
+        expect(controller.amountByn, 1.25);
+        controller.dispose();
+        async.elapse(const Duration(seconds: 30));
+        expect(calls, lessThanOrEqualTo(4));
+      });
+    });
     test('no configured endpoint performs no request', () async {
       final controller = HostBalanceController(
         client: MockClient((request) async => throw StateError('unexpected')),
