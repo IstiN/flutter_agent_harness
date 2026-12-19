@@ -453,6 +453,53 @@ tier cannot free the window (e.g. a keep-recent floor pinning the whole
 transcript), the bounded classic/structured passes run and the exhaustion
 verdict stays honest about how many ran.
 
+### One measurement basis per run (gh-2803)
+
+A pass receipt never silently crosses measurement bases. The structured
+engine arms on ONE basis (`StructuredCompactor._runTokens`): the live
+estimate after the gh-2097 refresh — usage-anchored when a provider
+report prices the transcript, else the calibration-scaled heuristic —
+and every gate, pass, margin, verdict and receipt reads it. The seam it
+closes: every fold append is a projection boundary, so the
+stale-anchor curation (gh-2237/gh-2759) resets what the before-read
+anchored on and a naive re-read prices the survivor UNANCHORED ×
+OverheadCalibration — session 01a288d1 rendered `375654 → 256632
+ok=true` for a 2-record hide, the fragile-band escalation and the
+classic fallback never engaged, and the session re-crossed the trigger
+every turn. The re-read (`_refreshAndRebase`) splits by what the fold
+removed:
+
+- **A minority removal with a surviving raw tail at least
+  `reserveTokens` deep** — the anchor still vouches: the run carries
+  its provider-earned basis scaled by the raw fraction the transcript
+  kept (`carried = before × rawAfter / rawBefore` — the raw heuristic
+  delta prices the removed records at chars/4 scale, the basis is
+  provider-earned, and scaling by the anchored/raw ratio keeps the
+  carry in the family the basis was earned in; the record mix the
+  ratio averages over is the one approximate part — bounded by the
+  vouch fraction, self-corrected by the next live anchor). The run
+  re-anchors the resident transcript at the carried value
+  (in-memory — the next live turn stamps the provider's fresh report),
+  and `basisReadTokens` reports the SIGNED switch (negative = the
+  anchor-loss drop, positive = gh-2097's growth). The receipt pair
+  (tokensBefore → tokensAfter) is same-basis; the report renders
+  `freed · % · basis re-read: ±N`.
+- **Otherwise** (a majority removal, or a survivor under the reserve —
+  mostly markers and overhead) — gh-2759's designed reset applies: the
+  unanchored re-derivation of the new projection IS the basis (resume
+  parity reads exactly that), and the receipt keeps its legacy shape.
+  Deliberately asymmetric with the carried branch above: there the
+  anchor still vouches for what survived, so the provider-earned basis
+  travels; here the anchor prices a context that no longer exists, so
+  the legacy anchored-before → unanchored-after receipt shape stands
+  without a flip flag — that is gh-2759 parity, not a regression.
+
+When the whole ladder ends with the carried basis still over the
+trigger, the run exits `false` with a named exhaustion reason (basis,
+trigger, largest remaining record) — the deterministic fallback's
+minimal hide can no longer read as a fictional win
+(`structured_basis_flip_receipt_test.dart`).
+
 ### Cache-aware calls and pass metrics (gh-2101)
 
 The quality tier's LM calls used to opt out of prompt caching entirely

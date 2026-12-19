@@ -33,6 +33,9 @@ String formatElapsedSeconds(double? seconds) {
 /// Returns [_unknownLabel] for null.
 String formatTokens(int? tokens) {
   if (tokens == null) return _unknownLabel;
+  // gh-2803: the compaction basis-flip note renders SIGNED deltas —
+  // keep the compact scale on the magnitude.
+  if (tokens < 0) return '-${formatTokens(-tokens)}';
   if (tokens < 1000) return '$tokens';
   if (tokens < 1000000) return '${_trim(_scale(tokens, 1000))}k';
   return '${_trim(_scale(tokens, 1000000))}M';
