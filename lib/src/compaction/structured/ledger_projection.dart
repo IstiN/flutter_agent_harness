@@ -145,8 +145,10 @@ Set<String> coveredRecordIds(
 /// checkpoint: a pin (issue #1379 tier 2) or the newest real user turn
 /// (gh-2411).
 bool nonFoldable(LedgerView view, String recordId, Set<String> userTurn) {
-  return view.state.pinnedRecordIds.contains(recordId) ||
-      userTurn.contains(recordId);
+  final group = view.ledger.groupOf(recordId);
+  return group.any(
+    (id) => view.state.pinnedRecordIds.contains(id) || userTurn.contains(id),
+  );
 }
 
 /// Whether [recordId]'s pair group contains inbound mail awaiting a
