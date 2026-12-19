@@ -12,6 +12,13 @@ import 'drive_sync_store.dart';
 
 part 'drive_sync_auto_resolver.dart';
 
+typedef _FlushConflictResolution = ({
+  DriveWorkspaceSnapshot snapshot,
+  bool retry,
+});
+
+typedef _RetryResolution = ({DriveWorkspaceSnapshot snapshot, bool resolved});
+
 typedef DriveUtcNow = DateTime Function();
 typedef DriveOperationId = String Function();
 
@@ -384,8 +391,7 @@ final class DriveSyncEngine {
     return snapshot;
   }
 
-  Future<({DriveWorkspaceSnapshot snapshot, bool retry})?>
-  _resolveFlushConflict(
+  Future<_FlushConflictResolution?> _resolveFlushConflict(
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
@@ -448,8 +454,7 @@ final class DriveSyncEngine {
     );
   }
 
-  Future<({DriveWorkspaceSnapshot snapshot, bool resolved})?>
-  _retryPreconditionFlush(
+  Future<_RetryResolution?> _retryPreconditionFlush(
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,

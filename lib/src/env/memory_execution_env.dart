@@ -12,6 +12,8 @@ import 'dart:typed_data';
 
 import 'execution_env.dart';
 
+typedef _LineCutoff = ({int cutoff, bool foundLimit});
+
 /// A point-in-time deep copy of a [MemoryFileSystem] tree — see
 /// [FsSnapshotExporter.exportSnapshot].
 final class MemoryFsSnapshot {
@@ -171,7 +173,7 @@ final class MemoryFileSystem
     // required prefix can be located before decoding. In particular, a
     // malformed (and potentially very large) transcript tail is never
     // decoded when the requested lines end before it.
-    final (cutoff, foundLimit) = _lineCutoff(bytes, maxLines);
+    final (:cutoff, :foundLimit) = _lineCutoff(bytes, maxLines);
     final prefix = cutoff == bytes.length
         ? bytes
         : Uint8List.sublistView(bytes, 0, cutoff);
@@ -179,14 +181,14 @@ final class MemoryFileSystem
     return Ok(_linesFromPrefix(content, cutoff, bytes.length, foundLimit));
   }
 
-  (int, bool) _lineCutoff(Uint8List bytes, int? maxLines) {
-    if (maxLines == null) return (bytes.length, false);
+  _LineCutoff _lineCutoff(Uint8List bytes, int? maxLines) {
+    if (maxLines == null) return (cutoff: bytes.length, foundLimit: false);
     var newlines = 0;
     for (var i = 0; i < bytes.length; i++) {
       if (bytes[i] != 0x0a || ++newlines != maxLines) continue;
-      return (i, true);
+      return (cutoff: i, foundLimit: true);
     }
-    return (bytes.length, false);
+    return (cutoff: bytes.length, foundLimit: false);
   }
 
   List<String> _linesFromPrefix(

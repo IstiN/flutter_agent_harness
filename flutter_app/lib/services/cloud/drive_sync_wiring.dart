@@ -638,6 +638,29 @@ final class DriveSyncWiring extends ChangeNotifier
     return drivePath;
   }
 
+  /// True when the path is already known to the drive snapshot (possibly
+  /// with a pending upload) and must not be re-adopted. A snapshot row whose
+  /// size differs from the local file is a local edit whose deferred capture
+  /// never reached the outbox (for example a reload inside the debounce):
+  /// return false so the local copy is uploaded.
+  bool _skipAdoptExisting(
+    DriveWorkspaceSnapshot snapshot,
+    DrivePath drivePath,
+    FileInfo entry,
+  ) {
+    final existing = snapshot.files[drivePath.absolute];
+    if (existing == null) return false;
+    final pending = snapshot.pending.any(
+      (op) => op.path.absolute == drivePath.absolute,
+    );
+    if (pending || existing.size == entry.size) return true;
+    debugPrint(
+      '[fah][drive] adopt: ${entry.path} local size differs '
+      '(${entry.size} vs snapshot ${existing.size}) — uploading local copy',
+    );
+    return false;
+  }
+
   Future<_AdoptEntryOutcome> _adoptFileEntry(
     DriveSyncEngine engine,
     DriveMountScope scope,
@@ -647,18 +670,8 @@ final class DriveSyncWiring extends ChangeNotifier
   ) async {
     final drivePath = _adoptableDrivePath(entry);
     if (drivePath == null) return _AdoptEntryOutcome.ignored;
-    final existing = snapshot.files[drivePath.absolute];
-    if (existing != null) {
-      final pending = snapshot.pending.any(
-        (op) => op.path.absolute == drivePath.absolute,
-      );
-      if (pending || existing.size == entry.size) {
-        return _AdoptEntryOutcome.alreadyInCloud;
-      }
-      debugPrint(
-        '[fah][drive] adopt: ${entry.path} local size differs '
-        '(${entry.size} vs snapshot ${existing.size}) — uploading local copy',
-      );
+    if (_skipAdoptExisting(snapshot, drivePath, entry)) {
+      return _AdoptEntryOutcome.alreadyInCloud;
     }
     if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
       debugPrint(

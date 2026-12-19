@@ -10,6 +10,17 @@ import '../session/session_storage.dart';
 import 'drive_contract.dart';
 import 'session_sync_contract.dart';
 
+typedef _LocalMergeResult = ({
+  bool localNeedsBackup,
+  Set<String> divergent,
+});
+
+typedef _RemoteMergeResult = ({
+  bool localNeedsBackup,
+  bool remoteNeedsBackup,
+  Set<String> divergent,
+});
+
 /// Append-only JSONL tree synchronizer. Local files/outbox are authoritative
 /// while offline; remote revisions are conditional and record ids, never
 /// mtimes, drive the three-way merge.
@@ -525,7 +536,7 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
   );
 }
 
-({bool localNeedsBackup, Set<String> divergent}) _mergeLocalSessionRecords(
+_LocalMergeResult _mergeLocalSessionRecords(
   _ParsedDocument local,
   Map<String, _SessionMergeLine> chosen,
 ) {
@@ -554,8 +565,7 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
   return (localNeedsBackup: localNeedsBackup, divergent: divergent);
 }
 
-({bool localNeedsBackup, bool remoteNeedsBackup, Set<String> divergent})
-_mergeRemoteSessionRecords(
+_RemoteMergeResult _mergeRemoteSessionRecords(
   _ParsedDocument remote,
   Map<String, _SessionMergeLine> chosen,
 ) {
