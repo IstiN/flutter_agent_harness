@@ -1140,6 +1140,9 @@ final class FlutterSessionManager extends ChangeNotifier {
   }
 
   Future<void> _releaseLeaseAfterTurnEnd(String sessionId) async {
+    // Per-turn release is the web drive-lease contract. Desktop/file leases
+    // keep ownership until close (session_ownership pinned AC).
+    if (!_isPerTurnDriveLease) return;
     final generation = _leaseGeneration(sessionId);
     final managed = _sessions[sessionId];
     if (managed == null) return;

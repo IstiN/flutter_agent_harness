@@ -64,7 +64,7 @@ final class IdbDriveSyncStore implements DriveSyncStore {
     try {
       // Leave pending-operation bytes typed until the codec: the worker
       // Base64-encodes them too, while the default payloadJson() contract
-      // remains unchanged for MemoryDriveSyncStore and other callers.
+      // remains unchanged for the in-memory store and other callers.
       final payloadJson = await _cpuCodec.encodeJson(
         snapshot.payloadJson(base64EncodeBytes: false),
       );

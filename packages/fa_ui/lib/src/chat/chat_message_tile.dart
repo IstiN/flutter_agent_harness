@@ -1019,9 +1019,7 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
       if (!mounted) return;
       final strings = FaChatStrings.of(context);
       final message = error is StateError ? error.message : error.toString();
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(strings.chatSpeakMessageFailed(message))),
-      );
+      showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1042,11 +1040,7 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
     } on Object catch (error) {
       if (mounted) {
         final strings = FaChatStrings.of(context);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(strings.chatDownloadMediaFailed(error.toString())),
-          ),
-        );
+        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -1214,11 +1208,7 @@ class _ToolMediaDownloadButtonState extends State<_ToolMediaDownloadButton> {
     } on Object catch (error) {
       if (mounted) {
         final strings = FaChatStrings.of(context);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(strings.chatDownloadMediaFailed(error.toString())),
-          ),
-        );
+        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

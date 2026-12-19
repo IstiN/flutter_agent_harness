@@ -325,7 +325,7 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: master
+      ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
       resolved-ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
       url: "https://github.com/GitJournal/dart-git.git"
     source: git

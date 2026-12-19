@@ -2341,7 +2341,7 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    if (!await _confirmWriterForSend()) {
+    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
       final ownerInput = runningAgentInput;
       debugPrint(
         '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
@@ -2496,7 +2496,7 @@ class AgentService extends ChangeNotifier
     // inflates by ~4/3, so a 3 MB PNG becomes a 4 MB payload. Cap at
     // 3 MB so the backend never sees an oversized inlineData (its
     // 'Unable to process input image' 400 is unhelpful).
-    if (!await _confirmWriterForSend()) {
+    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
       final forward = runningAgentInput;
       if (forward != null) {
         try {
@@ -2553,7 +2553,7 @@ class AgentService extends ChangeNotifier
       notifyListeners();
       return;
     }
-    if (!await _confirmWriterForSend()) {
+    if (ensureWriteOwnership != null && !await _confirmWriterForSend()) {
       final forward = runningAgentInput;
       if (forward != null) {
         try {

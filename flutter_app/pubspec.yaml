@@ -147,7 +147,7 @@ dependencies:
   dart_git:
     git:
       url: https://github.com/GitJournal/dart-git.git
-      ref: master
+      ref: 7e1b0547145a64ed424667674a4634fe5c4c3782
 
   path: ^1.9.0
 
