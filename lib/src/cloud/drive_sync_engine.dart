@@ -662,7 +662,9 @@ final class DriveSyncEngine {
     bool forceReconcile = false,
   }) async {
     _checkIdentity(scope, identity);
+    final sw = Stopwatch()..start();
     final snapshot = await store.load(scope.mountKey);
+    final loadMs = sw.elapsedMilliseconds;
     // A full metadata replay from the earliest change ignores the stored
     // cursor: the platform changes feed is an updated_at snapshot, so a
     // cursor that ever passed a row without applying it (pending race,
@@ -674,55 +676,83 @@ final class DriveSyncEngine {
         cursor: forceReconcile ? null : snapshot.cursor,
       ),
     );
+    final changesMs = sw.elapsedMilliseconds - loadMs;
     if (!result.isOk) throw result.error!;
+    final page = result.value!;
+    final items = page.items;
     final files = {...snapshot.files};
     final mutations = <DrivePullMutation>[];
-    await _collectPullUpdates(scope, snapshot, result.value!, files, mutations);
-    await _appendPendingRepairs(snapshot, mutations);
+    var changed = await _collectPullUpdates(
+      scope,
+      snapshot,
+      page,
+      files,
+      mutations,
+    );
+    if (await _appendPendingRepairs(snapshot, mutations)) changed = true;
+    final mergeMs = sw.elapsedMilliseconds - loadMs - changesMs;
+    final nextCursor = page.nextCursor;
+    if (!changed && nextCursor == snapshot.cursor) {
+      print(
+        '[fah][drive] engine.pull: load=${loadMs}ms changes=${changesMs}ms '
+        'items=${items.length} fullListing=${page.fullListing} '
+        'merge=${mergeMs}ms unchanged — skip save',
+      );
+      return snapshot;
+    }
     // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): a
     // concurrent-writer CAS failure must never leave mutated bytes behind a
     // stale `contentLocal=true` row — the mutations run only after this
     // save succeeded (UT-CAS-PULL-1). A post-save env failure is healed by
     // the contentLocal-miss probe in [_hydrate].
     final saved = await store.save(
-      snapshot.copyWith(files: files, cursor: result.value!.nextCursor),
+      snapshot.copyWith(files: files, cursor: nextCursor),
       expectedStorageRevision: snapshot.storageRevision,
     );
+    final saveMs = sw.elapsedMilliseconds - loadMs - changesMs - mergeMs;
     await _applyPullMutations(mutations);
+    print(
+      '[fah][drive] engine.pull: load=${loadMs}ms changes=${changesMs}ms '
+      'items=${items.length} fullListing=${page.fullListing} '
+      'merge=${mergeMs}ms save=${saveMs}ms mutations=${mutations.length}',
+    );
     if (_shouldAutoFlushAfterPull(saved)) {
       return _flush(scope, identity);
     }
     return saved;
   }
 
-  Future<void> _collectPullUpdates(
+  Future<bool> _collectPullUpdates(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,
     DriveChangesPage page,
     Map<String, DriveFileState> files,
     List<DrivePullMutation> mutations,
   ) async {
+    var changed = false;
     for (final remote in page.items) {
-      _mergePullUpdate(
-        files,
-        mutations,
-        await _pullRemoteItem(scope, snapshot, remote),
-      );
+      final update = await _pullRemoteItem(scope, snapshot, remote);
+      if (update != null) changed = true;
+      _mergePullUpdate(files, mutations, update);
     }
     // Thread PRRT_…6NPw: a no-`changes` fallback page is the FULL live
     // listing (the `list` seam has no deleted-rows channel) — synced rows
     // absent from it are remotely deleted and run through the same deleted
     // fence the feed items use.
-    if (!page.fullListing) return;
-    for (final update in await _sweepFullListing(scope, snapshot, page)) {
-      _mergePullUpdate(files, mutations, update);
+    if (page.fullListing) {
+      for (final update in await _sweepFullListing(scope, snapshot, page)) {
+        changed = true;
+        _mergePullUpdate(files, mutations, update);
+      }
     }
+    return changed;
   }
 
-  Future<void> _appendPendingRepairs(
+  Future<bool> _appendPendingRepairs(
     DriveWorkspaceSnapshot snapshot,
     List<DrivePullMutation> mutations,
   ) async {
+    var changed = false;
     // Pending uploads are the durable local truth even for a path absent
     // from the remote listing (a brand-new file). Repair any stale sandbox
     // copy through the SAME deferred-after-CAS channel as remote mutations;
@@ -736,8 +766,12 @@ final class DriveSyncEngine {
         continue;
       }
       final repair = await _pendingBytesRepair(snapshot, entry.value);
-      if (repair != null) mutations.add(repair);
+      if (repair != null) {
+        mutations.add(repair);
+        changed = true;
+      }
     }
+    return changed;
   }
 
   Future<void> _applyPullMutations(List<DrivePullMutation> mutations) async {

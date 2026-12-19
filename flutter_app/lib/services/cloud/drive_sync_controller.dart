@@ -615,7 +615,8 @@ final class DriveSyncController extends ChangeNotifier {
   CloudIdentity? get _lastIdentity => _identity ?? _signedOutIdentity;
   CloudIdentity? _signedOutIdentity;
 
-  Future<void> flush() => _guarded(() => engine.flush(scope, _identity!));
+  Future<void> flush() =>
+      _guarded(() => engine.flush(scope, _identity!), label: 'flush');
 
   Future<void> pull() => _pull();
 
@@ -637,6 +638,7 @@ final class DriveSyncController extends ChangeNotifier {
       await _guarded(
         () => engine.pull(scope, _identity!, forceReconcile: forceReconcile),
         rethrowUnknown: rethrowUnknown,
+        label: 'pull',
       );
       pulled = lastError == null;
       if (pulled) {
@@ -644,13 +646,18 @@ final class DriveSyncController extends ChangeNotifier {
         _lastReconcileAt = DateTime.now();
       }
     } finally {
-      _lastPulledPaths = pulled
+      final changed = pulled && versionBefore != _contentVersion;
+      _lastPulledPaths = changed
           ? _changedPaths(snapshotBefore, _snapshot)
           : const <String>{};
-      final changed = pulled && versionBefore != _contentVersion;
       if ((!_contentPullAnnounced || changed) && !_contentPulled.isClosed) {
         _contentPulled.add(null);
       }
+      print(
+        '[fah][drive] controller.pull: changed=$changed '
+        'paths=${_lastPulledPaths.length} '
+        'announce=${!_contentPullAnnounced || changed}',
+      );
       _contentPullAnnounced = true;
     }
   }
@@ -667,18 +674,42 @@ final class DriveSyncController extends ChangeNotifier {
   Future<void> _guarded(
     Future<DriveWorkspaceSnapshot> Function() action, {
     bool rethrowUnknown = true,
+    String label = 'action',
   }) async {
     if (signedOut) return;
-    final storageBefore = _snapshot == null
-        ? null
-        : _storageFingerprintOf(_snapshot!);
+    final before = _snapshot;
+    final revBefore = before?.storageRevision;
+    final hadError = lastError != null;
+    var changed = true;
+    final sw = Stopwatch()..start();
     try {
-      _setSnapshot(await action());
+      final next = await action();
+      final actionMs = sw.elapsedMilliseconds;
+      final unchanged = before != null && next.storageRevision == revBefore;
       lastError = null;
-      await _refreshQuotaIfStorageChanged(
-        storageBefore,
-        allowInitialLoad: true,
-      );
+      if (!unchanged) {
+        final storageBefore = before == null
+            ? null
+            : _storageFingerprintOf(before);
+        final fp = Stopwatch()..start();
+        _setSnapshot(next);
+        final fingerprintMs = fp.elapsedMilliseconds;
+        await _refreshQuotaIfStorageChanged(
+          storageBefore,
+          allowInitialLoad: true,
+        );
+        print(
+          '[fah][drive] controller.$label: action=${actionMs}ms '
+          'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
+          '${next.storageRevision} changed=true',
+        );
+      } else {
+        changed = hadError;
+        print(
+          '[fah][drive] controller.$label: action=${actionMs}ms '
+          'rev=$revBefore unchanged — no snapshot/UI update',
+        );
+      }
     } on DriveStoreConcurrencyException {
       await refresh();
     } on DriveProviderException catch (error) {
@@ -689,7 +720,10 @@ final class DriveSyncController extends ChangeNotifier {
       lastError = error;
       if (rethrowUnknown) rethrow;
     } finally {
-      notifyListeners();
+      if (changed) {
+        notifyListeners();
+        print('[fah][drive] controller.$label: notifyListeners()');
+      }
       _scheduleFlushRetry();
     }
   }
@@ -713,6 +747,7 @@ final class DriveSyncController extends ChangeNotifier {
         await _guarded(
           () => engine.flush(scope, _identity!),
           rethrowUnknown: rethrowUnknown,
+          label: 'synchronize.flush',
         );
         if (lastError == null && !signedOut) {
           await _pull(rethrowUnknown: rethrowUnknown);
