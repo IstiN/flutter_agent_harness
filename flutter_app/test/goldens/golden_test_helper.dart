@@ -257,6 +257,53 @@ Future<void> expectGolden(WidgetTester tester, String name) {
   );
 }
 
+/// A [LocalFileComparator] accepting ≤ [CrossHostTolerantComparator
+/// .maxDiffPercent] of differing pixels — the shared form of the
+/// cross-host budget panels_golden_test.dart introduced (its doc records
+/// the 0.94% measured cross-rasterizer drift the 1.5% budget is 1.6× of).
+///
+/// macOS runner hosts rasterize goldens sub-visibly differently: PR #2804's
+/// CI re-captured the session_search baselines on one host and the verify
+/// run on another rejected them at 0.06% / 0.12% pixel diff under the
+/// strict default comparator. Suites whose frames hold rasterization-
+/// sensitive content (text rendering at many sizes) install this from
+/// `setUpAll` so a re-capture on a different host verifies green:
+///
+/// ```dart
+/// goldenFileComparator = CrossHostTolerantComparator(
+///   (goldenFileComparator as LocalFileComparator).basedir,
+/// );
+/// ```
+///
+/// `--update-goldens` keeps writing exact baselines ([update] is
+/// inherited); drift beyond the budget still fails, so a real layout
+/// regression cannot hide under it.
+final class CrossHostTolerantComparator extends LocalFileComparator {
+  /// [fromBasedir] is the DELEGATED comparator's basedir (the goldens
+  /// directory); the super constructor wants a test-file URI inside it and
+  /// re-derives the same directory.
+  CrossHostTolerantComparator(Uri fromBasedir)
+    : super(fromBasedir.resolve('golden_test_helper.dart'));
+
+  /// 1.5% of the frame — 1.6× the largest measured cross-rasterizer drift
+  /// (0.94%, panels_golden_test.dart), far above the session_search
+  /// samples (0.06%, 0.12%) and tiny against a real layout regression.
+  static const double maxDiffPercent = 0.015;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final ComparisonResult result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    if (result.passed || result.diffPercent <= maxDiffPercent) {
+      return true;
+    }
+    final String error = await generateFailureOutput(result, golden, basedir);
+    throw FlutterError(error);
+  }
+}
+
 /// Fails when any visible text is painted with the test fallback font.
 ///
 /// A [TextStyle] that REPLACES a themed label style (ButtonStyle.textStyle,
