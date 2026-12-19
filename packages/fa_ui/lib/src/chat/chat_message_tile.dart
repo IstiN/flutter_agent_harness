@@ -684,7 +684,8 @@ class ChatMessageTile extends StatelessWidget {
               isError,
               isLight,
               downloadPath: generatedImagePath ??
-                  (toolMedia?.kind == SandboxMediaKind.video
+                  (toolMedia?.kind == SandboxMediaKind.audio ||
+                          toolMedia?.kind == SandboxMediaKind.video
                       ? toolMedia!.path
                       : null),
             ),

@@ -34,7 +34,9 @@ const int kPreviewMediaReadCapBytes = 50 * 1024 * 1024;
 
 int previewReadCapFor(String name) {
   final ext = fileExtension(name);
-  if (_kImageExtensions.contains(ext) || _kVideoExtensions.contains(ext)) {
+  if (_kImageExtensions.contains(ext) ||
+      _kVideoExtensions.contains(ext) ||
+      _kAudioExtensions.contains(ext)) {
     return kPreviewMediaReadCapBytes;
   }
   return kPreviewReadCapBytes;
