@@ -151,6 +151,11 @@ class FaChatScreen extends StatefulWidget {
     this.chipMenuLabel,
   });
 
+  /// Test seam that holds one service's snapshot/diff immediately before
+  /// its first controller mutation. Production leaves this null.
+  @visibleForTesting
+  static Future<void> Function(FaChatService service)? debugTranscriptSyncGate;
+
   /// The session this screen renders and sends to.
   final FaChatService service;
 
@@ -271,6 +276,22 @@ class FaChatScreen extends StatefulWidget {
   State<FaChatScreen> createState() => _FaChatScreenState();
 }
 
+/// Everything asynchronous belonging to one service attachment. A swap
+/// detaches the whole object: old callbacks retain their own queue and
+/// synchronizer, never the newly installed binding's.
+class _FaChatServiceBinding {
+  _FaChatServiceBinding(this.service, this.generation);
+
+  final FaChatService service;
+  final int generation;
+  VoidCallback? listener;
+  FaChatTranscriptSynchronizer? deltaSync;
+  StreamSubscription<FaChatDelta>? deltaSub;
+  final List<FaChatDelta> handshakeQueue = [];
+  bool handshakeComplete = false;
+  bool legacySyncing = false;
+}
+
 class _FaChatScreenState extends State<FaChatScreen>
     with TickerProviderStateMixin {
   late final InMemoryChatController _chatController;
@@ -341,18 +362,10 @@ class _FaChatScreenState extends State<FaChatScreen>
 
   List<Message> _lastSynced = [];
 
-  /// gh-2668: the incremental-transcript reducer when the host implements
-  /// [FaChatDeltaSource] — null keeps the legacy whole-list snapshot sync.
-  /// The delta path applies streaming updates to their one target row
-  /// without reprojecting the rest of the transcript.
-  FaChatTranscriptSynchronizer? _deltaSync;
-  StreamSubscription<FaChatDelta>? _deltaSub;
-
-  /// Deltas that arrive while the revision handshake (subscribe → read
-  /// revision R + snapshot S) is still reading; drained in order through
-  /// the synchronizer's revision gate once the snapshot lands.
-  final List<FaChatDelta> _handshakeQueue = [];
-  bool _handshakeComplete = false;
+  /// The sole live service attachment. Every async transcript continuation
+  /// captures one binding and checks it again at mutation time.
+  _FaChatServiceBinding? _serviceBinding;
+  int _serviceGeneration = 0;
 
   /// Transcript row keys by message id (`msg-<index>`): jump-to-message
   /// targets (see [_scrollToMessage]); pruned on every sync.
@@ -388,7 +401,6 @@ class _FaChatScreenState extends State<FaChatScreen>
   /// painting). Streaming/live inserts afterwards keep their animation.
   bool _suppressInsertAnimations = true;
   Timer? _syncDebounce;
-  bool _isSyncing = false;
 
   /// Whether a USER gesture (drag or its momentum coast) is in flight —
   /// the non-drag relatch below may only act on those (gh-1439 E6,
@@ -576,7 +588,7 @@ class _FaChatScreenState extends State<FaChatScreen>
     _subscribeToService(widget.service);
     if (widget.features.trajectory) _trajectory;
     _mirrorServiceState();
-    _syncMessages();
+    _syncMessages(_serviceBinding!);
     // SizeChangedLayoutNotifier does not guarantee an initial notification.
     // Measure the real floating header (including the trajectory row) and
     // composer after their first layout so overlays never start beneath them.
@@ -600,7 +612,7 @@ class _FaChatScreenState extends State<FaChatScreen>
       _unbindTrajectory();
       if (widget.features.trajectory) _trajectory;
       _mirrorServiceState();
-      _syncMessages();
+      _syncMessages(_serviceBinding!);
       setState(() {});
     }
   }
@@ -841,8 +853,9 @@ class _FaChatScreenState extends State<FaChatScreen>
     super.dispose();
   }
 
-  void _onServiceChanged() {
-    if (_deltaSync != null) {
+  void _onServiceChanged(_FaChatServiceBinding binding) {
+    if (!_isCurrentBinding(binding)) return;
+    if (binding.deltaSync != null) {
       // gh-2668 delta mode: transcript changes arrive through the delta
       // stream; notifications here only carry the mirrored state (the
       // streaming flag, errors, history paging) — never a whole-list
@@ -855,7 +868,7 @@ class _FaChatScreenState extends State<FaChatScreen>
       _followTailIfPinned();
       return;
     }
-    _scheduleDeferredSync();
+    _scheduleDeferredSync(binding);
     if (!_serviceStateMoved()) return;
     final wasStreaming = _isStreaming;
     _mirrorServiceState();
@@ -878,24 +891,28 @@ class _FaChatScreenState extends State<FaChatScreen>
     _followTailIfPinned();
   }
 
-  Future<void> _syncMessages() async {
+  Future<void> _syncMessages(_FaChatServiceBinding binding) async {
     // gh-2668: the delta path owns the transcript when the host is a
     // FaChatDeltaSource — the legacy whole-list sync never runs there.
-    if (_deltaSync != null) return;
-    if (_isSyncing) {
-      _scheduleDeferredSync();
+    if (!_isCurrentBinding(binding) || binding.deltaSync != null) return;
+    if (binding.legacySyncing) {
+      _scheduleDeferredSync(binding);
       return;
     }
-    _isSyncing = true;
+    binding.legacySyncing = true;
 
     try {
-      final newList = projectFaChatMessages(widget.service.messages);
+      final newList = projectFaChatMessages(binding.service.messages);
+      final gate = FaChatScreen.debugTranscriptSyncGate;
+      if (gate != null) await gate(binding.service);
+      if (!_isCurrentBinding(binding)) return;
       // The top banner's empty-session escape (issue #223) reads the
       // synced window; an emptiness flip must repaint it even when no
       // service field changed (the initial history sync notifies nobody).
       final emptinessFlipped = _lastSynced.isEmpty != newList.isEmpty;
-      final followCounted = await _applyDiff(newList);
-      _finishSync(newList, followCounted, emptinessFlipped);
+      final followCounted = await _applyDiff(newList, binding);
+      if (!_isCurrentBinding(binding)) return;
+      _finishSync(binding, newList, followCounted, emptinessFlipped);
     } on Object catch (e, stack) {
       // _syncMessages runs from a Timer callback: an escape here is an
       // unhandled async error that repeats on every service notification
@@ -907,10 +924,14 @@ class _FaChatScreenState extends State<FaChatScreen>
       // permanently skipping/duplicating rows. Rebasing makes the next
       // sync reconstruct from the real rendered state.
       debugPrint('chat sync failed: $e\n$stack');
-      _lastSynced = List.of(_chatController.messages);
+      if (_isCurrentBinding(binding)) {
+        _lastSynced = List.of(_chatController.messages);
+      }
     } finally {
-      _isSyncing = false;
-      _remeasureRevealPostFrame();
+      if (_isCurrentBinding(binding)) {
+        binding.legacySyncing = false;
+        _remeasureRevealPostFrame();
+      }
     }
   }
 
@@ -918,10 +939,12 @@ class _FaChatScreenState extends State<FaChatScreen>
   /// pill / emptiness flip, re-arm turn widgets, prune jump anchors, and
   /// re-pin the tail when following.
   void _finishSync(
+    _FaChatServiceBinding binding,
     List<Message> newList,
     bool followCounted,
     bool emptinessFlipped,
   ) {
+    if (!_isCurrentBinding(binding)) return;
     _lastSynced = newList;
     if (followCounted && mounted) {
       setState(() {});
@@ -941,13 +964,14 @@ class _FaChatScreenState extends State<FaChatScreen>
   /// gh-2668 delta-path post-apply bookkeeping: O(turn) only — never a
   /// whole-transcript scan. Follow counting on appends, chip re-arm and
   /// jump-anchor pruning on structural shapes, tail re-pin always.
-  void _finishDeltaSync({
+  void _finishDeltaSync(
+    _FaChatServiceBinding binding, {
     bool counted = false,
     bool emptinessFlipped = false,
     bool structural = false,
   }) {
-    final sync = _deltaSync;
-    if (sync == null) return;
+    final sync = binding.deltaSync;
+    if (sync == null || !_ownsDeltaSync(binding, sync)) return;
     _lastSynced = sync.rowsView;
     if (counted && mounted) {
       setState(() => _follow = _follow.appended(1));

@@ -391,10 +391,14 @@ Future<void> _buildBundle() async {
     '$fixtureSrc/index.html',
     '$repoRoot/flutter_app/web/fs_store.js',
     '$repoRoot/flutter_app/web/drive_store.js',
+    '$repoRoot/flutter_app/web/fah_cpu_worker.js',
     '$repoRoot/flutter_app/lib/sandbox/persistent_web_env.dart',
     '$repoRoot/flutter_app/lib/sandbox/fs_persistence_web.dart',
     '$repoRoot/flutter_app/lib/sandbox/unload_flush_web.dart',
     '$repoRoot/flutter_app/lib/services/cloud/idb_drive_sync_store.dart',
+    '$repoRoot/flutter_app/lib/services/web_cpu/cpu_codec.dart',
+    '$repoRoot/flutter_app/lib/services/web_cpu/cpu_worker_web.dart',
+    '$repoRoot/flutter_app/lib/services/ext/web_worker_ext_runtime_web.dart',
     '$repoRoot/lib/src/cloud/drive_sync_engine.dart',
     '$repoRoot/lib/src/cloud/hydrating_env.dart',
     '$repoRoot/lib/src/cloud/drive_sync_store.dart',
@@ -418,6 +422,9 @@ Future<void> _buildBundle() async {
   await File(
     '$repoRoot/flutter_app/web/drive_store.js',
   ).copy('${outDir.path}/drive_store.js');
+  await File(
+    '$repoRoot/flutter_app/web/fah_cpu_worker.js',
+  ).copy('${outDir.path}/fah_cpu_worker.js');
   if (!stale) return;
 
   final compile = await Process.run(
@@ -528,7 +535,11 @@ Future<Map<String, dynamic>> _op(_Tab tab, Map<String, Object?> payload) async {
     'window.__driveE2e(${jsonEncode(jsonEncode(payload))})',
     awaitPromise: true,
   );
-  return jsonDecode('$raw') as Map<String, dynamic>;
+  final result = jsonDecode('$raw') as Map<String, dynamic>;
+  if (result['ok'] == false) {
+    fail('fixture op ${payload['op']} failed: ${result['message']}');
+  }
+  return result;
 }
 
 List<Map> _entries(Map<String, dynamic> listed) =>

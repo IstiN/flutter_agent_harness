@@ -92,6 +92,14 @@ void main() {
         expect(state.bootConfig!.baseUrl, 'https://api.ain.example/v1');
         expect(state.bootConfig!.modelId, 'ain/aiin_flash');
         expect(state.bootConfig!.apiKey, 'bridged-key');
+        // The host profile must not hard-code text-only: the branded alias
+        // resolves to image input through the shared capability heuristic.
+        expect(state.bootConfig!.supportsImages, isNull);
+        expect(state.bootConfig!.toModel().input, contains('image'));
+        expect(
+          state.configFor('ain/aiin_pro').toModel().input,
+          contains('image'),
+        );
       },
     );
 
@@ -269,6 +277,79 @@ void main() {
         expect(mediaModels.overrideFor('audioTts')!.modelId, 'user/tts');
         // The undeclared transcription slot stays unconfigured (gh-1844).
         expect(mediaModels.overrideFor('transcription'), isNull);
+      },
+    );
+
+    test(
+      'reconciles host-owned transcription wire in both directions without touching user providers',
+      () async {
+        final env = MemoryExecutionEnv();
+        final registry = await ProviderRegistry.load(env);
+        final mediaModels = MediaModelsStore.inMemory();
+        await mediaModels.setOverride(
+          'transcription',
+          const MediaSlotOverride(
+            providerKind: 'openai-completions',
+            baseUrl: 'https://api.ain.example/v1',
+            modelId: 'aiin/aiin_transcribe',
+            apiKeyName: 'AIN_HOST',
+            providerId: 'host',
+          ),
+        );
+        await mediaModels.setOverride(
+          'musicGeneration',
+          const MediaSlotOverride(
+            providerKind: 'openai-completions',
+            baseUrl: 'https://user.example/v1',
+            modelId: 'user/music',
+            apiKeyName: 'USER_KEY',
+            providerId: 'user-provider',
+          ),
+        );
+        final section = _section();
+        (section['mediaSlots'] as Map<String, Object?>)['transcription'] = {
+          'model': 'aiin/aiin_transcribe',
+          'wire': 'chatCompletionsAudio',
+        };
+        (section['mediaSlots'] as Map<String, Object?>)['musicGeneration'] = {
+          'model': 'host/music',
+        };
+        await resolveHostSession(
+          productConfig: _product(section: section),
+          registry: registry,
+          taskModels: TaskModelsStore.inMemory(),
+          mediaModels: mediaModels,
+          bridge: _FakeBridge({'aiin_agent_session': 'k'}),
+        );
+        final migrated = mediaModels.overrideFor('transcription')!;
+        expect(migrated.providerId, 'host');
+        expect(migrated.wire, TranscriptionWire.chatCompletionsAudio);
+        expect(migrated.modelId, 'aiin/aiin_transcribe');
+        // A user-owned provider override keeps its legacy dialect.
+        final user = mediaModels.overrideFor('musicGeneration')!;
+        expect(user.providerId, 'user-provider');
+        expect(user.modelId, 'user/music');
+        expect(user.wire, TranscriptionWire.whisperMultipart);
+        // A profile that moves back to multipart also reconciles the host row.
+        (section['mediaSlots'] as Map<String, Object?>)['transcription'] = {
+          'model': 'aiin/aiin_transcribe',
+          'wire': 'whisperMultipart',
+        };
+        await resolveHostSession(
+          productConfig: _product(section: section),
+          registry: registry,
+          taskModels: TaskModelsStore.inMemory(),
+          mediaModels: mediaModels,
+          bridge: _FakeBridge({'aiin_agent_session': 'k'}),
+        );
+        expect(
+          mediaModels.overrideFor('transcription')!.wire,
+          TranscriptionWire.whisperMultipart,
+        );
+        expect(
+          mediaModels.overrideFor('musicGeneration')!.providerId,
+          'user-provider',
+        );
       },
     );
 

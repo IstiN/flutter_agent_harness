@@ -64,6 +64,7 @@ export 'settings_sections.dart'
     show
         ThemeModeSection,
         ImagePreviewsSection,
+        TrajectorySettingsSection,
         VisualDirectionSection,
         ThemePacksSection,
         ChatTextSection,
@@ -959,6 +960,7 @@ class SettingsScreen extends StatefulWidget {
     this.category,
     this.embedded = false,
     this.categorized = false,
+    this.isWeb,
     this.onBack,
   });
 
@@ -1016,6 +1018,10 @@ class SettingsScreen extends StatefulWidget {
   /// their own settings navigation.
   final bool categorized;
 
+  /// Platform override for host-only web visibility tests; production uses
+  /// [kIsWeb], matching [AgentSettingsForm.isWeb].
+  final bool? isWeb;
+
   /// Shell-owned back navigation. Category drill-down still returns to the
   /// category root first; at the root this callback returns to Chats.
   final VoidCallback? onBack;
@@ -1034,6 +1040,10 @@ class SettingsScreenState extends State<SettingsScreen> {
 
   SettingsCategory? get _effectiveCategory =>
       widget.category ?? _selectedCategory;
+
+  bool _hideHostOnlyWebSections(BuildContext context) =>
+      (widget.isWeb ?? kIsWeb) &&
+      ProductConfigScope.of(context).hostOnlyChannels;
 
   @override
   void initState() {
@@ -1214,8 +1224,12 @@ class SettingsScreenState extends State<SettingsScreen> {
                             // The DAP/1 hub connection (machine-shared `~/.dap` config,
                             // docs/dap.md §9) — service-independent, so it shows without
                             // an active agent service too.
-                            const DapHubSection(),
-                            const SizedBox(height: 16),
+                            if (!ProductConfigScope.of(
+                              context,
+                            ).hostOnlyChannels) ...[
+                              const DapHubSection(),
+                              const SizedBox(height: 16),
+                            ],
                             // The GitHub account used for widget publishing (issue #35)
                             // — resolves its store from SessionKeysScope, so it renders
                             // without an active agent service, like DapHubSection. The
@@ -1227,6 +1241,8 @@ class SettingsScreenState extends State<SettingsScreen> {
                             // Issue #207: chat image previews decode downscaled (600px)
                             // by default; this switch lifts the constraint live.
                             const ImagePreviewsSection(),
+                            const SizedBox(height: 16),
+                            const TrajectorySettingsSection(),
                             const SizedBox(height: 16),
                             if (widget.layoutStore != null) ...[
                               HomeGridSection(layoutStore: widget.layoutStore!),
@@ -1246,8 +1262,10 @@ class SettingsScreenState extends State<SettingsScreen> {
                             // listing is registry-driven and static, so a fresh install
                             // with no service yet still shows WHY those settings are
                             // CLI-only.
-                            const CliOnlySettingsSection(),
-                            const SizedBox(height: 16),
+                            if (!_hideHostOnlyWebSections(context)) ...[
+                              const CliOnlySettingsSection(),
+                              const SizedBox(height: 16),
+                            ],
                             // The product flag gate (gh-2556): a branded
                             // profile without the `onDeviceModels` flag
                             // hides the on-device cache sections — no
@@ -1258,14 +1276,16 @@ class SettingsScreenState extends State<SettingsScreen> {
                               WebLlmCacheSection(engine: widget.webLlmEngine),
                             ..._onDeviceCacheSections(),
                             const SizedBox(height: 16),
-                            OnboardingReplaySection(
-                              mediaModelsStore: MediaModelsScope.maybeOf(
-                                context,
+                            if (!_hideHostOnlyWebSections(context)) ...[
+                              OnboardingReplaySection(
+                                mediaModelsStore: MediaModelsScope.maybeOf(
+                                  context,
+                                ),
+                                lastConnectionStore: widget.lastConnectionStore,
+                                registry: widget.registry,
                               ),
-                              lastConnectionStore: widget.lastConnectionStore,
-                              registry: widget.registry,
-                            ),
-                            const SizedBox(height: 16),
+                              const SizedBox(height: 16),
+                            ],
                             const DebugLogsSection(),
                           ],
                         ),
@@ -1403,7 +1423,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   ) {
     return MessengerFloatingPageHeader(
       key: const ValueKey('settingsCategoryHeader'),
-      title: category?.label ?? context.l10n.settingsTitle,
+      title: category?.localizedLabel(context) ?? context.l10n.settingsTitle,
       icon: Icons.settings_outlined,
       trafficLightClearance:
           !widget.embedded && !faui.FaDialogScope.of(context),
@@ -1596,14 +1616,18 @@ class SettingsScreenState extends State<SettingsScreen> {
         const ChatTextSection(),
         gap,
         const ImagePreviewsSection(),
+        gap,
+        const TrajectorySettingsSection(),
         if (widget.layoutStore != null) ...[
           gap,
           HomeGridSection(layoutStore: widget.layoutStore!),
         ],
       ],
       SettingsCategory.accountsSecrets => [
-        const DapHubSection(),
-        gap,
+        if (!ProductConfigScope.of(context).hostOnlyChannels) ...[
+          const DapHubSection(),
+          gap,
+        ],
         GithubAccountSection(env: widget.env),
         gap,
         KeysSection(registry: widget.registry),
@@ -1662,7 +1686,7 @@ class SettingsScreenState extends State<SettingsScreen> {
           ),
           gap,
         ],
-        const CliOnlySettingsSection(),
+        if (!_hideHostOnlyWebSections(context)) const CliOnlySettingsSection(),
       ],
       SettingsCategory.others => [
         if (widget.env != null)
@@ -1673,12 +1697,14 @@ class SettingsScreenState extends State<SettingsScreen> {
           ),
         if (widget.env != null) gap,
         if (service != null) ...[ResetAppsSection(service: service), gap],
-        OnboardingReplaySection(
-          mediaModelsStore: MediaModelsScope.maybeOf(context),
-          lastConnectionStore: widget.lastConnectionStore,
-          registry: widget.registry,
-        ),
-        gap,
+        if (!_hideHostOnlyWebSections(context)) ...[
+          OnboardingReplaySection(
+            mediaModelsStore: MediaModelsScope.maybeOf(context),
+            lastConnectionStore: widget.lastConnectionStore,
+            registry: widget.registry,
+          ),
+          gap,
+        ],
         const DebugLogsSection(),
       ],
     };

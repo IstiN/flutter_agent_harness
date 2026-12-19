@@ -285,6 +285,75 @@ void main() {
     },
   );
 
+  test('last-message order is independent of hydration order', () async {
+    final first = await persistSession(userText: 'first-message');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final second = await persistSession(userText: 'second-message');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final third = await persistSession(userText: 'third-message');
+
+    final forward = await manager.withLastMessages([first, second, third]);
+    final reverse = await manager.withLastMessages([third, second, first]);
+
+    expect(reverse.map((m) => m.id), forward.map((m) => m.id));
+    expect(forward.map((m) => m.id), [third.id, second.id, first.id]);
+  });
+
+  testWidgets('a newly hydrated row never waits for the activity refresh', (
+    tester,
+  ) async {
+    final old = await ageSession(await persistSession(userText: 'old-local'));
+    await tester.pumpWidget(
+      harness(persisted: [old], sessionInfoNames: {old.id: 'old-local'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('old-local'), findsOneWidget);
+
+    // Simulates the next Drive snapshot: the previous last-message cache is
+    // still warm, while this remote row has not had its tail scan yet.
+    final remote = await persistSession(userText: 'fresh-remote-chat');
+    await tester.pumpWidget(
+      harness(
+        persisted: [old, remote],
+        sessionInfoNames: {old.id: 'old-local', remote.id: 'fresh-remote-chat'},
+      ),
+    );
+
+    expect(find.textContaining('fresh-remote-chat'), findsOneWidget);
+  });
+
+  testWidgets('activity tails warm only visible rows and only once per stamp', (
+    tester,
+  ) async {
+    final activityCalls = <List<SessionMetadata>>[];
+    manager.debugLastMessageRead = (sessions) {
+      activityCalls.add(List.of(sessions));
+    };
+    final sessions = <SessionMetadata>[
+      for (var i = 0; i < 40; i++)
+        await persistSession(userText: 'message-$i', cwd: 'project-$i'),
+    ];
+
+    await tester.pumpWidget(harness(persisted: sessions));
+    await tester.pumpAndSettle();
+
+    expect(activityCalls, isNotEmpty);
+    expect(
+      activityCalls.expand((call) => call).length,
+      lessThan(sessions.length),
+      reason: 'offscreen transcripts must not be opened',
+    );
+    expect(
+      activityCalls.every((call) => call.length == 1),
+      isTrue,
+      reason: 'each visible row has one coalesced tail request',
+    );
+    final warmed = activityCalls.length;
+    await tester.pumpWidget(harness(persisted: sessions));
+    await tester.pumpAndSettle();
+    expect(activityCalls, hasLength(warmed));
+  });
+
   testWidgets('shows the session_info name; the app-local rename wins', (
     tester,
   ) async {

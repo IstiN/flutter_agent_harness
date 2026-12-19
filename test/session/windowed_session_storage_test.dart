@@ -1752,4 +1752,65 @@ void main() {
       },
     );
   });
+
+  group('chat history edge', () {
+    const iso = '2026-01-01T00:00:00.000Z';
+
+    Future<void> seedTwoMessages({required bool olderChat}) async {
+      final buffer = StringBuffer(
+        '{"type":"session","version":3,"id":"short","timestamp":"$iso",'
+        '"cwd":"/work"}\n',
+      );
+      if (olderChat) {
+        buffer.write(
+          '{"type":"message","id":"old","parentId":null,'
+          '"timestamp":"$iso","message":{"role":"user","content":'
+          '[{"type":"text","text":"earlier"}]}}\n',
+        );
+      }
+      buffer.write(
+        '{"type":"model_change","id":"model","parentId":'
+        '${olderChat ? '"old"' : 'null'},"timestamp":"$iso",'
+        '"provider":"p","modelId":"m"}\n'
+        '{"type":"custom","id":"ledger","parentId":"model",'
+        '"timestamp":"$iso","customType":"model_request_summary",'
+        '"data":{}}\n',
+      );
+      for (var i = 0; i < 2; i++) {
+        final parent = i == 0 ? 'ledger' : 'e0';
+        buffer.write(
+          '{"type":"message","id":"e$i","parentId":"$parent",'
+          '"timestamp":"$iso","message":{"role":'
+          '${i == 0 ? '"user"' : '"assistant"'},"content":'
+          '[{"type":"text","text":"m$i"}]}}\n',
+        );
+      }
+      await fs.writeFile(path, buffer.toString());
+    }
+
+    test('two messages plus service records above means NO chat above', () async {
+      await seedTwoMessages(olderChat: false);
+      final storage = await WindowedSessionStorage.open(
+        fs,
+        path,
+        chunkRecords: 2,
+        residentRecords: 10,
+      );
+      expect(storage.hasOlder, isTrue);
+      expect(await storage.countAbove(), greaterThan(0));
+      expect(await storage.hasChatAbove(), isFalse);
+    });
+
+    test('a real older user message keeps the history edge', () async {
+      await seedTwoMessages(olderChat: true);
+      final storage = await WindowedSessionStorage.open(
+        fs,
+        path,
+        chunkRecords: 2,
+        residentRecords: 10,
+      );
+      expect(await storage.hasChatAbove(), isTrue);
+    });
+  });
+
 }

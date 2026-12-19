@@ -967,6 +967,25 @@ void main() {
       },
     );
 
+    test('sendAtRoot ignores a live heartbeat from the launch cwd', () async {
+      await seedStaleCorpse();
+      await env.writeFile(
+        '$staleDir/.heartbeat',
+        '${DateTime.now().millisecondsSinceEpoch}',
+      );
+      final attached = FileMessagingRepository(
+        env: env,
+        root: '/sessions/--canonical-owner--/messages',
+      );
+
+      await attached.sendAtRoot(msg(id: 'attached-1', to: targetId));
+
+      expect(await attached.peek(targetId), hasLength(1));
+      final staleInbox =
+          (await env.listDir('$staleDir/inbox')).valueOrNull ?? const [];
+      expect(staleInbox.where((e) => e.kind == FileKind.file), isEmpty);
+    });
+
     test(
       'AC1b: a stale registry entry cannot outrank the live registration',
       () async {

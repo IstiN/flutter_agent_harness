@@ -771,6 +771,13 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
         switch (entry) {
           FaProductRailBrand() => {'type': 'brand'},
           FaProductRailSessionFilters() => {'type': 'sessionFilters'},
+          FaProductRailBalance balance => {
+            'type': 'balance',
+            'title': ?balance.title,
+            'icon': ?balance.icon,
+            'topUpUrl': balance.topUpUrl.toString(),
+            'appId': ?balance.appId,
+          },
           FaProductRailLink() => {
             'type': 'link',
             'label': entry.label,
@@ -782,7 +789,9 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           FaProductRailApp app => {
             'type': 'app',
             'id': app.appId,
+            'title': ?app.title,
             if (app.dock != FaProductPanelDock.auto) 'dock': app.dock.name,
+            if (app.present) 'present': true,
             if (app.icon case final icon?)
               'icon': switch (icon) {
                 FaProductMaterialIcon(:final name) => name,
@@ -791,6 +800,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           },
         },
     ],
+  if (config.bundledApps.isNotEmpty) 'bundledApps': config.bundledApps,
   // gh-2620: embedded Flutter modules are build-time declarations; the
   // declared shape rides the runtime profile verbatim. Stock (empty) stays
   // absent, and `panels` only when the product forces single mode (I2).
@@ -847,6 +857,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
       'cacheBudgetBytes': config.driveSyncConfig!.cacheBudgetBytes,
       'maxFileBytes': config.driveSyncConfig!.maxFileBytes,
     },
+  if (config.driveAutoResolve) 'driveAutoResolve': true,
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
   'storageSchemaVersion': config.storageSchemaVersion,
@@ -859,12 +870,34 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
   if (config.signInUrl != null) 'signInUrl': config.signInUrl.toString(),
   if (config.channels != null) 'channels': config.channels,
   if (config.themePicker != null) 'themePicker': config.themePicker,
+  if (!config.wallpaperEnabled) 'wallpaperEnabled': false,
+  if (config.themeDirection != null) 'themeDirection': config.themeDirection,
   // The agent identity + host web-tools gateway (gh-2391 addendum 9): the
   // web runtime reads ONLY this emitted profile, so dropping the keys here
   // silently reverts agentName to "Fa" and the tools to the stock chain.
   // Stock defaults stay absent to keep stock profiles byte-stable.
   if (config.agentName != 'Fa') 'agentName': config.agentName,
   if (config.webTools != null) 'tools': _publicWebTools(config.webTools!),
+  if (config.providerKeyAllowlist.isNotEmpty ||
+      config.providerKeyReadOnly.isNotEmpty)
+    'providerKeys': {
+      if (config.providerKeyAllowlist.isNotEmpty)
+        'visible': config.providerKeyAllowlist.toList()..sort(),
+      if (config.providerKeyReadOnly.isNotEmpty)
+        'readOnly': config.providerKeyReadOnly.toList()..sort(),
+    },
+  if (config.customTools.isNotEmpty)
+    'customTools': [
+      for (final tool in config.customTools)
+        {
+          'name': tool.name,
+          'description': tool.description,
+          'module': tool.module,
+          if (tool.discoveryHint != null) 'discoveryHint': tool.discoveryHint,
+          'approvalTier': tool.approvalTier,
+          'parameters': tool.parameters,
+        },
+    ],
 };
 
 /// The verbatim public form of the host web-tools endpoints (gh-2391
@@ -902,7 +935,11 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
   if (host.mediaSlots.isNotEmpty)
     'mediaSlots': {
       for (final entry in host.mediaSlots.entries)
-        entry.key: {'model': entry.value.model},
+        entry.key: {
+          'model': entry.value.model,
+          if (entry.value.wire != TranscriptionWire.whisperMultipart)
+            'wire': entry.value.wire.wireName,
+        },
     },
   if (host.quota != null)
     'quota': {

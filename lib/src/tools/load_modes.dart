@@ -151,6 +151,7 @@ const conditionalCapabilityToolNames = <String>{
   'inspect_image',
   'generate_image',
   'generate_video',
+  'model_docs',
   'decide',
   'transcribe_audio',
 

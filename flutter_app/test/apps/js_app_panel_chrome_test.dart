@@ -346,7 +346,7 @@ void main() {
   );
 
   _testOnPlatform(
-    'glass app chrome keeps the canvas below its header',
+    'opaque app chrome keeps the canvas below its header',
     TargetPlatform.android,
     (tester) async {
       await _pumpView(
@@ -361,10 +361,13 @@ void main() {
       final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
       expect(scaffold.extendBodyBehindAppBar, isTrue);
       final appBar = tester.widget<AppBar>(find.byType(AppBar));
-      expect(appBar.backgroundColor, Colors.transparent);
+      expect(
+        appBar.backgroundColor,
+        FahColors.of(tester.element(find.byType(AppBar))).bg,
+      );
       expect(
         find.byKey(const ValueKey('appChromeGlassUnderlay')),
-        findsOneWidget,
+        findsNothing,
       );
       final inset = tester.widget<Padding>(
         find.byKey(const ValueKey('appCanvasHeaderInset')),

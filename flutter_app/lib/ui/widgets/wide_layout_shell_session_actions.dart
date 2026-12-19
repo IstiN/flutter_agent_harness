@@ -7,17 +7,17 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/project_folder_channel.dart';
 import 'package:fa/services/project_mount_flow.dart';
+import 'package:fa/services/session_names_store.dart';
+import 'package:fa/services/session_workspace_policy.dart';
 
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show
-        CwdOverrideEnv,
-        createSessionId;
+    show CwdOverrideEnv, Session, createSessionId;
 
+import 'product_brand.dart';
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
-
 
 /// Internal: shared across the wide_layout_shell facade files.
 enum NewSessionFolderAction { current, choose, sandbox }
@@ -42,12 +42,10 @@ final class NewSessionFolderDialog extends StatefulWidget {
   final String? mountedPath;
 
   @override
-  State<NewSessionFolderDialog> createState() =>
-      _NewSessionFolderDialogState();
+  State<NewSessionFolderDialog> createState() => _NewSessionFolderDialogState();
 }
 
-final class _NewSessionFolderDialogState
-    extends State<NewSessionFolderDialog> {
+final class _NewSessionFolderDialogState extends State<NewSessionFolderDialog> {
   final _nameController = TextEditingController();
 
   @override
@@ -67,6 +65,7 @@ final class _NewSessionFolderDialogState
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+
     /// Internal: shared across the wide_layout_shell facade files.
     final mountedPath = widget.mountedPath;
     return SimpleDialog(
@@ -151,12 +150,10 @@ final class NewSandboxFolderDialog extends StatefulWidget {
   const NewSandboxFolderDialog({super.key});
 
   @override
-  State<NewSandboxFolderDialog> createState() =>
-      _NewSandboxFolderDialogState();
+  State<NewSandboxFolderDialog> createState() => _NewSandboxFolderDialogState();
 }
 
-final class _NewSandboxFolderDialogState
-    extends State<NewSandboxFolderDialog> {
+final class _NewSandboxFolderDialogState extends State<NewSandboxFolderDialog> {
   final _controller = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
@@ -218,12 +215,27 @@ final class _NewSandboxFolderDialogState
   }
 }
 
+/// Writes a title to the canonical JSONL `session_info` record and to the
+/// fast local overlay. The overlay makes the current device repaint
+/// immediately; the transcript is what Drive and another device can read.
+Future<void> persistSessionTitle({
+  required Session? session,
+  required SessionNamesStore? names,
+  required String sessionId,
+  required String title,
+}) async {
+  final normalized = title.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+  if (session != null) await session.appendSessionName(normalized);
+  await names?.rename(sessionId, normalized.isEmpty ? null : normalized);
+}
+
 /// Session creation semantics shared by narrow and wide shells.
 extension WideLayoutShellSessionActions on WideLayoutShellState {
-  /// A picked/current mount is the session's project. Without one, allocate
-  /// a real per-chat sandbox directory instead of putting every Personal
-  /// session in the same container root. The repository stays shared; only
-  /// the cloned service's working environment is scoped to the new folder.
+  /// A picked/current mount is the session's project. Without one, stock Fa
+  /// allocates a per-chat sandbox. A Drive product may explicitly opt into a
+  /// shared workspace: every conversation then uses the same cwd, files and
+  /// memory, matching one persistent local computer. Existing sessions adopt
+  /// that root at runtime too; their historical metadata is never rewritten.
   Future<void> createSessionInChosenFolder(
     AgentService service,
     AgentConfig config, {
@@ -231,7 +243,10 @@ extension WideLayoutShellSessionActions on WideLayoutShellState {
     String? sessionName,
   }) async {
     final FlutterManagedSession created;
-    if (currentMountedPath(service.env) != null) {
+    final sharedWorkspace = SessionWorkspacePolicy.fromProduct(
+      ProductConfigScope.of(context),
+    ).sharedWorkspace;
+    if (currentMountedPath(service.env) != null || sharedWorkspace) {
       created = await widget.manager.createSession(
         config: config,
         serviceFactory: () async => service.clone(),
@@ -253,9 +268,15 @@ extension WideLayoutShellSessionActions on WideLayoutShellState {
     if (title.isNotEmpty) {
       final names =
           widget.sessionNamesStore ?? namesStore ?? service.namesStoreOverride;
-      // Creation has already succeeded; title persistence is best-effort in
-      // SessionNamesStore and never retries/clones a second session.
-      await names?.rename(created.id, title);
+      // Creation has already succeeded; never retry/clone a second session
+      // for its title. The JSONL record is the cross-device source of truth.
+      await created.service.materialiseSessionIfNeeded();
+      await persistSessionTitle(
+        session: created.service.session,
+        names: names,
+        sessionId: created.id,
+        title: title,
+      );
     }
     if (mounted && isNarrow) await pushNarrowChat();
   }

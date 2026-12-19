@@ -75,6 +75,7 @@ final class ChatListController extends ChangeNotifier {
   int _networkRequest = 0;
   bool _localLoadActive = false;
   bool _localReloadQued = false;
+  Completer<void>? _localLoadCompleter;
 
   /// Viewport ids built during one frame, coalesced into one decoration
   /// request. Nothing warms the non-visible corpus (issue #2053 follow-up).
@@ -121,42 +122,106 @@ final class ChatListController extends ChangeNotifier {
     });
   }
 
-  Future<void> _loadLocal() async {
+  Future<void> _loadLocal() {
     // Coalescing: a notify landing mid-flight (the manager's lazy name and
     // preview fills repaint exactly this way) queues ONE reload instead of
     // superseding — superseding dropped the in-flight emission, so the
     // sidebar could sit empty for a full reload cycle. Concurrent callers
-    // (the boot `load()` and the shell's projection refresh) still share
-    // the manager's single-flight listing underneath.
+    // (the boot `load()` and the shell's projection refresh) await the same
+    // in-flight pass; a queued follow-up starts right after it.
     if (_localLoadActive) {
       _localReloadQued = true;
-      return;
+      return _localLoadCompleter?.future ?? Future<void>.value();
     }
     _localLoadActive = true;
-    final request = ++_localRequest;
-    _localStatus = ChatLoadState.loading;
-    _localError = null;
-    notifyListeners();
-    try {
-      final entries = await _localAdapter.load();
-      if (request != _localRequest) return;
-      _localEntries = entries;
-      _localLoadedOnce = true;
-      _localStatus = entries.isEmpty ? ChatLoadState.empty : ChatLoadState.data;
-      _logFirstLocalEmission(entries);
-    } on Object catch (error) {
-      if (request != _localRequest) return;
-      _localError = error;
-      _localStatus = ChatLoadState.error;
-    } finally {
+    final completer = Completer<void>();
+    _localLoadCompleter = completer;
+    () async {
+      final request = ++_localRequest;
+      final firstLoad = !_localLoadedOnce;
+      if (firstLoad) {
+        _localStatus = ChatLoadState.loading;
+        notifyListeners();
+      }
+      _localError = null;
+      var changed = false;
+      try {
+        final entries = await _localAdapter.load();
+        if (request == _localRequest) {
+          changed = firstLoad || !_sameLocalEntries(_localEntries, entries);
+          _localEntries = entries;
+          _localLoadedOnce = true;
+          _localStatus = entries.isEmpty
+              ? ChatLoadState.empty
+              : ChatLoadState.data;
+          _logFirstLocalEmission(entries);
+        }
+      } on Object catch (error) {
+        if (request == _localRequest) {
+          _localError = error;
+          _localStatus = ChatLoadState.error;
+          changed = true;
+        }
+      }
+      if (changed) notifyListeners();
       _localLoadActive = false;
+      _localLoadCompleter = null;
+      completer.complete();
+      if (_localReloadQued) {
+        _localReloadQued = false;
+        unawaited(_loadLocal());
+      }
+    }();
+    return completer.future;
+  }
+
+  static bool _sameLocalEntries(
+    List<ChatListEntry> previous,
+    List<ChatListEntry> next,
+  ) {
+    if (identical(previous, next)) return true;
+    if (previous.length != next.length) return false;
+    for (var i = 0; i < previous.length; i++) {
+      if (!_sameLocalEntry(previous[i], next[i])) return false;
     }
-    if (_localReloadQued) {
-      _localReloadQued = false;
-      unawaited(_loadLocal());
-      return;
+    return true;
+  }
+
+  static bool _sameLocalEntry(ChatListEntry a, ChatListEntry b) {
+    if (identical(a, b)) return true;
+    return _sameLocalIdentity(a, b) &&
+        _sameLocalActivity(a, b) &&
+        _sameLocalStructure(a, b);
+  }
+
+  static bool _sameLocalIdentity(ChatListEntry a, ChatListEntry b) =>
+      a.id == b.id &&
+      a.kind == b.kind &&
+      a.title == b.title &&
+      a.preview == b.preview &&
+      a.createdAt == b.createdAt;
+
+  static bool _sameLocalActivity(ChatListEntry a, ChatListEntry b) =>
+      a.lastActivity == b.lastActivity &&
+      a.pinned == b.pinned &&
+      a.presence == b.presence &&
+      a.isStreaming == b.isStreaming &&
+      a.parentId == b.parentId &&
+      a.isSubagent == b.isSubagent;
+
+  static bool _sameLocalStructure(ChatListEntry a, ChatListEntry b) =>
+      a.folderName == b.folderName &&
+      a.folderPath == b.folderPath &&
+      a.localMessageCount == b.localMessageCount &&
+      _sameInts(a.localVisibleMessageIndexes, b.localVisibleMessageIndexes);
+
+  static bool _sameInts(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
     }
-    notifyListeners();
+    return true;
   }
 
   /// Boot-to-first-rows stopwatch (owner pass): the Local section's
@@ -235,6 +300,14 @@ final class ChatListController extends ChangeNotifier {
     _localAdapter = adapter;
     _subscribeToLocalChanges();
     await _loadLocal();
+    // Drain a coalesced follow-up pass (a notify landed while the previous
+    // pass was in flight) so callers awaiting the replacement really see a
+    // projection loaded from THIS adapter.
+    while (_localLoadActive) {
+      final next = _localLoadCompleter?.future;
+      if (next == null) break;
+      await next;
+    }
   }
 
   Future<void> replaceLocalEntries(List<ChatListEntry> entries) async {
@@ -303,7 +376,10 @@ final class ChatListController extends ChangeNotifier {
     var unread = entry.unreadCount;
     final count = entry.localMessageCount;
     if (cursor != null && count != null) {
-      unread = math.max(0, count - cursor);
+      final visible = entry.localVisibleMessageIndexes;
+      unread = visible == null
+          ? math.max(0, count - cursor)
+          : visible.where((index) => index >= cursor).length;
     }
     return entry.copyWith(
       pinned: _pinStore.isPinned(entry.id),
@@ -470,10 +546,29 @@ final class ChatListController extends ChangeNotifier {
     return ChatLoadState.empty;
   }
 
+  /// Advances the read cursor of an ACTIVE local session to its latest raw
+  /// transcript length. Called on session switches and as the visible
+  /// transcript grows, so the open chat never accumulates a phantom unread
+  /// badge while the owner is reading it.
+  Future<void> markLocalSessionRead(String sessionId, int messageCount) async {
+    final id = ChatEntryId.local(sessionId);
+    final raw = _localEntries
+        .where((candidate) => candidate.id == id)
+        .firstOrNull;
+    final count = math.max(messageCount, raw?.localMessageCount ?? 0);
+    if (count <= 0) return;
+    await _readStore.markRead(id, count);
+  }
+
   /// Clears unread only after the caller's open action has completed.
   Future<void> markOpened(ChatListEntry entry) async {
     if (entry.kind == ChatListEntryKind.localAgent) {
-      final count = entry.localMessageCount;
+      // The tapped row snapshot may lag behind an actively streaming
+      // session; mark the freshest projected count, never a stale one.
+      final latest = _localEntries
+          .where((candidate) => candidate.id == entry.id)
+          .firstOrNull;
+      final count = latest?.localMessageCount ?? entry.localMessageCount;
       if (count != null) await _readStore.markRead(entry.id, count);
       return;
     }

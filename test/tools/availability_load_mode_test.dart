@@ -653,5 +653,54 @@ void main() {
       );
       expect((result.content.single as TextContent).text, contains('others'));
     });
+
+    test('dynamic host API families defer and mount by namespace', () {
+      final family = [
+        _tool('hostapi.acme.get_balance', 'get balance\nlonger doc'),
+        _tool('hostapi.acme.post_keys', 'create key\nlonger doc'),
+      ];
+      final gate = ToolAvailabilityGate(toolsById: <String, List<AgentTool>>{});
+      gate.adoptLateTools('acme', family);
+      gate.discoveryEnabled = true;
+      final registry = ToolRegistry(family);
+      final agent = _agent(registry);
+      final resolution = resolveToolAvailability(
+        capabilities: {'acme': const ToolCapability.available()},
+        scopes: const [(ToolScope.session, ToolsConfig())],
+        essentialNames: essentialToolNamesByLoadMode[AgentLoadMode.defaultMode],
+      );
+
+      gate.apply(resolution, registry, agent, rebuildPrompt: () {});
+      expect(resolution.byId['acme']!.enabled, isTrue);
+      expect(resolution.discoverableIds, contains('acme'));
+      expect(registry.names, isNot(contains('hostapi.acme.get_balance')));
+      expect(registry.names, isNot(contains('hostapi.acme.post_keys')));
+      expect(
+        gate.discoverableToolNames,
+        containsAll(['hostapi.acme.get_balance', 'hostapi.acme.post_keys']),
+      );
+
+      final mounted = gate.mount(
+        ['hostapi.acme.get_balance'],
+        registry,
+        agent,
+        rebuildPrompt: () {},
+      );
+      expect(mounted, {'hostapi.acme.get_balance'});
+      expect(registry.names, contains('hostapi.acme.get_balance'));
+      expect(registry.names, contains('hostapi.acme.post_keys'));
+    });
+
+    test('a disabled dynamic host API family is not discoverable', () {
+      final resolution = resolveToolAvailability(
+        capabilities: {'acme': const ToolCapability.available()},
+        scopes: const [
+          (ToolScope.runtime, ToolsConfig(tools: {'acme': false})),
+        ],
+        essentialNames: essentialToolNamesByLoadMode[AgentLoadMode.defaultMode],
+      );
+      expect(resolution.byId['acme']!.enabled, isFalse);
+      expect(resolution.discoverableIds, isNot(contains('acme')));
+    });
   });
 }

@@ -229,6 +229,7 @@
   "cacheNoticeDeleteFailed": "Не удалось удалить {name}: {error}",
   "cacheNoticeDeleted": "{name} удалена.",
   "cacheNoticeLoadedModel": "{name} была загружена — она скачается снова при следующем использовании.",
+  "errorRequestAborted": "Запрос прерван",
   "chatAbortTooltip": "Прервать",
   "chatAttachError": "Не удалось прикрепить {name}: {error}",
   "chatAttachFile": "Прикрепить файл",
@@ -257,7 +258,30 @@
   "filePreviewCannotRead": "Не удалось прочитать файл",
   "filePreviewCannotStat": "Не удалось получить сведения о файле",
   "filePreviewDecodeError": "Не удалось декодировать изображение",
+  "filePreviewDownload": "Скачать",
+  "filePreviewDownloadFailed": "Не удалось скачать {name}",
+  "@filePreviewDownloadFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewDeleteConfirmation": "Удалить {name}? Это действие нельзя отменить.",
+  "@filePreviewDeleteConfirmation": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "filePreviewDeleteFailed": "Не удалось удалить {name}: {error}",
+  "@filePreviewDeleteFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
   "filePreviewLoadError": "Не удалось загрузить файл",
+  "filePreviewNotFound": "Этот файл больше недоступен. Обновите список файлов или закройте просмотр.",
   "filePreviewNoPreview": "Предпросмотр недоступен",
   "filePreviewEdit": "Изменить",
   "filePreviewSave": "Сохранить",
@@ -705,7 +729,14 @@
   "settingsSkillsAccess": "Доступ к навыкам",
   "settingsSkillsAccessHint": "Использовать навыки Claude, Copilot или Codex из папки проекта (.claude, .github, .codex)",
   "settingsSkillsToggles": "Встроенные навыки",
-  "settingsSkillsTogglesHint": "Включайте и отключайте навыки, встроенные в Fa",
+  "settingsSkillsTogglesHint": "Включайте и отключайте навыки, встроенные в {agentName}",
+  "@settingsSkillsTogglesHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "skillsAccessAsk": "Спрашивать",
   "skillsAccessAllowed": "Разрешено",
   "skillsAccessDenied": "Запрещено",
@@ -718,6 +749,8 @@
   "settingsChatTextLabel": "Размер текста в чате",
   "settingsImagePreviewsLabel": "Превью изображений в высоком качестве",
   "settingsImagePreviewsHelper": "Декодировать превью изображений в чате в полном разрешении. Выкл. — быстрое уменьшение до 600px.",
+  "settingsTrajectoryLabel": "Траектория",
+  "settingsTrajectoryHint": "Записывать подробные запросы к модели и действия инструментов для просмотра траектории. Выкл. останавливает новую запись; существующие данные сохраняются.",
   "settingsThemeLight": "Светлая",
   "settingsThemeSystem": "Как в системе",
   "settingsStartChat": "Начать чат",
@@ -819,7 +852,14 @@
   "workspaceDialogRestrictTools": "Ограничить инструменты этой папкой",
   "workspaceDialogRestrictToolsHint": "Отключает всё, что читало или писало бы за пределами смонтированной папки. Попытки выйти за рамки будут блокироваться (и в будущем — просить вашего подтверждения через диалог).",
   "toolsAvailabilityTitle": "Инструменты",
-  "toolsAvailabilityHint": "Включайте и отключайте инструменты Fa — применяется сразу, без перезапуска.",
+  "toolsAvailabilityHint": "Включайте и отключайте инструменты {agentName} — применяется сразу, без перезапуска.",
+  "@toolsAvailabilityHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "settingsRedaction": "Скрытие секретов",
   "settingsRedactionHint": "Маскирует API-ключи и секреты во всём, что Fa отправляет или сохраняет. Применяется сразу, без перезапуска.",
   "toolsAvailabilityUnavailable": "Недоступно: {reason}",
@@ -1137,6 +1177,8 @@
   "networkSignInDeveloperSection": "Разработчик (только локально)",
   "networkSignInMobileNote": "Вход через провайдера здесь недоступен, пока редирект fa:// не добавлен в список разрешённых на сервере — пока работает только вход для разработчика ниже.",
   "networkSessionExpired": "Сессия истекла — войдите снова.",
+  "hostSessionExpiredBody": "Войдите снова, чтобы продолжить работу. После входа вы вернётесь в этот чат.",
+  "hostSessionExpiredAction": "Войти снова",
   "networkLoginLabel": "Логин",
   "networkSignOut": "Выйти",
   "networkAccountFallback": "Аккаунт",
@@ -1773,5 +1815,11 @@
   "panelSwapDockTooltip": "Перенести панель на другую сторону",
   "panelCrashedMessage": "Панель аварийно завершилась",
   "driveStatusCloudOnly": "Только в облаке",
-  "driveStatusTooLarge": "Слишком велик для диска"
+  "driveStatusTooLarge": "Слишком велик для диска",
+  "settingsCategoryProvidersModels": "Провайдеры и модели",
+  "settingsCategoryUiTheme": "Оформление",
+  "settingsCategoryAccountsSecrets": "Аккаунты и ключи",
+  "settingsCategorySkillsTools": "Навыки и инструменты",
+  "settingsCategoryAgentConfig": "Настройки агента",
+  "settingsCategoryOthers": "Другое"
 }

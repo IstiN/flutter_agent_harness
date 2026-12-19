@@ -8,10 +8,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/project_mount_flow.dart';
-import 'package:fa/services/attached_session_controller.dart';
-import 'package:fa/services/cli_session_presence.dart';
 
-import 'package:fa/ui/screens/attached_session_screen.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
@@ -247,54 +244,6 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
       context,
       context.l10n.sessionTooLargeTitle(sizeMb.toStringAsFixed(0)),
     );
-  }
-
-  /// The wide shell's attach surface (#2138, contract pt 4): a
-  /// live-lease open lands in the attached view — the transcript follows
-  /// the JSONL 1:1 and the composer hands the message to the owner's
-  /// mailbox — and a banner names the owner (host + pid). Zero bytes are
-  /// ever written to the session file.
-  Future<void> openAttachedSession(
-    SessionMetadata metadata,
-    SessionDrivenElsewhereException error,
-  ) async {
-    debugPrint(
-      '[fah][shell] ${metadata.id} driven elsewhere '
-      '(${error.ownerLabel}, pid ${error.lease.pid}) — attaching',
-    );
-    if (!mounted) return;
-    final manager = widget.manager;
-    final (root, slug) = sessionRootAndSlugForPath(
-      defaultRoot: manager.sessionsRoot,
-      sessionPath: metadata.path,
-      fallbackCwd: metadata.cwd,
-    );
-    final transport = fileAttachTransport(
-      env: manager.env,
-      sessionsRoot: root,
-      cwdSlug: slug,
-      resolvePath: (_) async => metadata.path,
-    );
-    final controller = AttachedSessionController(
-      sessionId: metadata.id,
-      title: widget.sessionNamesStore?.titleFor(metadata.id) ?? metadata.id,
-      transport: transport,
-    );
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => AttachedSessionScreen(
-            controller: controller,
-            ownerLease: error.lease,
-          ),
-        ),
-      );
-    } finally {
-      // Success AND failure: a throw out of push must not leak the
-      // transcript poller or the controller's subscription.
-      controller.dispose();
-      await transport.dispose();
-    }
   }
 
   /// Internal: shared across the wide_layout_shell facade files.

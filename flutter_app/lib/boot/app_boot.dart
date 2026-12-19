@@ -15,6 +15,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fa/analytics/product_analytics_bridge.dart';
 import 'package:fa/boot/boot_watchdog.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:fa/boot/host_session_adoption.dart';
@@ -50,6 +51,7 @@ import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
 import 'package:fa/services/theme_packs.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/web/sandbox_url_strategy.dart';
 import 'package:fa/services/office/office_boot.dart';
 import 'package:fa/services/office/office_fetch_bridge.dart';
@@ -78,6 +80,7 @@ final class BootStores {
     required this.taskModels,
     required this.onDeviceConfig,
     required this.imagePreviews,
+    required this.trajectorySettings,
     required this.networkWallet,
     required this.networkMode,
     required this.networkSessions,
@@ -123,6 +126,9 @@ final class BootStores {
 
   /// The image-preview preference store.
   final ImagePreviewStore imagePreviews;
+
+  /// Product default + persisted user override for trajectory capture.
+  final TrajectorySettingsStore trajectorySettings;
 
   /// The fa_network device key wallet (issue #955).
   final KeyWallet networkWallet;
@@ -387,6 +393,13 @@ Future<BootStores> loadBootStores(
   BootSteps.begin('storage:imagePreviews');
   await imagePreviews.load();
   BootSteps.mark('storage:imagePreviews');
+  final trajectorySettings = TrajectorySettingsStore(
+    env,
+    defaultEnabled: productConfig.trajectoryEnabledByDefault,
+  );
+  BootSteps.begin('storage:trajectorySettings');
+  await trajectorySettings.load();
+  BootSteps.mark('storage:trajectorySettings');
   // fa_ui's provider UI resolves named keys through the app's chain
   // (dart-defines → saved keys → .env), exactly like the connection form.
   FaUiHost.keyResolver = (name) => settingsKeyEnv(name, sessionKeys);
@@ -406,6 +419,10 @@ Future<BootStores> loadBootStores(
   BootSteps.begin('storage:networkMode');
   NetworkModeController? networkMode;
   NetworkSessionManager? networkSessions;
+  // The network plane also carries the HOST-SESSION ADOPTION (gh-2657): a
+  // host-only build still takes its identity from the AIIN host, so the
+  // plane object exists — but `accountNetworkSync` is off for the missing
+  // relay routes and the Networks/Devices/Channels surfaces are hidden.
   if (productConfig.isStock ||
       productConfig.featureFlags.contains('faNetwork')) {
     if (!productConfig.isStock &&
@@ -422,6 +439,9 @@ Future<BootStores> loadBootStores(
       wallet: networkWallet,
       httpClient: createPlatformHttpClient(),
       pendingStore: FilePendingOAuthStore(env),
+      // `channels: host-only` means no relay plane: never ask for
+      // `/api/networks/mine` (it 404s on every start otherwise).
+      accountNetworkSync: !productConfig.hostOnlyChannels,
     );
     // A mobile browser handoff can relaunch the process after the dialog and
     // its in-flight Future are gone. Resume that callback BEFORE the ordinary
@@ -467,6 +487,7 @@ Future<BootStores> loadBootStores(
     taskModels: taskModels,
     onDeviceConfig: onDeviceConfig,
     imagePreviews: imagePreviews,
+    trajectorySettings: trajectorySettings,
     networkWallet: networkWallet,
     networkMode: networkMode,
     networkSessions: networkSessions,
@@ -484,8 +505,6 @@ Future<void> _restoreNetworkAccountAtBoot(
 }) async {
   final adopt = productConfig.hostConnection?.sessionAdopt;
   final storage = hostSessionBridge ?? platformHostSessionBridge;
-  // gh-2683: the rotation write-back sink, shared by adoption and by
-  // re-attaching for a persisted adopted account (below).
   final hostWriter = adopt == null
       ? null
       : (String access, String refresh) => storage.write(
@@ -494,33 +513,57 @@ Future<void> _restoreNetworkAccountAtBoot(
           access: access,
           refresh: refresh,
         );
+  await _resumeNetworkAccountAtBoot(
+    networkSessions,
+    productConfig: productConfig,
+    hostSessionBridge: hostSessionBridge,
+    hostWriter: hostWriter,
+  );
+  await _adoptHostNetworkAccountAtBoot(
+    networkSessions,
+    productConfig: productConfig,
+    hostSessionBridge: hostSessionBridge,
+    hostWriter: hostWriter,
+  );
+  await _repairHostNetworkAccountAtBoot(
+    networkSessions,
+    productConfig: productConfig,
+    hostSessionBridge: hostSessionBridge,
+    hostWriter: hostWriter,
+  );
+}
+
+Future<void> _resumeNetworkAccountAtBoot(
+  NetworkSessionManager networkSessions, {
+  required FaProductConfig productConfig,
+  required HostSessionBridge? hostSessionBridge,
+  required void Function(String access, String refresh)? hostWriter,
+}) async {
   final resumed = await networkSessions.resumeOAuthSignInFromInitialLink();
-  if (!resumed) {
-    // gh-2683 rework: a wallet account adopted from the host session by a
-    // PREVIOUS run keeps its write-back across restarts — the restore
-    // below may rotate the persisted expired pair, so the sink must be
-    // in place BEFORE restoreAccount() runs. A mismatched bridge pair (or
-    // a stock product) never writes; an OAuth resume never reaches here.
-    if (hostWriter != null) {
-      try {
-        reattachAdoptedHostSessionWriter(
-          productConfig: productConfig,
-          sessions: networkSessions,
-          onRotated: hostWriter,
-          bridge: hostSessionBridge,
-        );
-      } on Object catch (e) {
-        AppLog.i('fa_network', 'host-session writer reattach skipped: $e');
-      }
+  if (resumed) return;
+  // A previously adopted account keeps its rotation write-back across
+  // restarts; install the sink BEFORE restoreAccount() can rotate it.
+  if (hostWriter != null) {
+    try {
+      reattachAdoptedHostSessionWriter(
+        productConfig: productConfig,
+        sessions: networkSessions,
+        onRotated: hostWriter,
+        bridge: hostSessionBridge,
+      );
+    } on Object catch (e) {
+      AppLog.i('fa_network', 'host-session writer reattach skipped: $e');
     }
-    await networkSessions.restoreAccount();
   }
-  // gh-2657: a host-only product has no reachable in-app sign-in — every
-  // entry to the dialog is gated behind `networksVisible`, which is false
-  // on host-only channels. When the profile declares `sessionAdopt` and
-  // this manager still has no identity, adopt the HOST app's persisted
-  // session as the network account; the ordinary refresh cycle then owns
-  // it. Absent section / closed gates → stock behavior, untouched.
+  await networkSessions.restoreAccount();
+}
+
+Future<void> _adoptHostNetworkAccountAtBoot(
+  NetworkSessionManager networkSessions, {
+  required FaProductConfig productConfig,
+  required HostSessionBridge? hostSessionBridge,
+  required void Function(String access, String refresh)? hostWriter,
+}) async {
   try {
     final adopted = await maybeAdoptHostNetworkSession(
       productConfig: productConfig,
@@ -533,18 +576,37 @@ Future<void> _restoreNetworkAccountAtBoot(
       'adopted the host app session as the network account '
           '(${adopted.login})',
     );
-    // gh-2683: persist every rotated pair back to the host session keys
-    // (the same bridge storage the pair was adopted from), so the host's
-    // own refresh never sees a stale refresh token. Only the adopted
-    // account carries this sink — stock/no-adoption flows never write.
     await networkSessions.adoptAccount(adopted, onRotated: hostWriter);
-    // Fresh-token check + best-effort membership sync, exactly like the
-    // ordinary wallet restore above. An adopted EXPIRED access token
-    // (gh-2683) takes the ordinary refresh path right here — exactly one
-    // rotation, whose result the write-back above persists to the host.
     await networkSessions.restoreAccount();
   } on Object catch (e) {
     AppLog.i('fa_network', 'host-session adoption skipped: $e');
+  }
+}
+
+Future<void> _repairHostNetworkAccountAtBoot(
+  NetworkSessionManager networkSessions, {
+  required FaProductConfig productConfig,
+  required HostSessionBridge? hostSessionBridge,
+  required void Function(String access, String refresh)? hostWriter,
+}) async {
+  // A terminally rejected wallet pair must not mask a live host session.
+  try {
+    final repaired = await maybeRepairHostNetworkSession(
+      productConfig: productConfig,
+      sessions: networkSessions,
+      bridge: hostSessionBridge,
+    );
+    if (repaired == null) return;
+    AppLog.i(
+      'fa_network',
+      'wallet pair terminally rejected — re-adopting the host session '
+          '(${repaired.login})',
+    );
+    await networkSessions.dropRejectedAccount();
+    await networkSessions.adoptAccount(repaired, onRotated: hostWriter);
+    await networkSessions.restoreAccount();
+  } on Object catch (e) {
+    AppLog.i('fa_network', 'host-session repair skipped: $e');
   }
 }
 
@@ -607,6 +669,12 @@ Future<ThemePackStore> _configureBootTheme(
       InstalledThemePack(spec: spec, wallpaperBytes: null),
     );
   }
+  final direction = productConfig.themeDirection;
+  if (direction != null) {
+    await themeController.setVisualDirection(
+      FaVisualDirection.values.asNameMap()[direction]!,
+    );
+  }
   final selectedPack = themePacks.byId(productConfig.themePackId);
   if (productConfig.themePackId != null && selectedPack == null) {
     throw const FormatException('declared host themePackId was not provided');
@@ -634,7 +702,10 @@ Future<ThemePackStore> _configureBootTheme(
 /// analytics instance for the routes stage (`MyApp`'s navigator observer).
 Future<FirebaseAnalytics?> bootTelemetry() async {
   final analytics = _initAnalytics();
-  AppAnalytics.installFirebase(analytics);
+  AppAnalytics.installFirebase(
+    analytics,
+    fallback: ProductAnalyticsBridge.instance.track,
+  );
   AppAnalytics.instance.appStart(analyticsAvailable: analytics != null);
   // The fa_ui chat widgets report through FaChatHost.track — route those
   // events into the app's analytics facade.

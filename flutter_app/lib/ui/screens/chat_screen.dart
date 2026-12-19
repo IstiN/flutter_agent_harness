@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
@@ -24,6 +25,7 @@ import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:fa/services/agent_network_transport.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/codemie_sso_flow.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/dap_enrollment_service.dart';
@@ -32,6 +34,8 @@ import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/project_mount_flow.dart' show visibleFolderRoot;
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/services/speech_service.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/screens/settings.dart';
@@ -233,6 +237,8 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
+  late final fa_ui.FaChatSpeech _chatSpeech;
+
   @override
   void initState() {
     super.initState();
@@ -240,6 +246,29 @@ class _ChatScreenState extends State<ChatScreen> {
     widget.service.chatImageNotice.addListener(_onImageNoticeChanged);
     _installAppLauncher();
     _installDynamicHosts();
+    _installSpeech();
+  }
+
+  void _installSpeech() {
+    _chatSpeech = ServiceChatSpeech(() => widget.manager.active?.service);
+    fa_ui.FaChatHost.speech = _chatSpeech;
+    fa_ui.FaChatHost.mediaDownloader = saveChatMediaFile;
+  }
+
+  void _uninstallSpeech() {
+    if (identical(fa_ui.FaChatHost.mediaDownloader, saveChatMediaFile)) {
+      fa_ui.FaChatHost.mediaDownloader = null;
+    }
+    if (identical(fa_ui.FaChatHost.speech, _chatSpeech)) {
+      fa_ui.FaChatHost.speech = null;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = TrajectorySettingsScope.maybeOf(context);
+    if (store != null) widget.service.attachTrajectorySettingsStore(store);
   }
 
   @override
@@ -248,6 +277,7 @@ class _ChatScreenState extends State<ChatScreen> {
     widget.service.chatImageNotice.removeListener(_onImageNoticeChanged);
     _uninstallAppLauncher();
     _uninstallDynamicHosts();
+    _uninstallSpeech();
     super.dispose();
   }
 
@@ -289,6 +319,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Session switch: the rebuild below hands the shared screen the new
     // active service; it re-subscribes and re-syncs in place.
     _installAppLauncher();
+    fa_ui.FaChatHost.speech ??= _chatSpeech;
     if (mounted) setState(() {});
   }
 
@@ -387,6 +418,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
     }
+    if (!mounted) return;
     unawaited(
       pushJsApp(
         context,
@@ -446,8 +478,12 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final service = widget.service;
+    final trajectoryEnabled =
+        TrajectorySettingsScope.maybeOf(context)?.enabled ??
+        service.trajectoryEnabled;
     return fa_ui.FaChatScreen(
       service: service,
+      features: fa_ui.FaChatFeatures(trajectory: trajectoryEnabled),
       title: widget.sessionTitle ?? context.l10n.appTitle,
       noticeBanner: _imageNoticeBanner,
       dynamicWidgetTileBuilder: _buildDynamicTile,
@@ -498,6 +534,7 @@ class _ChatScreenState extends State<ChatScreen> {
           sessionFolder: service.currentSessionCwd,
           fsRevision: service.fsRevision,
           onProjectMountChanged: service.refreshProjectMountPrompt,
+          speak: fileSpeechFor(service),
         ),
         // The wide docked panel previews inline; the narrow end drawer
         // pushes the preview route.
@@ -648,3 +685,8 @@ void _openSystemSettings(String permission) {
     ),
   );
 }
+
+
+/// Saves a chat media asset through the browser/app save flow.
+Future<bool> saveChatMediaFile(String name, Uint8List bytes) =>
+    saveDriveFile(name, bytes);

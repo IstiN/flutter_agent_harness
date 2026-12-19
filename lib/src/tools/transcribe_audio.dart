@@ -26,6 +26,7 @@ import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
 import '../cancel_token.dart';
 import '../env/execution_env.dart';
+import '../model_roles/media_model_slots.dart';
 import '../spill/spill.dart';
 import '../types.dart';
 import 'transcript_document.dart';
@@ -134,6 +135,7 @@ final class TranscribeAudioConfig {
     this.output = TranscriptionOutputMode.inline,
     this.maxInlineBytes = defaultTranscribeMaxInlineBytes,
     this.providerKind,
+    this.wire = TranscriptionWire.whisperMultipart,
   });
 
   /// Transcription model id, e.g. `whisper-1` (OpenAI) or `whisper-large-v3`
@@ -179,6 +181,11 @@ final class TranscribeAudioConfig {
 
   /// Provider adapter family; inferred from the host when null.
   final TranscriptionProviderKind? providerKind;
+
+  /// HTTP request dialect. The default keeps the legacy multipart Whisper
+  /// request byte-for-byte; chat-completions audio uses one non-streaming
+  /// JSON request with an `input_audio` content part.
+  final TranscriptionWire wire;
 
   /// Whether the effective wire format should be verbose_json.
   bool get wantsDocument =>
@@ -328,6 +335,129 @@ String _transcriptFromBody(String body) {
   return body.trim();
 }
 
+/// OpenAI `input_audio.format` from a validated audio file name. WebM is
+/// explicitly audio here even though the same extension can contain video.
+String transcribeAudioFormat(String filename) {
+  final clean = filename.split('?').first.split('#').first;
+  final dot = clean.lastIndexOf('.');
+  final extension = dot < 0 ? '' : clean.substring(dot + 1).toLowerCase();
+  return supportedAudioExtensions.contains(extension) ? extension : 'webm';
+}
+
+String _chatCompletionTranscript(String body) {
+  final content = _transcriptMessageContent(body);
+  if (content is String) return content.trim();
+  if (content is List) {
+    final text = content
+        .whereType<Map>()
+        .where(_isTranscriptTextPart)
+        .map((part) => part['text'] as String)
+        .join();
+    if (text.isNotEmpty) return text.trim();
+  }
+  throw StateError(
+    'Transcription chat-completions assistant message contains no text.',
+  );
+}
+
+bool _isTranscriptTextPart(Map part) =>
+    part['text'] is String &&
+    (part['type'] == null ||
+        part['type'] == 'text' ||
+        part['type'] == 'output_text');
+
+Object? _transcriptMessageContent(String body) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on FormatException {
+    throw StateError(
+      'Transcription chat-completions endpoint returned non-JSON content.',
+    );
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw StateError(
+      'Transcription chat-completions response must be a JSON object.',
+    );
+  }
+  final choices = decoded['choices'];
+  if (choices is! List || choices.isEmpty || choices.first is! Map) {
+    throw StateError(
+      'Transcription chat-completions response has no assistant message.',
+    );
+  }
+  final message = (choices.first as Map)['message'];
+  if (message is! Map) {
+    throw StateError(
+      'Transcription chat-completions response has no assistant message.',
+    );
+  }
+  return message['content'];
+}
+
+Future<String> _transcribeChatCompletions(
+  TranscribeAudioConfig config,
+  Uint8List bytes,
+  String filename,
+  String? language,
+  String? prompt,
+) async {
+  final content = <Map<String, Object?>>[
+    if ((language?.isNotEmpty ?? false) || (prompt?.isNotEmpty ?? false))
+      {
+        'type': 'text',
+        'text': [
+          if (language?.isNotEmpty ?? false)
+            'Transcribe the audio in language $language.',
+          if (prompt?.isNotEmpty ?? false) prompt!,
+          'Return only the transcript.',
+        ].join(' '),
+      },
+    {
+      'type': 'input_audio',
+      'input_audio': {
+        'data': base64Encode(bytes),
+        'format': transcribeAudioFormat(filename),
+      },
+    },
+  ];
+  final request =
+      http.Request(
+          'POST',
+          Uri.parse('${_endpointBase(config.baseUrl)}/chat/completions'),
+        )
+        ..headers['authorization'] = 'Bearer ${config.apiKey}'
+        ..headers['content-type'] = 'application/json'
+        ..body = jsonEncode({
+          'model': config.modelId,
+          'stream': false,
+          'messages': [
+            {'role': 'user', 'content': content},
+          ],
+        });
+  final client = config.httpClient ?? http.Client();
+  final http.Response response;
+  try {
+    response = await http.Response.fromStream(await client.send(request));
+  } finally {
+    if (config.httpClient == null) client.close();
+  }
+  if (response.statusCode != 200) {
+    _throwHttpError(response.statusCode, response.body, config.apiKey);
+  }
+  return _redactSecret(_chatCompletionTranscript(response.body), config.apiKey);
+}
+
+/// Transcribes one payload with [config]. Shared by `transcribe_audio` and
+/// the Flutter composer's microphone-to-draft path.
+Future<String> transcribeAudioWithConfig(
+  TranscribeAudioConfig config, {
+  required Uint8List bytes,
+  required String filename,
+  String? language,
+  String? prompt,
+}) => _transcribe(config, bytes, filename, language, prompt);
+
 /// HTTP failure classes for sanitized, distinguishable errors (AC9).
 String _httpErrorLabel(int statusCode) {
   if (statusCode == 401 || statusCode == 403) return ', authentication failed';
@@ -396,6 +526,15 @@ Future<String> _transcribe(
   String? language,
   String? prompt,
 ) async {
+  if (config.wire == TranscriptionWire.chatCompletionsAudio) {
+    return _transcribeChatCompletions(
+      config,
+      bytes,
+      filename,
+      language,
+      prompt,
+    );
+  }
   final client = config.httpClient ?? http.Client();
   final http.Response response;
   try {
@@ -892,6 +1031,16 @@ AgentTool transcribeAudioTool(
         path,
         cancelToken: cancelToken,
       );
+
+      if (config.wire == TranscriptionWire.chatCompletionsAudio &&
+          (config.responseFormat != TranscriptionResponseFormat.json ||
+              config.wantsDocument)) {
+        throw StateError(
+          'transcribe_audio: chatCompletionsAudio supports plain JSON text '
+          'responses only; Whisper timestamp/response-format options require '
+          'whisperMultipart',
+        );
+      }
 
       final adapter = TranscriptionAdapter.forConfig(config);
       final baseUrl = _endpointBase(config.baseUrl);

@@ -15,9 +15,12 @@
 /// shell must re-resolve the slot — without any further interaction.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/network/key_wallet.dart';
+import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
@@ -35,6 +38,8 @@ import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+
+import '../network/fakes.dart';
 
 AgentService _service(ExecutionEnv env) => AgentService(
   agent: Agent(
@@ -74,6 +79,32 @@ AgentService _service(ExecutionEnv env) => AgentService(
   ),
 );
 
+Future<NetworkSessionManager> _refreshRejectedManager({
+  int status = 401,
+}) async {
+  final wallet = await KeyWallet.load(MemoryWalletBackend());
+  await wallet.saveAccount(
+    WalletAccount(
+      provider: 'google',
+      login: 'a@b.dev',
+      displayName: 'Alice',
+      accessToken: '[REDACTED:Sensitive-Value]',
+      refreshToken: '[REDACTED:Sensitive-Value]',
+      accessExpiresAt: DateTime.utc(2026, 2, 1, 11),
+      refreshExpiresAt: DateTime.utc(2026, 3, 1),
+    ),
+  );
+  final manager = NetworkSessionManager(
+    baseUrl: Uri.parse('https://example.com'),
+    wallet: wallet,
+    httpClient: FakeHttpClient()..respond(status, body: '{"error":"rejected"}'),
+    wsConnector: FakeWsConnector(),
+    clock: () => DateTime.utc(2026, 2, 1, 12),
+  );
+  expect(await manager.accountClient(), isNull);
+  return manager;
+}
+
 /// Pumps the wide shell for a drive-enabled product whose provider comes
 /// from [extensionId] (default: the built-in reference `example-drive`,
 /// registered into the app bridge at build time). Selects the Drive rail
@@ -93,6 +124,7 @@ pumpDriveShell(
   DriveSyncWiring? syncWiring,
   bool driveSyncProduct = false,
   FaProductConfig? productConfig,
+  NetworkSessionManager? networkSessions,
 }) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
@@ -145,7 +177,11 @@ pumpDriveShell(
         productConfig: product,
         child: DriveSyncScope(wiring: syncWiring, child: child!),
       ),
-      home: WideLayoutShell(manager: manager, driveStore: Future.value(store)),
+      home: WideLayoutShell(
+        manager: manager,
+        networkSessions: networkSessions,
+        driveStore: Future.value(store),
+      ),
     ),
   );
   await tester.pump();
@@ -434,6 +470,192 @@ void main() {
       expect(launcher.launches, isEmpty);
     },
   );
+
+  testWidgets('terminal refresh rejection blocks the shell for host OAuth', (
+    tester,
+  ) async {
+    final launcher = _RecordingUrlLauncher();
+    final previousLauncher = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previousLauncher);
+    final manager = await _refreshRejectedManager();
+    expect(manager.sessionTerminallyRejected, isTrue);
+    final product = FaProductConfig.fromJson(<String, Object?>{
+      'productId': 'host-gate',
+      'displayName': 'AIIN',
+      'channels': 'host-only',
+      'apiEndpoint': 'https://api.aiin.by/v1',
+      'authEndpoint': 'https://auth.aiin.by/authorize',
+      'featureFlags': ['drive'],
+      'signInUrl': 'https://www.aiin.by/app/?return=%2Fagent%2F',
+      'hostConnection': {
+        'baseUrl': 'https://api.aiin.by/v1',
+        'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+        'defaultModel': 'aiin/aiin_flash',
+      },
+      'drive': {'provider': 'jsr', 'extensionId': 'example-drive'},
+    });
+
+    await pumpDriveShell(
+      tester,
+      productConfig: product,
+      networkSessions: manager,
+    );
+
+    expect(
+      find.byKey(const ValueKey('hostSessionExpiredGate')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('hostSessionExpiredSignIn')));
+    await tester.pump();
+    expect(launcher.launches, hasLength(1));
+    expect(
+      launcher.launches.single.$1,
+      'https://www.aiin.by/app/?return=%2Fagent%2F',
+    );
+    expect(launcher.launches.single.$2.webOnlyWindowName, '_self');
+  });
+
+  testWidgets('a transient refresh failure never blocks the shell', (
+    tester,
+  ) async {
+    final manager = await _refreshRejectedManager(status: 500);
+    expect(manager.sessionExpired, isTrue);
+    expect(manager.sessionTerminallyRejected, isFalse);
+    final product = FaProductConfig.fromJson(<String, Object?>{
+      'productId': 'host-gate',
+      'displayName': 'AIIN',
+      'channels': 'host-only',
+      'apiEndpoint': 'https://api.aiin.by/v1',
+      'authEndpoint': 'https://auth.aiin.by/authorize',
+      'featureFlags': ['drive'],
+      'signInUrl': 'https://www.aiin.by/app/?return=%2Fagent%2F',
+      'hostConnection': {
+        'baseUrl': 'https://api.aiin.by/v1',
+        'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+        'defaultModel': 'aiin/aiin_flash',
+      },
+      'drive': {'provider': 'jsr', 'extensionId': 'example-drive'},
+    });
+
+    await pumpDriveShell(
+      tester,
+      productConfig: product,
+      networkSessions: manager,
+    );
+    expect(find.byKey(const ValueKey('hostSessionExpiredGate')), findsNothing);
+  });
+
+  testWidgets('a settled pull never replaces an explicit young empty chat', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final session = await repo.create(
+      const JsonlSessionCreateOptions(id: 'remote-session', cwd: '/work'),
+    );
+    await session.appendMessage(UserMessage.text('from the other device'));
+    shell.persistedSessions = [await session.getMetadata()];
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await tester.pump();
+
+    expect(shell.widget.manager.active?.id, 'product-session');
+    expect(shell.widget.manager.active?.service.messages, isEmpty);
+    expect(
+      shell.widget.manager.sessions.map((session) => session.id),
+      isNot(contains('remote-session')),
+    );
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+  });
+
+  testWidgets('a settled pull reloads the matching active metadata', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final session = await repo.create(
+      const JsonlSessionCreateOptions(id: 'product-session', cwd: '/work'),
+    );
+    await session.appendMessage(UserMessage.text('remote update'));
+    final metadata = await session.getMetadata();
+    shell.persistedSessions = [metadata];
+    final transcriptPath = shell.debugSessionDrivePath(metadata);
+    expect(transcriptPath, isNotNull);
+    expect(
+      shell.shouldReloadAfterRemotePaths(metadata, {transcriptPath!}),
+      isTrue,
+    );
+    expect(
+      shell.shouldReloadAfterRemotePaths(metadata, {
+        '$transcriptPath.lease.json',
+        '/drive/sessions/another-chat.jsonl',
+      }),
+      isFalse,
+    );
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await tester.pump();
+
+    expect(shell.widget.manager.active?.id, 'product-session');
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+  });
+
+  testWidgets('a Drive refresh does not cancel an in-flight user open', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final currentService = shell.widget.manager.active!.service;
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final current = await repo.create(
+      const JsonlSessionCreateOptions(id: 'product-session', cwd: '/work'),
+    );
+    await current.appendMessage(UserMessage.text('current transcript'));
+    final target = await repo.create(
+      const JsonlSessionCreateOptions(id: 'remote-session', cwd: '/work'),
+    );
+    await target.appendMessage(UserMessage.text('target transcript'));
+    final currentMetadata = await current.getMetadata();
+    final targetMetadata = await target.getMetadata();
+    shell.persistedSessions = [currentMetadata, targetMetadata];
+
+    final openGate = Completer<void>();
+    FlutterSessionManager.debugOpenSessionGate = (id) =>
+        id == targetMetadata.id ? openGate.future : Future<void>.value();
+    addTearDown(() => FlutterSessionManager.debugOpenSessionGate = null);
+    final userOpen = shell.openPersistedSession(targetMetadata);
+    await tester.pump();
+    expect(shell.pendingOpenId, targetMetadata.id);
+    expect(shell.widget.manager.activeId, currentMetadata.id);
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    expect(shell.pendingOpenId, targetMetadata.id);
+    expect(shell.widget.manager.activeId, currentMetadata.id);
+
+    openGate.complete();
+    await userOpen;
+    await tester.pump();
+    expect(shell.widget.manager.activeId, targetMetadata.id);
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+    currentService.dispose();
+  });
+
+  testWidgets('missing metadata and no active session are quiet skips', (
+    tester,
+  ) async {
+    final (shell, _, _) = await pumpDriveShell(tester);
+    shell.persistedSessions = const [];
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await shell.debugReloadActiveAfterRemoteChange();
+    await shell.widget.manager.closeSession('product-session');
+    await shell.debugReloadActiveAfterRemoteChange();
+
+    expect(shell.widget.manager.active, isNull);
+  });
 }
 
 /// Mock seam for `url_launcher` (the dev dependency

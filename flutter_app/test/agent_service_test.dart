@@ -8,6 +8,7 @@ import 'package:fa/prompts.g.dart';
 import 'package:fa/sandbox/sandbox_registry.dart';
 import 'package:fa/analytics/product_analytics_bridge.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/agent_service_custom_tools.dart';
 import 'package:fa_ui/fa_ui.dart' show FaUiHost;
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/project_mount_env.dart' show SessionCwd;
@@ -403,6 +404,22 @@ Agent _createAgent(
 
 void main() {
   group('AgentService', () {
+    test(
+      'custom tools start is idempotent on the stock product profile',
+      () async {
+        final env = MemoryExecutionEnv();
+        final service = AgentService(
+          agent: _createAgent(_singleTextResponse('ok')),
+          env: env,
+          sessionsRoot: '/sessions',
+        );
+        service.startCustomTools();
+        service.startCustomTools();
+        await service.disposeCustomTools();
+        service.dispose();
+      },
+    );
+
     test(
       'a pre-constructed agent keeps its custom system prompt on send',
       () async {

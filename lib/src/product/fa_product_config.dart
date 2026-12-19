@@ -4,9 +4,45 @@ import 'dart:developer' as developer;
 import 'package:crypto/crypto.dart';
 
 import '../drive/drive_config.dart';
-import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
+import '../model_roles/media_model_slots.dart'
+    show
+        TranscriptionWire,
+        mediaModelSlotIds,
+        transcriptionWireFromName,
+        transcriptionWireNames;
 import '../model_roles/roles_config.dart' show modelRoleIds;
 import 'fa_product_svg_icon.dart';
+
+/// Resolves additive product text translations without changing the scalar
+/// fallback consumed by older hosts: exact locale, language, English,
+/// scalar fallback, then the first declared translation.
+String resolveFaProductLabel(
+  String fallback,
+  Map<String, String> translations,
+  String? locale,
+) {
+  String? translation(String tag) {
+    for (final entry in translations.entries) {
+      if (entry.key.toLowerCase() == tag) return entry.value;
+    }
+    return null;
+  }
+
+  if (locale != null && locale.isNotEmpty) {
+    final normalized = locale.replaceAll('_', '-');
+    final exact = translation(normalized.toLowerCase());
+    if (exact != null) return exact;
+    final dash = normalized.indexOf('-');
+    if (dash > 0) {
+      final language = translation(normalized.substring(0, dash).toLowerCase());
+      if (language != null) return language;
+    }
+  }
+  final english = translation('en');
+  if (english != null) return english;
+  if (fallback.isNotEmpty) return fallback;
+  return translations.values.firstOrNull ?? fallback;
+}
 
 /// One validated, build-time action rendered after the product brand.
 final class FaProductHeaderLink {
@@ -14,10 +50,17 @@ final class FaProductHeaderLink {
     required this.label,
     required this.url,
     this.icon,
+    this.labelI18n = const {},
   });
 
   final String label;
   final Uri url;
+
+  /// Optional locale-to-label overrides; [label] remains the default.
+  final Map<String, String> labelI18n;
+
+  String labelFor(String? locale) =>
+      resolveFaProductLabel(label, labelI18n, locale);
 
   /// The only declarative icon currently supported is `open_in_new`.
   final String? icon;
@@ -62,6 +105,7 @@ const Set<String> faProductRailIconNames = {
   'storefront',
   'support_agent',
   'terminal',
+  'vpn_key',
   'work',
 };
 
@@ -98,13 +142,52 @@ final class FaProductRailBrand extends FaProductRailEntry {
 
 /// A custom icon+label entry opening an external HTTP(S) URL.
 final class FaProductRailLink extends FaProductRailEntry {
-  const FaProductRailLink({required this.label, required this.url, this.icon});
+  const FaProductRailLink({
+    required this.label,
+    required this.url,
+    this.icon,
+    this.labelI18n = const {},
+  });
 
   final String label;
   final Uri url;
 
+  /// Optional locale-to-label overrides; [label] remains the default.
+  final Map<String, String> labelI18n;
+
+  String labelFor(String? locale) =>
+      resolveFaProductLabel(label, labelI18n, locale);
+
   /// One of [faProductRailIconNames]; null renders icon-less.
   final String? icon;
+}
+
+/// A live host-balance row: the shell reads `{hostConnection.baseUrl}/balance`
+/// with the adopted host session (the JWT never leaves Dart) and shows the
+/// amount in the wide rail and in the narrow More sheet. The tap opens
+/// [topUpUrl] — the host's purchase page — in the external browser. Stock
+/// profiles declare no such entry, render nothing and never fetch.
+final class FaProductRailBalance extends FaProductRailEntry {
+  const FaProductRailBalance({
+    required this.topUpUrl,
+    this.title,
+    this.icon,
+    this.appId,
+  });
+
+  /// Optional row label; the shell falls back to `Balance` when omitted.
+  final String? title;
+
+  /// One of [faProductRailIconNames]; null uses the payments glyph.
+  final String? icon;
+
+  /// Absolute http(s) purchase page opened by the top-up tap.
+  final Uri topUpUrl;
+
+  /// Optional bundled JSR app to open on the balance tap (the host's balance
+  /// mini app: packages + top-up history). When null the tap opens
+  /// [topUpUrl] externally instead.
+  final String? appId;
 }
 
 /// The stock session-filter group (All/Unread/Local/Networks/Channels/
@@ -155,11 +238,24 @@ final class FaProductSvgIconRef extends FaProductRailIcon {
 final class FaProductRailApp extends FaProductRailEntry {
   const FaProductRailApp({
     required this.appId,
+    this.title,
+    this.titleI18n = const {},
     this.dock = FaProductPanelDock.auto,
     this.icon,
+    this.present = false,
   });
 
   final String appId;
+
+  /// Optional display label before the installed app's manifest is loaded.
+  final String? title;
+
+  /// Optional locale-to-title overrides; [title] remains the default.
+  final Map<String, String> titleI18n;
+
+  String? titleFor(String? locale) => title == null && titleI18n.isEmpty
+      ? null
+      : resolveFaProductLabel(title ?? '', titleI18n, locale);
 
   /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
   /// is also the value for an omitted `dock` field.
@@ -167,6 +263,10 @@ final class FaProductRailApp extends FaProductRailEntry {
 
   /// Null renders icon-less (like rail links).
   final FaProductRailIcon? icon;
+
+  /// Open the JSR app through the standard Apps presentation (icon, pin,
+  /// fullscreen and app actions) instead of the dock-specific panel chrome.
+  final bool present;
 }
 
 /// One declarative embedded Flutter module (gh-2620 `flutterApps`): the
@@ -230,10 +330,14 @@ final class FaProductConfig {
     required this.displayName,
     this.agentName = 'Fa',
     this.webTools,
+    this.customTools = const <CustomToolConfig>[],
+    this.providerKeyAllowlist = const <String>{},
+    this.providerKeyReadOnly = const <String>{},
     this.description = '',
     this.brandAssets = const {},
     this.themePackId,
     this.themePack,
+    this.themeDirection,
     this.authEndpoint,
     this.apiEndpoint,
     this.driveEndpoint,
@@ -246,6 +350,7 @@ final class FaProductConfig {
     this.logoClick = FaProductLogoClick.chat,
     this.rail,
     this.flutterApps = const <FaProductFlutterApp>[],
+    this.bundledApps = const <String>[],
     this.panelMode = FaProductPanelMode.auto,
     this.featureFlags = const {},
     this.driveAliases = const {},
@@ -255,8 +360,10 @@ final class FaProductConfig {
     this.signInUrl,
     this.channels,
     this.themePicker,
+    this.wallpaperEnabled = true,
     this.driveConfig,
     this.driveSyncConfig,
+    this.driveAutoResolve = false,
   }) : _stock = false;
 
   const FaProductConfig._stock()
@@ -264,10 +371,15 @@ final class FaProductConfig {
       displayName = 'Fa',
       agentName = 'Fa',
       webTools = null,
+      customTools = const <CustomToolConfig>[],
+      providerKeyAllowlist = const <String>{},
+      providerKeyReadOnly = const <String>{},
       description = 'Fa — Flutter Agent Harness: coding agent in your browser.',
       brandAssets = const {},
       themePackId = null,
       themePack = null,
+      themeDirection = null,
+      wallpaperEnabled = true,
       authEndpoint = null,
       apiEndpoint = null,
       driveEndpoint = null,
@@ -280,6 +392,7 @@ final class FaProductConfig {
       logoClick = FaProductLogoClick.chat,
       rail = null,
       flutterApps = const <FaProductFlutterApp>[],
+      bundledApps = const <String>[],
       panelMode = FaProductPanelMode.auto,
       featureFlags = const {},
       driveAliases = const {},
@@ -291,6 +404,7 @@ final class FaProductConfig {
       themePicker = null,
       driveConfig = null,
       driveSyncConfig = null,
+      driveAutoResolve = false,
       _stock = true;
 
   /// Default Fa identity. No profile file is required to retain this behavior.
@@ -310,6 +424,19 @@ final class FaProductConfig {
   /// stock DuckDuckGo/Brave/Tavily chain and client-side fetch.
   final FaHostWebTools? webTools;
 
+  /// Product-owned JSR tools registered deferred through `others`. Only
+  /// these compact declarations live in the product profile; implementation
+  /// and endpoint knowledge stay in the bundled module.
+  final List<CustomToolConfig> customTools;
+
+  /// Settings Keys visibility: empty allowlist preserves the stock "show
+  /// all" behavior. Names are lowercase for case-insensitive matching.
+  final Set<String> providerKeyAllowlist;
+
+  /// Visible provider keys whose values are host-managed: Settings renders
+  /// their source/status without Set/Delete actions.
+  final Set<String> providerKeyReadOnly;
+
   final String description;
 
   /// Logical asset slot (`icon192`, `icon512`, `favicon`, `splash`, …) to a
@@ -317,6 +444,10 @@ final class FaProductConfig {
   final Map<String, String> brandAssets;
   final String? themePackId;
   final Map<String, Object?>? themePack;
+
+  /// Optional profile-owned visual direction (`glass`, `nebula`, `graphite`,
+  /// `porcelain`). Applied at boot independently of the brightness choice.
+  final String? themeDirection;
   final Uri? authEndpoint;
   final Uri? apiEndpoint;
   final Uri? driveEndpoint;
@@ -363,9 +494,23 @@ final class FaProductConfig {
   bool get railHasSessionFilters =>
       rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
 
+  /// The declared host-balance row, if any (null on stock profiles — the
+  /// shell then renders nothing and never fetches `/balance`).
+  FaProductRailBalance? get railBalance {
+    for (final entry in rail ?? const <FaProductRailEntry>[]) {
+      if (entry is FaProductRailBalance) return entry;
+    }
+    return null;
+  }
+
   /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
   /// and undeclared profiles — the block is build-time only (I3).
   final List<FaProductFlutterApp> flutterApps;
+
+  /// JSR app ids bundled under `assets/apps/<id>` and seeded into the
+  /// product's ordinary Apps directory. These remain real manifest/widget
+  /// applications — never embedded Flutter modules or runtime downloads.
+  final List<String> bundledApps;
 
   /// The panel mode (gh-2620 `panels`): stock and undeclared = [FaProductPanelMode.auto].
   final FaProductPanelMode panelMode;
@@ -422,6 +567,14 @@ final class FaProductConfig {
   /// Whether [themePicker] locks the Theme page to the profile pack.
   bool get themePickerLocked => themePicker == 'profile-locked';
 
+  /// Keeps the profile pack but exposes System/Light/Dark brightness only.
+  bool get themePickerBrightnessOnly => themePicker == 'profile-brightness';
+
+  /// Whether the active or remembered theme-pack wallpaper may paint behind
+  /// Apps and chat. Branded opaque products can disable it without changing
+  /// stock Fa or wallpaper-capable packs.
+  final bool wallpaperEnabled;
+
   /// Whether on-device (WebLLM / transformers.js) models surface in the
   /// product's model-selection UI (gh-2556): the provider pickers, the
   /// on-device provider rows and the downloaded-models quick start. Stock
@@ -429,6 +582,18 @@ final class FaProductConfig {
   /// with the `onDeviceModels` feature flag — absent, they stay hidden.
   bool get onDeviceModelsEnabled =>
       _stock || featureFlags.contains('onDeviceModels');
+
+  /// Whether Settings hides tool rows whose capability is absent. This is an
+  /// explicit product opt-in: stock Fa and profiles without the flag retain
+  /// the explanatory unavailable rows, including their retry affordances.
+  bool get settingsHideUnavailableTools =>
+      featureFlags.contains('settingsHideUnavailableTools');
+
+  /// The product default for trajectory capture. Stock Fa keeps its legacy
+  /// ON behavior; branded profiles opt in with `trajectory`. A persisted
+  /// user choice overrides this default in the app.
+  bool get trajectoryEnabledByDefault =>
+      _stock || featureFlags.contains('trajectory');
 
   /// The drive-provider reference (gh-2573 v4), parsed from the profile's
   /// `drive:` block: `{ provider: "jsr", extensionId, cacheBudgetBytes }` —
@@ -442,6 +607,12 @@ final class FaProductConfig {
   /// over the AIN platform routes). Null when absent or dropped as
   /// malformed (parse warnings per the gh-2567 conventions).
   final FaDriveSyncConfig? driveSyncConfig;
+
+  /// Opt-in safe conflict handling for products whose Drive UX has no manual
+  /// version picker. Stock Fa and profiles without this boolean keep the
+  /// manual conflict API/UI. The engine still preserves both versions before
+  /// selecting a deterministic winner.
+  final bool driveAutoResolve;
 
   /// Files = Drive sync is active only when the profile BOTH declares a
   /// usable `driveSync:` block AND opts in with the `driveSync` feature
@@ -654,10 +825,18 @@ final class FaProductConfig {
     final themePicker = _catalogPolicy(
       json['themePicker'],
       name: 'themePicker',
-      allowed: const {'profile-locked'},
+      allowed: const {'profile-locked', 'profile-brightness'},
       requires: themePackId != null,
       requirement: 'themePackId',
     );
+    final rawWallpaperEnabled = json['wallpaperEnabled'];
+    if (rawWallpaperEnabled != null && rawWallpaperEnabled is! bool) {
+      throw const FormatException('wallpaperEnabled must be a boolean');
+    }
+    final rawDriveAutoResolve = json['driveAutoResolve'];
+    if (rawDriveAutoResolve != null && rawDriveAutoResolve is! bool) {
+      throw const FormatException('driveAutoResolve must be a boolean');
+    }
     final rawThemePack = json['themePack'];
     Map<String, Object?>? themePack;
     if (rawThemePack != null) {
@@ -690,6 +869,7 @@ final class FaProductConfig {
         );
       }
     }
+    final providerKeyPolicy = _parseProviderKeyPolicy(json['providerKeys']);
     final config = FaProductConfig(
       productId: productId,
       displayName: displayName,
@@ -697,10 +877,14 @@ final class FaProductConfig {
           ? 'Fa'
           : _text(json['agentName'], 'agentName'),
       webTools: _parseWebTools(json['tools']),
+      customTools: _parseCustomTools(json['customTools']),
+      providerKeyAllowlist: providerKeyPolicy.visible,
+      providerKeyReadOnly: providerKeyPolicy.readOnly,
       description: description,
       brandAssets: Map.unmodifiable(assets),
       themePackId: themePackId,
       themePack: themePack,
+      themeDirection: _parseThemeDirection(json['themeDirection']),
       authEndpoint: endpoint('authEndpoint'),
       apiEndpoint: apiEndpointUri,
       driveEndpoint: endpoint('driveEndpoint'),
@@ -717,6 +901,7 @@ final class FaProductConfig {
       logoClick: logoClick,
       rail: rail,
       flutterApps: flutterApps,
+      bundledApps: _parseStringList(json['bundledApps']),
       panelMode: panelMode,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
@@ -725,17 +910,36 @@ final class FaProductConfig {
       providerCatalog: providerCatalog,
       channels: channels,
       themePicker: themePicker,
+      wallpaperEnabled: rawWallpaperEnabled as bool? ?? true,
       driveConfig: FaDriveConfig.fromJson(json['drive'], onWarning: warn),
       driveSyncConfig: FaDriveSyncConfig.fromJson(
         json['driveSync'],
         onWarning: warn,
       ),
+      driveAutoResolve: rawDriveAutoResolve as bool? ?? false,
       signInUrl: signInUrl,
     );
     if (config.oauthCallback != null && config.authEndpoint == null) {
       throw const FormatException('oauthCallback requires authEndpoint');
     }
     return config;
+  }
+
+  static Map<String, String> _localizedLabels(Object? raw) {
+    if (raw is! Map) return const {};
+    final labels = <String, String>{};
+    for (final entry in raw.entries) {
+      final locale = entry.key;
+      final value = entry.value;
+      if (locale is! String ||
+          !RegExp(r'^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$').hasMatch(locale) ||
+          value is! String ||
+          value.trim().isEmpty) {
+        continue;
+      }
+      labels[locale] = value.trim();
+    }
+    return Map.unmodifiable(labels);
   }
 
   static List<FaProductHeaderLink> _parseHeaderLinks(
@@ -786,7 +990,12 @@ final class FaProductConfig {
       );
       return null;
     }
-    return FaProductHeaderLink(label: label, url: uri, icon: icon as String?);
+    return FaProductHeaderLink(
+      label: label,
+      url: uri,
+      icon: icon as String?,
+      labelI18n: _localizedLabels(entry['labelI18n']),
+    );
   }
 
   static Uri? _headerLinkUri(String text) {
@@ -856,6 +1065,8 @@ final class FaProductConfig {
         return const FaProductRailSessionFilters();
       case 'link':
         return _parseRailLink(entry, index: index, warn: warn);
+      case 'balance':
+        return _parseRailBalance(entry, index: index, warn: warn);
       case 'app':
         return _parseUniqueRailApp(
           entry,
@@ -915,7 +1126,18 @@ final class FaProductConfig {
       where: 'rail[$index] app',
     );
     if (!iconOk) return null;
-    return FaProductRailApp(appId: id, dock: dock, icon: icon);
+    final rawTitle = entry['title'];
+    final title = rawTitle is String && rawTitle.trim().isNotEmpty
+        ? rawTitle.trim()
+        : null;
+    return FaProductRailApp(
+      appId: id,
+      title: title,
+      titleI18n: _localizedLabels(entry['titleI18n']),
+      dock: dock,
+      icon: icon,
+      present: entry['present'] == true,
+    );
   }
 
   /// The rail-app `dock` field: "left"/"right"/"auto" (default auto);
@@ -1157,7 +1379,41 @@ final class FaProductConfig {
       );
       return null;
     }
-    return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+    return FaProductRailLink(
+      label: label,
+      url: uri,
+      icon: icon as String?,
+      labelI18n: _localizedLabels(entry['labelI18n']),
+    );
+  }
+
+  /// One `balance` rail entry: only [FaProductRailBalance.topUpUrl] is
+  /// mandatory — the amount itself is fetched at runtime, never declared in
+  /// the profile. A malformed entry drops with a warning like a bad link.
+  static FaProductRailBalance? _parseRailBalance(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawUrl = entry['topUpUrl'];
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final title = entry['title'];
+    final icon = entry['icon'];
+    final appId = entry['appId'];
+    if (!_validRailBalance(uri, title, icon, appId)) {
+      warn(
+        'product rail[$index] balance dropped: expected an absolute http(s) '
+        'topUpUrl, an optional non-empty title, and an icon from '
+        'faProductRailIconNames',
+      );
+      return null;
+    }
+    return FaProductRailBalance(
+      topUpUrl: uri!,
+      title: title is String ? title.trim() : null,
+      icon: icon as String?,
+      appId: appId is String ? appId.trim() : null,
+    );
   }
 
   /// The `brand` section (gh-2567): today only `logoClick`. Anything
@@ -1469,10 +1725,17 @@ final class CloudIdentity {
 /// One media slot of a [HostConnectionConfig]: the opaque model id the
 /// product's API serves for that modality on the bridged connection.
 final class HostMediaSlotConfig {
-  const HostMediaSlotConfig._({required this.model});
+  const HostMediaSlotConfig._({
+    required this.model,
+    this.wire = TranscriptionWire.whisperMultipart,
+  });
 
   /// Opaque model id (the same rule as [HostConnectionConfig.defaultModel]).
   final String model;
+
+  /// Transcription transport. Omitted for every other media modality and
+  /// for the legacy multipart default.
+  final TranscriptionWire wire;
 }
 
 /// The quota terminal-notice configuration of a [HostConnectionConfig]: the
@@ -1494,6 +1757,177 @@ final class HostQuotaConfig {
 
   /// Optional HTTPS link surfaced with the notice (host profile only).
   final Uri? url;
+}
+
+String? _parseThemeDirection(Object? raw) {
+  if (raw == null) return null;
+  if (raw is! String ||
+      !const {'glass', 'nebula', 'graphite', 'porcelain'}.contains(raw)) {
+    throw const FormatException(
+      'themeDirection must be glass, nebula, graphite or porcelain',
+    );
+  }
+  return raw;
+}
+
+typedef _ProviderKeyPolicy = ({Set<String> visible, Set<String> readOnly});
+
+_ProviderKeyPolicy _parseProviderKeyPolicy(Object? raw) {
+  if (raw == null) {
+    return (visible: const <String>{}, readOnly: const <String>{});
+  }
+  if (raw is! Map) throw const FormatException('providerKeys map');
+  Set<String> names(Object? value, String field) {
+    if (value == null) return const <String>{};
+    if (value is! List || value.length > 32) {
+      throw FormatException('providerKeys.$field must be a list of at most 32');
+    }
+    final result = <String>{};
+    for (final item in value) {
+      if (item is! String ||
+          !RegExp(r'^[A-Za-z0-9._-]{1,64}$').hasMatch(item)) {
+        throw FormatException('providerKeys.$field has an invalid name');
+      }
+      result.add(item.toLowerCase());
+    }
+    return Set.unmodifiable(result);
+  }
+
+  final visible = names(raw['visible'], 'visible');
+  final readOnly = names(raw['readOnly'], 'readOnly');
+  if (visible.isNotEmpty && !visible.containsAll(readOnly)) {
+    throw const FormatException(
+      'providerKeys.readOnly must be a subset of visible',
+    );
+  }
+  return (visible: visible, readOnly: readOnly);
+}
+
+/// One product-owned JSR tool. The initial provider schema contains only
+/// its deferred name; [parameters] and the full description are mounted by
+/// `others` on demand. [module] is a bundled asset, never a remote URL.
+final class CustomToolConfig {
+  const CustomToolConfig._({
+    required this.name,
+    required this.description,
+    required this.module,
+    required this.parameters,
+    required this.discoveryHint,
+    required this.approvalTier,
+  });
+
+  final String name;
+  final String description;
+  final String module;
+  final Map<String, Object?> parameters;
+  final String? discoveryHint;
+
+  /// `read`, `write`, or `exec`; unknown custom tools default to `exec`.
+  final String approvalTier;
+}
+
+List<CustomToolConfig> _parseCustomTools(Object? raw) {
+  if (raw == null) return const <CustomToolConfig>[];
+  if (raw is! List || raw.length > 16) {
+    throw const FormatException('customTools must be a list of at most 16');
+  }
+  final seen = <String>{};
+  final result = <CustomToolConfig>[];
+  for (final item in raw) {
+    if (item is! Map) throw const FormatException('customTools entry map');
+    final name = _customToolName(item, seen);
+    final description = _customToolDescription(item);
+    final module = _customToolModule(item);
+    final schema = _customToolParameters(item);
+    final hint = _customToolHint(item);
+    final tier = _customToolTier(item);
+    result.add(
+      CustomToolConfig._(
+        name: name,
+        description: description,
+        module: module,
+        parameters: Map.unmodifiable(schema),
+        discoveryHint: hint,
+        approvalTier: tier,
+      ),
+    );
+  }
+  return List.unmodifiable(result);
+}
+
+String _customToolName(Map<Object?, Object?> item, Set<String> seen) {
+  final name = item['name'];
+  if (name is! String ||
+      !RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(name) ||
+      !seen.add(name)) {
+    throw const FormatException(
+      'customTools.name must be unique lower snake case (1..64)',
+    );
+  }
+  return name;
+}
+
+String _customToolDescription(Map<Object?, Object?> item) {
+  final description = item['description'];
+  if (description is! String ||
+      description.trim().isEmpty ||
+      description.length > 2000) {
+    throw const FormatException(
+      'customTools.description must be 1..2000 chars',
+    );
+  }
+  return description.trim();
+}
+
+String _customToolModule(Map<Object?, Object?> item) {
+  final module = item['module'];
+  if (module is! String ||
+      !module.startsWith('assets/') ||
+      module.contains('..') ||
+      module.contains('\\') ||
+      !module.endsWith('.js')) {
+    throw const FormatException(
+      'customTools.module must be a bundled assets/*.js path',
+    );
+  }
+  return module;
+}
+
+Map<String, Object?> _customToolParameters(Map<Object?, Object?> item) {
+  final parameters = item['parameters'];
+  if (parameters is! Map || parameters['type'] != 'object') {
+    throw const FormatException(
+      'customTools.parameters must be an object JSON schema',
+    );
+  }
+  final schema = parameters.cast<String, Object?>();
+  try {
+    jsonEncode(schema);
+  } on Object {
+    throw const FormatException('customTools parameters must be JSON');
+  }
+  return schema;
+}
+
+String? _customToolHint(Map<Object?, Object?> item) {
+  final hint = item['discoveryHint'];
+  if (hint != null &&
+      (hint is! String || hint.trim().isEmpty || hint.length > 500)) {
+    throw const FormatException(
+      'customTools.discoveryHint must be 1..500 chars',
+    );
+  }
+  return hint is String ? hint.trim() : null;
+}
+
+String _customToolTier(Map<Object?, Object?> item) {
+  final tier = item['approvalTier'] ?? 'exec';
+  if (tier is! String || !const {'read', 'write', 'exec'}.contains(tier)) {
+    throw const FormatException(
+      'customTools.approvalTier must be read, write or exec',
+    );
+  }
+  return tier;
 }
 
 /// The host-session bridge section of a product profile (issue #2391):
@@ -1584,15 +2018,27 @@ final class HostConnectionConfig {
           );
         }
         final value = entry.value;
-        if (value is! Map ||
-            value.keys.length != 1 ||
-            !value.containsKey('model')) {
+        if (value is! Map || !value.containsKey('model')) {
           throw FormatException(
-            'mediaSlots.${entry.key} must be exactly { "model": <id> }',
+            'mediaSlots.${entry.key} must contain { "model": <id> }',
+          );
+        }
+        final rawWire = value['wire'];
+        final allowedKeys = entry.key == 'transcription'
+            ? const {'model', 'wire'}
+            : const {'model'};
+        if (value.keys.any((key) => !allowedKeys.contains(key)) ||
+            (value.containsKey('wire') &&
+                (rawWire is! String ||
+                    !transcriptionWireNames.contains(rawWire)))) {
+          throw FormatException(
+            'mediaSlots.${entry.key} supports only model'
+            '${entry.key == 'transcription' ? ' and wire (${transcriptionWireNames.join(' / ')})' : ''}',
           );
         }
         slots[entry.key as String] = HostMediaSlotConfig._(
           model: _modelId(value['model'], 'mediaSlots.${entry.key}.model'),
+          wire: transcriptionWireFromName(rawWire),
         );
       }
     }
@@ -1799,4 +2245,14 @@ final class HostSessionAdoptConfig {
 
   /// The host app's persisted refresh-token key.
   final String refreshKey;
+}
+
+bool _validRailBalance(Uri? uri, Object? title, Object? icon, Object? appId) {
+  final validTitle =
+      title == null || (title is String && title.trim().isNotEmpty);
+  final validIcon =
+      icon == null || (icon is String && faProductRailIconNames.contains(icon));
+  final validAppId =
+      appId == null || (appId is String && appId.trim().isNotEmpty);
+  return uri != null && validTitle && validIcon && validAppId;
 }

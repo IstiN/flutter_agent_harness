@@ -58,6 +58,10 @@ extension AgentServiceLifecycle on AgentService {
   /// step; per-request keys if that matters.
   /// Internal: shared across the agent_service facade files.
   Future<void> flushRequestSummaries(Session session) async {
+    if (!trajectoryEnabled) {
+      pendingRequestRecords.clear();
+      return;
+    }
     if (pendingRequestRecords.isEmpty) return;
     final pending = List.of(pendingRequestRecords);
     pendingRequestRecords.clear();
@@ -82,6 +86,10 @@ extension AgentServiceLifecycle on AgentService {
   /// VIEW branch so paged-in history feeds the ledger without a storage
   /// walk.
   Future<void> rebuildTrajectory({List<SessionRecord>? records}) async {
+    if (!trajectoryEnabled) {
+      trajectoryFeed.reset();
+      return;
+    }
     final session = this.session;
     if (session == null) return;
     final gen = loadGeneration;
@@ -132,7 +140,7 @@ extension AgentServiceLifecycle on AgentService {
   /// resolves next to the project's `.fah`). Null when spilling is
   /// disabled — the legacy inline persistence applies.
   TrajectoryRequestBlobStore? requestBlobStoreFor() {
-    if (!trajectoryRequestBlobs) return null;
+    if (!trajectoryEnabled || !trajectoryRequestBlobs) return null;
     return requestBlobStore ??= TrajectoryRequestBlobStore(
       env: env,
       sessionId: () => session?.cachedId,
@@ -169,9 +177,11 @@ extension AgentServiceLifecycle on AgentService {
   /// lifecycle internals so the main file stays under the line cap.
   /// Internal: shared across the agent_service facade files.
   void disposeService() {
-    if (identical(AgentService.maybeCurrent, this))
+    if (identical(AgentService.maybeCurrent, this)) {
       AgentService.maybeCurrent = null;
+    }
     disposed = true;
+    inspectImageToolGeneration++;
     // Drop the sleep-prevention assertion (issue #325): best-effort and
     // fire-and-forget — dispose stays synchronous.
     unawaited(powerAssertion?.release());
@@ -194,9 +204,13 @@ extension AgentServiceLifecycle on AgentService {
     liveActivityEndTimer?.cancel();
     sessionWatchTimer?.cancel();
     sessionKeys?.removeListener(reconcileSessionKeySecrets);
+    sessionKeys?.removeListener(syncInspectImageTool);
+    mediaModelsStore?.removeListener(syncInspectImageTool);
     bootProviderRegistry?.removeListener(applyLinkedProvider);
+    bootProviderRegistry?.removeListener(syncInspectImageTool);
     fsRevision.dispose();
     externalSessionRevision.dispose();
+    detachTrajectorySettingsStore();
     trajectoryFeed.dispose();
     dynamicMessages.dispose();
     // Issue #1889 lifecycle: a disposed service must not keep feeding a

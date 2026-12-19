@@ -145,6 +145,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     required BoxConstraints constraints,
     required double railLeading,
     required double sidebarWidthNow,
+    required double presentationWidthNow,
   }) {
     final placement = panelPlacementForSide(side);
     if (placement == null) return null;
@@ -168,19 +169,49 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         sidebarWidthNow -
         panelChatMinWidth -
         (otherDock?.width ?? 0) -
-        (presentationConsumes ? presentationWidth : 0);
+        (presentationConsumes ? presentationWidthNow : 0);
+    final jsrInfo = panelJsrApps[placement.appId];
+    final service = widget.manager.active?.service;
+    final present = jsAppPanelPresenter;
     return PanelHost(
       key: ValueKey('panelDock-${side.name}'),
       dock: side,
       app: app,
       width: placement.width,
       collapsed: placement.collapsed,
+      onPresent: _panelPresentCallback(jsrInfo, service, present),
       onSwap: () => panelRegistry.swap(placement.appId),
       onToggleCollapse: () =>
           panelRegistry.setCollapsed(placement.appId, !placement.collapsed),
       onClose: () => panelRegistry.close(placement.appId),
       onResize: (width) =>
           panelRegistry.setWidth(placement.appId, width, available: available),
+    );
+  }
+
+  VoidCallback? _panelPresentCallback(
+    JsAppInfo? info,
+    AgentService? service,
+    JsAppPanelPresenter? present,
+  ) {
+    if (info == null) return null;
+    return _panelPresentForService(info, service, present);
+  }
+
+  VoidCallback? _panelPresentForService(
+    JsAppInfo info,
+    AgentService? service,
+    JsAppPanelPresenter? present,
+  ) {
+    if (service == null || present == null) return null;
+    return () => unawaited(
+      present(
+        context: context,
+        app: info,
+        service: service,
+        appService: service,
+        permissionsStore: _panelPermissionsStore(service),
+      ),
     );
   }
 
@@ -198,36 +229,56 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       _toggleResolvedPanelApp(entry, PanelKind.flutter, embedded.title);
       return;
     }
-    final info =
-        panelJsrApps[entry.appId] ??
-        runningApps
-            .where((presentation) => presentation.app.id == entry.appId)
-            .firstOrNull
-            ?.app;
-    if (info != null) {
-      panelJsrApps[entry.appId] = info;
-      _toggleResolvedPanelApp(entry, PanelKind.jsr, info.name);
-      return;
-    }
+    final info = panelJsrApps[entry.appId] ?? await _resolveRailJsrApp(entry);
+    if (!mounted || info == null) return;
+    panelJsrApps[entry.appId] = info;
+    await _openResolvedRailApp(entry, info);
+  }
+
+  /// Resolves a JSR rail app from the running presentations first, then from
+  /// the store — [AppsStore.findInstalledApp] seeds the bundled apps, so the
+  /// product's FIRST Apps surface can be a rail tap.
+  Future<JsAppInfo?> _resolveRailJsrApp(FaProductRailApp entry) async {
+    final running = runningApps
+        .where((presentation) => presentation.app.id == entry.appId)
+        .firstOrNull
+        ?.app;
+    if (running != null) return running;
     final service = widget.manager.active?.service;
-    if (service == null) return;
+    if (service == null) return null;
     try {
-      final apps = await AppsStore(service.env).listApps();
-      final resolved = apps.where((app) => app.id == entry.appId).singleOrNull;
-      if (!mounted) return;
+      final resolved = await AppsStore(
+        service.env,
+      ).findInstalledApp(entry.appId);
       if (resolved == null) {
         AppLog.i(
           'panels',
           'rail app "${entry.appId}" is neither a flutterApps id nor an '
               'installed JSR app — nothing to dock',
         );
-        return;
       }
-      panelJsrApps[entry.appId] = resolved;
-      _toggleResolvedPanelApp(entry, PanelKind.jsr, resolved.name);
+      return resolved;
     } on Object catch (error) {
       AppLog.i('panels', 'rail app "${entry.appId}" lookup failed: $error');
+      return null;
     }
+  }
+
+  Future<void> _openResolvedRailApp(
+    FaProductRailApp entry,
+    JsAppInfo info,
+  ) async {
+    if (!mounted) return;
+    if (entry.present) {
+      await pushJsApp(
+        context,
+        manager: widget.manager,
+        app: info,
+        source: 'launcher',
+      );
+      return;
+    }
+    _toggleResolvedPanelApp(entry, PanelKind.jsr, info.name);
   }
 
   void _toggleResolvedPanelApp(
@@ -512,6 +563,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     for (final app in product.flutterApps) {
       if (app.id == entry.appId) return app.title;
     }
-    return panelJsrApps[entry.appId]?.name ?? entry.appId;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    return entry.titleFor(locale) ??
+        panelJsrApps[entry.appId]?.displayName(locale) ??
+        entry.appId;
   }
 }

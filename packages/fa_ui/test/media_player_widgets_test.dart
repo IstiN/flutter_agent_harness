@@ -114,6 +114,18 @@ final class _FakeVideoController implements SandboxVideoController {
   }
 
   @override
+  Future<bool> enterFullscreen() async => false;
+
+  @override
+  Future<void> exitFullscreen() async {}
+
+  @override
+  bool get isFullscreen => false;
+
+  @override
+  Future<void> seek(Duration value) async {}
+
+  @override
   Future<void> setMuted(bool value) async => muteCalls.add(value);
 
   @override

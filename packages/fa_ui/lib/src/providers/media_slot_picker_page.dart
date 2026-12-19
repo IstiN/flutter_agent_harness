@@ -3,9 +3,11 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:fa_ui/src/providers/add_provider_picker.dart';
 import 'package:fa_ui/src/providers/connection.dart' show FaChatModelConfig;
@@ -83,6 +85,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     this.onDeviceRoutes = const [],
     this.addProviderPage,
     this.restrictToProviderId,
+    this.skipSingleProviderStep = false,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -136,6 +139,13 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
   /// build's model/role/slot flows never advertise third parties.
   final String? restrictToProviderId;
 
+  /// When true AND the restricted catalog leaves exactly one provider (the
+  /// host-only branded build), skip this provider step entirely and land on
+  /// the model list — a single preconfigured provider is not a choice.
+  /// Opt-in so the other provider→model flows (media slots, task roles)
+  /// keep their provider step unchanged.
+  final bool skipSingleProviderStep;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -159,6 +169,29 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     final selected = initial == null
         ? null
         : providerForBaseUrl(initial.baseUrl, registry);
+    // gh-2749: a restricted catalog that leaves exactly ONE provider (the
+    // host-only branded build) makes this step a no-op — there is nothing
+    // to choose, so land straight on the model list instead of showing a
+    // single-provider picker. Only the generic role flow (no main-
+    // connection row, no media-slot rows) short-circuits like this.
+    if (skipSingleProviderStep &&
+        restrictToProviderId != null &&
+        !allowMainConnection &&
+        slot == null) {
+      final only = registry.providers
+          .where((p) => p.id == restrictToProviderId)
+          .toList();
+      if (only.length == 1) {
+        return MediaSlotModelPage(
+          slot: slot,
+          provider: only.single,
+          registry: registry,
+          initialModel: _initialModelFor(only.single),
+          initialVoice: _initialVoiceFor(only.single),
+          modelsFetcher: modelsFetcher,
+        );
+      }
+    }
     return Scaffold(
       appBar: faRouteAppBar(context: context, title: Text(title)),
       body: SafeArea(
@@ -429,6 +462,7 @@ class MediaSlotModelPage extends StatefulWidget {
     this.initialVoice,
     this.apiKeyOverride,
     this.modelsFetcher,
+    this.priceClient,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -462,6 +496,10 @@ class MediaSlotModelPage extends StatefulWidget {
   /// [fetchModelsForEndpoint] dispatch directly.
   final ModelsEndpointFetcher? modelsFetcher;
 
+  /// HTTP client override for the best-effort price catalog fetch (tests).
+  /// Production uses the package's top-level GET helper.
+  final http.Client? priceClient;
+
   @override
   State<MediaSlotModelPage> createState() => _MediaSlotModelPageState();
 }
@@ -473,6 +511,12 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   /// The endpoint's `/models` ids feeding the model field's quick select.
   List<String> _endpointModels = const [];
   var _modelsLoading = false;
+
+  /// Per-model price labels (media unit rates or prompt/completion BYN per
+  /// 1M tokens), keyed by model id, fetched best-effort from the endpoint's
+  /// `/models` catalog and shown as the picker row subtitle. Empty when the
+  /// endpoint reports no price metadata (most third-party endpoints).
+  var _priceLabels = const <String, String>{};
 
   /// Whether the list answered from the bundled offline catalog (the live
   /// fetch failed) — drives the picker's provenance note.
@@ -554,7 +598,10 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     // The fetch resolves the provider key through the inherited saved-keys
     // scope — unavailable during initState, so it runs after the frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_fetchEndpointModels());
+      if (mounted) {
+        unawaited(_fetchEndpointModels());
+        unawaited(_fetchPriceLabels());
+      }
     });
   }
 
@@ -618,7 +665,125 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     }
   }
 
-  /// The media capabilities the fetched model ids suggest, in [MediaSlot.all]
+  /// Best-effort price metadata: GET the endpoint's `/models` and read each
+  /// model's BYN-per-1M-token prices into picker row subtitles. Independent
+  /// of [_fetchEndpointModels] so a price failure never blanks the id list.
+  Future<void> _fetchPriceLabels() async {
+    final baseUrl = _baseUrl;
+    if (baseUrl.isEmpty) return;
+    try {
+      final key =
+          widget.apiKeyOverride ??
+          resolveProviderKey(
+            widget.provider,
+            registry: widget.registry,
+            keysStore: SessionKeysScope.maybeOf(context),
+          );
+      final uri = Uri.parse('$baseUrl/models');
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        if (key.isNotEmpty) 'Authorization': 'Bearer $key',
+      };
+      final client = widget.priceClient;
+      final response = client == null
+          ? await http.get(uri, headers: headers)
+          : await client.get(uri, headers: headers);
+      if (response.statusCode != 200) return;
+      final decoded = jsonDecode(response.body);
+      final models = decoded is Map<String, dynamic> ? decoded['models'] : null;
+      if (models is! List || !mounted) return;
+      final strings = FaUiStrings.of(context);
+      final labels = <String, String>{};
+      for (final m in models) {
+        if (m is! Map<String, dynamic>) continue;
+        final alias = m['alias'] ?? m['id'];
+        if (alias is! String) continue;
+        final label = _priceLabel(m, strings);
+        if (label.isNotEmpty) labels[alias] = label;
+      }
+      if (!mounted) return;
+      setState(() => _priceLabels = labels);
+    } on Object {
+      // Price metadata is best-effort: a fetch/parse failure leaves the
+      // picker subtitles empty without touching the model id list.
+    }
+  }
+
+  /// Formats AIN's full price metadata: unit prices for media (including
+  /// variant/tier ranges), token prices for text, and localized free or
+  /// usage-based labels. Unpriced models carry no subtitle.
+  String _priceLabel(Map<String, dynamic> m, FaUiStrings strings) {
+    if (m['priced'] == false) return '';
+    if (m['free'] == true) return strings.modelPickerPriceFree;
+    final price = m['price'];
+    if (price is! Map<String, dynamic>) return '';
+
+    final rawUnit = price['unit'];
+    final unit = rawUnit is String ? rawUnit.trim() : '';
+    if (unit.isNotEmpty) {
+      double? cheapest;
+      void addEstimate(dynamic value) {
+        final estimate = value is num
+            ? value.toDouble()
+            : double.tryParse('$value');
+        if (estimate == null ||
+            !estimate.isFinite ||
+            estimate <= 0 ||
+            (cheapest != null && estimate >= cheapest!)) {
+          return;
+        }
+        cheapest = estimate;
+      }
+
+      var hasOptions = false;
+      void addOptions(dynamic options) {
+        final entries = options is Map
+            ? options.values
+            : options is Iterable
+            ? options
+            : const <dynamic>[];
+        for (final option in entries) {
+          hasOptions = true;
+          if (option is Map) {
+            addEstimate(option['unit_price_byn']);
+            final optionPrice = option['price'];
+            if (optionPrice is Map) {
+              addEstimate(optionPrice['unit_price_byn']);
+            }
+          } else {
+            addEstimate(option);
+          }
+        }
+      }
+
+      addEstimate(price['unit_price_byn']);
+      addOptions(price['variants']);
+      addOptions(price['tiers']);
+      if (cheapest == null) return strings.modelPickerPriceUsageBased;
+
+      final estimate = unit == 'character' ? cheapest! * 1e6 : cheapest!;
+      final suffix = switch (unit) {
+        'image' => 'img',
+        'video_second' => 'video/s',
+        'song' => 'song',
+        'character' => '1M characters',
+        _ => 'video',
+      };
+      final label = '${_fmtPrice(estimate)} BYN/$suffix';
+      return hasOptions ? strings.modelPickerPriceFrom(label) : label;
+    }
+
+    final prompt = price['prompt_byn_1m'];
+    final completion = price['completion_byn_1m'];
+    if (prompt == null && completion == null) return '';
+    return '${_fmtPrice(prompt)}/${_fmtPrice(completion)} BYN';
+  }
+
+  String _fmtPrice(dynamic v) {
+    final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+    return n.toStringAsFixed(n < 1 ? 2 : 1);
+  }
+
   /// order. Empty when nothing was fetched or nothing matched — the hints
   /// stay hidden rather than claiming "no support". Always empty in the
   /// generic role flow (no slot). Slots marked unsupported (issue #2085)
@@ -745,6 +910,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                 loading: _modelsLoading,
                 fromBundledCatalog: _fromBundledCatalog,
                 emptyReason: _endpointModelsEmptyReason,
+                priceLabels: _priceLabels,
               ),
               if (widget.slot == MediaSlot.audioTts) ...[
                 const SizedBox(height: 16),

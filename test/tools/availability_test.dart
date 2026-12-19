@@ -61,6 +61,28 @@ void main() {
       );
     });
 
+    test('host web endpoint maps are metadata, not availability switches', () {
+      final config = _fromYamlDoc(
+        'tools:\n'
+        '  web_search: false\n'
+        '  webFetch:\n'
+        '    url: https://api.aiin.by/v1/web/fetch\n'
+        '  webSearch:\n'
+        '    url: https://api.aiin.by/v1/search/perplexity\n',
+      );
+      expect(config.tools, {'web_search': false});
+      expect(
+        () => _fromYamlDoc('tools:\n  webFetch: {}\n'),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            '"tools.webFetch.url" must be a non-empty string',
+          ),
+        ),
+      );
+    });
+
     test('nested mcp map flattens to mcp:<server> keys', () {
       final config = _fromYamlDoc(
         'tools:\n'
@@ -318,6 +340,29 @@ void main() {
       expect(resolution.byId.keys.toSet(), knownToolIds);
     });
 
+    test(
+      'dynamic host API namespaces resolve through the capability floor',
+      () {
+        final resolution = _resolve(
+          capabilities: {
+            'ain': const ToolCapability.available(),
+            'acme': const ToolCapability.available(),
+          },
+          scopes: [
+            _scope(ToolScope.global, {'ain': false, 'acme': true}),
+            _scope(ToolScope.runtime, {'bogus_tool': false}),
+          ],
+        );
+
+        expect(resolution.byId.keys, containsAll(['ain', 'acme']));
+        expect(resolution.byId['ain']!.enabled, isFalse);
+        expect(resolution.byId['ain']!.scope, ToolScope.global);
+        expect(resolution.byId['ain']!.reason, 'disabled by global');
+        expect(resolution.byId['acme']!.enabled, isTrue);
+        expect(resolution.unknownIds, {'bogus_tool'});
+      },
+    );
+
     test('unknown config ids land in unknownIds without failing', () {
       final resolution = _resolve(
         capabilities: {'bash': const ToolCapability.available()},
@@ -451,6 +496,9 @@ void main() {
       expect(toolAvailabilityIdOf('web_fetch'), 'web_search');
       expect(toolAvailabilityIdOf('task_send'), 'task');
       expect(toolAvailabilityIdOf('read'), 'read');
+      expect(toolAvailabilityIdOf('hostapi.ain.get_balance'), 'ain');
+      expect(toolAvailabilityIdOf('hostapi.acme.post_keys_id'), 'acme');
+      expect(toolAvailabilityIdOf('hostapi.ain.not-valid'), isNull);
       expect(toolAvailabilityIdOf('no_such_tool'), isNull);
     });
   });

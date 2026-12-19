@@ -59,7 +59,11 @@ final class HostSessionState {
     modelId: modelId,
     baseUrl: provider.baseUrl,
     apiKey: bridgedKey,
-    supportsImages: false,
+    // Null keeps the endpoint/picker and model-id capability verdicts
+    // intact. The previous explicit false blinded every branded model:
+    // AIIN Flash dropped attached images before the request despite the
+    // host /models catalog declaring text+image input.
+    supportsImages: null,
   );
 }
 
@@ -142,7 +146,33 @@ Future<void> _applyMediaSlotDefaults(
   final baseUrl = section.baseUrl.toString();
   final keyName = ProviderRegistry.keyNameFor(baseUrl);
   for (final entry in section.mediaSlots.entries) {
-    if (mediaModels.overrideFor(entry.key) != null) continue;
+    final existing = mediaModels.overrideFor(entry.key);
+    if (existing != null) {
+      // Host-owned overrides follow the profile's authoritative transport
+      // in both directions (older persisted rows omitted wire and defaulted
+      // to multipart; an interim chat-audio default may need reverting).
+      // User-selected providers and their model choices stay untouched.
+      if (existing.providerId == 'host' &&
+          !existing.unsupported &&
+          existing.wire != entry.value.wire) {
+        await mediaModels.setOverride(
+          entry.key,
+          MediaSlotOverride(
+            providerKind: existing.providerKind,
+            baseUrl: existing.baseUrl,
+            modelId: existing.modelId,
+            apiKeyName: existing.apiKeyName,
+            voice: existing.voice,
+            providerId: existing.providerId,
+            useMainConnection: existing.useMainConnection,
+            unsupported: existing.unsupported,
+            keyless: existing.keyless,
+            wire: entry.value.wire,
+          ),
+        );
+      }
+      continue;
+    }
     await mediaModels.setOverride(
       entry.key,
       MediaSlotOverride(
@@ -151,6 +181,7 @@ Future<void> _applyMediaSlotDefaults(
         modelId: entry.value.model,
         apiKeyName: keyName,
         providerId: 'host',
+        wire: entry.value.wire,
       ),
     );
   }

@@ -15,6 +15,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
 import 'chat_compaction_rows.dart';
+import 'cli_session_presence.dart';
 
 import 'package:fa/services/project_mount_env.dart';
 
@@ -40,6 +41,41 @@ extension AgentServiceSessions on AgentService {
     providerEnvVar: providerKindValue,
     modelEnvVar: agent.state.model.id,
   };
+
+  /// Searches the LIVE session's complete JSONL chain per call. The repo's
+  /// search uses ranged/streamed reads where available and its bounded
+  /// whole-file fallback on web/memory filesystems. A fresh service has no
+  /// materialized file yet: report that honestly WITHOUT creating a session.
+  Future<SessionSearchOutcome> searchSessionArchive(
+    SessionSearchQuery query,
+  ) async {
+    final active = session;
+    if (active == null) {
+      return const SessionSearchOutcome(
+        hits: [],
+        recordsExamined: 0,
+        recordsTotal: 0,
+        truncated: false,
+        unavailableReason:
+            'no session file backs this host — nothing was searched',
+      );
+    }
+    final metadata = await active.getMetadata();
+    final heavy = await sessionSizeIfHeavy(env, metadata.path);
+    final outcome = await repo.searchArchive(metadata, query);
+    if (heavy == null) return outcome;
+    return SessionSearchOutcome(
+      hits: outcome.hits,
+      recordsExamined: outcome.recordsExamined,
+      recordsTotal: outcome.recordsTotal,
+      truncated: outcome.truncated,
+      nextContinuation: outcome.nextContinuation,
+      map: outcome.map,
+      truncationReason: outcome.truncationReason,
+      unavailableReason: outcome.unavailableReason,
+      sizeNote: heavyScanGuardLines(heavy, metadata.path).first,
+    );
+  }
 
   /// Initializes session persistence — WITHOUT creating an empty JSONL file.
   ///
@@ -86,11 +122,35 @@ extension AgentServiceSessions on AgentService {
   /// best-effort.
   Future<void> _cleanupLegacyEmptySessions() async {
     try {
-      await repo.cleanupEmptySessions();
+      await repo.cleanupEmptySessions(exemptSessionId: currentSessionId);
     } on Object {
       // Never propagate — cleanup is best-effort, the next launch will
       // retry.
     }
+  }
+
+  @visibleForTesting
+  Future<void> debugCleanupLegacyEmptySessions() =>
+      _cleanupLegacyEmptySessions();
+
+  /// Keeps registration, polling and attached-client input on the SAME
+  /// canonical mailbox root as the opened JSONL. The launch fabric starts
+  /// under the container cwd; on web that is not the mounted session slug.
+  void _alignSessionMessagingRoot(SessionMetadata metadata) {
+    final fabric = sessionFileFabric;
+    if (fabric == null) return;
+    final (root, slug) = sessionRootAndSlugForPath(
+      defaultRoot: sessionsRoot,
+      sessionPath: metadata.path,
+      fallbackCwd: metadata.cwd,
+    );
+    fabric.swap(
+      FileMessagingRepository(
+        env: env,
+        root: '$root/$slug/messages',
+        decodeSessionCwd: decodeSessionCwd,
+      ),
+    );
   }
 
   /// Materialises the JSONL session file the first time persistence is
@@ -112,8 +172,12 @@ extension AgentServiceSessions on AgentService {
     final sessionMetadata = await session.getMetadata();
     sessionId = sessionMetadata.id;
     sessionFile = sessionMetadata.path;
-    sessionCwd = sessionMetadata.cwd;
+    sessionCwd = workspacePolicy.cwdForSession(env, sessionMetadata.cwd);
+    _alignSessionMessagingRoot(sessionMetadata);
     setMailboxPrefix(sessionMetadata.id);
+    // The session id existed before this file did. The manager claims its
+    // ownership lease HERE, before the first prompt can become a writer.
+    await onSessionMaterialised?.call(sessionMetadata);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
     // The messaging section now carries the real mailbox address.
@@ -121,16 +185,32 @@ extension AgentServiceSessions on AgentService {
     if (config != null) {
       agent.state.systemPrompt = composeSystemPrompt(config);
     }
-    // Presence in the messaging fabric once an id is available.
-    unawaited(
-      subagentManagerValue?.messaging?.register(
-        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
-      ),
-    );
+    // Presence in the messaging fabric belongs to the writer only.
+    if (runningAgentInput == null) {
+      unawaited(
+        subagentManagerValue?.messaging?.register(
+          subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
+        ),
+      );
+    }
   }
 
   /// Waits until the agent becomes idle.
   Future<void> waitForIdle() => agent.waitForIdle();
+
+  /// Transitions an attached viewer into THIS process's writer after the
+  /// session manager has acquired the ownership lease. Clearing the forwarding
+  /// channel alone is not sufficient: attachment disarms inbox watching and
+  /// suppresses mailbox registration. A full session reload restores both in
+  /// [_resumeLoadedSession], then [startInboxWatcher] re-arms delivery.
+  Future<void> reloadAsSessionWriter(SessionMetadata metadata) async {
+    if (runningAgentInput == null) return;
+    runningAgentInput = null;
+    runningAgentOwner = null;
+    await loadSession(metadata);
+    if (subagentManagerValue != null) startInboxWatcher();
+    notify();
+  }
 
   /// Clears the in-memory transcript and starts a new session.
   Future<void> reset() async {
@@ -188,14 +268,20 @@ extension AgentServiceSessions on AgentService {
         'Cannot clone an AgentService built from a pre-constructed Agent',
       );
     }
-    // Reuse the current stream function so test doubles keep working; a real
-    // service would recreate it from the provider kind.
+    // Injected test streams stay reused. Production streams are rebuilt:
+    // their prompt-cache affinity closure must point at the new session, not
+    // the parent service's session id.
     return AgentService.withEnv(
       env: envOverride ?? env,
       config: config,
       sessionsRoot: sessionsRoot,
       redactor: redactor,
-      streamFunction: agent.streamFunction,
+      webSearchConfig: webSearchConfig,
+      workspacePolicy: workspacePolicy,
+      streamFunction: shouldRecreateStreamFunctionOnClone
+          ? streamFunctionFor(config)
+          : agent.streamFunction,
+      recreateStreamFunctionOnClone: shouldRecreateStreamFunctionOnClone,
       // Clones inherit the external-watch setting (tests disable it).
       watchExternalSessions: watchExternalSessions,
       includeSharedSessionRoots: includeSharedSessionRoots,
@@ -205,6 +291,9 @@ extension AgentServiceSessions on AgentService {
       secretsEnv: secretsEnv,
       sessionKeys: sessionKeys,
       taskModelsStore: taskModelsStore,
+      mediaModelsStore: mediaModelsStore,
+      trajectorySettingsStore: trajectorySettingsStore,
+      trajectoryEnabled: trajectoryEnabled,
       // Clones inherit the CURRENT approval mode (not a fresh disk read) and
       // share the store so their mode changes persist too.
       initialApprovalMode: approval.mode,
@@ -281,9 +370,38 @@ extension AgentServiceSessions on AgentService {
           '${openSw.elapsedMilliseconds}ms '
           '(${viewBranch?.length ?? 0} records in view)',
     );
-    // Record counts are decorative and may require a whole-file newline
-    // scan. They load only with an explicit history action, never as an
-    // automatic O(file-size) tail to opening a multi-GiB transcript.
+    _primeWindowedHistoryEdge(
+      metadata,
+      session,
+      gen: gen,
+      allowFullOpenFallback: allowFullOpenFallback,
+    );
+  }
+
+  /// Sets the terminal zero only when the tail is the whole session. Small
+  /// transcripts may probe the service-only edge; large ones keep record
+  /// counts and older chunks strictly on an explicit history action.
+  void _primeWindowedHistoryEdge(
+    SessionMetadata metadata,
+    Session session, {
+    required int gen,
+    required bool allowFullOpenFallback,
+  }) {
+    if (session.getStorage() case final WindowedSessionStorage windowed) {
+      final count = windowed.hasOlder ? null : 0;
+      if (gen == loadGeneration && historyAboveCountValue != count) {
+        historyAboveCountValue = count;
+        notify();
+      }
+      final size = metadata.sizeBytes;
+      if (allowFullOpenFallback &&
+          windowed.hasOlder &&
+          size != null &&
+          size <= 256 * 1024 &&
+          gen == loadGeneration) {
+        unawaited(refreshHistoryAboveAfterWindowMove(windowed, gen));
+      }
+    }
   }
 
   /// Stage 1 of [loadSession]: the post-idle generation check, the
@@ -301,7 +419,7 @@ extension AgentServiceSessions on AgentService {
     final openSw = Stopwatch()..start();
     sessionId = metadata.id;
     sessionFile = metadata.path;
-    sessionCwd = metadata.cwd;
+    sessionCwd = workspacePolicy.cwdForSession(env, metadata.cwd);
     historyAboveCountValue = null;
     messages.clear();
     notify();
@@ -376,6 +494,7 @@ extension AgentServiceSessions on AgentService {
       ..clear()
       ..addAll(orphanReportKeysFromRecords(residentReports));
     this.session = session;
+    _alignSessionMessagingRoot(metadata);
     setMailboxPrefix(metadata.id);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
@@ -393,11 +512,13 @@ extension AgentServiceSessions on AgentService {
     if (activeConfig != null) {
       agent.state.systemPrompt = composeSystemPrompt(activeConfig);
     }
-    unawaited(
-      subagentManagerValue?.messaging?.register(
-        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
-      ),
-    );
+    if (runningAgentInput == null) {
+      unawaited(
+        subagentManagerValue?.messaging?.register(
+          subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
+        ),
+      );
+    }
     persistedCount = contextMessages.length;
     currentAssistantMessage = null;
     error = null;
@@ -549,6 +670,11 @@ extension AgentServiceSessions on AgentService {
     final file = sessionFile;
     if (file == null) return;
     sessionWatchBytes = -1;
+    sessionWatchMtimeMs = -1;
+    // Prime immediately, not on the first two-second tick. Drive's initial
+    // pull can repair the file during that gap; taking the baseline AFTER
+    // the repair made the stale in-memory projection permanent.
+    unawaited(_checkSessionFileGrew());
     sessionWatchTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_checkSessionFileGrew());
     });
@@ -565,10 +691,16 @@ extension AgentServiceSessions on AgentService {
     if (disposed || info == null) return;
     if (sessionWatchBytes < 0) {
       sessionWatchBytes = info.size;
+      sessionWatchMtimeMs = info.mtimeMs;
       return;
     }
-    if (info.size > sessionWatchBytes) {
+    final mtimeChanged =
+        sessionWatchMtimeMs >= 0 &&
+        info.mtimeMs != 0 &&
+        info.mtimeMs != sessionWatchMtimeMs;
+    if (info.size != sessionWatchBytes || mtimeChanged) {
       sessionWatchBytes = info.size;
+      sessionWatchMtimeMs = info.mtimeMs;
       await _reloadExternalMessages();
       // The reload await is another async gap (gh-2391 follow-up): the
       // service can be disposed mid-reload — nothing after dispose may
@@ -716,9 +848,7 @@ extension AgentServiceSessions on AgentService {
   /// Id of the session new messages persist to (`null` until [initialize]).
   String? get currentSessionId => sessionId;
 
-  /// The cwd of the OPEN session (from its on-disk metadata): the folder
-  /// that conversation belongs to, regardless of the app's current mount
-  /// (the env is shared across sessions; the session's own folder is not).
+  /// The runtime cwd of the OPEN session, resolved by [workspacePolicy].
   /// Null until a session materializes.
   String? get currentSessionCwd => sessionCwd;
 

@@ -632,6 +632,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get errorRequestAborted => 'Request was aborted';
+
+  @override
   String get chatAbortTooltip => 'Abort';
 
   @override
@@ -729,7 +732,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get filePreviewDecodeError => 'Could not decode image';
 
   @override
+  String get filePreviewDownload => 'Download';
+
+  @override
+  String filePreviewDownloadFailed(String name) {
+    return 'Could not download $name';
+  }
+
+  @override
+  String filePreviewDeleteConfirmation(Object name) {
+    return 'Delete $name? This cannot be undone.';
+  }
+
+  @override
+  String filePreviewDeleteFailed(Object name, Object error) {
+    return 'Could not delete $name: $error';
+  }
+
+  @override
   String get filePreviewLoadError => 'Could not load file';
+
+  @override
+  String get filePreviewNotFound =>
+      'This file is no longer available. Refresh the file list or close the preview.';
 
   @override
   String get filePreviewNoPreview => 'No preview available';
@@ -1891,8 +1916,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsSkillsToggles => 'Built-in skills';
 
   @override
-  String get settingsSkillsTogglesHint =>
-      'Enable or disable the skills that ship with Fa';
+  String settingsSkillsTogglesHint(String agentName) {
+    return 'Enable or disable the skills that ship with $agentName';
+  }
 
   @override
   String get skillsAccessAsk => 'Ask';
@@ -1931,6 +1957,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsImagePreviewsHelper =>
       'Decode chat image previews at full resolution. Off keeps the faster 600px downscale.';
+
+  @override
+  String get settingsTrajectoryLabel => 'Trajectory';
+
+  @override
+  String get settingsTrajectoryHint =>
+      'Capture detailed model requests and tool activity for the trajectory viewer. Off stops new capture; existing data is kept.';
 
   @override
   String get settingsThemeLight => 'Light';
@@ -2214,8 +2247,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolsAvailabilityTitle => 'Tools';
 
   @override
-  String get toolsAvailabilityHint =>
-      'Turn tools off or on for Fa — applies immediately, no restart.';
+  String toolsAvailabilityHint(String agentName) {
+    return 'Turn tools off or on for $agentName — applies immediately, no restart.';
+  }
 
   @override
   String get settingsRedaction => 'Secret redaction';
@@ -2717,6 +2751,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get networkSessionExpired => 'Session expired — sign in again.';
+
+  @override
+  String get hostSessionExpiredBody =>
+      'Sign in again to continue. You will return to this chat after authentication.';
+
+  @override
+  String get hostSessionExpiredAction => 'Sign in again';
 
   @override
   String get networkLoginLabel => 'Login';
@@ -3765,4 +3806,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get driveStatusTooLarge => 'Too large for drive';
+
+  @override
+  String get settingsCategoryProvidersModels => 'Providers & Models';
+
+  @override
+  String get settingsCategoryUiTheme => 'UI Theme';
+
+  @override
+  String get settingsCategoryAccountsSecrets => 'Accounts & Secrets';
+
+  @override
+  String get settingsCategorySkillsTools => 'Skills & Tools';
+
+  @override
+  String get settingsCategoryAgentConfig => 'Agent Config';
+
+  @override
+  String get settingsCategoryOthers => 'Others';
 }

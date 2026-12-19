@@ -250,6 +250,7 @@
   "cacheNoticeDeleteFailed": "Failed to delete {name}: {error}",
   "cacheNoticeDeleted": "Deleted {name}.",
   "cacheNoticeLoadedModel": "{name} was the loaded model — it downloads again on next use.",
+  "errorRequestAborted": "Request was aborted",
   "chatAbortTooltip": "Abort",
   "chatAttachError": "Could not attach {name}: {error}",
   "chatAttachFile": "Attach file",
@@ -278,7 +279,30 @@
   "filePreviewCannotRead": "Cannot read file",
   "filePreviewCannotStat": "Cannot stat file",
   "filePreviewDecodeError": "Could not decode image",
+  "filePreviewDownload": "Download",
+  "filePreviewDownloadFailed": "Could not download {name}",
+  "@filePreviewDownloadFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewDeleteConfirmation": "Delete {name}? This cannot be undone.",
+  "@filePreviewDeleteConfirmation": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "filePreviewDeleteFailed": "Could not delete {name}: {error}",
+  "@filePreviewDeleteFailed": {
+    "placeholders": {
+      "name": {},
+      "error": {}
+    }
+  },
   "filePreviewLoadError": "Could not load file",
+  "filePreviewNotFound": "This file is no longer available. Refresh the file list or close the preview.",
   "filePreviewNoPreview": "No preview available",
   "filePreviewEdit": "Edit",
   "filePreviewSave": "Save",
@@ -726,7 +750,14 @@
   "settingsSkillsAccess": "Skills access",
   "settingsSkillsAccessHint": "Reuse skills Claude, Copilot or Codex left in the project folder (.claude, .github, .codex)",
   "settingsSkillsToggles": "Built-in skills",
-  "settingsSkillsTogglesHint": "Enable or disable the skills that ship with Fa",
+  "settingsSkillsTogglesHint": "Enable or disable the skills that ship with {agentName}",
+  "@settingsSkillsTogglesHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "skillsAccessAsk": "Ask",
   "skillsAccessAllowed": "Allowed",
   "skillsAccessDenied": "Denied",
@@ -739,6 +770,8 @@
   "settingsChatTextLabel": "Chat text size",
   "settingsImagePreviewsLabel": "High-quality image previews",
   "settingsImagePreviewsHelper": "Decode chat image previews at full resolution. Off keeps the faster 600px downscale.",
+  "settingsTrajectoryLabel": "Trajectory",
+  "settingsTrajectoryHint": "Capture detailed model requests and tool activity for the trajectory viewer. Off stops new capture; existing data is kept.",
   "settingsThemeLight": "Light",
   "settingsThemeSystem": "System",
   "settingsStartChat": "Start chat",
@@ -840,7 +873,14 @@
   "workspaceDialogRestrictTools": "Restrict tools to this folder",
   "workspaceDialogRestrictToolsHint": "Disable anything that would read or write outside the mounted folder. Off-project attempts will be blocked (and a dialog will ask you to approve them once that flow is wired up).",
   "toolsAvailabilityTitle": "Tools",
-  "toolsAvailabilityHint": "Turn tools off or on for Fa — applies immediately, no restart.",
+  "toolsAvailabilityHint": "Turn tools off or on for {agentName} — applies immediately, no restart.",
+  "@toolsAvailabilityHint": {
+    "placeholders": {
+      "agentName": {
+        "type": "String"
+      }
+    }
+  },
   "settingsRedaction": "Secret redaction",
   "settingsRedactionHint": "Mask API keys and secrets in everything Fa sends or stores. Applies immediately, no restart.",
   "toolsAvailabilityUnavailable": "Unavailable: {reason}",
@@ -1318,6 +1358,14 @@
   "networkSessionExpired": "Session expired — sign in again.",
   "@networkSessionExpired": {
     "description": "Sidebar account row note when the stored tokens can no longer be refreshed"
+  },
+  "hostSessionExpiredBody": "Sign in again to continue. You will return to this chat after authentication.",
+  "@hostSessionExpiredBody": {
+    "description": "Blocking host-session gate explanation shown after a terminal refresh rejection"
+  },
+  "hostSessionExpiredAction": "Sign in again",
+  "@hostSessionExpiredAction": {
+    "description": "Blocking host-session gate button that starts the host OAuth return flow"
   },
   "networkLoginLabel": "Login",
   "@networkLoginLabel": {
@@ -2632,5 +2680,11 @@
   "panelSwapDockTooltip": "Move panel to the other side",
   "panelCrashedMessage": "This panel has crashed",
   "driveStatusCloudOnly": "Cloud only",
-  "driveStatusTooLarge": "Too large for drive"
+  "driveStatusTooLarge": "Too large for drive",
+  "settingsCategoryProvidersModels": "Providers & Models",
+  "settingsCategoryUiTheme": "UI Theme",
+  "settingsCategoryAccountsSecrets": "Accounts & Secrets",
+  "settingsCategorySkillsTools": "Skills & Tools",
+  "settingsCategoryAgentConfig": "Agent Config",
+  "settingsCategoryOthers": "Others"
 }

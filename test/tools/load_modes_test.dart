@@ -174,6 +174,8 @@ void main() {
         'generate_video',
         'decide',
         'transcribe_audio',
+        // media docs ride the same capability partition (llms.txt tool).
+        'model_docs',
         // gh-2639 AC1: the outlook family rides the schema wherever the
         // host wires it (the Outlook add-in host) — capability-conditional,
         // never deferred to the `others` discovery surface, and absent

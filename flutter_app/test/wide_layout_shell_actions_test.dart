@@ -25,6 +25,7 @@ import 'package:fa/ui/screens/app_launcher_screen.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa/ui/screens/models_settings_page.dart';
 import 'package:fa/ui/widgets/messenger_navigation_controls.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/file_browser.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
@@ -43,6 +44,8 @@ import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaChatHost,
+        FaDesignTokens,
+        FahColors,
         FaDuoControlRail,
         FaIconActionButton,
         FaLogo,
@@ -50,6 +53,8 @@ import 'package:fa_ui/fa_ui.dart'
         ProviderEditorPage,
         ProviderRegistry,
         FaSurface,
+        FaUiTheme,
+        FaUiThemeProvider,
         FaVisualDirection,
         buildFaTheme,
         debugFaGlassAlwaysFake,
@@ -180,6 +185,8 @@ Future<void> pumpShell(
   FaVisualDirection direction = FaVisualDirection.glass,
   Brightness brightness = Brightness.dark,
   bool reducedMotion = false,
+  FaUiTheme? uiTheme,
+  FaProductConfig? productConfig,
   NetworkModeController? networkMode,
   NetworkSessionManager? networkSessions,
 }) async {
@@ -187,38 +194,52 @@ Future<void> pumpShell(
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
-    MaterialApp(
-      theme: buildFaTheme(direction: direction, brightness: brightness),
-      builder: reducedMotion
-          ? (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
-            )
-          : null,
-      locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Builder(
-        builder: (context) {
-          if (localChatAdapterFactory == null &&
-              networkMode == null &&
-              networkSessions == null) {
-            return faHomeScreen(
-              context: context,
+    ProductConfigScope(
+      productConfig: productConfig ?? FaProductConfig.stock,
+      child: MaterialApp(
+        theme: buildFaTheme(direction: direction, brightness: brightness),
+        builder: reducedMotion || uiTheme != null
+            ? (context, child) {
+                Widget result = child!;
+                if (reducedMotion) {
+                  result = MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(disableAnimations: true),
+                    child: result,
+                  );
+                }
+                if (uiTheme != null) {
+                  result = FaUiThemeProvider(data: uiTheme, child: result);
+                }
+                return result;
+              }
+            : null,
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            if (localChatAdapterFactory == null &&
+                networkMode == null &&
+                networkSessions == null) {
+              return faHomeScreen(
+                context: context,
+                manager: manager,
+                registry: registry,
+                sessionNamesStore: sessionNamesStore,
+              );
+            }
+            return WideLayoutShell(
               manager: manager,
               registry: registry,
               sessionNamesStore: sessionNamesStore,
+              localChatAdapterFactory: localChatAdapterFactory,
+              networkMode: networkMode,
+              networkSessions: networkSessions,
             );
-          }
-          return WideLayoutShell(
-            manager: manager,
-            registry: registry,
-            sessionNamesStore: sessionNamesStore,
-            localChatAdapterFactory: localChatAdapterFactory,
-            networkMode: networkMode,
-            networkSessions: networkSessions,
-          );
-        },
+          },
+        ),
       ),
     ),
   );
@@ -346,7 +367,7 @@ void main() {
   });
 
   testWidgets(
-    'local session switch keeps existing transcript visible while open is gated',
+    'slow open never pairs the pending rail selection with B messages',
     (tester) async {
       final env = MemoryExecutionEnv();
       final gate = Completer<void>();
@@ -364,16 +385,24 @@ void main() {
         manager: manager,
         sessionNamesStore: SessionNamesStore.inMemory({'ghost': 'Ghost chat'}),
       );
-      expect(find.text('Listed conversation'), findsWidgets);
+      final transcriptText = find.descendant(
+        of: find.byType(ChatScreen),
+        matching: find.text('Listed conversation'),
+      );
+      expect(transcriptText, findsWidgets);
       await tester.tap(find.text('Ghost chat'));
       await tester.pump(const Duration(milliseconds: 30));
 
       expect(manager.active?.id, 'fake-session');
+      final shell = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      expect(shell.selectedSessionId, 'ghost');
       expect(
         find.byKey(const ValueKey('sessionOpeningIndicator')),
-        findsNothing,
+        findsOneWidget,
       );
-      expect(find.text('Listed conversation'), findsWidgets);
+      expect(transcriptText, findsNothing);
 
       gate.complete();
       await tester.pumpAndSettle();
@@ -1109,6 +1138,35 @@ void main() {
     },
   );
 
+  testWidgets('non-glass Settings center uses the pack background', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+      ..addSession('design-session', _fakeService(env));
+    const packBackground = Color(0xff182321);
+    final pack = FahColors.dark.override(
+      bg: packBackground,
+      panelAlt: const Color(0xff59615f),
+    );
+    await pumpShell(
+      tester,
+      manager: manager,
+      direction: FaVisualDirection.graphite,
+      uiTheme: FaUiTheme(darkPalette: pack),
+    );
+    await tester.tap(find.byKey(const ValueKey('railSettingsRow')));
+    await tester.pumpAndSettle();
+
+    final center = find.byKey(const ValueKey('glassCenterPanel'));
+    final context = tester.element(center);
+    final frame = tester.widget<Container>(center);
+    final decoration = frame.decoration! as BoxDecoration;
+    expect(FahColors.of(context).bg, packBackground);
+    expect(FaDesignTokens.of(context).background, isNot(packBackground));
+    expect(decoration.color, packBackground);
+  });
+
   testWidgets('compact composer floats 8 above the window in every theme', (
     tester,
   ) async {
@@ -1636,22 +1694,12 @@ void main() {
     expect(filesX.size, const Size.square(36));
 
     final frameFinder = find.byKey(const ValueKey('filesAppPanelCard'));
-    final frame = tester.widget<DecoratedBox>(frameFinder);
-    expect((frame.decoration as BoxDecoration).border, isA<Border>());
-    expect(
-      tester
-          .widget<Padding>(
-            find
-                .descendant(of: frameFinder, matching: find.byType(Padding))
-                .first,
-          )
-          .padding,
-      const EdgeInsets.all(1),
-    );
-    final glass = find
-        .descendant(of: frameFinder, matching: find.byType(FaSurface))
-        .first;
-    expect(tester.getRect(glass), tester.getRect(frameFinder).deflate(1));
+    final frame = tester.widget<FaSurface>(frameFinder);
+    expect(frame.borderSide, isA<BorderSide>());
+    expect(frame.borderRadius, BorderRadius.circular(18));
+    // The single surface retains the old glass content geometry: the shared
+    // 6/2/6/6 content padding plus the former inner frame's one-pixel inset.
+    expect(frame.padding, const EdgeInsets.fromLTRB(7, 3, 7, 7));
     final browserFinder = find.byKey(const ValueKey('fileBrowserPanel'));
     final browser = tester.widget<Material>(browserFinder);
     expect(browser.color, Colors.transparent);
@@ -1726,6 +1774,34 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('opaque Files keeps its content geometry and centerline', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final env = MemoryExecutionEnv();
+    final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+      ..addSession('design-session', _fakeService(env));
+    await pumpShell(
+      tester,
+      manager: manager,
+      direction: FaVisualDirection.graphite,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open files'));
+    await tester.pumpAndSettle();
+
+    final filesX = tester.getRect(find.byKey(const ValueKey('filesAppClose')));
+    // Only the old glass direction had an inner one-pixel frame. Opaque
+    // directions keep their original 34px centerline and unmodified padding.
+    expect(filesX.center.dy, closeTo(34, .5), reason: 'filesX=$filesX');
+    final frame = tester.widget<FaSurface>(
+      find.byKey(const ValueKey('filesAppPanelCard')),
+    );
+    expect(frame.padding, const EdgeInsets.fromLTRB(6, 2, 6, 6));
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('sidebar-left toggle hides and shows every section', (
     tester,
   ) async {
@@ -1760,7 +1836,7 @@ void main() {
         reason: label,
       );
       // Apps has no sidebar search (owner call) — nothing to measure.
-      if (label != 'Apps')
+      if (label != 'Apps') {
         expect(
           tester
                   .getRect(find.byKey(const ValueKey('messengerSearchField')))
@@ -1769,6 +1845,7 @@ void main() {
           isTrue,
           reason: label,
         );
+      }
       expect(
         find.descendant(
           of: collapse,
@@ -1877,7 +1954,7 @@ void main() {
         expect(newButton, findsOneWidget, reason: section);
         // One shared component: both slots are descendants of the ONE
         // MessengerSectionHeader the shell builds for every section.
-        if (section != 'apps')
+        if (section != 'apps') {
           expect(
             find
                 .ancestor(
@@ -1889,6 +1966,7 @@ void main() {
             1,
             reason: section,
           );
+        }
         expect(
           find
               .ancestor(

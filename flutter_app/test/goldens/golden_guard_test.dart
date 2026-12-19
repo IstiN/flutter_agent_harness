@@ -71,8 +71,6 @@ const _coverage = <String, String>{
   'lib/ui/screens/onboarding_mockups.dart':
       'test/goldens/onboarding_golden_test.dart',
   'lib/ui/screens/chat_screen.dart': 'test/goldens/chat_golden_test.dart',
-  'lib/ui/screens/attached_session_screen.dart':
-      'test/goldens/attached_session_golden_test.dart',
   'lib/ui/screens/mobile_consent_screen.dart':
       'test/goldens/mobile_consent_golden_test.dart',
   'lib/ui/widgets/chat_composer.dart': 'test/goldens/composer_golden_test.dart',
@@ -173,6 +171,9 @@ const _coverage = <String, String>{
 
 /// Widget files that legitimately cannot be snapshot-tested on the host.
 const _exempt = <String, String>{
+  'lib/ui/widgets/host_session_expired_gate.dart':
+      'terminal/transient auth gate states are covered by '
+      'test/drive/drive_shell_wiring_test.dart',
   // #955/#999 fa_network feature widgets merged from main without golden
   // coverage (main's own guard is red for these); goldens belong to the
   // network feature work — waived here so the guard reflects #947 only.
@@ -238,6 +239,10 @@ const _exempt = <String, String>{
       'cannot bake it, see memory n_1018_80a7)',
   'lib/ui/screens/app_launcher_screen.dart':
       'test/goldens/launcher_golden_test.dart',
+  'lib/services/web_camera_capture.dart':
+      'web-only getUserMedia camera dialog; behavior covered by '
+      'test/web_camera_capture_test.dart and chat_composer_web_camera_test.dart '
+      '(MediaStream cannot render in a golden host)',
   'lib/ui/widgets/apps_panel.dart': 'test/goldens/apps_panel_golden_test.dart',
   'lib/ui/widgets/drive_panel.dart':
       'test/goldens/drive_panel_golden_test.dart',

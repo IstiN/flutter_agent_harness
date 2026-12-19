@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
     if (dart.library.io) 'package:fa/services/session_lease_host_io.dart';
@@ -105,6 +106,21 @@ void main() {
     );
   }
 
+  test('Drive backing paths resolve the owner mailbox in the sandbox', () {
+    expect(sessionRootAndSlugFromPath('/drive/sessions/--work--/owned.jsonl'), (
+      '/sessions',
+      '--work--',
+    ));
+    expect(
+      sessionRootAndSlugForPath(
+        defaultRoot: '//sessions',
+        sessionPath: '/drive/sessions/--work--/owned.jsonl',
+        fallbackCwd: '/work',
+      ),
+      ('//sessions', '--work--'),
+    );
+  });
+
   test(
     'single-process app cold start replaces only its previous lease',
     () async {
@@ -134,15 +150,16 @@ void main() {
     await seedLease(meta.path);
     final mgr = manager(lease: store);
 
-    await expectLater(
-      mgr.openSession(
-        meta,
-        config: _config,
-        serviceFactory: () async => _fakeService(env),
-      ),
-      throwsA(isA<SessionDrivenElsewhereException>()),
+    final opened = await mgr.openSession(
+      meta,
+      config: _config,
+      serviceFactory: () async => _fakeService(env),
     );
+    expect(opened.service.isRunningAgentAttached, isTrue);
+    expect(opened.service.runningAgentOwner?.pid, 999);
+    expect(mgr.active?.id, meta.id);
     expect((await store.inspect(meta.path)).lease!.bootId, 'owner-boot');
+    mgr.dispose();
   });
 
   test(
@@ -165,33 +182,157 @@ void main() {
     },
   );
 
-  test(
-    'AC2/AC6: a live lease refuses the drive-open BEFORE any second '
-    'writer exists (SessionDrivenElsewhereException, factory never runs)',
-    () async {
-      final meta = await persisted('owned');
-      await seedLease(meta.path);
-      final bytesBefore = (await env.readTextFile(meta.path)).valueOrNull;
-      var factoryCalls = 0;
-      final mgr = manager(lease: store);
+  test('AC2/AC6: a live lease opens the ordinary chat with input forwarding '
+      'and no local writer', () async {
+    final meta = await persisted('owned');
+    final ownerSession = await repo.open(meta);
+    await ownerSession.appendMessage(UserMessage.text('from the owner'));
+    await seedLease(meta.path);
+    final bytesBefore = (await env.readTextFile(meta.path)).valueOrNull;
+    var factoryCalls = 0;
+    final mgr = manager(lease: store);
 
-      await expectLater(
-        mgr.openSession(
-          meta,
-          config: _config,
-          serviceFactory: () async {
-            factoryCalls++;
-            return _fakeService(env);
-          },
-        ),
-        throwsA(isA<SessionDrivenElsewhereException>()),
+    final opened = await mgr.openSession(
+      meta,
+      config: _config,
+      serviceFactory: () async {
+        factoryCalls++;
+        return _fakeService(env);
+      },
+    );
+    expect(factoryCalls, 1);
+    expect(opened.service.isRunningAgentAttached, isTrue);
+    expect(opened.service.messages.single.content, 'from the owner');
+
+    await opened.service.sendText('continue on the owner');
+    expect(opened.service.messages, hasLength(1), reason: 'no local turn');
+    final fabric = FileMessagingRepository(
+      env: env,
+      root: '/sessions/--work--/messages',
+    );
+    final mail = await fabric.peek('${meta.id}/main');
+    expect(mail.single.text, 'continue on the owner');
+    expect(mail.single.kind, AgentMessageKind.user);
+    expect((await env.readTextFile(meta.path)).valueOrNull, bytesBefore);
+
+    await ownerSession.appendMessage(
+      AssistantMessage(
+        content: [TextContent(text: 'owner answer')],
+        api: 'test-api',
+        provider: 'test',
+        model: 'test-model',
+        usage: Usage.zero,
+        stopReason: StopReason.stop,
+        timestamp: DateTime.now(),
+      ),
+    );
+    await opened.service.loadSession(meta);
+    expect(opened.service.messages.last.content, 'owner answer');
+    final still = await store.inspect(meta.path);
+    expect(still.state, LeaseState.live);
+    expect(still.lease!.bootId, 'owner-boot');
+    expect(still.lease!.pid, 999);
+    mgr.dispose();
+  });
+
+  test('attached input writes through the opened service Drive env', () async {
+    final meta = await persisted('owned-drive-env');
+    final ownerSession = await repo.open(meta);
+    await ownerSession.appendMessage(UserMessage.text('from the owner'));
+    await seedLease(meta.path);
+    final serviceEnv = MemoryExecutionEnv(cwd: '/work');
+    await serviceEnv.writeFile(
+      meta.path,
+      (await env.readTextFile(meta.path)).getOrThrow(),
+    );
+    final mgr = manager(lease: store);
+
+    final opened = await mgr.openSession(
+      meta,
+      config: _config,
+      serviceFactory: () async => _fakeService(serviceEnv),
+    );
+    await opened.service.sendText('through the service env');
+
+    const root = '/sessions/--work--/messages';
+    final remote = FileMessagingRepository(env: serviceEnv, root: root);
+    expect(await remote.peek('${meta.id}/main'), hasLength(1));
+    final managerLocal = FileMessagingRepository(env: env, root: root);
+    expect(await managerLocal.peek('${meta.id}/main'), isEmpty);
+    mgr.dispose();
+  });
+
+  test('boot resumes the owner-driven chat without a fresh stopgap', () async {
+    final meta = await persisted('owned-at-boot');
+    await seedLease(meta.path, host: 'app', pid: 0);
+    final mgr = manager(lease: store);
+    var freshSessions = 0;
+
+    final opened = await mgr.createOrResumeSession(
+      config: _config,
+      createFactory: () async {
+        freshSessions++;
+        return _fakeService(env);
+      },
+      openFactory: () async => _fakeService(env),
+    );
+
+    expect(opened.id, meta.id);
+    expect(opened.service.isRunningAgentAttached, isTrue);
+    expect(freshSessions, 0);
+    mgr.dispose();
+  });
+
+  test(
+    'boot cleanup cannot trash the fresh session during materialise',
+    () async {
+      final service = _fakeService(env);
+      await service.initialize();
+      await service.materialiseSessionIfNeeded();
+      await service.debugCleanupLegacyEmptySessions();
+      await service.session!.appendSessionName('still here');
+      final metadata = await service.session!.getMetadata();
+      final text = (await env.readTextFile(metadata.path)).valueOrNull!;
+      expect(text, startsWith('{"type":"session"'));
+      expect(text, contains('still here'));
+      service.dispose();
+    },
+  );
+
+  test(
+    'first materialise claims ownership before another device opens',
+    () async {
+      final mgr = manager(lease: store);
+      final created = await mgr.createSession(
+        config: _config,
+        serviceFactory: () async => _fakeService(env),
       );
-      expect(factoryCalls, 0, reason: 'no AgentService, no second writer');
-      expect((await env.readTextFile(meta.path)).valueOrNull, bytesBefore);
-      final still = await store.inspect(meta.path);
-      expect(still.state, LeaseState.live);
-      expect(still.lease!.bootId, 'owner-boot');
-      expect(still.lease!.pid, 999);
+      expect(await repo.list(), isEmpty, reason: 'JSONL is still lazy');
+
+      await created.service.sendText('first turn');
+      // Cross-ref: session_lease_lifecycle_test pins the SAME per-turn
+      // contract (turn end releases; no idle heartbeat).
+      await created.service.waitForIdle();
+      final metadata = (await repo.list()).single;
+      final owner = await store.inspect(metadata.path);
+      expect(
+        owner.state,
+        LeaseState.free,
+        reason: 'turn end releases the lease (per-turn contract)',
+      );
+
+      // A second device may open now that the lease was released: it
+      // becomes the fresh writer rather than a viewer of an idle claim.
+      final second = manager(lease: store);
+      final attached = await second.openSession(
+        metadata,
+        config: _config,
+        serviceFactory: () async => _fakeService(env),
+      );
+      expect(attached.service.isRunningAgentAttached, isFalse);
+      expect((await store.inspect(metadata.path)).state, LeaseState.live);
+      second.dispose();
+      mgr.dispose();
     },
   );
 
@@ -216,7 +357,7 @@ void main() {
   });
 
   test(
-    'AC2: the app viewer composer mails the owner with Fa.app attribution',
+    'AC2: the ordinary composer mails the owner with Fa.app attribution',
     () async {
       final meta = await persisted('owned');
       final fabric = FileMessagingRepository(

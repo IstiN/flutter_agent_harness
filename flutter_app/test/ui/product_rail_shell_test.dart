@@ -62,6 +62,7 @@ Future<void> _pumpShell(
   WidgetTester tester, {
   required FaProductConfig productConfig,
   Size size = const Size(1280, 800),
+  Locale? locale,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -73,6 +74,7 @@ Future<void> _pumpShell(
     ..addSession('fake-session', service);
   await tester.pumpWidget(
     MaterialApp(
+      locale: locale,
       theme: buildFahTheme(),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -174,6 +176,38 @@ void main() {
       findsOneWidget,
       reason: 'the header actions slot collapses to an empty shrink',
     );
+  });
+
+  testWidgets('rail app and link labels resolve RU with EN scalar fallbacks', (
+    tester,
+  ) async {
+    final config = _railProfile(
+      rail: [
+        {
+          'type': 'app',
+          'id': 'pricing',
+          'title': 'Pricing',
+          'titleI18n': {'en': 'Pricing', 'ru': 'Тарифы'},
+        },
+        {
+          'type': 'link',
+          'label': 'Docs',
+          'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+          'url': 'https://ain.example/docs',
+        },
+        {'type': 'sessionFilters'},
+      ],
+    );
+    await _pumpShell(tester, productConfig: config, locale: const Locale('ru'));
+
+    expect(find.text('Тарифы'), findsOneWidget);
+    expect(find.text('Документация'), findsOneWidget);
+    expect(find.text('Pricing'), findsNothing);
+    expect(find.text('Docs'), findsNothing);
+
+    await _pumpShell(tester, productConfig: config);
+    expect(find.text('Pricing'), findsOneWidget);
+    expect(find.text('Docs'), findsOneWidget);
   });
 
   testWidgets('AC2: logoClick chat reveals the chat without duplicate '

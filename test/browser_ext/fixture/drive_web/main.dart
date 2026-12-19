@@ -56,8 +56,8 @@ Future<JSString> _handleOp(JSString opJson) async {
   var result = <String, Object?>{};
   try {
     result = await _dispatch(jsonDecode(opJson.toDart) as Map<String, Object?>);
-  } on Object catch (error) {
-    result = {'ok': false, 'error': 'op_failed', 'message': '$error'};
+  } on Object catch (error, stack) {
+    result = {'ok': false, 'error': 'op_failed', 'message': '$error\n$stack'};
   }
   return jsonEncode(result).toJS;
 }

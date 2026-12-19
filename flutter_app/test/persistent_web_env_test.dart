@@ -445,6 +445,115 @@ void main() {
         );
       });
 
+      test('v2 eager session saves touch only the dirty record', () async {
+        const s1 = '/sessions/--w--/s1.jsonl';
+        const s2 = '/sessions/--w--/s2.jsonl';
+        final store = _OperationStore()
+          ..seed({
+            PersistentWebExecutionEnv.storageKey: jsonEncode(
+              envelope(
+                dirs: ['/notes', '/sessions', '/sessions/--w--'],
+                files: [
+                  {'path': '/notes/a.txt', 'data': b64('a')},
+                ],
+              ),
+            ),
+            sessionKeyOf(s1): b64('one\n'),
+            sessionKeyOf(s2): b64('two\n'),
+          });
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(hours: 1),
+        );
+        final envelopeBefore =
+            store.records[PersistentWebExecutionEnv.storageKey];
+        store.resetOperations();
+
+        (await env.appendFile(s1, 'tail\n')).getOrThrow();
+        await env.flush();
+
+        expect(store.saves, [
+          {sessionKeyOf(s1): b64('one\ntail\n')},
+        ]);
+        expect(store.removals, isEmpty);
+        expect(store.records[sessionKeyOf(s2)], b64('two\n'));
+        expect(
+          store.records[PersistentWebExecutionEnv.storageKey],
+          envelopeBefore,
+        );
+        env.dispose();
+      });
+
+      test(
+        'v2 large dirty session keeps byte parity and touches only its record',
+        () async {
+          const s1 = '/sessions/--w--/s1.jsonl';
+          const s2 = '/sessions/--w--/s2.jsonl';
+          final store = _OperationStore()
+            ..seed({
+              PersistentWebExecutionEnv.storageKey: jsonEncode(envelope()),
+              sessionKeyOf(s1): b64('one\n'),
+              sessionKeyOf(s2): b64('two\n'),
+            });
+          final env = await _restoreEnv(
+            store,
+            persistDelay: const Duration(hours: 1),
+          );
+          final envelopeBefore =
+              store.records[PersistentWebExecutionEnv.storageKey];
+          final bytes = Uint8List.fromList(
+            List.generate(70 * 1024, (index) => index % 256),
+          );
+          store.resetOperations();
+
+          (await env.writeBinaryFile(s1, bytes)).getOrThrow();
+          await env.flush();
+
+          expect(store.saves, [
+            {sessionKeyOf(s1): base64Encode(bytes)},
+          ]);
+          expect(store.records[sessionKeyOf(s2)], b64('two\n'));
+          expect(
+            store.records[PersistentWebExecutionEnv.storageKey],
+            envelopeBefore,
+          );
+          env.dispose();
+        },
+      );
+
+      test('v2 eager session delete removes only its own record', () async {
+        const s1 = '/sessions/--w--/s1.jsonl';
+        const s2 = '/sessions/--w--/s2.jsonl';
+        final store = _OperationStore()
+          ..seed({
+            PersistentWebExecutionEnv.storageKey: jsonEncode(envelope()),
+            sessionKeyOf(s1): b64('one\n'),
+            sessionKeyOf(s2): b64('two\n'),
+          });
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(hours: 1),
+        );
+        final envelopeBefore =
+            store.records[PersistentWebExecutionEnv.storageKey];
+        store.resetOperations();
+
+        (await env.remove(s1)).getOrThrow();
+        await env.flush();
+
+        expect(store.saves, isEmpty);
+        expect(store.removals, [
+          [sessionKeyOf(s1)],
+        ]);
+        expect(store.records.containsKey(sessionKeyOf(s1)), isFalse);
+        expect(store.records[sessionKeyOf(s2)], b64('two\n'));
+        expect(
+          store.records[PersistentWebExecutionEnv.storageKey],
+          envelopeBefore,
+        );
+        env.dispose();
+      });
+
       test('vector 1 — deleting one session evicts ONLY its record; the rest '
           'stay byte-identical', () async {
         final store = InMemoryFsSnapshotStore();
@@ -912,6 +1021,36 @@ Future<({List<String> dirs, Map<String, Uint8List> files})> _legacyWalk(
 
   await walk(env.cwd);
   return (dirs: dirs, files: files);
+}
+
+final class _OperationStore implements FsSnapshotStore {
+  final InMemoryFsSnapshotStore _inner = InMemoryFsSnapshotStore();
+  final List<Map<String, String>> saves = [];
+  final List<List<String>> removals = [];
+
+  Map<String, String> get records => _inner.records;
+
+  void seed(Map<String, String> records) => _inner.seed(records);
+
+  void resetOperations() {
+    saves.clear();
+    removals.clear();
+  }
+
+  @override
+  Future<Map<String, String>> load() => _inner.load();
+
+  @override
+  Future<void> save(Map<String, String> records) async {
+    saves.add(Map.of(records));
+    await _inner.save(records);
+  }
+
+  @override
+  Future<void> remove(Iterable<String> keys) async {
+    removals.add(keys.toList());
+    await _inner.remove(keys);
+  }
 }
 
 final class _ThrowingLoadStore implements FsSnapshotStore {

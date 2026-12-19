@@ -7,9 +7,9 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show BindingBase;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:http/http.dart' as http;
 import 'package:fa/apps/fa_js3d_host.dart';
 import 'package:fa/apps/fa_webview_host.dart';
 import 'package:fa/apps/js_app_error_channel.dart';
@@ -18,6 +18,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fa/apps/app_storage.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_fetch_http.dart';
+import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/calendar_service.dart';
@@ -26,6 +28,7 @@ import 'package:fa/services/health_service.dart';
 import 'package:fa/services/home_service.dart';
 import 'package:fa/services/media_tools.dart';
 import 'package:fa/services/notify_service.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
@@ -529,6 +532,9 @@ class JsAppEngine {
       fetchHandler: _fetch,
       loadAssetHandler: _loadAsset,
       execHandler: _exec,
+      // Generic host capabilities invoked via jsr.hostCall(name, args) —
+      // currently clipboard.set for one-click secret copy in product apps.
+      onHostCall: _hostCall,
       // The dispatcher singleton (cube for primitives/OBJ, flame_3d for
       // GLB/GLTF) — shared with the renderer's `js3dHost`, which resolves
       // the same per-sceneId controllers the bridge mutates.
@@ -937,19 +943,37 @@ class JsAppEngine {
 
   // --- jsr.fetchJson ---------------------------------------------------------
 
+  /// Generic `jsr.hostCall(name, args)` dispatcher for product apps.
+  /// `clipboard.set` copies text to the system clipboard (one-click secret
+  /// copy in the Keys app) and works on web via the browser clipboard API.
+  Future<Object?> _hostCall(String name, Map<String, dynamic> args) async {
+    if (name == 'clipboard.set') {
+      final text = args['text'];
+      await Clipboard.setData(ClipboardData(text: text is String ? text : ''));
+      return const {'ok': true};
+    }
+    throw UnsupportedError('hostCall: $name');
+  }
+
   Future<void> _fetch(
     String id,
     String url,
     String method,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, [
+    String? body,
+  ]) async {
     if (!permissions.network) {
       _resolve?.call(id, {'__error': _denied('network')});
       return;
     }
     try {
-      final body = await _fetchViaHttp(Uri.parse(url), method, headers);
-      _resolve?.call(id, jsonDecode(body));
+      final responseBody = await _fetchViaHttp(
+        Uri.parse(url),
+        method,
+        headers,
+        body,
+      );
+      _resolve?.call(id, jsonDecode(responseBody));
     } on Object catch (error) {
       _resolve?.call(id, {'__error': error.toString()});
     }
@@ -961,14 +985,22 @@ class JsAppEngine {
   Future<String> _fetchViaHttp(
     Uri uri,
     String method,
+    Map<String, String> headers, [
+    String? body,
+  ]) => fetchJsonViaHttp(uri, method, _hostSessionHeaders(uri, headers), body);
+
+  /// A product-bundled app with `keys: true` may call the configured host
+  /// API without ever receiving the adopted JWT itself. Stock products
+  /// have no sessionAdopt configuration and therefore never add a header.
+  Map<String, String> _hostSessionHeaders(
+    Uri uri,
     Map<String, String> headers,
-  ) async {
-    final response = switch (method.toUpperCase()) {
-      'POST' => await http.post(uri, headers: headers),
-      _ => await http.get(uri, headers: headers),
-    };
-    return response.body;
-  }
+  ) => withAdoptedHostSessionAuth(
+    productConfig: loadInjectedProductConfig(),
+    requestUrl: uri,
+    headers: headers,
+    allowed: permissions.keys,
+  );
 
   // --- jsr.loadAsset ---------------------------------------------------------
 

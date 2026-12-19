@@ -8,7 +8,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, kIsWeb, visibleForTesting;
+    show ChangeNotifier, debugPrint, kIsWeb, visibleForTesting;
 import 'package:flutter/widgets.dart'
     show
         BuildContext,
@@ -18,6 +18,8 @@ import 'package:flutter/widgets.dart'
         Widget;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'drive_lease_registry.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart'
     show jwtClaims;
 
@@ -99,6 +101,21 @@ abstract interface class DriveSyncWiringFacade {
   bool get awaitingIdentity;
 }
 
+enum _AdoptEntryOutcome { ignored, alreadyInCloud, adopted, skipped }
+
+final class _AdoptStats {
+  final counts = <_AdoptEntryOutcome, int>{};
+  final skippedPaths = <String>{};
+  var visited = 0;
+
+  int operator [](_AdoptEntryOutcome outcome) => counts[outcome] ?? 0;
+
+  void record(_AdoptEntryOutcome outcome, String path) {
+    if (outcome == _AdoptEntryOutcome.skipped) skippedPaths.add(path);
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
+  }
+}
+
 /// Owns the gh-2631 sync stack for one app process. Constructed by boot
 /// AFTER the network session manager exists; [start] resolves the JSR drive
 /// registration (readiness: retried on every [kProductExtensions]
@@ -160,8 +177,12 @@ final class DriveSyncWiring extends ChangeNotifier
   DriveSyncController? _controller;
   DriveSyncEngine? _engine;
   CloudIdentity? _identity;
+
+  /// Upload ceiling resolved from the extension quota (0 = unknown → the
+  /// substrate default governs).
+  int _maxUploadBytes = 0;
   Timer? _pollTimer;
-  bool _started = false;
+  Future<void>? _startFuture;
   bool _migrated = false;
   bool _disposed = false;
 
@@ -229,18 +250,24 @@ final class DriveSyncWiring extends ChangeNotifier
   /// Idempotent start: resolves the drive registration (polling until the
   /// extension registers or the timeout gives up) and the account identity,
   /// then builds the stack. Re-armed by extension-load notifications.
-  Future<void> start() async {
-    if (_started || _disposed || !_platformSupported()) return;
-    _started = true;
+  Future<void> start() {
+    final running = _startFuture;
+    if (running != null) return running;
+    if (_disposed || !_platformSupported()) return Future<void>.value();
     kProductExtensions.addListener(_onExtensionsChanged);
     networkSessions?.addListener(_onSessionsChanged);
-    await _attemptWire();
+    // Share the SAME future with session restore. Boot deliberately starts
+    // wiring off the critical path, but createOrResumeSession may await it
+    // later instead of opening a stale local copy before the initial pull.
+    return _startFuture = _attemptWire();
   }
 
   @override
   void dispose() {
     _disposed = true;
     _pollTimer?.cancel();
+    _contentSub?.cancel();
+    _contentSub = null;
     unawaited(_contentPulledSub?.cancel());
     _contentPulledSub = null;
     kProductExtensions.removeListener(_onExtensionsChanged);
@@ -408,6 +435,7 @@ final class DriveSyncWiring extends ChangeNotifier
     try {
       final quota = await provider.quota();
       provider.maxFileBytes = quota.limit;
+      _maxUploadBytes = quota.limit;
       usedBytes = quota.used;
       quotaBytes = quota.limit;
     } on Object catch (error) {
@@ -416,11 +444,19 @@ final class DriveSyncWiring extends ChangeNotifier
         level: 900,
       );
     }
+    // Session ownership on web: publish the drive provider for the
+    // late-bound lease store (a second device then sees a live foreign
+    // claim instead of writing the same session).
+    DriveLeaseRegistry.provider = JsrBridgeRemoteDriveProvider(
+      registration: registration,
+      credentials: () async => networkSessions?.ensureFreshJwt(),
+    );
     final engine = DriveSyncEngine(
       provider: provider,
       store: _storeFactory(),
       env: innerEnv,
       mode: syncConfig.mode,
+      autoResolve: productConfig.driveAutoResolve,
     );
     _engine = engine;
     syncEnv.wire(
@@ -433,8 +469,13 @@ final class DriveSyncWiring extends ChangeNotifier
       engine: engine,
       scope: _scopeFor(identity),
       initialIdentity: identity,
+      autoLoad: false,
       flushDebounce: flushDebounce,
+      quotaReader: provider.quota,
     );
+    // Publish a fully loaded controller: no initial store/quota future may
+    // race a sign-out, disposal or the first Files frame.
+    await controller.refresh();
     // 22n: a rebuilt stack disposes the previous controller first — a
     // leaked ChangeNotifier would keep its flush/pull timers alive.
     final previous = _controller;
@@ -463,15 +504,265 @@ final class DriveSyncWiring extends ChangeNotifier
     // local bytes landed) flush right after the fence returns — the
     // reconnect is invisible to the user. Scheduled arm: a failing store
     // records on the controller, it never rejects unobserved.
-    unawaited(_flushQueued(controller));
+    await _flushQueued(controller);
     // gh-2699: the second device's session boot lists BEFORE the wiring
     // resolves, so pull once here (awaited: the bridge calls must be
     // complete when start() returns, keeping call-counting tests
     // deterministic) and then signal hosts to refresh cached listings.
     await _initialPull(controller);
+    _startPolling(controller);
+    // Adopt when the mount ACTUALLY has an answer, not at wiring time: the
+    // first snapshot can be empty (registration not ready), and an adopt
+    // pass then silently uploads nothing — exactly the session that exists
+    // only on one device. Also log from the controller's own signal, since
+    // its internal timer does most of the pulls.
+    _contentSub ??= controller.contentPulled.listen((_) {
+      final c = controller.counters;
+      debugPrint(
+        '[fah][drive] settled pull: files=${c.files} local=${c.local} '
+        'pending=${c.pending}',
+      );
+      if (_adoptedOnce) return;
+      _adoptedOnce = true;
+      unawaited(_adoptLocalOnly(controller));
+    });
+    await _adoptLocalOnly(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
       'readiness: ${_readiness?.level.name})',
+    );
+  }
+
+  /// Directories that are device-local by design, or the backing store of
+  /// the mount itself — never adopted.
+  static const _adoptSkipTop = {
+    'drive',
+    '.fah',
+    'tmp',
+    'cache',
+    'caches',
+    'logs',
+    'lost+found',
+  };
+
+  /// Adopts files this device already has but the cloud does not.
+  ///
+  /// The sync captures a write as it happens; nothing ever compared the
+  /// local tree with the snapshot. So everything written BEFORE the drive
+  /// armed — or while the host token was dead, or before the login — stayed
+  /// on one device forever: last week's session, today's chat, the whole
+  /// memory store never reached the second computer. This pass closes that
+  /// hole once per wiring: every local file absent from the snapshot is
+  /// uploaded, then the queue flushes.
+  ///
+  /// Best-effort by contract: any failure is logged and the boot continues
+  /// (an unreachable provider must never block the app).
+  Future<void> _adoptLocalOnly(DriveSyncController controller) async {
+    final engine = _engine;
+    final identity = _identity ?? controller.identity;
+    if (_disposed || engine == null || identity == null) return;
+    try {
+      final scope = _scopeFor(identity);
+      final snapshot = await engine.store.load(scope.mountKey);
+      debugPrint('[fah][drive] adopt: pass started (mount=${scope.mountKey})');
+      final stats = await _walkLocalOnly(engine, scope, identity, snapshot);
+      final adopted = stats[_AdoptEntryOutcome.adopted];
+      debugPrint(
+        '[fah][drive] adopt: pass done — visited=${stats.visited} '
+        'adopted=$adopted '
+        'alreadyInCloud=${stats[_AdoptEntryOutcome.alreadyInCloud]} '
+        'skipped=${stats.skippedPaths.length}',
+      );
+      if (adopted > 0) {
+        await engine.flush(scope, identity);
+        await controller.refresh();
+        debugPrint('[fah][drive] adopt: $adopted local-only file(s) uploaded');
+      }
+      if (stats.skippedPaths.isNotEmpty) {
+        debugPrint(
+          '[fah][drive] adopt: ${stats.skippedPaths.length} path(s) skipped',
+        );
+      }
+    } on Object catch (error) {
+      _log('drive adopt skipped: $error', level: 900);
+    }
+  }
+
+  Future<_AdoptStats> _walkLocalOnly(
+    DriveSyncEngine engine,
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+  ) async {
+    final stats = _AdoptStats();
+    final pending = <String>['/'];
+    while (pending.isNotEmpty && stats.visited < 4000) {
+      final level = List.of(pending);
+      pending.clear();
+      for (final dir in level) {
+        stats.visited++;
+        final listed = await syncEnv.listDir(dir);
+        if (!listed.isOk) continue;
+        for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
+          if (dir == '/' && _adoptSkipTop.contains(entry.name)) continue;
+          if (entry.kind == FileKind.directory) {
+            if (pending.length > 200) {
+              stats.record(_AdoptEntryOutcome.skipped, entry.path);
+            } else {
+              pending.add(entry.path);
+            }
+            continue;
+          }
+          final outcome = await _adoptFileEntry(
+            engine,
+            scope,
+            identity,
+            snapshot,
+            entry,
+          );
+          stats.record(outcome, entry.path);
+        }
+      }
+    }
+    return stats;
+  }
+
+  DrivePath? _adoptableDrivePath(FileInfo entry) {
+    // The listing index is a derived sidecar: the repo rebuilds it.
+    if (entry.name == '.listing-index.json') return null;
+    final drivePath = _drivePathFor(entry.path);
+    if (drivePath == null ||
+        HydratingEnv.isServicePath(drivePath.relativePath)) {
+      return null;
+    }
+    return drivePath;
+  }
+
+  /// True when the path is already known to the drive snapshot (possibly
+  /// with a pending upload) and must not be re-adopted. A snapshot row whose
+  /// size differs from the local file is a local edit whose deferred capture
+  /// never reached the outbox (for example a reload inside the debounce):
+  /// return false so the local copy is uploaded.
+  bool _skipAdoptExisting(
+    DriveWorkspaceSnapshot snapshot,
+    DrivePath drivePath,
+    FileInfo entry,
+  ) {
+    final existing = snapshot.files[drivePath.absolute];
+    if (existing == null) return false;
+    final pending = snapshot.pending.any(
+      (op) => op.path.absolute == drivePath.absolute,
+    );
+    if (pending || existing.size == entry.size) return true;
+    debugPrint(
+      '[fah][drive] adopt: ${entry.path} local size differs '
+      '(${entry.size} vs snapshot ${existing.size}) — uploading local copy',
+    );
+    return false;
+  }
+
+  Future<_AdoptEntryOutcome> _adoptFileEntry(
+    DriveSyncEngine engine,
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    FileInfo entry,
+  ) async {
+    final drivePath = _adoptableDrivePath(entry);
+    if (drivePath == null) return _AdoptEntryOutcome.ignored;
+    if (_skipAdoptExisting(snapshot, drivePath, entry)) {
+      return _AdoptEntryOutcome.alreadyInCloud;
+    }
+    if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
+      debugPrint(
+        '[fah][drive] adopt: ${entry.path} skipped — ${entry.size} '
+        'bytes over the $_maxUploadBytes cap',
+      );
+      return _AdoptEntryOutcome.skipped;
+    }
+    final bytes = await syncEnv.readBinaryFile(entry.path);
+    if (!bytes.isOk) {
+      debugPrint(
+        '[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}',
+      );
+      return _AdoptEntryOutcome.ignored;
+    }
+    try {
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        drivePath,
+        bytes.valueOrNull!,
+      );
+    } on Object catch (error) {
+      _log('drive adopt: ${entry.path} skipped ($error)', level: 900);
+      return _AdoptEntryOutcome.skipped;
+    }
+    debugPrint('[fah][drive] adopt: ${entry.path} queued for upload');
+    return _AdoptEntryOutcome.adopted;
+  }
+
+  /// The mount's own drive path for a sandbox path (`/sessions/a.jsonl` →
+  /// `/drive/sessions/a.jsonl`); null when the env cannot map it.
+  DrivePath? _drivePathFor(String sandboxPath) {
+    try {
+      return DrivePath.parse(syncEnv.mapPath(sandboxPath));
+    } on Object {
+      return null;
+    }
+  }
+
+  final Completer<void> _settled = Completer<void>();
+
+  /// Completes when the mount has its FIRST answer (a snapshot exists — even
+  /// an empty one). This is the event boot should wait for: a timeout is a
+  /// guess, and the incognito boot guessed 0.3s too early every time.
+  Future<void> get settled => _settled.future;
+
+  /// How often an open app re-checks the cloud. The owner wrote in one
+  /// window, switched to another and «ничего не появилось»: the mount only
+  /// pulled at boot, so a second device never caught up while it stayed
+  /// open. One listing round-trip every few seconds keeps them together.
+  static const Duration pollInterval = Duration(seconds: 12);
+
+  bool _polling = false;
+
+  /// The adopt pass runs once the mount has a real answer.
+  bool _adoptedOnce = false;
+  StreamSubscription<void>? _contentSub;
+
+  /// Starts the background pull loop (idempotent, cancelled on dispose).
+  void _startPolling(DriveSyncController controller) {
+    _pollTimer?.cancel();
+    if (_disposed) return;
+    _pollTimer = Timer.periodic(pollInterval, (_) {
+      if (_disposed || _polling) return;
+      _polling = true;
+      unawaited(_pollOnce(controller).whenComplete(() => _polling = false));
+    });
+  }
+
+  Future<void> _pollOnce(DriveSyncController controller) async {
+    final watch = Stopwatch()..start();
+    try {
+      await controller.synchronize();
+      _logPull('periodic', controller, watch);
+    } on Object catch (error) {
+      _log('periodic drive pull failed: $error', level: 90);
+    }
+  }
+
+  /// One compact line per pull: what the mount knows after it. The owner
+  /// asked for real logging — without this a «nothing appeared» report left
+  /// no trace at all of whether the pull ran, what it saw or what it skipped.
+  void _logPull(String kind, DriveSyncController controller, Stopwatch watch) {
+    if (!_settled.isCompleted && controller.hasAnswer) _settled.complete();
+    final c = controller.counters;
+    debugPrint(
+      '[fah][drive] pull ($kind): ${watch.elapsedMilliseconds}ms '
+      'files=${c.files} local=${c.local} pending=${c.pending} '
+      'state=${controller.overallState.runtimeType}'
+      '${controller.lastError == null ? '' : ' lastError=${controller.lastError}'}',
     );
   }
 
@@ -481,8 +772,10 @@ final class DriveSyncWiring extends ChangeNotifier
   /// [DriveSyncController.contentPulled] bridge) so the host re-lists.
   Future<void> _initialPull(DriveSyncController controller) async {
     if (_disposed) return;
+    final watch = Stopwatch()..start();
     try {
       await controller.pull();
+      _logPull('initial', controller, watch);
     } on Object catch (error) {
       _log('initial drive pull failed: $error', level: 90);
     }
@@ -503,6 +796,10 @@ final class DriveSyncWiring extends ChangeNotifier
       await _engine?.refencePending(scope, identity);
       await _engine?.flush(scope, identity);
       await controller.refresh();
+      _log(
+        'drive flush done: state=${controller.overallState} '
+        'lastError=${controller.lastError}',
+      );
     } on Object catch (error) {
       _log('queued-write flush failed: $error', level: 900);
     }
@@ -823,20 +1120,29 @@ final class DriveSyncScope extends StatelessWidget {
 
   /// Maps an env path onto its drive-contract path under the mounted
   /// sandbox root (`/` → `/x` maps to `/drive/x`; `/sessions` →
-  /// `/sessions/x` maps to `/drive/x`; cwd-relative env paths ride the
-  /// sandbox cwd `/`). Null outside the mount or when the path violates
-  /// the drive path rules (sensitive names stay local-only, no badge).
+  /// `/sessions/x` maps to `/drive/x`). Relative paths resolve through the
+  /// live env cwd, so a session at `/chats/A` badges `note.md` as
+  /// `/drive/chats/A/note.md`; already-absolute legacy `/chats/A/...` paths
+  /// stay unchanged. Null outside the mount or when the path violates the
+  /// drive path rules (sensitive names stay local-only, no badge).
   static DrivePath? drivePathOf(BuildContext context, String envPath) {
     final sync = maybeOf(context);
     if (sync == null) return null;
-    final root = sync.syncEnv.sandboxRoot;
+    final env = sync.syncEnv;
+    final root = env.sandboxRoot;
+    final cwd = env.cwd;
+    final resolved = envPath.startsWith('/') || cwd.isEmpty
+        ? envPath
+        : cwd.endsWith('/')
+        ? '$cwd$envPath'
+        : '$cwd/$envPath';
     final String relative;
     if (root == '/') {
-      relative = envPath.startsWith('/') ? envPath : '/$envPath';
-    } else if (envPath == root) {
+      relative = resolved.startsWith('/') ? resolved : '/$resolved';
+    } else if (resolved == root) {
       relative = '';
-    } else if (envPath.startsWith('$root/')) {
-      relative = envPath.substring(root.length);
+    } else if (resolved.startsWith('$root/')) {
+      relative = resolved.substring(root.length);
     } else {
       return null;
     }

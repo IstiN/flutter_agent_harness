@@ -101,6 +101,31 @@ void main() {
     },
   );
 
+  test('start shares one initial-pull future with session restore', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _ainProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+    final wiring = DriveSyncWiring(
+      productConfig: _ainProduct(),
+      innerEnv: inner,
+      syncEnv: wrapped,
+      driveBridge: _bridgeWithRegistration(),
+      platformSupported: () => true,
+      storeFactory: MemoryDriveSyncStore.new,
+      identityResolver: () async => identity,
+      deviceId: 'device-ut',
+    );
+    final first = wiring.start();
+    final second = wiring.start();
+    expect(identical(first, second), isTrue);
+    await Future.wait([first, second]);
+    expect(wiring.controller, isNotNull);
+    wiring.dispose();
+  });
+
   test(
     'UT-WIRE-MAP-1: /memory/x maps to /drive/memory/x on the wired env',
     () async {
@@ -401,6 +426,60 @@ void main() {
   });
 
   test(
+    'UT-WIRE-ADOPT-1: files this device never synced are adopted on wiring',
+    () async {
+      final inner = MemoryExecutionEnv();
+      // Written before the drive existed: the reason a session from last
+      // week (and the whole memory store) stayed on one device forever.
+      await inner.writeFile('/sessions/old.jsonl', '{"type":"session"}\n');
+      await inner.writeFile('/memory/notes.md', 'legacy note');
+      await inner.writeFile('/last_connection.json', '{}');
+      await inner.writeFile('/sessions/last_active_session.json', '{}');
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        _ainProduct(),
+        inner,
+        platformSupported: () => true,
+      )!;
+      final committed = <String>[];
+      final uploadPaths = <String, String>{};
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: inner,
+        syncEnv: wrapped,
+        driveBridge: _bridgeWithRegistration(
+          invoke: (method, args) async {
+            switch (method) {
+              case 'openUpload':
+                uploadPaths['up-adopt'] =
+                    (args as Map)['path'] as String? ?? '?';
+                return {'uploadId': 'up-adopt'};
+              case 'commitUpload':
+                final path = uploadPaths[(args as Map)['uploadId']] ?? '?';
+                committed.add(path);
+                return {'id': 'i1', 'path': path, 'revision': 'r1', 'size': 4};
+              case 'list':
+                return {'items': []};
+            }
+            return null;
+          },
+        ),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      await wiring.start();
+      expect(
+        committed,
+        containsAll(<String>['/sessions/old.jsonl', '/memory/notes.md']),
+      );
+      expect(committed, isNot(contains('/last_connection.json')));
+      expect(committed, isNot(contains('/sessions/last_active_session.json')));
+      wiring.dispose();
+    },
+  );
+
+  test(
     'UT-WIRE-SINGLE-FLIGHT-1: racing triggers build exactly one stack',
     () async {
       final inner = MemoryExecutionEnv();
@@ -454,6 +533,7 @@ void main() {
 
   test('UT-WIRE-QUOTA-1: the wire-time extension quota seeds maxFileBytes '
       'and the binding readiness (R4)', () async {
+    var used = 1024;
     final inner = MemoryExecutionEnv();
     final wrapped = DriveSyncWiring.wrapIfNeeded(
       _ainProduct(),
@@ -466,7 +546,7 @@ void main() {
       syncEnv: wrapped,
       driveBridge: _bridgeWithRegistration(
         invoke: (method, args) async => switch (method) {
-          'quota' => {'used': 1024, 'limit': 524280},
+          'quota' => {'used': used, 'limit': 524280},
           'list' => {'items': []},
           _ => null,
         },
@@ -485,6 +565,16 @@ void main() {
     expect(
       wiring.controller!.engine.provider.capabilities.maxFileBytes,
       524280,
+    );
+    await wiring.controller!.refresh();
+    expect(wiring.controller!.quota!.used, 1024);
+    expect(wiring.controller!.quota!.limit, 524280);
+    used = 2048;
+    await wiring.controller!.pull();
+    expect(
+      wiring.controller!.quota!.used,
+      1024,
+      reason: 'an unchanged pull must not call the quota endpoint',
     );
     wiring.dispose();
   });
@@ -577,6 +667,39 @@ void main() {
       expect(mapped[0]?.absolute, '/drive/memory/x');
       expect(mapped[1]?.absolute, '/drive/memory/x');
       expect(mapped[2]?.absolute, '/drive');
+      wiring.dispose();
+    });
+
+    testWidgets('relative badge paths resolve through the live session cwd', (
+      tester,
+    ) async {
+      final inner = MemoryExecutionEnv(cwd: '/chats/A');
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        _ainProduct(),
+        inner,
+        platformSupported: () => true,
+      )!;
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: inner,
+        syncEnv: wrapped,
+        driveBridge: _bridgeWithRegistration(),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      final mapped = await pumpAndMap(
+        tester,
+        wiring,
+        envPaths: const ['note.md', '/chats/A/legacy.md'],
+      );
+      expect(mapped[0]?.absolute, '/drive/chats/A/note.md');
+      expect(
+        mapped[1]?.absolute,
+        '/drive/chats/A/legacy.md',
+        reason: 'absolute legacy chat paths retain their namespace',
+      );
       wiring.dispose();
     });
 

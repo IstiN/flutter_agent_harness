@@ -9,6 +9,9 @@ library;
 
 export 'src/chat/agents_section.dart';
 export 'src/chat/approval_ui.dart';
+export 'src/chat/asr_transcript.dart';
+export 'src/chat/speech_playback.dart';
+export 'src/chat/speech_text.dart';
 export 'src/chat/ask_ui.dart';
 export 'src/chat/chat_composer.dart';
 export 'src/chat/chat_composer_draft.dart';

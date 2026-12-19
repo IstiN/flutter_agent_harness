@@ -148,6 +148,23 @@ extension WideLayoutShellDrive on WideLayoutShellState {
     );
   }
 
+  /// Terminal auth recovery uses a FULL-TAB hand-off: the cabinet's
+  /// allow-listed ?return=/agent/ takes the user through OAuth and back to
+  /// this same shell, not a second tab that leaves the gate open behind it.
+  Future<void> openHostSessionSignIn(FaProductConfig product) async {
+    final signInUrl = product.signInUrl;
+    if (signInUrl == null) return;
+    try {
+      await url_launcher.launchUrl(
+        signInUrl,
+        mode: url_launcher.LaunchMode.externalApplication,
+        webOnlyWindowName: '_self',
+      );
+    } on Object {
+      // A blocked navigation leaves the explicit gate/button in place.
+    }
+  }
+
   /// The «Sign in to sync» action: on host-only channels the host app
   /// owns authentication — the sign-in dialog is unreachable, so the
   /// action opens the profile's [FaProductConfig.signInUrl]; everywhere

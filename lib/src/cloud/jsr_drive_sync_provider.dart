@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../drive/drive_provider.dart';
@@ -22,7 +23,8 @@ import 'drive_contract.dart';
 /// The extension declares its methods in the registration descriptor;
 /// `changes` lands with ain #217 — until then the adapter falls back to a
 /// capped full listing (the same E4 behavior the platform client had).
-final class JsrDriveSyncProvider implements DriveSyncProvider {
+final class JsrDriveSyncProvider
+    implements DriveSyncProvider, DriveAppendProvider {
   JsrDriveSyncProvider({
     required JsrDriveProviderRegistration registration,
     ConnectionCredentials? credentials,
@@ -97,12 +99,33 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   ) async {
     final extensionPath = _extensionPath(request.path);
     try {
-      final page = await _bridge.list(extensionPath, recursive: true);
-      return DriveResult.ok(_itemsFromMetas(page.items));
+      // The platform caps a page (100 items). Everything past that used to
+      // be truncated SILENTLY: once the cloud held more than a page, the
+      // second device saw only the first page and treated the rest of its
+      // sessions as absent (owner report — two devices, 0 sessions). Page
+      // until a short page, with a hard stop so a misbehaving backend can
+      // never spin here.
+      final items = await listDrivePages(
+        (offset, pageSize) => _bridge.list(
+          extensionPath,
+          recursive: true,
+          limit: pageSize,
+          offset: offset,
+        ),
+        pageSize: _listPageSize,
+        maxPages: _maxListPages,
+      );
+      return DriveResult.ok(_itemsFromMetas(items));
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));
     }
   }
+
+  /// The page size the platform honours; a short page means the end.
+  static const int _listPageSize = 100;
+
+  /// Hard stop for the paging loop (200 pages = 20k entries).
+  static const int _maxListPages = 200;
 
   @override
   Future<DriveResult<RemoteDriveItem>> get(
@@ -171,6 +194,25 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
         }
         rethrow;
       }
+    } on DriveProviderError catch (error) {
+      return DriveResult.failure(_failureFor(error));
+    }
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> append(
+    DriveAppendRequest request,
+  ) async {
+    final extensionPath = _extensionPath(request.path);
+    try {
+      final id = await _requireId(extensionPath);
+      final meta = await _bridge.appendContent(
+        id,
+        baseRevision: request.baseRevision,
+        base64: base64Encode(request.bytes),
+      );
+      _cache(_absoluteOf(extensionPath), meta.id);
+      return DriveResult.ok(_itemFromMeta(meta));
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));
     }
@@ -348,8 +390,22 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
     final name = slash <= 0
         ? extensionPath.substring(1)
         : extensionPath.substring(slash + 1);
-    final page = await _bridge.list(parent, recursive: false);
-    for (final meta in page.items) {
+    final items = await listDrivePages(
+      (offset, pageSize) => _bridge.list(
+        parent,
+        recursive: false,
+        limit: pageSize,
+        offset: offset,
+      ),
+      pageSize: _listPageSize,
+      maxPages: _maxListPages,
+      requireHasMore: true,
+    );
+    // Resolve every sibling from this walk so boot does not repeat the same
+    // paginated listing for each missing session. Item-wise validation and
+    // the exact path/name fallback below remain unchanged.
+    _itemsFromMetas(items);
+    for (final meta in items) {
       if (meta.isFolder) continue;
       if (!_validId(meta.id)) continue;
       if (meta.path == extensionPath || meta.name == name) {

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-
 import 'package:fa/apps/app_icon.dart';
 import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_app_navigation.dart';
@@ -10,6 +9,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellPresentationSurface on WideLayoutShellState {
   /// Arms the presented surface's animated entrance. A surface already on
@@ -17,7 +17,6 @@ extension WideLayoutShellPresentationSurface on WideLayoutShellState {
   void presentSurface() {
     if (!mounted) return;
     presentationEpoch++;
-    bumpPresentationWidthForDuo();
     _collapseSidebarForDuoPresentation();
     if (FaMotion.reduceMotionOf(context)) {
       presentationReveal.value = 1;

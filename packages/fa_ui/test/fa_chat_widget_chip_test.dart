@@ -107,8 +107,10 @@ void main() {
     );
     expect(
       tester.getRect(_tile('w1')).top,
-      inInclusiveRange(-200, 100),
-      reason: 'precondition: the clamp holds the widget in view',
+      inInclusiveRange(-200, 120),
+      reason:
+          'precondition: the clamp holds the widget near the viewport top '
+          '(media/download tiles add a few px of tile chrome)',
     );
 
     // The user scrolls towards older messages: following exits as today.

@@ -77,6 +77,13 @@ abstract class FaChatStrings {
   String get chatMicNotConfiguredBody;
   String get chatMicSettingsAction;
   String chatMicError(String error);
+  String chatAsrSpeaker(int number);
+  String get chatSpeakMessageTooltip;
+  String get chatDownloadMediaTooltip;
+  String chatDownloadMediaFailed(String error);
+  String get chatSpeakGenerating;
+  String get chatStopSpeakingTooltip;
+  String chatSpeakMessageFailed(String error);
   String chatAttachNoName(String name);
   String chatAttachError(String error, String name);
   String chatSendError(String error);
@@ -155,6 +162,8 @@ abstract class FaChatStrings {
   String get mediaPauseTooltip;
   String get mediaMuteTooltip;
   String get mediaUnmuteTooltip;
+  String get mediaFullscreenTooltip;
+  String get mediaExitFullscreenTooltip;
   String get mediaFileMissing;
   String get mediaVideoUnsupportedWeb;
 
@@ -285,6 +294,20 @@ class FaChatStringsEn extends FaChatStrings {
   String get chatMicSettingsAction => 'Settings';
   @override
   String chatMicError(String error) => 'Voice input failed: $error';
+  @override
+  String chatAsrSpeaker(int number) => 'Speaker $number';
+  @override
+  String get chatSpeakMessageTooltip => 'Speak message';
+  @override
+  String get chatDownloadMediaTooltip => 'Download image/video';
+  @override
+  String chatDownloadMediaFailed(String error) => 'Could not download: $error';
+  @override
+  String get chatSpeakGenerating => 'Generating audio…';
+  @override
+  String get chatStopSpeakingTooltip => 'Stop speaking';
+  @override
+  String chatSpeakMessageFailed(String error) => 'Could not speak: $error';
   @override
   String chatAttachNoName(String name) =>
       'Could not attach "$name": no usable file name.';
@@ -427,6 +450,10 @@ class FaChatStringsEn extends FaChatStrings {
   @override
   String get mediaUnmuteTooltip => 'Unmute';
   @override
+  String get mediaFullscreenTooltip => 'Fullscreen';
+  @override
+  String get mediaExitFullscreenTooltip => 'Exit fullscreen';
+  @override
   String get mediaFileMissing => 'Media file not found';
   @override
   String get mediaVideoUnsupportedWeb =>
@@ -546,6 +573,20 @@ class FaChatStringsRu extends FaChatStrings {
   String get chatMicSettingsAction => 'Настройки';
   @override
   String chatMicError(String error) => 'Ошибка голосового ввода: $error';
+  @override
+  String chatAsrSpeaker(int number) => 'Спикер $number';
+  @override
+  String get chatSpeakMessageTooltip => 'Озвучить сообщение';
+  @override
+  String get chatDownloadMediaTooltip => 'Скачать изображение/видео';
+  @override
+  String chatDownloadMediaFailed(String error) => 'Не удалось скачать: $error';
+  @override
+  String get chatSpeakGenerating => 'Генерирую аудио…';
+  @override
+  String get chatStopSpeakingTooltip => 'Остановить озвучку';
+  @override
+  String chatSpeakMessageFailed(String error) => 'Не удалось озвучить: $error';
   @override
   String chatAttachNoName(String name) =>
       'Не удалось прикрепить «$name»: нет подходящего имени файла.';
@@ -698,6 +739,10 @@ class FaChatStringsRu extends FaChatStrings {
   String get mediaMuteTooltip => 'Выключить звук';
   @override
   String get mediaUnmuteTooltip => 'Включить звук';
+  @override
+  String get mediaFullscreenTooltip => 'Во весь экран';
+  @override
+  String get mediaExitFullscreenTooltip => 'Выйти из полноэкранного режима';
   @override
   String get mediaFileMissing => 'Медиафайл не найден';
   @override

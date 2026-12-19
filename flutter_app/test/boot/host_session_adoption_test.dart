@@ -84,6 +84,91 @@ const _adoptKeys = {
 void main() {
   setUpAll(() {});
 
+  group('adoptedHostAccessSecret', () {
+    test('exposes the declared key in raw and web-quoted forms', () {
+      final product = _hostOnlyProduct(sessionAdopt: _adoptKeys);
+      final bridge = _MapBridge({'flutter.ainAccess': 'raw-token'});
+      expect(
+        adoptedHostAccessSecret(productConfig: product, bridge: bridge),
+        'raw-token',
+      );
+      bridge.values['flutter.ainAccess'] = jsonEncode('quoted-token');
+      expect(
+        adoptedHostAccessSecret(productConfig: product, bridge: bridge),
+        'quoted-token',
+      );
+    });
+
+    test('stock and empty host sessions expose nothing', () {
+      expect(
+        adoptedHostAccessSecret(productConfig: FaProductConfig.stock),
+        isNull,
+      );
+      expect(
+        adoptedHostAccessSecret(
+          productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+          bridge: _MapBridge({'flutter.ainAccess': ' '}),
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('withAdoptedHostSessionAuth', () {
+    final product = _hostOnlyProduct(sessionAdopt: _adoptKeys);
+    final bridge = _MapBridge({'flutter.ainAccess': 'host-jwt'});
+
+    test('attaches the adopted token only inside the host API prefix', () {
+      final headers = withAdoptedHostSessionAuth(
+        productConfig: product,
+        requestUrl: Uri.parse('https://api.example/v1/keys?days=30'),
+        headers: const {'Accept': 'application/json'},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(headers, {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer host-jwt',
+      });
+    });
+
+    test('keeps tokens out of JS and rejects disallowed or foreign calls', () {
+      for (final testCase in [
+        (allowed: false, url: 'https://api.example/v1/keys'),
+        (allowed: true, url: 'https://api.example/v1x'),
+        (allowed: true, url: 'https://evil.example/v1/keys'),
+      ]) {
+        final headers = withAdoptedHostSessionAuth(
+          productConfig: product,
+          requestUrl: Uri.parse(testCase.url),
+          headers: const {'Accept': 'application/json'},
+          allowed: testCase.allowed,
+          bridge: bridge,
+        );
+        expect(headers.containsKey('Authorization'), isFalse);
+      }
+      final stock = withAdoptedHostSessionAuth(
+        productConfig: FaProductConfig.stock,
+        requestUrl: Uri.parse('https://api.example/v1/keys'),
+        headers: const {},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(stock, isEmpty);
+    });
+
+    test('preserves an explicit app Authorization header', () {
+      final headers = withAdoptedHostSessionAuth(
+        productConfig: product,
+        requestUrl: Uri.parse('https://api.example/v1/keys'),
+        headers: const {'authorization': 'Bearer app-key'},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(headers, {'authorization': 'Bearer app-key'});
+    });
+  });
+
   group('adoptedHostAccount (the parser)', () {
     test('builds the wallet account from a fresh JWT pair', () {
       final access = jwt({
@@ -850,6 +935,167 @@ void main() {
       expect(refreshCalls(http), 0);
       expect(bridge.values['flutter.ainAccess'], state.bridgeAccess);
       expect(bridge.values['flutter.ainRefresh'], state.bridgeRefresh);
+    });
+  });
+
+  group('maybeRepairHostNetworkSession (dead-wallet self-heal)', () {
+    final clock = () => _now.add(const Duration(minutes: 5));
+
+    /// The wallet pair the auth server has terminally rejected: the access
+    /// token expired, the refresh token still declares an unexpired `exp`
+    /// (so the manager actually attempts a rotation and gets the 401).
+    ({String access, String refresh, WalletAccount account}) deadPair() {
+      final access = jwt({'sub': 'u'}, now: _now, expiresIn: Duration.zero);
+      final refresh = jwt({'sub': 'u'}, now: _now);
+      return (
+        access: access,
+        refresh: refresh,
+        account: adoptedHostAccount(access: access, refresh: refresh, clock: clock)!,
+      );
+    }
+
+    Future<({NetworkSessionManager manager, KeyWallet wallet, FakeHttpClient http})>
+    managerWithDeadWallet(WalletAccount account, {int status = 401}) async {
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      await wallet.saveAccount(account);
+      final http = FakeHttpClient()..respond(status, body: '{"error":"invalid refresh token"}');
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: wallet,
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+      return (manager: manager, wallet: wallet, http: http);
+    }
+
+    test('returns the host pair when the wallet was terminally rejected and '
+        'the host signed in again', () async {
+      final dead = deadPair();
+      final ctx = await managerWithDeadWallet(dead.account);
+      await ctx.manager.restoreAccount();
+      expect(ctx.manager.sessionTerminallyRejected, isTrue);
+
+      final hostAccess = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(hours: 2));
+      final hostRefresh = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(days: 30));
+      final bridge = _MapBridge({
+        'flutter.ainAccess': hostAccess,
+        'flutter.ainRefresh': hostRefresh,
+      });
+
+      final repaired = await maybeRepairHostNetworkSession(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: ctx.manager,
+        bridge: bridge,
+        clock: clock,
+      );
+      expect(repaired, isNotNull);
+      expect(repaired!.accessToken, hostAccess);
+
+      await ctx.manager.dropRejectedAccount();
+      expect(ctx.manager.hasAccount, isFalse);
+      expect(ctx.wallet.account, isNull);
+      await ctx.manager.adoptAccount(repaired);
+      expect(ctx.manager.hasJwt, isTrue);
+    });
+
+    test('a transient (500) refresh failure keeps the account: no repair', () async {
+      final dead = deadPair();
+      final ctx = await managerWithDeadWallet(dead.account, status: 500);
+      await ctx.manager.restoreAccount();
+      expect(ctx.manager.sessionExpired, isTrue);
+      expect(ctx.manager.sessionTerminallyRejected, isFalse);
+
+      final bridge = _MapBridge({
+        'flutter.ainAccess': jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(hours: 2)),
+        'flutter.ainRefresh': jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(days: 30)),
+      });
+      final repaired = await maybeRepairHostNetworkSession(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: ctx.manager,
+        bridge: bridge,
+        clock: clock,
+      );
+      expect(repaired, isNull);
+      // dropRejectedAccount is a no-op for a transient failure.
+      await ctx.manager.dropRejectedAccount();
+      expect(ctx.manager.hasAccount, isTrue);
+    });
+
+    test('an identical host pair is not a repair (the host is dead too)', () async {
+      final dead = deadPair();
+      final ctx = await managerWithDeadWallet(dead.account);
+      await ctx.manager.restoreAccount();
+      expect(ctx.manager.sessionTerminallyRejected, isTrue);
+
+      final bridge = _MapBridge({
+        'flutter.ainAccess': dead.access,
+        'flutter.ainRefresh': dead.refresh,
+      });
+      final repaired = await maybeRepairHostNetworkSession(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: ctx.manager,
+        bridge: bridge,
+        clock: clock,
+      );
+      expect(repaired, isNull);
+    });
+
+    test('stock product / no wallet account / absent sessionAdopt: null', () async {
+      final dead = deadPair();
+      final ctx = await managerWithDeadWallet(dead.account);
+      await ctx.manager.restoreAccount();
+      final bridge = _MapBridge({
+        'flutter.ainAccess': jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(hours: 2)),
+        'flutter.ainRefresh': jwt({'sub': 'u'}, now: _now, expiresIn: const Duration(days: 30)),
+      });
+      expect(
+        await maybeRepairHostNetworkSession(
+          productConfig: FaProductConfig.stock,
+          sessions: ctx.manager,
+          bridge: bridge,
+          clock: clock,
+        ),
+        isNull,
+      );
+      final empty = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: await KeyWallet.load(MemoryWalletBackend()),
+        httpClient: FakeHttpClient(),
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+      expect(
+        await maybeRepairHostNetworkSession(
+          productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+          sessions: empty,
+          bridge: bridge,
+          clock: clock,
+        ),
+        isNull,
+      );
+      final noAdopt = FaProductConfig.fromJson({
+        'productId': 'host-product',
+        'displayName': 'Host Workspace',
+        'channels': 'host-only',
+        'featureFlags': ['faNetwork'],
+        'apiEndpoint': 'https://api.example/v1',
+        'authEndpoint': 'https://auth.example/authorize',
+        'hostConnection': {
+          'baseUrl': 'https://api.example/v1',
+          'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+          'defaultModel': 'host/flash',
+        },
+      });
+      expect(
+        await maybeRepairHostNetworkSession(
+          productConfig: noAdopt,
+          sessions: ctx.manager,
+          bridge: bridge,
+          clock: clock,
+        ),
+        isNull,
+      );
     });
   });
 }

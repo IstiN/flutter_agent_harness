@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 
 /// The single desktop substrate for docked Apps and Files presentations.
 ///
-/// Eight-point floating margins, a token hairline and clipped glass match the
-/// messenger's sidebar/card language. Phone presentations bypass this widget
-/// entirely; their app canvas remains full-bleed.
+/// Eight-point floating margins and one clipped, pack-aware surface match the
+/// messenger's clean panels. Phone presentations bypass this widget entirely;
+/// their app canvas remains full-bleed.
 final class FaPresentationPanelCard extends StatelessWidget {
   const FaPresentationPanelCard({
     super.key,
@@ -25,40 +25,26 @@ final class FaPresentationPanelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = FahColors.of(context);
     final tokens = FaDesignTokens.of(context);
-    final realGlass = tokens.direction == FaVisualDirection.glass;
-    final card = FaSurface(
-      key: realGlass ? null : cardKey,
-      glass: true,
-      useBackdropGroup: true,
-      color: tokens.surface1,
-      tintAmount: .4,
-      tintOpacity: .78,
-      borderRadius: BorderRadius.circular(realGlass ? 17 : 18),
-      padding: contentPadding,
-      child: child,
-    );
+    final contentInset = tokens.direction == FaVisualDirection.glass
+        ? const EdgeInsets.all(1)
+        : EdgeInsets.zero;
     return ColoredBox(
-      color: Theme.of(context).scaffoldBackgroundColor,
+      color: colors.bg,
       child: Padding(
         padding: const EdgeInsets.all(8),
-        child: realGlass
-            ? DecoratedBox(
-                key: cardKey,
-                decoration: BoxDecoration(
-                  color: tokens.surface1,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: tokens.hairline),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(1),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(17),
-                    child: card,
-                  ),
-                ),
-              )
-            : card,
+        child: FaSurface(
+          key: cardKey,
+          glass: false,
+          color: colors.bg,
+          borderSide: BorderSide(color: tokens.hairline),
+          borderRadius: BorderRadius.circular(18),
+          // Preserve the old glass frame's content geometry inside the one
+          // remaining surface; opaque directions never had that extra inset.
+          padding: contentPadding.add(contentInset),
+          child: child,
+        ),
       ),
     );
   }

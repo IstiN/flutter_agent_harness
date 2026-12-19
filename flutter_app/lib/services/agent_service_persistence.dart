@@ -45,7 +45,10 @@ extension AgentServicePersistence on AgentService {
       final file = sessionFile;
       if (file == null) return;
       final info = (await env.fileInfo(file)).valueOrNull;
-      if (info != null) sessionWatchBytes = info.size;
+      if (info != null) {
+        sessionWatchBytes = info.size;
+        sessionWatchMtimeMs = info.mtimeMs;
+      }
     }());
     unawaited(
       persist().catchError((Object _) {
@@ -111,7 +114,7 @@ extension AgentServicePersistence on AgentService {
       // trajectory ledger (builder keys them by turn/step).
       final record = await session.getEntry(id);
       if (record != null) {
-        trajectoryFeed.append(record);
+        if (trajectoryEnabled) trajectoryFeed.append(record);
         // The view branch accumulates own-run records too — a rebuild
         // while deep-paged must not drop the tail rows the user just
         // watched stream in (issue #135 round 2).

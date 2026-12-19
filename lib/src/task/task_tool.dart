@@ -798,6 +798,25 @@ Future<ToolExecutionResult> _runBlocking(
   return ToolExecutionResult.text(buffer.toString());
 }
 
+/// Explicit user abort still cancels detached background work, but a parent
+/// turn interrupt is not a user abort: steering notices and the idle watchdog
+/// cancel the parent provider attempt to let the loop resume. Killing a
+/// background child there reports `aborted: cancelled` even though its own
+/// run is healthy. Re-link after a token reset because `onCancel` is one-shot.
+void _linkParentCancelToBackground(CancelToken token, TaskJob job) {
+  token.onCancel.then((_) {
+    if (!token.isCancelled) {
+      _linkParentCancelToBackground(token, job);
+      return;
+    }
+    final reason = token.cancelReason;
+    if (reason is SteeringInterruptFire || reason is RunIdleWatchdogFire) {
+      return;
+    }
+    job.cancel();
+  });
+}
+
 /// Background execution: allocate ids up front, register one job per item,
 /// and return immediately (omp's async response). Job bodies run detached
 /// under the same session semaphore; the parent cancel token cancels every
@@ -824,7 +843,7 @@ ToolExecutionResult _spawnBackground(
     types.add(agentName);
     lines.add('- `$id` ($agentName, job `$id`)');
     if (cancelToken != null) {
-      unawaited(cancelToken.onCancel.then((_) => job.cancel()));
+      _linkParentCancelToBackground(cancelToken, job);
     }
     unawaited(
       executor

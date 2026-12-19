@@ -38,6 +38,7 @@ import 'package:flutter/material.dart' show Color;
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
 import 'package:fa/services/theme_packs.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -231,6 +232,28 @@ void main() {
         expect(stores.productConfig, same(config));
         expect(stores.networkMode, isNull);
         expect(stores.networkSessions, isNull);
+      },
+    );
+
+    test(
+      'boot applies trajectory product default and persisted opt-in',
+      () async {
+        final config = FaProductConfig.fromJson({
+          'productId': 'host-product',
+          'displayName': 'Host Workspace',
+          'featureFlags': <Object?>[],
+        });
+        final env = MemoryExecutionEnv();
+        await TrajectorySettingsStore(env).setEnabled(true);
+        final stores = await loadBootStores(env, productConfig: config);
+        addTearDown(() => FaUiHost.keyResolver = null);
+        expect(stores.trajectorySettings.defaultEnabled, isFalse);
+        expect(stores.trajectorySettings.enabled, isTrue);
+
+        final stock = await loadBootStores(MemoryExecutionEnv());
+        addTearDown(() => FaUiHost.keyResolver = null);
+        expect(stock.trajectorySettings.defaultEnabled, isTrue);
+        expect(stock.trajectorySettings.enabled, isTrue);
       },
     );
 

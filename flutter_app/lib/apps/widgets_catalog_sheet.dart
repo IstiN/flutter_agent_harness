@@ -514,6 +514,8 @@ class _WidgetsCatalogSheetState extends State<WidgetsCatalogSheet> {
       // opens the status detail sheet (issue #1045 AC3).
       for (final app in mine)
         InkWell(
+          borderRadius: BorderRadius.circular(12),
+          hoverColor: FahColors.of(context).indigo.withValues(alpha: .06),
           onTap: () => _showStatusDetail(
             id: app.id,
             title: app.displayName(locale),
@@ -521,12 +523,12 @@ class _WidgetsCatalogSheetState extends State<WidgetsCatalogSheet> {
             description: app.displayDescription(locale),
           ),
           child: Container(
+            key: ValueKey('catalogCreatedByMeTile-${app.id}'),
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: FahColors.of(context).panelAlt,
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: FaDesignTokens.of(context).hairline),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -657,7 +659,6 @@ class _CatalogTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = FahColors.of(context);
-    final tokens = FaDesignTokens.of(context);
     final locale = Localizations.localeOf(context).toLanguageTag();
     final chips = <String>[
       for (final tag in entry.tags.take(2)) tag,
@@ -668,22 +669,16 @@ class _CatalogTile extends StatelessWidget {
         installedVersion != null &&
         semverNewer(installedVersion!, entry.version);
     return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      hoverColor: colors.indigo.withValues(alpha: .06),
       onTap: onTap,
       child: Container(
         key: ValueKey('catalogTile-${entry.id}'),
         margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: colors.panelAlt,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: tokens.hairline),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: .08),
-              blurRadius: 16,
-              offset: const Offset(0, 5),
-            ),
-          ],
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,

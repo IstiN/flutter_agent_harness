@@ -145,6 +145,7 @@ final class JsrDriveBridge {
     'uploadChunk',
     'commitUpload',
     'abortUpload',
+    'append',
   ];
 
   /// The declared method names, from a map (name → handle) or a list.
@@ -406,10 +407,44 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     int offset = 0,
   }) async {
     DrivePaths.validate(folderPath);
+    // A caller that names no page size expects the WHOLE listing, and the
+    // platform caps a page at 100 items. Returning the first page silently
+    // truncated the cloud: past 100 items the second device never saw the
+    // sessions stored beyond the cap (owner report — «two devices don't
+    // work»). Page through with an offset walk; a short page ends it.
+    if (limit == null) {
+      const pageSize = 100;
+      const maxPages = 200;
+      final pages = await listDrivePages(
+        (cursor, size) => _listPage(
+          folderPath,
+          recursive: recursive,
+          limit: size,
+          offset: cursor,
+        ),
+        pageSize: pageSize,
+        maxPages: maxPages,
+      );
+      return DriveListResult(items: pages);
+    }
+    return _listPage(
+      folderPath,
+      recursive: recursive,
+      limit: limit,
+      offset: offset,
+    );
+  }
+
+  Future<DriveListResult> _listPage(
+    String folderPath, {
+    required bool recursive,
+    required int limit,
+    required int offset,
+  }) async {
     final result = await _call('list', {
       'path': folderPath,
       'recursive': recursive,
-      'limit': ?limit,
+      'limit': limit,
       'offset': offset,
     });
     if (result is! Map) {
@@ -493,6 +528,20 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
       );
     }
     return _JsrUploadHandle(this, uploadId, intent);
+  }
+
+  /// Appends base64-encoded suffix bytes to a file at [baseRevision].
+  Future<DriveItemMeta> appendContent(
+    String id, {
+    required int baseRevision,
+    required String base64,
+  }) async {
+    final result = await _call('append', {
+      'id': id,
+      'baseRevision': baseRevision,
+      'base64': base64,
+    });
+    return _parseItem(result, context: 'append');
   }
 
   Future<DriveItemMeta> commitUpload(String uploadId) async {

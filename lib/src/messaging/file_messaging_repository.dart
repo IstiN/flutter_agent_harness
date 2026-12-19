@@ -42,6 +42,9 @@ final class FileMessagingRepository
 
   final ExecutionEnv _env;
   final String _root;
+
+  /// Exact mailbox root for cross-device delivery diagnostics.
+  String get rootForDiagnostics => _root;
   final String? _homeDir;
   final String? Function(String slug)? _decodeSessionCwd;
 
@@ -202,6 +205,15 @@ final class FileMessagingRepository
     // Resolve the mailbox's real root first: the messages-registry.json
     // slug map, then a broad scan of sibling slugs; unknown ids stay local.
     final root = await _resolveRecipientRoot(message.toId);
+    await _sendToRoot(message, root);
+  }
+
+  /// Delivers through an explicitly attached session channel. Unlike [send],
+  /// this never re-resolves through a stale live heartbeat: the channel root
+  /// was derived from the owner's actual JSONL path and is authoritative.
+  Future<void> sendAtRoot(AgentMessage message) => _sendToRoot(message, _root);
+
+  Future<void> _sendToRoot(AgentMessage message, String root) async {
     final dir = '$root/${sanitizeAgentId(message.toId)}/inbox';
     (await _env.createDir(dir)).getOrThrow();
     final agentDir = '$root/${sanitizeAgentId(message.toId)}';

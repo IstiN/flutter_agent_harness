@@ -59,7 +59,7 @@ const baseline = 'scripts/size_budget/fa-extension.tsv';
 
 /// Run 43986372662 fa-extension.zip TOTAL (gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor).
-const artifactTotalBytes = 164598962;
+const artifactTotalBytes = 165560201;
 
 /// The gate-printed manifest of validation run 43986372662's Linux artifact
 /// (job "Extension size gate (fa-extension.zip)"): every row ≥ 64 KiB,
@@ -116,11 +116,11 @@ const artifactManifest = [
     'panel/app/assets/packages/flutter_inappwebview_web/assets/web/web_support.js',
   ],
   [
-    898758,
+    1029324,
     'panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_native.js',
   ],
   [
-    859983,
+    990622,
     'panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_web.js',
   ],
   [
@@ -133,17 +133,17 @@ const artifactManifest = [
   [86270, 'panel/app/canvaskit/<rev>/chromium/canvaskit.js'],
   [1242746, 'panel/app/canvaskit/<rev>/chromium/canvaskit.js.symbols'],
   [5463539, 'panel/app/canvaskit/<rev>/chromium/canvaskit.wasm'],
-  [1550388, 'panel/app/canvaskit/<rev>/skwasm.js.symbols'],
-  [3612593, 'panel/app/canvaskit/<rev>/skwasm.wasm'],
-  [1682276, 'panel/app/canvaskit/<rev>/skwasm_heavy.js.symbols'],
-  [5232730, 'panel/app/canvaskit/<rev>/skwasm_heavy.wasm'],
+  [1550249, 'panel/app/canvaskit/<rev>/skwasm.js.symbols'],
+  [3612036, 'panel/app/canvaskit/<rev>/skwasm.wasm'],
+  [1682137, 'panel/app/canvaskit/<rev>/skwasm_heavy.js.symbols'],
+  [5232173, 'panel/app/canvaskit/<rev>/skwasm_heavy.wasm'],
   [76114, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.js'],
   [967481, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.js.symbols'],
   [3753480, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.wasm'],
-  [1810678, 'panel/app/canvaskit/<rev>/wimp.js.symbols'],
-  [3604775, 'panel/app/canvaskit/<rev>/wimp.wasm'],
-  [13286548, 'panel/app/main.dart.js'],
-  [2308077, 'sw/agent.js'],
+  [1810576, 'panel/app/canvaskit/<rev>/wimp.js.symbols'],
+  [3604253, 'panel/app/canvaskit/<rev>/wimp.wasm'],
+  [13951934, 'panel/app/main.dart.js'],
+  [2339475, 'sw/agent.js'],
   [1070863, 'vendor/interpreters/asyncify/emscripten-module.wasm'],
   [2224743, 'vendor/interpreters/index.global.js'],
   [106335, 'vendor/interpreters/pyodide-lock.json'],
@@ -245,7 +245,7 @@ void main() {
     // +5% budget, shaped like a next real regression. The committed floor
     // must refuse it — a floor that accepts anything would not have caught
     // the original gh-2030 regression or the post-reseed platform skew.
-    final artifact = buildArtifactFixture(swAgentExtraBytes: 230808);
+    final artifact = buildArtifactFixture(swAgentExtraBytes: 233948);
     final result = runGate(artifact: artifact, baselinePath: baseline);
     expect(
       result.exitCode,

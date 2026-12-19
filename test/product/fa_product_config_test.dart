@@ -12,6 +12,7 @@ void main() {
         expect(config.cloudSyncEnabled, isFalse);
         expect(config.storageNamespace(1), isNull);
         expect(config.featureFlags, isEmpty);
+        expect(config.bundledApps, isEmpty);
         expect(config.driveEndpoint, isNull);
         expect(config.sessionEndpoint, isNull);
       },
@@ -41,6 +42,104 @@ void main() {
     });
   });
 
+  group('settingsHideUnavailableTools', () {
+    test('stock and undeclared profiles keep unavailable tool rows', () {
+      expect(FaProductConfig.stock.settingsHideUnavailableTools, isFalse);
+      expect(
+        FaProductConfig.fromJson(_valid()).settingsHideUnavailableTools,
+        isFalse,
+      );
+    });
+
+    test('the typed feature flag opts a product into filtering', () {
+      final config = FaProductConfig.fromJson(
+        _valid(featureFlags: const ['settingsHideUnavailableTools']),
+      );
+      expect(config.settingsHideUnavailableTools, isTrue);
+    });
+  });
+
+  group('trajectoryEnabledByDefault', () {
+    test('stock stays on while branded products opt in explicitly', () {
+      expect(FaProductConfig.stock.trajectoryEnabledByDefault, isTrue);
+      expect(
+        FaProductConfig.fromJson(_valid()).trajectoryEnabledByDefault,
+        isFalse,
+      );
+      expect(
+        FaProductConfig.fromJson(
+          _valid(featureFlags: const ['trajectory']),
+        ).trajectoryEnabledByDefault,
+        isTrue,
+      );
+    });
+  });
+
+  group('localized product labels', () {
+    test('header, rail link, and rail app labels resolve per locale', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {
+            'label': 'Docs',
+            'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+            'url': 'https://example.com/docs',
+          },
+        ],
+        'rail': [
+          {
+            'type': 'link',
+            'label': 'Docs',
+            'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+            'url': 'https://example.com/docs',
+          },
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'title': 'Pricing',
+            'titleI18n': {'en': 'Pricing', 'ru': 'Тарифы'},
+          },
+        ],
+      });
+
+      final header = config.headerLinks.single;
+      final railLink = config.railLinks.single;
+      final railApp = config.rail!.whereType<FaProductRailApp>().single;
+      void expectLocalized(
+        String fallback,
+        String Function(String? locale) resolve,
+      ) {
+        expect(fallback, 'Docs');
+        expect(resolve('en'), 'Docs');
+        expect(resolve('ru-RU'), 'Документация');
+        expect(resolve('ru'), 'Документация');
+      }
+
+      expectLocalized(header.label, header.labelFor);
+      expectLocalized(railLink.label, railLink.labelFor);
+      expect(railApp.title, 'Pricing');
+      expect(railApp.titleFor('en'), 'Pricing');
+      expect(railApp.titleFor('ru'), 'Тарифы');
+      expect(railApp.titleFor(null), 'Pricing');
+    });
+
+    test('scalar labels retain their legacy fallback', () {
+      final header = FaProductHeaderLink(
+        label: 'Docs',
+        url: Uri.parse('https://example.com'),
+      );
+      final rail = FaProductRailLink(
+        label: 'Docs',
+        url: Uri.parse('https://example.com'),
+      );
+      const app = FaProductRailApp(appId: 'pricing', title: 'Pricing');
+      expect(header.labelFor('ru'), 'Docs');
+      expect(rail.labelFor('ru'), 'Docs');
+      expect(app.titleFor('ru'), 'Pricing');
+      expect(const FaProductRailApp(appId: 'pricing').titleFor('ru'), isNull);
+    });
+  });
+
   group('external profile validation', () {
     test(
       'parses brand, endpoint, legal and flag metadata without credentials',
@@ -58,6 +157,14 @@ void main() {
         expect(config.storageNamespace(3), 'fa-product:host-product:schema:3');
       },
     );
+
+    test('bundledApps is a trimmed list of product-owned JSR app ids', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'bundledApps': [' pricing ', 'keys', '', 42],
+      });
+      expect(config.bundledApps, ['pricing', 'keys']);
+    });
 
     test(
       'onboarding provider and host locale defaults are public metadata',
@@ -385,6 +492,109 @@ void main() {
       expect(FaProductConfig.stock.hostConnection, isNull);
       expect(FaProductConfig.fromJson(_valid()).hostConnection, isNull);
     });
+
+    test('parses product-owned deferred JSR custom tools', () {
+      final config = FaProductConfig.fromJson(
+        _valid(
+          featureFlags: <Object?>[],
+          customTools: [
+            {
+              'name': 'aiin_tools',
+              'description': 'AIN account and model API',
+              'module': 'assets/custom_tools/aiin_tools.js',
+              'discoveryHint': 'Use for AIN balance, usage, keys and models.',
+              'approvalTier': 'read',
+              'parameters': {
+                'type': 'object',
+                'properties': {
+                  'operation': {
+                    'type': 'string',
+                    'enum': ['get_balance', 'list_models'],
+                  },
+                },
+                'required': ['operation'],
+              },
+            },
+          ],
+        ),
+      );
+      final tool = config.customTools.single;
+      expect(tool.name, 'aiin_tools');
+      expect(tool.module, 'assets/custom_tools/aiin_tools.js');
+      expect(tool.discoveryHint, contains('AIN'));
+      expect(tool.approvalTier, 'read');
+      expect(tool.parameters['required'], ['operation']);
+      expect(FaProductConfig.stock.customTools, isEmpty);
+    });
+
+    test('custom tools reject remote modules, bad schemas and duplicates', () {
+      final valid = <String, Object?>{
+        'name': 'aiin_tools',
+        'description': 'AIN tools',
+        'module': 'assets/custom_tools/aiin_tools.js',
+        'parameters': {'type': 'object'},
+      };
+      for (final tools in [
+        [
+          {...valid, 'module': 'https://api.example/tool.js'},
+        ],
+        [
+          {...valid, 'module': 'assets/../secret.js'},
+        ],
+        [
+          {
+            ...valid,
+            'parameters': {'type': 'array'},
+          },
+        ],
+        [valid, valid],
+      ]) {
+        expect(
+          () => FaProductConfig.fromJson(
+            _valid(featureFlags: <Object?>[], customTools: tools),
+          ),
+          throwsFormatException,
+          reason: '$tools',
+        );
+      }
+    });
+
+    test('parses provider key policy and profile brightness direction', () {
+      final config = FaProductConfig.fromJson(
+        _valid(
+          featureFlags: <Object?>[],
+          providerKeys: {
+            'visible': ['AIN'],
+            'readOnly': ['ain'],
+          },
+          themeDirection: 'porcelain',
+          themePicker: 'profile-brightness',
+        ),
+      );
+      expect(config.providerKeyAllowlist, {'ain'});
+      expect(config.providerKeyReadOnly, {'ain'});
+      expect(config.themeDirection, 'porcelain');
+      expect(config.themePickerBrightnessOnly, isTrue);
+      expect(config.themePickerLocked, isFalse);
+      expect(FaProductConfig.stock.providerKeyAllowlist, isEmpty);
+    });
+
+    test(
+      'provider key readOnly names must be visible; direction is validated',
+      () {
+        for (final json in [
+          _valid(
+            providerKeys: {
+              'visible': ['ain'],
+              'readOnly': ['openrouter_api_key'],
+            },
+          ),
+          _valid(themeDirection: 'blur'),
+        ]) {
+          expect(() => FaProductConfig.fromJson(json), throwsFormatException);
+        }
+      },
+    );
 
     test('baseUrl must exist, be a secure endpoint, and carry no query', () {
       for (final bad in [
@@ -811,6 +1021,20 @@ void main() {
       expect(FaProductConfig.stock.themePickerLocked, isFalse);
     });
 
+    test('wallpaper policy defaults on and accepts an explicit opt-out', () {
+      expect(FaProductConfig.stock.wallpaperEnabled, isTrue);
+      expect(FaProductConfig.fromJson(_valid()).wallpaperEnabled, isTrue);
+      final disabled = FaProductConfig.fromJson({
+        ..._valid(),
+        'wallpaperEnabled': false,
+      });
+      expect(disabled.wallpaperEnabled, isFalse);
+      expect(
+        () => FaProductConfig.fromJson({..._valid(), 'wallpaperEnabled': 'no'}),
+        throwsFormatException,
+      );
+    });
+
     test('themePicker must be profile-locked and requires themePackId', () {
       for (final bad in [
         (
@@ -945,19 +1169,16 @@ void main() {
       );
     });
 
-    test('the product profile never round-trips through ToolsConfig', () {
-      // Two envelopes, two parsers: product.json is FaProductConfig-only.
-      // ToolsConfig's strict {"tools": {"<id>": bool}} would throw on the
-      // host tools map — the isolation this test pins (ain review note).
+    test('host endpoint maps do not become availability switches', () {
+      // Product endpoint metadata and tool availability share the envelope
+      // key but not semantics: the availability parser ignores the endpoint
+      // map while FaProductConfig applies its own HTTPS/secret validation.
       final profile = _valid()
         ..['tools'] = {
           'webSearch': {'url': 'https://api.aiin.by/v1/search/perplexity'},
         };
       expect(FaProductConfig.fromJson(profile).productId, 'host-product');
-      expect(
-        () => ToolsConfig.fromJson(profile),
-        throwsA(isA<ConfigException>()),
-      );
+      expect(ToolsConfig.fromJson(profile).isEmpty, isTrue);
     });
   });
 
@@ -1122,6 +1343,60 @@ void main() {
         () => config.rail!.add(const FaProductRailBrand()),
         throwsUnsupportedError,
       );
+    });
+
+    test('parses a balance entry and drops malformed ones', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'title': ' Баланс ',
+            'icon': 'payments',
+            'topUpUrl': ' https://www.aiin.by/app/ ',
+          },
+        ],
+      });
+      final balance = config.railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.icon, 'payments');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(balance.appId, isNull);
+      expect(FaProductConfig.stock.railBalance, isNull);
+
+      final withApp = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://www.aiin.by/app/',
+            'appId': 'balance',
+          },
+        ],
+      });
+      expect(withApp.railBalance!.appId, 'balance');
+
+      final warnings = <String>[];
+      final dropped = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {'type': 'balance'},
+          {'type': 'balance', 'topUpUrl': 'not-a-url'},
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://example.com/buy',
+            'icon': 'not_an_icon',
+          },
+          {'type': 'balance', 'topUpUrl': 'https://example.com/buy'},
+        ],
+      }, onWarning: warnings.add);
+      expect(dropped.rail, hasLength(1));
+      expect(
+        dropped.railBalance!.topUpUrl,
+        Uri.parse('https://example.com/buy'),
+      );
+      expect(dropped.railBalance!.title, isNull);
+      expect(warnings.length, 3);
     });
 
     test(
@@ -1303,14 +1578,23 @@ void main() {
         'productId': 'p',
         'displayName': 'Test',
         'rail': [
-          {'type': 'app', 'id': 'pricing', 'dock': 'left', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'title': 'Models & pricing',
+            'dock': 'left',
+            'icon': 'payments',
+            'present': true,
+          },
         ],
       });
       final app = config.rail!.single as FaProductRailApp;
       expect(app.appId, 'pricing');
+      expect(app.title, 'Models & pricing');
       expect(app.dock, FaProductPanelDock.left);
       expect(app.icon, isA<FaProductMaterialIcon>());
       expect((app.icon as FaProductMaterialIcon).name, 'payments');
+      expect(app.present, isTrue);
     });
 
     test('dock defaults to auto and may be omitted with the icon', () {
@@ -1324,6 +1608,7 @@ void main() {
       final app = config.rail!.single as FaProductRailApp;
       expect(app.dock, FaProductPanelDock.auto);
       expect(app.icon, isNull);
+      expect(app.present, isFalse);
     });
 
     test('an svg rail icon carries the sanitized source', () {
@@ -1549,6 +1834,23 @@ void main() {
       );
     });
 
+    test('driveAutoResolve is a strict opt-in boolean', () {
+      expect(FaProductConfig.stock.driveAutoResolve, isFalse);
+      expect(FaProductConfig.fromJson(_valid()).driveAutoResolve, isFalse);
+      expect(
+        FaProductConfig.fromJson({
+          ..._valid(),
+          'driveAutoResolve': true,
+        }).driveAutoResolve,
+        isTrue,
+      );
+      expect(
+        () =>
+            FaProductConfig.fromJson({..._valid(), 'driveAutoResolve': 'true'}),
+        throwsFormatException,
+      );
+    });
+
     test('flag-gated: config without the driveSync flag is not enabled', () {
       final config = FaProductConfig.fromJson({
         ..._valid(),
@@ -1683,6 +1985,9 @@ Map<String, Object?> _valid({
   Object? apiKey,
   Object? extension,
   Object? hostConnection,
+  Object? customTools,
+  Object? providerKeys,
+  Object? themeDirection,
   Object? providerCatalog,
   Object? signInUrl,
   Object? channels,
@@ -1704,6 +2009,10 @@ Map<String, Object?> _valid({
     'featureFlags': featureFlags,
   };
   if (hostConnection != null) json['hostConnection'] = hostConnection;
+  if (customTools != null) json['customTools'] = customTools;
+  if (providerKeys != null) json['providerKeys'] = providerKeys;
+  if (themeDirection != null) json['themeDirection'] = themeDirection;
+  if (themePicker != null) json['themePicker'] = themePicker;
   if (providerCatalog != null) json['providerCatalog'] = providerCatalog;
   if (signInUrl != null) json['signInUrl'] = signInUrl;
   if (channels != null) json['channels'] = channels;

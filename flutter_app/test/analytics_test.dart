@@ -48,6 +48,25 @@ void main() {
     expect(events[3].$2['count_bucket'], '>200');
   });
 
+  test('Firebase-unavailable hosts receive the complete facade fallback', () {
+    final events = <(String, Map<String, Object>)>[];
+    AppAnalytics.installFirebase(
+      null,
+      fallback: (name, params) => events.add((name, params)),
+    );
+
+    AppAnalytics.instance.appStart(analyticsAvailable: false);
+    AppAnalytics.instance.screenOpened('settings');
+    AppAnalytics.instance.messageSent(hasAttachments: false, textLength: 12);
+
+    expect(events.map((event) => event.$1), [
+      'app_start',
+      'screen_opened',
+      'message_sent',
+    ]);
+    expect(events.last.$2['length_bucket'], '<=50');
+  });
+
   test('the noop default drops events without throwing', () {
     AppAnalytics.install(null);
     expect(() => AppAnalytics.instance.screenOpened('test'), returnsNormally);

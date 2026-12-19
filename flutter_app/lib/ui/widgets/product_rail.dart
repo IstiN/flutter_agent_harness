@@ -1,9 +1,10 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/fa_mark.dart' show FaBrandTile;
-import 'package:fa/ui/widgets/messenger_nav_rail.dart'
-    show MessengerNavRail;
+import 'package:fa/services/host_balance.dart';
+import 'package:fa/ui/widgets/messenger_nav_rail.dart' show MessengerNavRail;
 import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -50,16 +51,105 @@ const Map<String, IconData> _productRailIcons = {
   'storefront': Icons.storefront_outlined,
   'support_agent': Icons.support_agent_outlined,
   'terminal': Icons.terminal,
+  'vpn_key': Icons.vpn_key_outlined,
   'work': Icons.work_outline_rounded,
 };
 
 IconData? productRailIcon(String? name) =>
     name == null ? null : _productRailIcons[name];
 
+/// The plain [IconData] for a gh-2620 app entry's Material icon name —
+/// needed where only an [IconData] fits: the narrow bottom navigation
+/// renders `Icon(destination.icon)` and never sees [productRailIconWidget],
+/// so a product app with `icon: "sell"` showed the generic fallback glyph
+/// there while the wide rail drew the declared one. SVG artwork and unknown
+/// names resolve to null, letting the caller use its generic app glyph.
+IconData? productRailIconData(FaProductRailIcon? icon) => switch (icon) {
+  FaProductMaterialIcon(:final name) => productRailIcon(name),
+  _ => null,
+};
+
+/// The live host-balance row (a `balance` rail entry): the product icon and
+/// title sit above the amount fetched by [HostBalanceController], and the
+/// whole row is the top-up action (the host's purchase page opens
+/// externally). Rendered only when the profile declares the entry, so stock
+/// shells never see it and never fetch.
+class ProductRailBalanceRow extends StatelessWidget {
+  const ProductRailBalanceRow({
+    super.key,
+    required this.entry,
+    required this.controller,
+    required this.onTopUp,
+  });
+
+  final FaProductRailBalance entry;
+  final HostBalanceController controller;
+  final VoidCallback onTopUp;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = FaDesignTokens.of(context);
+    final title = entry.title ?? 'Balance';
+    return SizedBox(
+      key: const ValueKey('productRailBalanceRow'),
+      width: MessengerNavRail.width,
+      child: Semantics(
+        button: true,
+        label: title,
+        child: InkWell(
+          onTap: onTopUp,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  productRailIcon(entry.icon ?? 'payments') ??
+                      productRailIcon('payments')!,
+                  size: 22,
+                  color: tokens.ink2,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: tokens.ink2, fontSize: 11),
+                ),
+                const SizedBox(height: 2),
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => Text(
+                    controller.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.ink1,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The rail icon for a gh-2620 app entry: a Material name resolves through
 /// [productRailIcon]; a `{svg}` source renders through `flutter_svg` —
 /// the source is the build-staged sanitized markup (I4: nothing else ever
 /// reaches this call). Null renders the rail-link pictogram fallback.
+///
+/// SVG widgets are CACHED by source: re-parsing on every hover rebuild
+/// made the recent-apps strip flicker badly on web. Reusing one instance
+/// per source keeps the parsed glyph stable across hover repaints.
+final _railSvgIconCache = <String, Widget>{};
+
 Widget? productRailIconWidget(FaProductRailIcon? icon, {Color? color}) {
   return switch (icon) {
     null => null,
@@ -70,10 +160,13 @@ Widget? productRailIconWidget(FaProductRailIcon? icon, {Color? color}) {
     ),
     // The sanitized source embeds its own geometry; the shell scales it
     // to the rail's icon size.
-    FaProductSvgIconRef() => SvgPicture.string(
+    FaProductSvgIconRef() => _railSvgIconCache.putIfAbsent(
       icon.source,
-      width: MessengerNavRail.iconSize,
-      height: MessengerNavRail.iconSize,
+      () => SvgPicture.string(
+        icon.source,
+        width: MessengerNavRail.iconSize,
+        height: MessengerNavRail.iconSize,
+      ),
     ),
   };
 }

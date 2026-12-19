@@ -16,34 +16,46 @@ const _fallbackVersion = '0.1.0';
 /// a `version.txt` file alongside the `dart build cli` bundle, then the
 /// `pubspec.yaml` next to the executable (source runs), then the constant.
 @internal
-String fahPackageVersion() {
-  const fromEnv = String.fromEnvironment('FA_VERSION');
+String fahPackageVersion() => fahPackageVersionFrom(
+  fromEnv: const String.fromEnvironment('FA_VERSION'),
+  resolvedExecutable: Platform.resolvedExecutable,
+);
+
+@internal
+String fahPackageVersionFrom({
+  required String fromEnv,
+  required String resolvedExecutable,
+  String? Function(String path)? readText,
+}) {
   if (fromEnv.isNotEmpty) return fromEnv;
+  final read =
+      readText ??
+      (path) {
+        final file = File(path);
+        return file.existsSync() ? file.readAsStringSync() : null;
+      };
   try {
     // Platform.resolvedExecutable always returns the full canonical path,
     // even when the binary was invoked via a bare name or relative path.
     // Platform.script may return a relative path on some platforms, which
     // makes exeDir = cwd instead of the binary's real directory.
-    final exePath = Platform.resolvedExecutable;
-    final exeDir = File(exePath).parent;
+    final exeDir = File(resolvedExecutable).parent;
     final bundleRoot = exeDir.parent;
     // Try bundle/version.txt first (dart build cli layout).
-    final versionFile = File('${bundleRoot.path}/version.txt');
-    if (versionFile.existsSync()) {
-      final v = versionFile.readAsStringSync().trim();
-      if (v.isNotEmpty) return v;
+    final bundleVersion = read('${bundleRoot.path}/version.txt')?.trim();
+    if (bundleVersion != null && bundleVersion.isNotEmpty) {
+      return bundleVersion;
     }
     // Try <exe_dir>/version.txt (installer layout: version.txt next to fa).
-    final dirVersionFile = File('${exeDir.path}/version.txt');
-    if (dirVersionFile.existsSync()) {
-      final v = dirVersionFile.readAsStringSync().trim();
-      if (v.isNotEmpty) return v;
-    }
+    final dirVersion = read('${exeDir.path}/version.txt')?.trim();
+    if (dirVersion != null && dirVersion.isNotEmpty) return dirVersion;
     // Source run: pubspec.yaml sits two levels up from bin/.
-    final pubspec = File('${bundleRoot.path}/pubspec.yaml');
-    final doc = yaml.loadYaml(pubspec.readAsStringSync()) as Map;
-    final value = doc['version'];
-    if (value is String && value.isNotEmpty) return value;
+    final source = read('${bundleRoot.path}/pubspec.yaml');
+    if (source != null) {
+      final doc = yaml.loadYaml(source) as Map;
+      final value = doc['version'];
+      if (value is String && value.isNotEmpty) return value;
+    }
   } on Object {
     // Fall back to the compile-time constant when nothing is available.
   }
@@ -81,6 +93,24 @@ Future<int>? headlessRun;
 @internal
 Future<void> Function()? fahPluginTeardown;
 
+/// Hard ceiling for the double-press interactive exit. The graceful phase
+/// includes terminal restoration, a bounded run wait, session metadata and
+/// plugin teardown; any one of them may meet a wedged provider/hub. The
+/// caller's `finally` owns exit(130), so completing this wait on timeout is
+/// the guarantee that a stuck cleanup cannot keep the process alive.
+@internal
+const interactiveExitTimeout = Duration(seconds: 8);
+
+/// Awaits one graceful interactive-exit phase without allowing a hung
+/// teardown to veto the user's Ctrl+C exit. The unfinished phase remains
+/// isolated by the timeout and dies with the process in the caller's
+/// `finally`; ordinary non-exit plugin disposal keeps its wait semantics.
+@internal
+Future<void> awaitInteractiveExitBounded(
+  Future<void> Function() body, {
+  Duration timeout = interactiveExitTimeout,
+}) => body().timeout(timeout, onTimeout: () {});
+
 /// wire-serve (issue #1103): ends the transport (completing the serve
 /// future) so a signal-driven exit tears down GRACEFULLY — runWireServe's
 /// finally aborts any in-flight run, persists, and the process exits.
@@ -101,6 +131,7 @@ void Function()? wireServeSettle;
 void gracefulHeadlessExit(
   void Function() fireInterrupt, {
   String signal = 'SIGINT',
+  void Function(int code)? exitFn,
 }) {
   if (signal != 'SIGINT') {
     stderr.writeln(
@@ -125,7 +156,7 @@ void gracefulHeadlessExit(
       // a flush racing the in-flight per-line flushes is the exact
       // "StreamSink is bound to a stream" teardown crash.
       await drainStdoutLines();
-    }).whenComplete(() => exit(130)),
+    }).whenComplete(() => (exitFn ?? exit)(130)),
   );
 }
 
@@ -237,7 +268,12 @@ Never exitWithVersion(String version, {String? output}) {
 /// non-zero. This is the last-resort handler so users can report what
 /// happened instead of the CLI silently disappearing.
 @internal
-void handleUncaughtError(Object error, StackTrace stackTrace) {
+void handleUncaughtError(
+  Object error,
+  StackTrace stackTrace, {
+  String? homeOverride,
+  void Function(int code)? exitFn,
+}) {
   final message = 'fa crashed: $error';
   stderr.writeln(message);
   if (error is SessionException ||
@@ -252,7 +288,9 @@ void handleUncaughtError(Object error, StackTrace stackTrace) {
   }
   try {
     final home =
-        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+        homeOverride ??
+        Platform.environment['HOME'] ??
+        Platform.environment['USERPROFILE'];
     if (home != null && home.isNotEmpty) {
       final dir = Directory('$home/.fah');
       dir.createSync(recursive: true);
@@ -273,7 +311,7 @@ void handleUncaughtError(Object error, StackTrace stackTrace) {
     stderr.writeln('could not write crash log: $e');
   }
   stderr.writeln('Run with --help for usage.');
-  exit(1);
+  (exitFn ?? exit)(1);
 }
 
 /// Internal: shared across the fah facade files.
@@ -382,15 +420,15 @@ void applyCodeMieClientEnv() {
 /// The inverse default for flags that are ON unless explicitly disabled:
 /// unset or a truthy value → true; only `0`/`false`/`no`/`off` → false.
 @internal
-bool envNotFalsy(String name) {
-  final value = Platform.environment[name]?.trim().toLowerCase();
+bool envNotFalsy(String name, {Map<String, String>? env}) {
+  final value = (env ?? Platform.environment)[name]?.trim().toLowerCase();
   return value != '0' && value != 'false' && value != 'no' && value != 'off';
 }
 
 /// Truthy env-var check for opt-in flags (`1`/`true`/`yes`/`on`).
 @internal
-bool envTruthy(String name) {
-  final value = Platform.environment[name]?.trim().toLowerCase();
+bool envTruthy(String name, {Map<String, String>? env}) {
+  final value = (env ?? Platform.environment)[name]?.trim().toLowerCase();
   return value == '1' || value == 'true' || value == 'yes' || value == 'on';
 }
 
@@ -398,8 +436,8 @@ bool envTruthy(String name) {
 /// false, unset or unrecognized (e.g. `auto`) → null. Strict sets — any
 /// other garbage must not silently force the flag on.
 @internal
-bool? envTristate(String name) {
-  final raw = Platform.environment[name]?.trim().toLowerCase();
+bool? envTristate(String name, {Map<String, String>? env}) {
+  final raw = (env ?? Platform.environment)[name]?.trim().toLowerCase();
   if (raw == null || raw.isEmpty) return null;
   const on = {'1', 'true', 'yes', 'on'};
   const off = {'0', 'false', 'no', 'off'};

@@ -100,6 +100,38 @@ void main() {
   );
 
   test(
+    'live rows expose visible chat indexes without tool/system records',
+    () async {
+      final env = MemoryExecutionEnv();
+      final manager = FlutterSessionManager(
+        env: env,
+        sessionsRoot: '/sessions',
+        includeSharedSessionRoots: false,
+      );
+      final service = _service(env)
+        ..messages.add(FahChatMessage(role: 'user', content: 'Question'))
+        ..messages.add(FahChatMessage(role: 'tool', content: '{"ok":true}'))
+        ..messages.add(FahChatMessage(role: 'assistant', content: 'Answer'))
+        ..messages.add(
+          FahChatMessage(
+            role: 'user',
+            content: '<system-notice>Heartbeat only.</system-notice>',
+          ),
+        )
+        ..messages.add(FahChatMessage(role: 'assistant', content: ''));
+      manager.addSession('live', service);
+      final adapter = LocalChatListAdapter(
+        manager: manager,
+        titleBuilder: (id, createdAt, isSubagent) => id,
+      );
+
+      final entry = (await adapter.load()).single;
+      expect(entry.localMessageCount, 5);
+      expect(entry.localVisibleMessageIndexes, [0, 2]);
+    },
+  );
+
+  test(
     'persisted sessions use real transcript previews and subagent metadata',
     () async {
       final env = MemoryExecutionEnv();
@@ -164,6 +196,69 @@ void main() {
       expect(refilled['empty']!.preview, isNull);
     },
   );
+
+  test('activity order uses transcript time, never hydration mtime', () async {
+    final env = MemoryExecutionEnv();
+    final manager = FlutterSessionManager(
+      env: env,
+      sessionsRoot: '/sessions',
+      includeSharedSessionRoots: false,
+    );
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final a = await repo.create(
+      const JsonlSessionCreateOptions(id: 'a', cwd: '/work'),
+    );
+    await (await a.getStorage()).appendEntry(
+      MessageRecord(
+        id: 'a-message',
+        parentId: null,
+        timestamp: DateTime.utc(2026, 1, 10),
+        message: UserMessage.text('older activity'),
+      ),
+    );
+    final b = await repo.create(
+      const JsonlSessionCreateOptions(id: 'b', cwd: '/work'),
+    );
+    await (await b.getStorage()).appendEntry(
+      MessageRecord(
+        id: 'b-message',
+        parentId: null,
+        timestamp: DateTime.utc(2026, 1, 20),
+        message: UserMessage.text('newer activity'),
+      ),
+    );
+    // Simulates hydration on two devices: mtimes disagree with transcript
+    // activity and must never determine the visible chat order.
+    final aMetadata = await a.getMetadata();
+    final bMetadata = await b.getMetadata();
+    env.setMtime(
+      aMetadata.path,
+      DateTime.utc(2026, 2, 1).millisecondsSinceEpoch,
+    );
+    env.setMtime(
+      bMetadata.path,
+      DateTime.utc(2026, 1, 1).millisecondsSinceEpoch,
+    );
+    final adapter = LocalChatListAdapter(
+      manager: manager,
+      titleBuilder: (id, createdAt, isSubagent) => id,
+    );
+
+    await adapter.load();
+    await adapter.warmVisible({'a', 'b'});
+    final controller = ChatListController(localAdapter: adapter);
+    await controller.load();
+
+    expect(controller.visibleEntries.map((entry) => entry.id.value), [
+      'b',
+      'a',
+    ]);
+    final byId = {
+      for (final entry in controller.visibleEntries) entry.id.value: entry,
+    };
+    expect(byId['a']!.lastActivity, DateTime.utc(2026, 1, 10));
+    expect(byId['b']!.lastActivity, DateTime.utc(2026, 1, 20));
+  });
 
   test('wide-shell name snapshots still warm the visible row', () async {
     final env = MemoryExecutionEnv();

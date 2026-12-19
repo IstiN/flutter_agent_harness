@@ -379,9 +379,58 @@ void main() {
           },
           'quota': {'status': 429, 'errorCode': 'limit_reached'},
         });
+        expect(emitted['customTools'], [
+          {
+            'name': 'aiin_tools',
+            'description': 'AIN account and model API',
+            'module': 'assets/custom_tools/aiin_tools.js',
+            'approvalTier': 'exec',
+            'parameters': {'type': 'object'},
+          },
+        ]);
         final js = File('$output/product_config.js').readAsStringSync();
         expect(js, contains('"sessionBridge"'));
+        expect(js, contains('"customTools"'));
         expect(js.contains('sk-'), isFalse);
+      },
+    );
+
+    test(
+      'transcription chatCompletionsAudio has emitted JSON/JS parity',
+      () async {
+        final json = _profile(
+          hostConnection: true,
+          mutate: (section) =>
+              (section! as Map<String, Object?>)
+                ..['mediaSlots'] = {
+                  'transcription': {
+                    'model': 'aiin/aiin_transcribe',
+                    'wire': 'chatCompletionsAudio',
+                  },
+                },
+        );
+        profile.writeAsStringSync(jsonEncode(json));
+        final output = '${temp.path}/transcription-wire';
+        await buildProductWeb(
+          profilePath: profile.path,
+          assetsPath: assets.path,
+          outputPath: output,
+          builder: (path) async => _fixtureShell(Directory(path)),
+        );
+        final emitted = File('$output/product_config.json').readAsStringSync();
+        final slot =
+            ((jsonDecode(emitted) as Map<String, Object?>)['hostConnection']
+                    as Map<String, Object?>)['mediaSlots']
+                as Map<String, Object?>;
+        expect(slot, {
+          'transcription': {
+            'model': 'aiin/aiin_transcribe',
+            'wire': 'chatCompletionsAudio',
+          },
+        });
+        final js = File('$output/product_config.js').readAsStringSync();
+        expect(js, contains('"wire":"chatCompletionsAudio"'));
+        expect(js, contains('"model":"aiin/aiin_transcribe"'));
       },
     );
 
@@ -405,11 +454,12 @@ void main() {
     });
 
     test(
-      'channels + themePicker ride the emitted profile (addendum 5)',
+      'channels + visual policy ride the emitted profile (addendum 5)',
       () async {
         final json = _profile(hostConnection: true)
           ..['channels'] = 'host-only'
           ..['themePicker'] = 'profile-locked'
+          ..['wallpaperEnabled'] = false
           ..['themePack'] = {
             'name': 'AIIN Porcelain',
             'version': '1.0.0',
@@ -446,6 +496,7 @@ void main() {
                 as Map<String, Object?>;
         expect(emitted['channels'], 'host-only');
         expect(emitted['themePicker'], 'profile-locked');
+        expect(emitted['wallpaperEnabled'], isFalse);
         // Stock: no fields → no keys (REG).
         final plain = _profile();
         profile.writeAsStringSync(jsonEncode(plain));
@@ -461,6 +512,7 @@ void main() {
                 as Map<String, Object?>;
         expect(plainEmitted.containsKey('channels'), isFalse);
         expect(plainEmitted.containsKey('themePicker'), isFalse);
+        expect(plainEmitted.containsKey('wallpaperEnabled'), isFalse);
       },
     );
 
@@ -1223,15 +1275,19 @@ void main() {
     Map<String, Object?> driveSyncProfile({
       Object? driveSync,
       List<String>? flags,
+      bool autoResolve = false,
     }) => _profile()
       ..['featureFlags'] = flags ?? ['driveSync']
-      ..['driveSync'] = driveSync ?? validDriveSync;
+      ..['driveSync'] = driveSync ?? validDriveSync
+      ..['driveAutoResolve'] = autoResolve;
 
     test(
       'AC1: a declared block round-trips into the emitted profile with '
       'exactly its four public fields and enables the slot at runtime',
       () async {
-        profile.writeAsStringSync(jsonEncode(driveSyncProfile()));
+        profile.writeAsStringSync(
+          jsonEncode(driveSyncProfile(autoResolve: true)),
+        );
         final output = '${temp.path}/drive-sync-web';
         await buildProductWeb(
           profilePath: profile.path,
@@ -1264,6 +1320,8 @@ void main() {
         expect(webConfig.driveSyncConfig?.cacheBudgetBytes, 52428800);
         expect(webConfig.driveSyncConfig?.maxFileBytes, 4294967296);
         expect(webConfig.driveSyncEnabled, isTrue);
+        expect(runtime['driveAutoResolve'], isTrue);
+        expect(webConfig.driveAutoResolve, isTrue);
       },
     );
 
@@ -1969,7 +2027,13 @@ void main() {
     test('a material-name rail app icon rides unvalidated as a name', () async {
       final json = _profile()
         ..['rail'] = [
-          {'type': 'app', 'id': 'crm', 'dock': 'right', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'crm',
+            'dock': 'right',
+            'icon': 'payments',
+            'present': true,
+          },
         ];
       final emitted = await buildEmitted(json, 'branded-panels-material');
       final rail = emitted['rail'] as List<Object?>;
@@ -1978,7 +2042,57 @@ void main() {
         'id': 'crm',
         'dock': 'right',
         'icon': 'payments',
+        'present': true,
       });
+    });
+
+    test(
+      'a rail app title survives into the emitted runtime profile',
+      () async {
+        final json = _profile()
+          ..['rail'] = [
+            {'type': 'app', 'id': 'keys', 'title': 'Ключи', 'present': true},
+          ];
+        final emitted = await buildEmitted(json, 'branded-rail-app-title');
+        final rail = emitted['rail'] as List<Object?>;
+        expect(rail.single, {
+          'type': 'app',
+          'id': 'keys',
+          'title': 'Ключи',
+          'present': true,
+        });
+        expect(
+          FaProductConfig.fromJson(emitted).rail!.single,
+          isA<FaProductRailApp>().having((e) => e.title, 'title', 'Ключи'),
+        );
+      },
+    );
+
+    test('a rail balance entry rides the emitted runtime profile', () async {
+      final json = _profile()
+        ..['rail'] = [
+          {
+            'type': 'balance',
+            'title': 'Баланс',
+            'icon': 'payments',
+            'topUpUrl': 'https://www.aiin.by/app/',
+            'appId': 'balance',
+          },
+        ];
+      final emitted = await buildEmitted(json, 'branded-rail-balance');
+      expect(emitted['rail'], [
+        {
+          'type': 'balance',
+          'title': 'Баланс',
+          'icon': 'payments',
+          'topUpUrl': 'https://www.aiin.by/app/',
+          'appId': 'balance',
+        },
+      ]);
+      final balance = FaProductConfig.fromJson(emitted).railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(balance.appId, 'balance');
     });
 
     test(
@@ -2053,6 +2167,7 @@ void main() {
     test('flutterApps ride the emitted profile; stock emits neither', () async {
       final json = _profile()
         ..['panels'] = 'single'
+        ..['bundledApps'] = ['pricing', 'keys']
         ..['flutterApps'] = [
           {
             'id': 'clock',
@@ -2067,8 +2182,10 @@ void main() {
       expect(apps, hasLength(1));
       expect((apps.single as Map<String, Object?>)['entry'], 'clockPanelEntry');
       expect(emitted['panels'], 'single');
+      expect(emitted['bundledApps'], ['pricing', 'keys']);
       final plain = await buildEmitted(_profile(), 'branded-panels-plain');
       expect(plain.containsKey('flutterApps'), isFalse);
+      expect(plain.containsKey('bundledApps'), isFalse);
       expect(plain.containsKey('panels'), isFalse);
     });
   });
@@ -2140,6 +2257,14 @@ Map<String, Object?> _profile({
       if (mutated is Map<String, Object?>) section = mutated;
     }
     json['hostConnection'] = section;
+    json['customTools'] = [
+      {
+        'name': 'aiin_tools',
+        'description': 'AIN account and model API',
+        'module': 'assets/custom_tools/aiin_tools.js',
+        'parameters': {'type': 'object'},
+      },
+    ];
   }
   return json;
 }

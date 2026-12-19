@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/cloud/drive_sync_controller.dart';
 import 'package:fa/ui/apps/presentation_panel_card.dart';
 import 'package:fa/ui/widgets/file_browser.dart';
@@ -25,6 +26,7 @@ final class FilesAppPresentation {
     this.onOpenRecentFolder,
     this.driveSyncController,
     this.drivePathMapper,
+    this.speak,
   });
 
   final ExecutionEnv env;
@@ -56,6 +58,10 @@ final class FilesAppPresentation {
   /// gh-2631 R3: env path → drive-contract path for the per-file badges
   /// (the host owns the sandbox→drive mapping). Null (stock) = no badges.
   final DrivePath? Function(String envPath)? drivePathMapper;
+
+  /// Optional TTS narrator for text-file previews; null hides the speak
+  /// action.
+  final FileSpeechAction? speak;
 }
 
 /// Files presented like an app: a floating glass card (8pt margins,
@@ -122,6 +128,7 @@ final class FilesAppPanel extends StatelessWidget {
         onOpenRecentFolder: presentation.onOpenRecentFolder,
         driveSyncController: presentation.driveSyncController,
         drivePathMapper: presentation.drivePathMapper,
+        speak: presentation.speak,
         showHeader: true,
         surfaceBorder: false,
         onClose: close,

@@ -12,6 +12,8 @@ import 'dart:typed_data';
 
 import 'execution_env.dart';
 
+typedef _LineCutoff = ({int cutoff, bool foundLimit});
+
 /// A point-in-time deep copy of a [MemoryFileSystem] tree — see
 /// [FsSnapshotExporter.exportSnapshot].
 final class MemoryFsSnapshot {
@@ -163,17 +165,50 @@ final class MemoryFileSystem
     int? maxLines,
   }) async {
     if (maxLines != null && maxLines <= 0) return const Ok([]);
-    final result = await readTextFile(path);
+    final result = await _readFile(path);
     if (result.isErr) return Err(result.errorOrNull!);
-    var content = result.valueOrNull!;
-    if (content.endsWith('\n')) {
-      content = content.substring(0, content.length - 1);
+    final bytes = result.valueOrNull!.bytes;
+
+    // A newline byte cannot occur inside a multi-byte UTF-8 sequence, so the
+    // required prefix can be located before decoding. In particular, a
+    // malformed (and potentially very large) transcript tail is never
+    // decoded when the requested lines end before it.
+    final (:cutoff, :foundLimit) = _lineCutoff(bytes, maxLines);
+    final prefix = cutoff == bytes.length
+        ? bytes
+        : Uint8List.sublistView(bytes, 0, cutoff);
+    final content = utf8.decode(prefix);
+    return Ok(_linesFromPrefix(content, cutoff, bytes.length, foundLimit));
+  }
+
+  _LineCutoff _lineCutoff(Uint8List bytes, int? maxLines) {
+    if (maxLines == null) return (cutoff: bytes.length, foundLimit: false);
+    var newlines = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      if (bytes[i] != 0x0a || ++newlines != maxLines) continue;
+      return (cutoff: i, foundLimit: true);
     }
-    final lines = content.isEmpty ? <String>[] : content.split('\n');
-    if (maxLines != null && lines.length > maxLines) {
-      return Ok(lines.sublist(0, maxLines));
+    return (cutoff: bytes.length, foundLimit: false);
+  }
+
+  List<String> _linesFromPrefix(
+    String content,
+    int cutoff,
+    int totalLength,
+    bool foundLimit,
+  ) {
+    if (foundLimit) {
+      // The delimiter itself is excluded above. At EOF the historical
+      // trailing-newline rule turns a file containing just "\n" into no
+      // lines; before EOF that same newline is an empty FIRST line.
+      return content.isEmpty && cutoff == totalLength - 1
+          ? const []
+          : content.split('\n');
     }
-    return Ok(lines);
+    final stripped = content.endsWith('\n')
+        ? content.substring(0, content.length - 1)
+        : content;
+    return stripped.isEmpty ? <String>[] : stripped.split('\n');
   }
 
   @override

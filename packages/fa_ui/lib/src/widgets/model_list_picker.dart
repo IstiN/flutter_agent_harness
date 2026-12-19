@@ -26,6 +26,7 @@ class FaModelListPicker extends StatefulWidget {
     this.focusNode,
     this.fromBundledCatalog = false,
     this.emptyReason,
+    this.priceLabels,
   });
 
   /// The model id being edited — its text is also the list filter.
@@ -52,6 +53,11 @@ class FaModelListPicker extends StatefulWidget {
   /// branch from the fetch report. Rendered (error color) in the empty
   /// state instead of the generic note.
   final String? emptyReason;
+
+  /// Optional per-model price labels (e.g. "1.5/3.0 BYN" per 1M tokens),
+  /// keyed by model id. Rendered as the row subtitle when present — the
+  /// AIN catalog reports prompt/completion prices per 1M tokens.
+  final Map<String, String>? priceLabels;
 
   @override
   State<FaModelListPicker> createState() => _FaModelListPickerState();
@@ -177,6 +183,9 @@ class _FaModelListPickerState extends State<FaModelListPicker> {
                   ListTile(
                     dense: true,
                     title: Text(id, overflow: TextOverflow.ellipsis),
+                    subtitle: widget.priceLabels?[id] != null
+                        ? Text(widget.priceLabels![id]!)
+                        : null,
                     trailing: id == query
                         ? Icon(
                             Icons.check,
