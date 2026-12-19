@@ -181,10 +181,10 @@ void main() {
       attemptBudget: const Duration(milliseconds: 150),
     );
 
-    // The honest outcome of the field shape: the pass frees ~217 tokens
-    // off an anchored ~624 context — the context genuinely drops below
-    // the trigger. (The fiction called the same pass a ~350-token drop
-    // to the ~170s.)
+    // The honest outcome of the field shape: the pass frees ~215 tokens
+    // (provider-scale; the raw pair is ~155) off an anchored ~624
+    // context — the context genuinely drops below the trigger. (The
+    // fiction called the same pass a ~350-token drop to the ~170s.)
     final settled = await compactor.run();
     expect(settled, isTrue);
 
@@ -240,7 +240,7 @@ void main() {
     // AC3: the model-facing number is honest. The old code left the
     // resident transcript unanchored × 0.7 — the post-hide notice, the
     // ctx meter and the next arming gate all read the phantom (~170s).
-    // The carried provider-earned basis (~407) is what the model sees.
+    // The carried provider-earned basis (~409) is what the model sees.
     final liveAfter = estimateRequestTokens(
       state.messages,
       calibration: state.overheadCalibration,
