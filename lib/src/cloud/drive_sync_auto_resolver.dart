@@ -19,45 +19,14 @@ extension on DriveSyncEngine {
     final current = snapshot.files[path.absolute] ?? _emptyFile(path);
     final remote = await provider.get(scope, path);
     if (!remote.isOk) {
-      final error = remote.error!;
-      if (error.kind == DriveErrorKind.notFound) {
-        if (operation.delete) {
-          return (
-            snapshot: await _autoCompleteWithoutRevision(
-              snapshot,
-              operation,
-              null,
-              resolution: 'delete already absent remotely',
-            ),
-            resolved: true,
-          );
-        }
-        return (
-          snapshot: await _autoRebaseUpload(
-            scope,
-            identity,
-            snapshot,
-            operation,
-            operation.bytes,
-            null,
-            null,
-            'local content kept; remote file was absent',
-          ),
-          resolved: true,
-        );
-      }
-      return (
-        snapshot: await _recordFlushFailure(
-          scope,
-          snapshot,
-          operation,
-          operation.baseRevision,
-          error,
-        ),
-        resolved: false,
+      return _autoResolveRemoteError(
+        scope,
+        identity,
+        snapshot,
+        operation,
+        remote.error!,
       );
     }
-
     final item = remote.value!;
     if (!operation.delete && item.sha256 == operation.sha256) {
       return (
@@ -70,25 +39,9 @@ extension on DriveSyncEngine {
         resolved: true,
       );
     }
-    // A conflict row can be left by an earlier pull even though the remote
-    // base did not advance. Retry the original CAS operation, never mint a
-    // conflict copy or a new revision for that false conflict.
     if (item.revision == operation.baseRevision) {
-      final files = {...snapshot.files};
-      files[path.absolute] = current.copyWith(
-        status: DriveSyncStatus.syncing,
-        dirty: true,
-        providerDetails: 'unchanged remote base; retrying conditional write',
-      );
-      return (
-        snapshot: await store.save(
-          snapshot.copyWith(files: files),
-          expectedStorageRevision: snapshot.storageRevision,
-        ),
-        resolved: true,
-      );
+      return _retryUnchangedRemoteBase(snapshot, operation, current);
     }
-
     final downloaded = await provider.download(scope, path);
     if (!downloaded.isOk) {
       return (
@@ -104,13 +57,96 @@ extension on DriveSyncEngine {
     }
     final download = downloaded.value!;
     DriveSyncEngine._validateDownloadHash(download);
-    final remoteBytes = download.bytes;
-    final remoteItem = download.item;
-    final remoteSha = cryptoSha256(remoteBytes);
+    return _autoResolveDownloaded(
+      scope,
+      identity,
+      snapshot,
+      operation,
+      item,
+      download.bytes,
+      download.item,
+    );
+  }
 
+  Future<_DriveAutoResolution> _autoResolveRemoteError(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    DriveProviderException error,
+  ) async {
+    if (error.kind != DriveErrorKind.notFound) {
+      return (
+        snapshot: await _recordFlushFailure(
+          scope,
+          snapshot,
+          operation,
+          operation.baseRevision,
+          error,
+        ),
+        resolved: false,
+      );
+    }
     if (operation.delete) {
-      // Edit/delete convergence keeps the edited content. There are no local
-      // payload bytes to lose: the pending intent was only the tombstone.
+      return (
+        snapshot: await _autoCompleteWithoutRevision(
+          snapshot,
+          operation,
+          null,
+          resolution: 'delete already absent remotely',
+        ),
+        resolved: true,
+      );
+    }
+    return (
+      snapshot: await _autoRebaseUpload(
+        scope,
+        identity,
+        snapshot,
+        operation,
+        operation.bytes,
+        null,
+        null,
+        'local content kept; remote file was absent',
+      ),
+      resolved: true,
+    );
+  }
+
+  Future<_DriveAutoResolution> _retryUnchangedRemoteBase(
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    DriveFileState current,
+  ) async {
+    final path = operation.path;
+    final files = {...snapshot.files};
+    files[path.absolute] = current.copyWith(
+      status: DriveSyncStatus.syncing,
+      dirty: true,
+      providerDetails: 'unchanged remote base; retrying conditional write',
+    );
+    return (
+      snapshot: await store.save(
+        snapshot.copyWith(files: files),
+        expectedStorageRevision: snapshot.storageRevision,
+      ),
+      resolved: true,
+    );
+  }
+
+  Future<_DriveAutoResolution> _autoResolveDownloaded(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    RemoteDriveItem item,
+    Uint8List remoteBytes,
+    RemoteDriveItem remoteItem,
+  ) async {
+    final path = operation.path;
+    final current = snapshot.files[path.absolute] ?? _emptyFile(path);
+    final remoteSha = cryptoSha256(remoteBytes);
+    if (operation.delete) {
       return (
         snapshot: await _autoAcceptRemote(
           snapshot,
@@ -133,62 +169,25 @@ extension on DriveSyncEngine {
         resolved: true,
       );
     }
-
-    try {
-      final sessionMerge = _tryMergeSession(operation.bytes, remoteBytes, path);
-      if (sessionMerge != null) {
-        if (sessionMerge.remoteExtendsLocal &&
-            !sessionMerge.hasDivergentRecords) {
-          return (
-            snapshot: await _autoAcceptRemote(
-              snapshot,
-              operation,
-              remoteItem,
-              remoteBytes,
-              'remote session already contains every local record',
-            ),
-            resolved: true,
-          );
-        }
-        if (sessionMerge.localNeedsBackup) {
-          await _backupConflictBytes(scope, identity, path, operation.bytes);
-        }
-        if (sessionMerge.remoteNeedsBackup) {
-          await _backupConflictBytes(scope, identity, path, remoteBytes);
-        }
-        if (cryptoSha256(sessionMerge.bytes) == remoteSha) {
-          return (
-            snapshot: await _autoAcceptRemote(
-              snapshot,
-              operation,
-              remoteItem,
-              remoteBytes,
-              'session records merged; divergent payloads backed up',
-            ),
-            resolved: true,
-          );
-        }
-        return (
-          snapshot: await _autoRebaseUpload(
-            scope,
-            identity,
-            snapshot,
-            operation,
-            sessionMerge.bytes,
-            remoteItem.revision,
-            remoteSha,
-            sessionMerge.hasDivergentRecords
-                ? 'session records merged; divergent payloads backed up'
-                : 'session records merged by unique id',
-          ),
-          resolved: true,
+    final sessionMerge = _tryMergeSession(operation.bytes, remoteBytes, path);
+    if (sessionMerge != null) {
+      try {
+        return await _autoResolveSessionMerge(
+          scope,
+          identity,
+          snapshot,
+          operation,
+          remoteItem,
+          remoteBytes,
+          remoteSha,
+          sessionMerge,
         );
+      } on _DriveAutoBackupFailure catch (error) {
+        return _backupPendingResolution(snapshot, current, path, error.message);
       }
-
-      // Binary/unknown payloads converge by content hash. This comparison is
-      // symmetric across devices and never treats deviceId as authorship or
-      // evidence of a false conflict.
-      final localWins = operation.sha256.compareTo(remoteSha) < 0;
+    }
+    final localWins = operation.sha256.compareTo(remoteSha) < 0;
+    try {
       if (localWins) {
         await _backupConflictBytes(scope, identity, path, remoteBytes);
         return (
@@ -217,23 +216,90 @@ extension on DriveSyncEngine {
         resolved: true,
       );
     } on _DriveAutoBackupFailure catch (error) {
-      final files = {...snapshot.files};
-      files[path.absolute] = current.copyWith(
-        status: DriveSyncStatus.syncing,
-        dirty: true,
-        providerDetails:
-            'conflict backup pending; original bytes retained (${error.message})',
-        retryAt: now().add(const Duration(seconds: 1)),
-        clearAutoResolution: true,
-      );
+      return _backupPendingResolution(snapshot, current, path, error.message);
+    }
+  }
+
+  Future<_DriveAutoResolution> _autoResolveSessionMerge(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    RemoteDriveItem remoteItem,
+    Uint8List remoteBytes,
+    String remoteSha,
+    SessionJsonlMergeResult sessionMerge,
+  ) async {
+    final path = operation.path;
+    if (sessionMerge.remoteExtendsLocal && !sessionMerge.hasDivergentRecords) {
       return (
-        snapshot: await store.save(
-          snapshot.copyWith(files: files),
-          expectedStorageRevision: snapshot.storageRevision,
+        snapshot: await _autoAcceptRemote(
+          snapshot,
+          operation,
+          remoteItem,
+          remoteBytes,
+          'remote session already contains every local record',
         ),
-        resolved: false,
+        resolved: true,
       );
     }
+    if (sessionMerge.localNeedsBackup) {
+      await _backupConflictBytes(scope, identity, path, operation.bytes);
+    }
+    if (sessionMerge.remoteNeedsBackup) {
+      await _backupConflictBytes(scope, identity, path, remoteBytes);
+    }
+    if (cryptoSha256(sessionMerge.bytes) == remoteSha) {
+      return (
+        snapshot: await _autoAcceptRemote(
+          snapshot,
+          operation,
+          remoteItem,
+          remoteBytes,
+          'session records merged; divergent payloads backed up',
+        ),
+        resolved: true,
+      );
+    }
+    return (
+      snapshot: await _autoRebaseUpload(
+        scope,
+        identity,
+        snapshot,
+        operation,
+        sessionMerge.bytes,
+        remoteItem.revision,
+        remoteSha,
+        sessionMerge.hasDivergentRecords
+            ? 'session records merged; divergent payloads backed up'
+            : 'session records merged by unique id',
+      ),
+      resolved: true,
+    );
+  }
+
+  Future<_DriveAutoResolution> _backupPendingResolution(
+    DriveWorkspaceSnapshot snapshot,
+    DriveFileState current,
+    DrivePath path,
+    String message,
+  ) async {
+    final files = {...snapshot.files};
+    files[path.absolute] = current.copyWith(
+      status: DriveSyncStatus.syncing,
+      dirty: true,
+      providerDetails:
+          'conflict backup pending; original bytes retained ($message)',
+      retryAt: now().add(const Duration(seconds: 1)),
+      clearAutoResolution: true,
+    );
+    return (
+      snapshot: await store.save(
+        snapshot.copyWith(files: files),
+        expectedStorageRevision: snapshot.storageRevision,
+      ),
+      resolved: false,
+    );
   }
 
   SessionJsonlMergeResult? _tryMergeSession(

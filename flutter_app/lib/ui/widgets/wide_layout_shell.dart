@@ -924,22 +924,21 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (identical(previous, next)) return true;
     if (previous.length != next.length) return false;
     for (var i = 0; i < previous.length; i++) {
-      final a = previous[i];
-      final b = next[i];
-      if (a.id != b.id ||
-          a.path != b.path ||
-          a.cwd != b.cwd ||
-          a.createdAt != b.createdAt ||
-          a.lastUpdatedAt != b.lastUpdatedAt ||
-          a.lastMessageAt != b.lastMessageAt ||
-          a.sizeBytes != b.sizeBytes ||
-          a.parentSessionPath != b.parentSessionPath ||
-          !_sameStringDynamicMap(a.metadata, b.metadata)) {
-        return false;
-      }
+      if (!_sameSessionMetadata(previous[i], next[i])) return false;
     }
     return true;
   }
+
+  static bool _sameSessionMetadata(SessionMetadata a, SessionMetadata b) =>
+      a.id == b.id &&
+      a.path == b.path &&
+      a.cwd == b.cwd &&
+      a.createdAt == b.createdAt &&
+      a.lastUpdatedAt == b.lastUpdatedAt &&
+      a.lastMessageAt == b.lastMessageAt &&
+      a.sizeBytes == b.sizeBytes &&
+      a.parentSessionPath == b.parentSessionPath &&
+      _sameStringDynamicMap(a.metadata, b.metadata);
 
   static bool _sameStringDynamicMap(
     Map<String, dynamic>? a,

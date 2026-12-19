@@ -980,84 +980,7 @@ List<AgentTool> _buildCoreTools({
               sessionId: services.transcribeSessionId,
             ),
           ],
-    ...?media == null
-        ? null
-        : [
-            // GOAL #28 (issue #2416): capability-conditional birth — a
-            // media tool whose slot is unset or marked unsupported is
-            // ABSENT (unregistered; the host's /tools names the reason),
-            // never present-and-erroring (#1079 rule). Pure
-            // configuration checks: no key is resolved here (the async
-            // endpoint resolvers keep that at call time).
-            ...?mediaGenerationSlotCapability(
-                  media.modelsConfig,
-                  'imageGeneration',
-                ).present
-                ? [
-                    generateImageTool(
-                      env: env,
-                      modelsConfig: media.modelsConfig,
-                      mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
-                      mainModelId: () => currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey,
-                      resolveKey: media.resolveKey,
-                    ),
-                  ]
-                : null,
-            ...?mediaGenerationSlotCapability(
-                  media.modelsConfig,
-                  'videoGeneration',
-                ).present
-                ? [
-                    generateVideoTool(
-                      env: env,
-                      modelsConfig: media.modelsConfig,
-                      mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
-                      mainModelId: () => currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey,
-                      resolveKey: media.resolveKey,
-                    ),
-                  ]
-                : null,
-            modelDocsTool(
-              resolve: (category, override) async {
-                final model = (override ?? '').trim();
-                switch (category) {
-                  case ModelDocsCategory.video:
-                    final endpoint = await resolveVideoGenerationEndpoint(
-                      media.modelsConfig,
-                      mainBaseUrl: currentAgent()!.state.model.baseUrl,
-                      mainModelId: currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey(),
-                      resolveKey: media.resolveKey,
-                    );
-                    if (endpoint == null) return null;
-                    return ModelDocsTarget(
-                      baseUrl: endpoint.baseUrl,
-                      modelId: model.isNotEmpty ? model : endpoint.modelId,
-                      apiKey: endpoint.apiKey,
-                    );
-                  case ModelDocsCategory.image:
-                    final endpoint = await resolveImageGenerationEndpoint(
-                      media.modelsConfig,
-                      mainBaseUrl: currentAgent()!.state.model.baseUrl,
-                      mainModelId: currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey(),
-                      resolveKey: media.resolveKey,
-                    );
-                    if (endpoint == null) return null;
-                    return ModelDocsTarget(
-                      baseUrl: endpoint.baseUrl,
-                      modelId: model.isNotEmpty ? model : endpoint.modelId,
-                      apiKey: endpoint.apiKey,
-                    );
-                  case ModelDocsCategory.speech:
-                  case ModelDocsCategory.music:
-                    return null;
-                }
-              },
-            ),
-          ],
+    ...?_hostMediaTools(media, env, currentAgent),
     // gh-1844: structured decisions via OpenRouter's Decisions API —
     // rides the main connection when (and only when) the main provider
     // is OpenRouter (the tool gates with an actionable error otherwise,
@@ -1080,6 +1003,104 @@ List<AgentTool> _buildCoreTools({
           ],
     ...?browser,
   ];
+}
+
+List<AgentTool>? _hostMediaTools(
+  MediaToolServices? media,
+  ExecutionEnv env,
+  Agent? Function() currentAgent,
+) {
+  if (media == null) return null;
+  final tools = <AgentTool>[];
+  if (mediaGenerationSlotCapability(
+    media.modelsConfig,
+    'imageGeneration',
+  ).present) {
+    tools.add(
+      generateImageTool(
+        env: env,
+        modelsConfig: media.modelsConfig,
+        mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
+        mainModelId: () => currentAgent()!.state.model.id,
+        mainApiKey: media.mainApiKey,
+        resolveKey: media.resolveKey,
+      ),
+    );
+  }
+  if (mediaGenerationSlotCapability(
+    media.modelsConfig,
+    'videoGeneration',
+  ).present) {
+    tools.add(
+      generateVideoTool(
+        env: env,
+        modelsConfig: media.modelsConfig,
+        mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
+        mainModelId: () => currentAgent()!.state.model.id,
+        mainApiKey: media.mainApiKey,
+        resolveKey: media.resolveKey,
+      ),
+    );
+  }
+  tools.add(
+    modelDocsTool(
+      resolve: (category, override) {
+        final model = currentAgent()!.state.model;
+        return resolveHostModelDocsTarget(
+          media: media,
+          category: category,
+          override: override,
+          mainBaseUrl: model.baseUrl,
+          mainModelId: model.id,
+        );
+      },
+    ),
+  );
+  return tools;
+}
+
+/// Resolves the llms.txt target for a host-wired media slot.
+Future<ModelDocsTarget?> resolveHostModelDocsTarget({
+  required MediaToolServices media,
+  required ModelDocsCategory category,
+  required String? override,
+  required String mainBaseUrl,
+  required String mainModelId,
+}) async {
+  final model = (override ?? '').trim();
+  switch (category) {
+    case ModelDocsCategory.video:
+      final endpoint = await resolveVideoGenerationEndpoint(
+        media.modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: media.mainApiKey(),
+        resolveKey: media.resolveKey,
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.image:
+      final endpoint = await resolveImageGenerationEndpoint(
+        media.modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: media.mainApiKey(),
+        resolveKey: media.resolveKey,
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.speech:
+    case ModelDocsCategory.music:
+      return null;
+  }
 }
 
 /// The registry + agent a host shell drives after wiring.

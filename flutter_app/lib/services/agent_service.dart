@@ -2272,12 +2272,10 @@ class AgentService extends ChangeNotifier
   /// Whether the over-window guard's one-shot auto-continuation was used
   /// for the current user text (reset on every real [sendText] entry).
   var overWindowAutoResumed = false;
-
   /// The gh-2391-addendum first-turn latch: `agent_chat_message_sent
   /// {model}` fires ONCE per session (this service instance), on the run
   /// that actually starts — steering into a streaming turn never counts.
   bool _productFirstTurnTracked = false;
-
   /// Delivered to the model when the over-window guard stopped a run and
   /// the post-run compaction freed the window: names what happened and
   /// how to avoid re-filling the context.
@@ -2291,29 +2289,24 @@ class AgentService extends ChangeNotifier
       'filled the window (huge tool outputs, whole files) — use targeted '
       'reads (offset/limit or :A-B selectors) instead.\n'
       '</system-notice>';
-
   /// Interactive dynamic messages of this session (issue #102): the host
   /// machinery behind the `dynamic_message` tool. UI reads it for the
   /// ✦ list, the inline widget tiles, and save-as-app.
   late final DynamicMessagesService dynamicMessages;
-
   /// The aggregated image-drop latch (issue #1889) — the same shared
   /// core the CLI uses; the details panel renders its projection.
   final ImageDropUx imageDropUx = ImageDropUx();
-
   /// The latest aggregated image-drop notice for the chat chip (R5):
   /// a new meaningful change replaces it; an all-clear updates it;
   /// the user dismisses it. Null = nothing to show.
   final ValueNotifier<ImageDropNoticeView?> chatImageNotice = ValueNotifier(
     null,
   );
-
   /// The closure this service armed on the process-wide
   /// [imageDropReportNotice] seam — dispose disarms the global ONLY when
   /// it still points at ours (a newer service's arming wins).
   /// Internal: shared across the agent_service facade files.
   void Function(ImageDropReport report)? armedImageDropReporter;
-
   /// Fires the product analytics bridge's first-turn event once (gh-2391
   /// addendum): the model id only — no text, no PII. No-op when the host
   /// hook is absent (stock, VM).
@@ -2324,7 +2317,6 @@ class AgentService extends ChangeNotifier
       'model': agent.state.model.id,
     });
   }
-
   /// Sends a plain-text user message. While the agent is already running the
   /// message is queued as a steering message and the UI shows it as pending
   /// until the next turn picks it up.
@@ -2332,42 +2324,44 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    if (ensureWriteOwnership != null) {
-      final ownership = _confirmWriterForSend();
-      if (ownership is bool ? !ownership : !await ownership) {
-        final ownerInput = runningAgentInput;
-        debugPrint(
-          '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
-        );
-        if (ownerInput != null) {
-          clearError();
-          try {
-            final id = currentSessionId;
-            if (id == null) throw StateError('attached session has no id');
-            await ownerInput.send(id, trimmed);
-            debugPrint('[fah][send] forwarded to owner session=$id');
-          } on Object catch (sendError) {
-            debugPrint('[fah][send] forward failed: $sendError');
-            error = 'Could not send to the running agent: $sendError';
-            notifyListeners();
-          }
-        }
-        return;
-      }
+    final ownership = _ownershipAllowsSend();
+    if (ownership is bool ? !ownership : !await ownership) {
+      final ownerInput = runningAgentInput;
+      debugPrint(
+        '[fah][send] not writer — forwarding=${ownerInput != null} session=$currentSessionId text=${trimmed.length} chars',
+      );
+      await _forwardToRunningOwner(ownerInput, trimmed);
+      return;
     }
     final ownerInput = runningAgentInput;
     if (ownerInput != null) {
-      clearError();
-      try {
-        final id = currentSessionId;
-        if (id == null) throw StateError('attached session has no id');
-        await ownerInput.send(id, trimmed);
-      } on Object catch (sendError) {
-        error = 'Could not send to the running agent: $sendError';
-        notifyListeners();
-      }
+      await _forwardToRunningOwner(ownerInput, trimmed);
       return;
     }
+    await _sendFreshPrompt(trimmed);
+  }
+  FutureOr<bool> _ownershipAllowsSend() {
+    if (ensureWriteOwnership == null) return true;
+    return _confirmWriterForSend();
+  }
+  Future<void> _forwardToRunningOwner(
+    SessionInputChannel? ownerInput,
+    String text,
+  ) async {
+    if (ownerInput == null) return;
+    clearError();
+    try {
+      final id = currentSessionId;
+      if (id == null) throw StateError('attached session has no id');
+      await ownerInput.send(id, text);
+      debugPrint('[fah][send] forwarded to owner session=$id');
+    } on Object catch (sendError) {
+      debugPrint('[fah][send] forward failed: $sendError');
+      error = 'Could not send to the running agent: $sendError';
+      notifyListeners();
+    }
+  }
+  Future<void> _sendFreshPrompt(String trimmed) async {
     // GOAL #2394 (D8/D9): a user turn advanced the hysteresis clock; a
     // post-run hand-over still in flight is AWAITED here, before the
     // streaming check and the prompt — its records land before the run's
@@ -2403,10 +2397,6 @@ class AgentService extends ChangeNotifier
       notifyListeners();
       return;
     }
-    // Wall-clock catch-up (issue #259): records that came due while the
-    // host slept are swept at turn start, not at the next timer tick, so
-    // the fresh turn's steering poll already sees the fired reminder.
-    // Lightweight test services (pre-constructed agent) have no fabric.
     if (subagentManagerValue != null) {
       try {
         // Awaited so the fresh turn really does see the fired reminder
@@ -2419,16 +2409,13 @@ class AgentService extends ChangeNotifier
     _trackProductFirstTurn();
     runWithTimeout(() => agent.prompt(trimmed));
   }
-
   /// Directory (relative to [env]'s working directory) where chat
   /// attachments are staged before the outgoing message references them.
   static const String uploadsDir = uploadsDirName;
-
   /// Whether the active provider accepts inline image content: hosted
   /// providers do; the on-device text-only backends (WebLLM,
   /// transformers.js) get file paths only, never [ImageContent].
   bool get inlinesImageAttachments => !isOnDeviceKind(providerKind);
-
   /// Stages a chat attachment into [uploadsDir] inside the sandbox,
   /// creating the directory and de-duplicating the file name on collision
   /// (`report.pdf` → `report-1.pdf` → …). Returns the env-relative path
@@ -2441,7 +2428,6 @@ class AgentService extends ChangeNotifier
     required String name,
     required Uint8List bytes,
   }) => stageUpload(env, name: name, bytes: bytes);
-
   /// Best-effort delete of a file staged via [stageAttachment] — used when
   /// a pending attachment chip is removed before sending. Only paths inside
   /// [uploadsDir] qualify; failures are ignored (the file is small and the
@@ -2455,7 +2441,6 @@ class AgentService extends ChangeNotifier
       // Best effort: a leftover file in uploads/ is harmless.
     }
   }
-
   /// Sends a user message referencing files staged via [stageAttachment]:
   /// the text names each sandbox path so the agent reads the file with its
   /// tools, followed by the user's typed text. Raster image attachments
@@ -2469,15 +2454,8 @@ class AgentService extends ChangeNotifier
     String text = '',
   }) async {
     if (attachments.isEmpty) return sendText(text);
-    final fullText = [
-      for (final attachment in attachments)
-        '[attached file: ${attachment.path} — read it with your tools]',
-      if (text.trim().isNotEmpty) text.trim(),
-    ].join('\n');
-    final images = [
-      for (final attachment in attachments)
-        if (isInlineImageMimeType(attachment.mimeType)) attachment,
-    ];
+    final fullText = _attachmentsFullText(attachments, text);
+    final images = _inlineAttachmentImages(attachments);
     final inline = images.isNotEmpty && inlinesImageAttachments;
     clearError();
     final rowProblem = liveConnectionRowProblem();
@@ -2490,43 +2468,19 @@ class AgentService extends ChangeNotifier
     // inflates by ~4/3, so a 3 MB PNG becomes a 4 MB payload. Cap at
     // 3 MB so the backend never sees an oversized inlineData (its
     // 'Unable to process input image' 400 is unhelpful).
-    if (ensureWriteOwnership != null) {
-      final ownership = _confirmWriterForSend();
-      if (ownership is bool ? !ownership : !await ownership) {
-        final forward = runningAgentInput;
-        if (forward != null) {
-          try {
-            await forward.send(currentSessionId!, fullText);
-          } on Object catch (sendError) {
-            error = 'Could not send to the running agent: $sendError';
-            notifyListeners();
-          }
-        }
-        return;
-      }
+    final ownership = _ownershipAllowsSend();
+    if (ownership is bool ? !ownership : !await ownership) {
+      await _forwardAttachmentsToOwner(fullText);
+      return;
     }
-    const maxInlineBytes = 3 * 1024 * 1024;
-    final oversized = images.where((a) => a.bytes.length > maxInlineBytes);
-    if (oversized.isNotEmpty) {
+    if (_hasOversizedInlineImage(images)) {
       error =
           'Image is too large to send inline (max ~3 MB). '
           'Resize it or attach as a file instead.';
       notifyListeners();
       return;
     }
-    final message = inline
-        ? UserMessage(
-            content: [
-              TextContent(text: fullText),
-              for (final image in images)
-                ImageContent(
-                  data: base64Encode(image.bytes),
-                  mimeType: image.mimeType,
-                ),
-            ],
-            timestamp: DateTime.now(),
-          )
-        : UserMessage.text(fullText);
+    final message = _attachmentMessage(fullText, images, inline);
     if (agent.state.isStreaming) {
       agent.steer(message);
       pendingSteerTexts.add(fullText);
@@ -2536,7 +2490,52 @@ class AgentService extends ChangeNotifier
     _trackProductFirstTurn();
     runWithTimeout(() => agent.promptMessage(message));
   }
-
+  static String _attachmentsFullText(
+    List<StagedAttachment> attachments,
+    String text,
+  ) => [
+    for (final attachment in attachments)
+      '[attached file: ${attachment.path} — read it with your tools]',
+    if (text.trim().isNotEmpty) text.trim(),
+  ].join('\n');
+  static List<StagedAttachment> _inlineAttachmentImages(
+    List<StagedAttachment> attachments,
+  ) => [
+    for (final attachment in attachments)
+      if (isInlineImageMimeType(attachment.mimeType)) attachment,
+  ];
+  Future<void> _forwardAttachmentsToOwner(String fullText) async {
+    final forward = runningAgentInput;
+    if (forward == null) return;
+    clearError();
+    try {
+      await forward.send(currentSessionId!, fullText);
+    } on Object catch (sendError) {
+      error = 'Could not send to the running agent: $sendError';
+      notifyListeners();
+    }
+  }
+  UserMessage _attachmentMessage(
+    String fullText,
+    List<StagedAttachment> images,
+    bool inline,
+  ) => inline
+      ? UserMessage(
+          content: [
+            TextContent(text: fullText),
+            for (final image in images)
+              ImageContent(
+                data: base64Encode(image.bytes),
+                mimeType: image.mimeType,
+              ),
+          ],
+          timestamp: DateTime.now(),
+        )
+      : UserMessage.text(fullText);
+  static bool _hasOversizedInlineImage(List<StagedAttachment> images) {
+    const maxInlineBytes = 3 * 1024 * 1024;
+    return images.any((a) => a.bytes.length > maxInlineBytes);
+  }
   /// Sends a user message with an attached image.
   Future<void> sendImage({
     required Uint8List bytes,
@@ -2582,39 +2581,32 @@ class AgentService extends ChangeNotifier
     _trackProductFirstTurn();
     runWithTimeout(() => agent.promptMessage(message));
   }
-
   /// Idle watchdog: the run aborts only when NOTHING comes back for
   /// [responseTimeout] — any event (tokens, tool calls) proves the model is
   /// alive and rearms it. Replaces the previous whole-run timeout, which
   /// killed long coding tasks ("Request was aborted" after 90 s of healthy
   /// streaming). Long tool calls suppress it via [activeToolCalls].
   Timer? idleWatchdog;
-
   /// Internal: shared across the agent_service facade files.
   int activeToolCalls = 0;
-
   /// In-flight tool activity tiles (unpersisted live rows): start adds,
   /// end untracks, agent start clears. A mid-run view rebuild re-appends
   /// them so the jump-to-tail never drops a running tool from the
   /// transcript (issue #1159 review -Fl1).
   final List<({String toolName, FahChatMessage row})> inFlightToolRows = [];
-
   /// Aborts the current run, if any.
   @override
   void abort() => agent.abort();
-
   /// The in-flight `persist` drain, or `null` when idle. While one pass
   /// sweeps the transcript, late triggers mark `persistDirty` and await
   /// this drain instead of dropping their payload (issue #1102) — and a
   /// stored future from another zone can't stall a stored-null guard, so
   /// no cross-zone future capture is possible here.
   Future<void>? persistPass;
-
   /// Set when a `persist` trigger landed while a pass was in flight; the
   /// running drain re-runs the full-state sweep once more before it ends.
   /// Internal: shared across the agent_service facade files.
   bool persistDirty = false;
-
   @override
   void dispose() {
     unawaited(disposeCustomTools());
@@ -2622,7 +2614,6 @@ class AgentService extends ChangeNotifier
     disposeDeltas();
     super.dispose();
   }
-
   /// Switches the backend (provider/model/key) for subsequent messages while
   /// keeping the visible transcript and the current session.
   ///
@@ -2701,7 +2692,6 @@ class AgentService extends ChangeNotifier
       // Session persistence is best effort here.
     }
   }
-
   /// Lists persisted sessions, newest first (across all provider dirs
   /// under [sessionsRoot]). Cheap: reads only the JSONL headers.
   Future<List<SessionMetadata>> listSessions() async {
@@ -2722,13 +2712,10 @@ class AgentService extends ChangeNotifier
       return repo.list();
     }
   }
-
   /// Add-provider-flow latch, shared across facade files (gh-1044).
   int providerAddFlowDepth = 0;
-
   /// Re-entrant provider→live-model linkage guard (issue #2156).
   bool providerLinkageBusy = false;
-
   /// Bridge for facade extensions. Late notifications after dispose drop;
   /// only known text-streaming sites arm the O(1) tail fast path.
   void notify({bool tailUpdate = false}) {
@@ -2736,7 +2723,6 @@ class AgentService extends ChangeNotifier
     if (tailUpdate) deltaController.armTailUpdate();
     notifyListeners();
   }
-
   /// Publishes on every legacy/relay notification before listener delivery.
   @override
   void notifyListeners() {
@@ -2747,7 +2733,6 @@ class AgentService extends ChangeNotifier
     );
     super.notifyListeners();
   }
-
   /// The visible transcript as Markdown (`## You` / `## Fa` / `## tool`
   /// sections) — shared by the chat screen's and the sheet's "Copy session"
   /// actions so both copy the exact same text.
@@ -2774,11 +2759,9 @@ class AgentService extends ChangeNotifier
     }
     return buffer.toString();
   }
-
   @override
   Stream<TrajectorySnapshot> get trajectory => trajectoryFeed.stream;
 }
-
 /// Resolves the user-scope memory root for the app (gh-1276).
 ///
 /// Precedence: the `~/.fah` home override (tests/issue #1078), then the

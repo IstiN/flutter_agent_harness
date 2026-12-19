@@ -321,111 +321,48 @@ final class DriveSyncEngine {
         );
       }
       final file = snapshot.files[operation.path.absolute];
-      if (file?.status == DriveSyncStatus.conflict) {
-        if (!autoResolve) break;
-        final resolution = await _autoResolveHead(scope, identity, snapshot);
-        snapshot = resolution.snapshot;
-        if (!resolution.resolved) return snapshot;
+      final conflict = await _resolveFlushConflict(
+        scope,
+        identity,
+        snapshot,
+        file,
+      );
+      if (conflict != null) {
+        snapshot = conflict.snapshot;
+        if (!conflict.retry) return snapshot;
         continue;
       }
-      // Re-saving identical bytes is a no-op, not a new Drive revision.
-      if (autoResolve &&
-          !operation.delete &&
-          file?.remoteRevision == operation.baseRevision &&
-          file?.remoteSha256 == operation.sha256) {
-        snapshot = await _autoCompleteWithoutRevision(
-          snapshot,
-          operation,
-          RemoteDriveItem(
-            path: operation.path,
-            revision: operation.baseRevision,
-            sha256: operation.sha256,
-            size: operation.bytes.length,
-            modifiedAt: now(),
-          ),
-          resolution: 'identical content already on Drive',
-        );
+      final identical = await _completeIdenticalFlush(
+        snapshot,
+        operation,
+        file,
+      );
+      if (identical != null) {
+        snapshot = identical;
         continue;
       }
       final baseRevision = file?.remoteRevision ?? operation.baseRevision;
-      DriveResult<RemoteDriveItem> result;
-      if (operation.delete) {
-        final deleted = await provider.delete(
-          DriveDeleteRequest(
-            scope: scope,
-            path: operation.path,
-            operationId: operation.operationId,
-            baseRevision: baseRevision,
-            authGeneration: identity.authGeneration,
-          ),
-        );
-        result = deleted;
-      } else {
-        DriveResult<RemoteDriveItem>? appended;
-        final appendProvider = provider is DriveAppendProvider
-            ? provider as DriveAppendProvider
-            : null;
-        final remoteSize = file?.remoteSize;
-        final remoteSha = file?.remoteSha256;
-        final parsedBase = _driveRevisionNumber(baseRevision);
-        if (appendProvider != null &&
-            parsedBase != null &&
-            remoteSize != null &&
-            remoteSize > 0 &&
-            remoteSha != null &&
-            operation.bytes.length > remoteSize) {
-          final prefix = Uint8List.sublistView(operation.bytes, 0, remoteSize);
-          if (cryptoSha256(prefix) == remoteSha) {
-            appended = await appendProvider.append(
-              DriveAppendRequest(
-                scope: scope,
-                path: operation.path,
-                bytes: Uint8List.sublistView(operation.bytes, remoteSize),
-                baseRevision: parsedBase,
-                authGeneration: identity.authGeneration,
-              ),
-            );
-          }
-        }
-        // A failed append (older extension without the method, file moved,
-        // transient error) must never block the whole-file upload fallback —
-        // otherwise the outbox retries the same stale append forever.
-        result = (appended != null && appended.isOk)
-            ? appended
-            : await provider.upload(
-                DriveUploadRequest(
-                  scope: scope,
-                  path: operation.path,
-                  bytes: operation.bytes,
-                  operationId: operation.operationId,
-                  baseRevision: baseRevision,
-                  authGeneration: identity.authGeneration,
-                ),
-              );
-      }
+      var result = await _sendPendingOperation(
+        scope: scope,
+        identity: identity,
+        operation: operation,
+        file: file,
+        baseRevision: baseRevision,
+      );
       // Deleting an already-absent remote item is the desired end state,
       // not a retryable failure. Parking this op blocks every later upload
       // in the FIFO outbox forever (observed on the owner's second device).
-      if (!result.isOk &&
-          operation.delete &&
-          result.error!.kind == DriveErrorKind.notFound) {
-        result = DriveResult.ok(
-          RemoteDriveItem(
-            path: operation.path,
-            revision: baseRevision,
-            sha256: null,
-            size: 0,
-            modifiedAt: now(),
-            deleted: true,
-          ),
-        );
-      }
+      result = _normalizeAbsentDeleteResult(result, operation, baseRevision);
       if (!result.isOk) {
-        if (autoResolve &&
-            result.error!.kind == DriveErrorKind.preconditionFailed) {
-          final resolution = await _autoResolveHead(scope, identity, snapshot);
-          snapshot = resolution.snapshot;
-          if (!resolution.resolved) return snapshot;
+        final retry = await _retryPreconditionFlush(
+          scope,
+          identity,
+          snapshot,
+          result.error!,
+        );
+        if (retry != null) {
+          snapshot = retry.snapshot;
+          if (!retry.resolved) return snapshot;
           continue;
         }
         return _recordFlushFailure(
@@ -437,36 +374,202 @@ final class DriveSyncEngine {
         );
       }
 
-      final remote = result.value!;
-      final pending = [...snapshot.pending]..removeAt(0);
-      final files = {...snapshot.files};
-      final current =
-          files[operation.path.absolute] ?? _emptyFile(operation.path);
-      final stillDirty =
-          current.localRevision > operation.localRevision ||
-          pending.any(
-            (candidate) => candidate.path.absolute == operation.path.absolute,
-          );
-      files[operation.path.absolute] = current.copyWith(
-        localSha256: current.localRevision == operation.localRevision
-            ? operation.sha256
-            : current.localSha256,
-        remoteRevision: remote.revision,
-        remoteSha256: remote.sha256,
-        remoteSize: remote.size,
-        status: stillDirty ? DriveSyncStatus.syncing : DriveSyncStatus.synced,
-        dirty: stillDirty,
-        providerDetails: null,
-        clearAutoResolution: current.autoResolution == null,
-        clearRetryAt: true,
-        lastSyncedAt: now(),
-      );
-      snapshot = await store.save(
-        snapshot.copyWith(files: files, pending: pending),
-        expectedStorageRevision: snapshot.storageRevision,
+      snapshot = await _applyFlushSuccess(
+        scope: scope,
+        snapshot: snapshot,
+        operation: operation,
+        remote: result.value!,
       );
     }
     return snapshot;
+  }
+
+  Future<({DriveWorkspaceSnapshot snapshot, bool retry})?>
+  _resolveFlushConflict(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveFileState? file,
+  ) async {
+    if (file?.status != DriveSyncStatus.conflict) return null;
+    if (!autoResolve) return (snapshot: snapshot, retry: false);
+    final resolution = await _autoResolveHead(scope, identity, snapshot);
+    return (snapshot: resolution.snapshot, retry: resolution.resolved);
+  }
+
+  Future<DriveWorkspaceSnapshot?> _completeIdenticalFlush(
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    DriveFileState? file,
+  ) async {
+    // Re-saving identical bytes is a no-op, not a new Drive revision.
+    if (!autoResolve ||
+        operation.delete ||
+        file?.remoteRevision != operation.baseRevision ||
+        file?.remoteSha256 != operation.sha256) {
+      return null;
+    }
+    return _autoCompleteWithoutRevision(
+      snapshot,
+      operation,
+      RemoteDriveItem(
+        path: operation.path,
+        revision: operation.baseRevision,
+        sha256: operation.sha256,
+        size: operation.bytes.length,
+        modifiedAt: now(),
+      ),
+      resolution: 'identical content already on Drive',
+    );
+  }
+
+  DriveResult<RemoteDriveItem> _normalizeAbsentDeleteResult(
+    DriveResult<RemoteDriveItem> result,
+    DriveOperationRecord operation,
+    String? baseRevision,
+  ) {
+    // Deleting an already-absent remote item is the desired end state,
+    // not a retryable failure. Parking this op blocks every later upload
+    // in the FIFO outbox forever (observed on the owner's second device).
+    if (result.isOk ||
+        !operation.delete ||
+        result.error!.kind != DriveErrorKind.notFound) {
+      return result;
+    }
+    return DriveResult.ok(
+      RemoteDriveItem(
+        path: operation.path,
+        revision: baseRevision,
+        sha256: null,
+        size: 0,
+        modifiedAt: now(),
+        deleted: true,
+      ),
+    );
+  }
+
+  Future<({DriveWorkspaceSnapshot snapshot, bool resolved})?>
+  _retryPreconditionFlush(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveProviderException error,
+  ) async {
+    if (!autoResolve || error.kind != DriveErrorKind.preconditionFailed) {
+      return null;
+    }
+    final resolution = await _autoResolveHead(scope, identity, snapshot);
+    return (snapshot: resolution.snapshot, resolved: resolution.resolved);
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _sendPendingOperation({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required DriveFileState? file,
+    required String? baseRevision,
+  }) async {
+    if (operation.delete) {
+      return provider.delete(
+        DriveDeleteRequest(
+          scope: scope,
+          path: operation.path,
+          operationId: operation.operationId,
+          baseRevision: baseRevision,
+          authGeneration: identity.authGeneration,
+        ),
+      );
+    }
+    return _uploadPendingFile(
+      scope: scope,
+      identity: identity,
+      operation: operation,
+      file: file,
+      baseRevision: baseRevision,
+    );
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _uploadPendingFile({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required DriveFileState? file,
+    required String? baseRevision,
+  }) async {
+    DriveResult<RemoteDriveItem>? appended;
+    final appendProvider = provider is DriveAppendProvider
+        ? provider as DriveAppendProvider
+        : null;
+    final remoteSize = file?.remoteSize;
+    final remoteSha = file?.remoteSha256;
+    final parsedBase = _driveRevisionNumber(baseRevision);
+    if (appendProvider != null &&
+        parsedBase != null &&
+        remoteSize != null &&
+        remoteSize > 0 &&
+        remoteSha != null &&
+        operation.bytes.length > remoteSize &&
+        cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) ==
+            remoteSha) {
+      appended = await appendProvider.append(
+        DriveAppendRequest(
+          scope: scope,
+          path: operation.path,
+          bytes: Uint8List.sublistView(operation.bytes, remoteSize),
+          baseRevision: parsedBase,
+          authGeneration: identity.authGeneration,
+        ),
+      );
+    }
+    // A failed append (older extension without the method, file moved,
+    // transient error) must never block the whole-file upload fallback —
+    // otherwise the outbox retries the same stale append forever.
+    if (appended != null && appended.isOk) return appended;
+    return provider.upload(
+      DriveUploadRequest(
+        scope: scope,
+        path: operation.path,
+        bytes: operation.bytes,
+        operationId: operation.operationId,
+        baseRevision: baseRevision,
+        authGeneration: identity.authGeneration,
+      ),
+    );
+  }
+
+  Future<DriveWorkspaceSnapshot> _applyFlushSuccess({
+    required DriveMountScope scope,
+    required DriveWorkspaceSnapshot snapshot,
+    required DriveOperationRecord operation,
+    required RemoteDriveItem remote,
+  }) async {
+    final pending = [...snapshot.pending]..removeAt(0);
+    final files = {...snapshot.files};
+    final current =
+        files[operation.path.absolute] ?? _emptyFile(operation.path);
+    final stillDirty =
+        current.localRevision > operation.localRevision ||
+        pending.any(
+          (candidate) => candidate.path.absolute == operation.path.absolute,
+        );
+    files[operation.path.absolute] = current.copyWith(
+      localSha256: current.localRevision == operation.localRevision
+          ? operation.sha256
+          : current.localSha256,
+      remoteRevision: remote.revision,
+      remoteSha256: remote.sha256,
+      remoteSize: remote.size,
+      status: stillDirty ? DriveSyncStatus.syncing : DriveSyncStatus.synced,
+      dirty: stillDirty,
+      providerDetails: null,
+      clearAutoResolution: current.autoResolution == null,
+      clearRetryAt: true,
+      lastSyncedAt: now(),
+    );
+    return store.save(
+      snapshot.copyWith(files: files, pending: pending),
+      expectedStorageRevision: snapshot.storageRevision,
+    );
   }
 
   /// Records a failed flush operation on its entry and persists the
@@ -574,7 +677,32 @@ final class DriveSyncEngine {
     if (!result.isOk) throw result.error!;
     final files = {...snapshot.files};
     final mutations = <DrivePullMutation>[];
-    for (final remote in result.value!.items) {
+    await _collectPullUpdates(scope, snapshot, result.value!, files, mutations);
+    await _appendPendingRepairs(snapshot, mutations);
+    // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): a
+    // concurrent-writer CAS failure must never leave mutated bytes behind a
+    // stale `contentLocal=true` row — the mutations run only after this
+    // save succeeded (UT-CAS-PULL-1). A post-save env failure is healed by
+    // the contentLocal-miss probe in [_hydrate].
+    final saved = await store.save(
+      snapshot.copyWith(files: files, cursor: result.value!.nextCursor),
+      expectedStorageRevision: snapshot.storageRevision,
+    );
+    await _applyPullMutations(mutations);
+    if (_shouldAutoFlushAfterPull(saved)) {
+      return _flush(scope, identity);
+    }
+    return saved;
+  }
+
+  Future<void> _collectPullUpdates(
+    DriveMountScope scope,
+    DriveWorkspaceSnapshot snapshot,
+    DriveChangesPage page,
+    Map<String, DriveFileState> files,
+    List<DrivePullMutation> mutations,
+  ) async {
+    for (final remote in page.items) {
       _mergePullUpdate(
         files,
         mutations,
@@ -585,15 +713,16 @@ final class DriveSyncEngine {
     // listing (the `list` seam has no deleted-rows channel) — synced rows
     // absent from it are remotely deleted and run through the same deleted
     // fence the feed items use.
-    if (result.value!.fullListing) {
-      for (final update in await _sweepFullListing(
-        scope,
-        snapshot,
-        result.value!,
-      )) {
-        _mergePullUpdate(files, mutations, update);
-      }
+    if (!page.fullListing) return;
+    for (final update in await _sweepFullListing(scope, snapshot, page)) {
+      _mergePullUpdate(files, mutations, update);
     }
+  }
+
+  Future<void> _appendPendingRepairs(
+    DriveWorkspaceSnapshot snapshot,
+    List<DrivePullMutation> mutations,
+  ) async {
     // Pending uploads are the durable local truth even for a path absent
     // from the remote listing (a brand-new file). Repair any stale sandbox
     // copy through the SAME deferred-after-CAS channel as remote mutations;
@@ -609,15 +738,9 @@ final class DriveSyncEngine {
       final repair = await _pendingBytesRepair(snapshot, entry.value);
       if (repair != null) mutations.add(repair);
     }
-    // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): a
-    // concurrent-writer CAS failure must never leave mutated bytes behind a
-    // stale `contentLocal=true` row — the mutations run only after this
-    // save succeeded (UT-CAS-PULL-1). A post-save env failure is healed by
-    // the contentLocal-miss probe in [_hydrate].
-    final saved = await store.save(
-      snapshot.copyWith(files: files, cursor: result.value!.nextCursor),
-      expectedStorageRevision: snapshot.storageRevision,
-    );
+  }
+
+  Future<void> _applyPullMutations(List<DrivePullMutation> mutations) async {
     for (final DrivePullMutation(:path, :bytes) in mutations) {
       if (bytes == null) {
         (await env.remove(path.absolute, force: true)).getOrThrow();
@@ -625,15 +748,12 @@ final class DriveSyncEngine {
         await _writeLocal(path, bytes);
       }
     }
-    if (autoResolve &&
-        saved.pending.isNotEmpty &&
-        saved.files.values.any(
-          (file) => file.status == DriveSyncStatus.conflict,
-        )) {
-      return _flush(scope, identity);
-    }
-    return saved;
   }
+
+  bool _shouldAutoFlushAfterPull(DriveWorkspaceSnapshot saved) =>
+      autoResolve &&
+      saved.pending.isNotEmpty &&
+      saved.files.values.any((file) => file.status == DriveSyncStatus.conflict);
 
   /// Single merge point for per-item pull outcomes (the changes feed and
   /// the no-`changes` listing sweep): update the file map and defer the
@@ -843,16 +963,7 @@ final class DriveSyncEngine {
     RemoteDriveItem remote,
     DriveFileState current,
   ) async {
-    if (remote.revision == current.remoteRevision &&
-        (remote.sha256 == current.localSha256 ||
-            // An unchanged lazy placeholder is a no-op too. Rebuilding it
-            // stamped lastSyncedAt=now on EVERY periodic pull, which looked
-            // like remote content churn and reloaded the open chat forever.
-            (!current.contentLocal &&
-                !current.dirty &&
-                remote.sha256 == current.remoteSha256))) {
-      return null;
-    }
+    if (_isUnchangedRemoteUpdate(remote, current)) return null;
     // The full-listing fallback replays the SAME remote base row on every
     // poll. A dirty local file is already ahead of that base: downloading
     // the row rolls back its pending edit and can truncate an append-only
@@ -879,46 +990,11 @@ final class DriveSyncEngine {
     // A local file replaced remotely by a directory drops its stale bytes
     // through the deferred mutation.
     if (remote.isDirectory) {
-      return (
-        key: path.absolute,
-        state: DriveFileState(
-          collisionKey: current.collisionKey,
-          localRevision: current.localRevision,
-          remoteRevision: remote.revision,
-          remoteSha256: null,
-          status: DriveSyncStatus.cloudOnly,
-          dirty: false,
-          contentLocal: false,
-          size: 0,
-          modifiedAt: remote.modifiedAt,
-          isDirectory: true,
-          lastSyncedAt: now(),
-        ),
-        mutation: current.contentLocal && !current.isDirectory
-            ? (path: path, bytes: null)
-            : null,
-      );
+      return _directoryPullUpdate(path, current, remote);
     }
     final known = snapshot.files[path.absolute] != null;
     if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
-      return (
-        key: path.absolute,
-        state: DriveFileState(
-          collisionKey: current.collisionKey,
-          localRevision: current.localRevision,
-          localSha256: current.localSha256,
-          remoteRevision: remote.revision,
-          remoteSha256: remote.sha256,
-          status: DriveSyncStatus.cloudOnly,
-          dirty: false,
-          contentLocal: false,
-          size: remote.size,
-          modifiedAt: remote.modifiedAt,
-          mime: remote.mime ?? current.mime,
-          lastSyncedAt: now(),
-        ),
-        mutation: null,
-      );
+      return _lazyPullPlaceholder(path, current, remote);
     }
     final (:state, :bytes) = await _pullRemoteDownload(
       scope,
@@ -932,6 +1008,66 @@ final class DriveSyncEngine {
       mutation: (path: path, bytes: bytes),
     );
   }
+
+  bool _isUnchangedRemoteUpdate(
+    RemoteDriveItem remote,
+    DriveFileState current,
+  ) =>
+      remote.revision == current.remoteRevision &&
+      (remote.sha256 == current.localSha256 ||
+          // An unchanged lazy placeholder is a no-op too. Rebuilding it
+          // stamped lastSyncedAt=now on EVERY periodic pull, which looked
+          // like remote content churn and reloaded the open chat forever.
+          (!current.contentLocal &&
+              !current.dirty &&
+              remote.sha256 == current.remoteSha256));
+
+  DrivePullUpdate _directoryPullUpdate(
+    DrivePath path,
+    DriveFileState current,
+    RemoteDriveItem remote,
+  ) => (
+    key: path.absolute,
+    state: DriveFileState(
+      collisionKey: current.collisionKey,
+      localRevision: current.localRevision,
+      remoteRevision: remote.revision,
+      remoteSha256: null,
+      status: DriveSyncStatus.cloudOnly,
+      dirty: false,
+      contentLocal: false,
+      size: 0,
+      modifiedAt: remote.modifiedAt,
+      isDirectory: true,
+      lastSyncedAt: now(),
+    ),
+    mutation: current.contentLocal && !current.isDirectory
+        ? (path: path, bytes: null)
+        : null,
+  );
+
+  DrivePullUpdate _lazyPullPlaceholder(
+    DrivePath path,
+    DriveFileState current,
+    RemoteDriveItem remote,
+  ) => (
+    key: path.absolute,
+    state: DriveFileState(
+      collisionKey: current.collisionKey,
+      localRevision: current.localRevision,
+      localSha256: current.localSha256,
+      remoteRevision: remote.revision,
+      remoteSha256: remote.sha256,
+      status: DriveSyncStatus.cloudOnly,
+      dirty: false,
+      contentLocal: false,
+      size: remote.size,
+      modifiedAt: remote.modifiedAt,
+      mime: remote.mime ?? current.mime,
+      lastSyncedAt: now(),
+    ),
+    mutation: null,
+  );
 
   Future<DrivePullDeleteOutcome> _pullRemoteDelete(
     DrivePath path,

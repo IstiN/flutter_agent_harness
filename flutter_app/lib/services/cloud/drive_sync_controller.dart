@@ -325,7 +325,7 @@ final class DriveSyncController extends ChangeNotifier {
     if (_drainInFlight != null || signedOut || snapshot == null) return;
     // Typed transient/rate-limit errors retry; programming/store failures stay
     // visible for diagnosis instead of spinning the same crashing operation.
-    if (lastError != null && lastError is! DriveProviderException) return;
+    if (!_retryErrorRetryable) return;
     if (snapshot.pending.isEmpty) {
       _retryAttempt = 0;
       _retryOperationId = null;
@@ -333,15 +333,32 @@ final class DriveSyncController extends ChangeNotifier {
     }
     final operation = snapshot.pending.first;
     final state = snapshot.files[operation.path.absolute];
-    final canRetry =
-        state?.status == DriveSyncStatus.syncing ||
-        (engine.autoResolve && state?.status == DriveSyncStatus.conflict);
-    if (!canRetry) return;
-    if (_retryOperationId != operation.operationId) {
-      _retryOperationId = operation.operationId;
+    if (!_canRetryOperation(state)) return;
+    _bumpRetryAttempt(operation.operationId);
+    final delay = _flushRetryDelay(state!);
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      unawaited(_drainSingleFlight(rethrowUnknown: false));
+    });
+    notifyListeners();
+  }
+
+  bool get _retryErrorRetryable =>
+      lastError == null || lastError is DriveProviderException;
+
+  bool _canRetryOperation(DriveFileState? state) =>
+      state?.status == DriveSyncStatus.syncing ||
+      (engine.autoResolve && state?.status == DriveSyncStatus.conflict);
+
+  void _bumpRetryAttempt(String operationId) {
+    if (_retryOperationId != operationId) {
+      _retryOperationId = operationId;
       _retryAttempt = 0;
     }
     _retryAttempt++;
+  }
+
+  Duration _flushRetryDelay(DriveFileState state) {
     var factor = 1;
     for (var i = 1; i < _retryAttempt && factor < 64; i++) {
       factor *= 2;
@@ -355,16 +372,12 @@ final class DriveSyncController extends ChangeNotifier {
     var delay = Duration(
       milliseconds: math.min(maxRetryDelay.inMilliseconds, jitterMs),
     );
-    final retryAt = state!.retryAt;
+    final retryAt = state.retryAt;
     final earliest = DateTime.now().add(delay);
     if (retryAt != null && retryAt.isAfter(earliest)) {
       delay = retryAt.difference(DateTime.now());
     }
-    _retryTimer = Timer(delay, () {
-      _retryTimer = null;
-      unawaited(_drainSingleFlight(rethrowUnknown: false));
-    });
-    notifyListeners();
+    return delay;
   }
 
   void _stopPullTimer() {
@@ -622,11 +635,7 @@ final class DriveSyncController extends ChangeNotifier {
           DateTime.now().difference(_lastReconcileAt!) >
               const Duration(minutes: 5);
       await _guarded(
-        () => engine.pull(
-          scope,
-          _identity!,
-          forceReconcile: forceReconcile,
-        ),
+        () => engine.pull(scope, _identity!, forceReconcile: forceReconcile),
         rethrowUnknown: rethrowUnknown,
       );
       pulled = lastError == null;

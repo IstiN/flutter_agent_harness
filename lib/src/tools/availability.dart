@@ -345,44 +345,56 @@ final class ToolsConfig {
 Map<String, bool> _parseToolsEntries(Map<Object?, Object?> node) {
   final tools = <String, bool>{};
   for (final entry in node.entries) {
-    final key = entry.key;
-    if (key is! String) {
-      throw ConfigException(
-        '"tools" keys must be strings, got: ${key.runtimeType}',
-      );
-    }
-    final value = entry.value;
-    if ((key == 'webFetch' || key == 'webSearch') && value is Map) {
-      // Product host endpoint metadata, not an availability switch. The
-      // product parser applies its HTTPS/credential rules separately; this
-      // parser must not reject the map while validating ordinary tool gates.
-      final url = value['url'];
-      if (url is! String || url.trim().isEmpty) {
-        throw ConfigException('"tools.$key.url" must be a non-empty string');
-      }
-      continue;
-    }
-    if (key == 'mcp' && value is Map) {
-      for (final serverEntry in value.entries) {
-        final server = serverEntry.key;
-        if (server is! String) {
-          throw ConfigException(
-            '"tools.mcp" keys must be strings, got: ${server.runtimeType}',
-          );
-        }
-        if (serverEntry.value is! bool) {
-          throw ConfigException('"tools.mcp.$server" must be a boolean');
-        }
-        tools['$_mcpPrefix$server'] = serverEntry.value as bool;
-      }
-      continue;
-    }
-    if (value is! bool) {
-      throw ConfigException('"tools.$key" must be a boolean');
-    }
-    tools[key] = value;
+    _parseToolEntry(entry, tools);
   }
   return tools;
+}
+
+void _parseToolEntry(
+  MapEntry<Object?, Object?> entry,
+  Map<String, bool> tools,
+) {
+  final key = entry.key;
+  if (key is! String) {
+    throw ConfigException(
+      '"tools" keys must be strings, got: ${key.runtimeType}',
+    );
+  }
+  final value = entry.value;
+  if ((key == 'webFetch' || key == 'webSearch') && value is Map) {
+    _validateWebToolEntry(key, value);
+    return;
+  }
+  if (key == 'mcp' && value is Map) {
+    _parseMcpEntries(value, tools);
+    return;
+  }
+  if (value is! bool) {
+    throw ConfigException('"tools.$key" must be a boolean');
+  }
+  tools[key] = value;
+}
+
+void _validateWebToolEntry(String key, Map<Object?, Object?> value) {
+  final url = value['url'];
+  if (url is! String || url.trim().isEmpty) {
+    throw ConfigException('"tools.$key.url" must be a non-empty string');
+  }
+}
+
+void _parseMcpEntries(Map<Object?, Object?> value, Map<String, bool> tools) {
+  for (final serverEntry in value.entries) {
+    final server = serverEntry.key;
+    if (server is! String) {
+      throw ConfigException(
+        '"tools.mcp" keys must be strings, got: ${server.runtimeType}',
+      );
+    }
+    if (serverEntry.value is! bool) {
+      throw ConfigException('"tools.mcp.$server" must be a boolean');
+    }
+    tools['$_mcpPrefix$server'] = serverEntry.value as bool;
+  }
 }
 
 /// A tool family's host-side capability: whether the current platform/wiring

@@ -244,28 +244,35 @@ final class _JsonBudget {
       case num():
         remaining -= 12;
       case List list:
-        _enter(value);
-        remaining -= 2;
-        for (final item in list) {
-          _visit(item);
-          if (remaining < 0) break;
-        }
-        _active.remove(value);
+        _visitList(list);
       case Map map:
-        _enter(value);
-        remaining -= 2;
-        for (final entry in map.entries) {
-          final key = entry.key;
-          if (key is! String)
-            throw const FormatException('non-string JSON key');
-          remaining -= key.length + 3;
-          _visit(entry.value);
-          if (remaining < 0) break;
-        }
-        _active.remove(value);
+        _visitMap(map);
       default:
         throw FormatException('not a plain JSON value: ${value.runtimeType}');
     }
+  }
+
+  void _visitList(List list) {
+    _enter(list);
+    remaining -= 2;
+    for (final item in list) {
+      _visit(item);
+      if (remaining < 0) break;
+    }
+    _active.remove(list);
+  }
+
+  void _visitMap(Map map) {
+    _enter(map);
+    remaining -= 2;
+    for (final entry in map.entries) {
+      final key = entry.key;
+      if (key is! String) throw const FormatException('non-string JSON key');
+      remaining -= key.length + 3;
+      _visit(entry.value);
+      if (remaining < 0) break;
+    }
+    _active.remove(map);
   }
 
   void _enter(Object value) {

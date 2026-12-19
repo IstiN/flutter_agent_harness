@@ -165,29 +165,54 @@ final class WhisperTranscriber implements AsrTranscriber {
     String? language,
   }) async {
     if (config.wire == TranscriptionWire.chatCompletionsAudio) {
-      final client = httpClient;
-      if (client == null || identical(client, config.httpClient)) {
-        return transcribeAudioWithConfig(
-          config,
-          bytes: bytes,
-          filename: filename,
-          language: language,
-        );
-      }
-      return transcribeAudioWithConfig(
-        TranscribeAudioConfig(
-          modelId: config.modelId,
-          apiKey: config.apiKey,
-          baseUrl: config.baseUrl,
-          language: config.language,
-          httpClient: client,
-          wire: config.wire,
-        ),
-        bytes: bytes,
-        filename: filename,
-        language: language,
+      return _transcribeChatCompletions(bytes, filename, language);
+    }
+    final request = _whisperRequest(bytes, filename, language);
+    final client = httpClient ?? http.Client();
+    final http.Response response;
+    try {
+      response = await http.Response.fromStream(await client.send(request));
+    } finally {
+      if (httpClient == null) client.close();
+    }
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Transcription failed (HTTP ${response.statusCode}): '
+        '${response.body.trim()}',
       );
     }
+    return _decodeWhisperResponse(response.body);
+  }
+
+  Future<String> _transcribeChatCompletions(
+    Uint8List bytes,
+    String filename,
+    String? language,
+  ) {
+    final client = httpClient;
+    final sameClient = client == null || identical(client, config.httpClient);
+    return transcribeAudioWithConfig(
+      sameClient
+          ? config
+          : TranscribeAudioConfig(
+              modelId: config.modelId,
+              apiKey: config.apiKey,
+              baseUrl: config.baseUrl,
+              language: config.language,
+              httpClient: client,
+              wire: config.wire,
+            ),
+      bytes: bytes,
+      filename: filename,
+      language: language,
+    );
+  }
+
+  http.MultipartRequest _whisperRequest(
+    Uint8List bytes,
+    String filename,
+    String? language,
+  ) {
     final baseUrl = config.baseUrl ?? 'https://api.openai.com/v1';
     final request =
         http.MultipartRequest(
@@ -205,35 +230,21 @@ final class WhisperTranscriber implements AsrTranscriber {
     final hint = (language == null || language.isEmpty)
         ? config.language
         : language;
-    if (hint != null && hint.isNotEmpty) {
-      request.fields['language'] = hint;
-    }
+    if (hint != null && hint.isNotEmpty) request.fields['language'] = hint;
+    return request;
+  }
 
-    final client = httpClient ?? http.Client();
-    final http.Response response;
-    try {
-      response = await http.Response.fromStream(await client.send(request));
-    } finally {
-      if (httpClient == null) client.close();
-    }
-
-    if (response.statusCode != 200) {
-      throw StateError(
-        'Transcription failed (HTTP ${response.statusCode}): '
-        '${response.body.trim()}',
-      );
-    }
-
+  String _decodeWhisperResponse(String body) {
     // `response_format=json` answers `{"text": "..."}`; whisper.cpp variants
     // may answer with the bare transcript, so fall back to the raw body.
     try {
-      final decoded = jsonDecode(response.body);
+      final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic> && decoded['text'] is String) {
         return (decoded['text'] as String).trim();
       }
     } on FormatException {
       // Not JSON: fall through to the raw body.
     }
-    return response.body.trim();
+    return body.trim();
   }
 }

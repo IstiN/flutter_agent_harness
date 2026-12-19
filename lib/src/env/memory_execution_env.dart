@@ -171,34 +171,42 @@ final class MemoryFileSystem
     // required prefix can be located before decoding. In particular, a
     // malformed (and potentially very large) transcript tail is never
     // decoded when the requested lines end before it.
-    var cutoff = bytes.length;
-    var newlines = 0;
-    var foundLimit = false;
-    if (maxLines != null) {
-      for (var i = 0; i < bytes.length; i++) {
-        if (bytes[i] != 0x0a || ++newlines != maxLines) continue;
-        cutoff = i;
-        foundLimit = true;
-        break;
-      }
-    }
+    final (cutoff, foundLimit) = _lineCutoff(bytes, maxLines);
     final prefix = cutoff == bytes.length
         ? bytes
         : Uint8List.sublistView(bytes, 0, cutoff);
-    var content = utf8.decode(prefix);
+    final content = utf8.decode(prefix);
+    return Ok(_linesFromPrefix(content, cutoff, bytes.length, foundLimit));
+  }
+
+  (int, bool) _lineCutoff(Uint8List bytes, int? maxLines) {
+    if (maxLines == null) return (bytes.length, false);
+    var newlines = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      if (bytes[i] != 0x0a || ++newlines != maxLines) continue;
+      return (i, true);
+    }
+    return (bytes.length, false);
+  }
+
+  List<String> _linesFromPrefix(
+    String content,
+    int cutoff,
+    int totalLength,
+    bool foundLimit,
+  ) {
     if (foundLimit) {
       // The delimiter itself is excluded above. At EOF the historical
       // trailing-newline rule turns a file containing just "\n" into no
       // lines; before EOF that same newline is an empty FIRST line.
-      if (content.isEmpty && cutoff == bytes.length - 1) {
-        return const Ok([]);
-      }
-      return Ok(content.split('\n'));
+      return content.isEmpty && cutoff == totalLength - 1
+          ? const []
+          : content.split('\n');
     }
-    if (content.endsWith('\n')) {
-      content = content.substring(0, content.length - 1);
-    }
-    return Ok(content.isEmpty ? <String>[] : content.split('\n'));
+    final stripped = content.endsWith('\n')
+        ? content.substring(0, content.length - 1)
+        : content;
+    return stripped.isEmpty ? <String>[] : stripped.split('\n');
   }
 
   @override

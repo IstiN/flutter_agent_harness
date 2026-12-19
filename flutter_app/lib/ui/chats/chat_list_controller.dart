@@ -189,22 +189,31 @@ final class ChatListController extends ChangeNotifier {
 
   static bool _sameLocalEntry(ChatListEntry a, ChatListEntry b) {
     if (identical(a, b)) return true;
-    return a.id == b.id &&
-        a.kind == b.kind &&
-        a.title == b.title &&
-        a.preview == b.preview &&
-        a.createdAt == b.createdAt &&
-        a.lastActivity == b.lastActivity &&
-        a.pinned == b.pinned &&
-        a.presence == b.presence &&
-        a.isStreaming == b.isStreaming &&
-        a.parentId == b.parentId &&
-        a.isSubagent == b.isSubagent &&
-        a.folderName == b.folderName &&
-        a.folderPath == b.folderPath &&
-        a.localMessageCount == b.localMessageCount &&
-        _sameInts(a.localVisibleMessageIndexes, b.localVisibleMessageIndexes);
+    return _sameLocalIdentity(a, b) &&
+        _sameLocalActivity(a, b) &&
+        _sameLocalStructure(a, b);
   }
+
+  static bool _sameLocalIdentity(ChatListEntry a, ChatListEntry b) =>
+      a.id == b.id &&
+      a.kind == b.kind &&
+      a.title == b.title &&
+      a.preview == b.preview &&
+      a.createdAt == b.createdAt;
+
+  static bool _sameLocalActivity(ChatListEntry a, ChatListEntry b) =>
+      a.lastActivity == b.lastActivity &&
+      a.pinned == b.pinned &&
+      a.presence == b.presence &&
+      a.isStreaming == b.isStreaming &&
+      a.parentId == b.parentId &&
+      a.isSubagent == b.isSubagent;
+
+  static bool _sameLocalStructure(ChatListEntry a, ChatListEntry b) =>
+      a.folderName == b.folderName &&
+      a.folderPath == b.folderPath &&
+      a.localMessageCount == b.localMessageCount &&
+      _sameInts(a.localVisibleMessageIndexes, b.localVisibleMessageIndexes);
 
   static bool _sameInts(List<int>? a, List<int>? b) {
     if (identical(a, b)) return true;

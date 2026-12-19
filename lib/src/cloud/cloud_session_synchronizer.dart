@@ -494,8 +494,42 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
     metadata: local.header.metadata,
   );
   final chosen = <String, _SessionMergeLine>{};
+  final localResult = _mergeLocalSessionRecords(local, chosen);
+  final remoteResult = _mergeRemoteSessionRecords(remote, chosen);
+  final localNeedsBackup =
+      localResult.localNeedsBackup || remoteResult.localNeedsBackup;
+  final remoteNeedsBackup = remoteResult.remoteNeedsBackup;
+  final divergent = {...localResult.divergent, ...remoteResult.divergent};
+  final ordered = _orderSessionMergeLines(chosen);
+  final records = [for (final entry in ordered) entry.record];
+  final lines = [for (final entry in ordered) entry.line];
+  if (preferRemoteLeaf && _activeLeaf(records) != _activeLeaf(remote.records)) {
+    final target = _activeLeaf(remote.records);
+    final marker = LeafRecord(
+      id: 'cloud-sync-${cryptoSha256(remoteBytes).substring(0, 16)}',
+      parentId: target,
+      timestamp: DateTime.utc(2026, 1, 1),
+      targetId: target,
+    );
+    if (!chosen.containsKey(marker.id)) lines.add(jsonEncode(marker.toJson()));
+  }
+  return SessionJsonlMergeResult(
+    bytes: Uint8List.fromList(
+      utf8.encode('${jsonEncode(header.toJson())}\n${lines.join('\n')}\n'),
+    ),
+    localNeedsBackup: localNeedsBackup,
+    remoteNeedsBackup: remoteNeedsBackup,
+    remoteExtendsLocal: _sessionRecordPrefix(local, remote),
+    localExtendsRemote: _sessionRecordPrefix(remote, local),
+    divergentRecordIds: Set.unmodifiable(divergent),
+  );
+}
+
+({bool localNeedsBackup, Set<String> divergent}) _mergeLocalSessionRecords(
+  _ParsedDocument local,
+  Map<String, _SessionMergeLine> chosen,
+) {
   var localNeedsBackup = false;
-  var remoteNeedsBackup = false;
   final divergent = <String>{};
   for (var i = 0; i < local.records.length; i++) {
     final candidate = _SessionMergeLine(
@@ -517,6 +551,17 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
       chosen[candidate.record.id] = candidate;
     }
   }
+  return (localNeedsBackup: localNeedsBackup, divergent: divergent);
+}
+
+({bool localNeedsBackup, bool remoteNeedsBackup, Set<String> divergent})
+_mergeRemoteSessionRecords(
+  _ParsedDocument remote,
+  Map<String, _SessionMergeLine> chosen,
+) {
+  var localNeedsBackup = false;
+  var remoteNeedsBackup = false;
+  final divergent = <String>{};
   for (var i = 0; i < remote.records.length; i++) {
     final record = remote.records[i];
     final line = remote.lines[i];
@@ -547,20 +592,32 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
       }
     }
   }
+  return (
+    localNeedsBackup: localNeedsBackup,
+    remoteNeedsBackup: remoteNeedsBackup,
+    divergent: divergent,
+  );
+}
 
+bool _isMergeLineReady(
+  _SessionMergeLine line,
+  Map<String, _SessionMergeLine> chosen,
+  Set<String> emitted,
+) =>
+    line.record.parentId == null ||
+    emitted.contains(line.record.parentId) ||
+    !chosen.containsKey(line.record.parentId);
+
+List<_SessionMergeLine> _orderSessionMergeLines(
+  Map<String, _SessionMergeLine> chosen,
+) {
   final remaining = chosen.values.toList();
   final ordered = <_SessionMergeLine>[];
   final emitted = <String>{};
   while (remaining.isNotEmpty) {
     remaining.sort((a, b) {
-      final aReady =
-          a.record.parentId == null ||
-          emitted.contains(a.record.parentId) ||
-          !chosen.containsKey(a.record.parentId);
-      final bReady =
-          b.record.parentId == null ||
-          emitted.contains(b.record.parentId) ||
-          !chosen.containsKey(b.record.parentId);
+      final aReady = _isMergeLineReady(a, chosen, emitted);
+      final bReady = _isMergeLineReady(b, chosen, emitted);
       if (aReady != bReady) return aReady ? -1 : 1;
       final byTime = a.record.timestamp.compareTo(b.record.timestamp);
       return byTime != 0 ? byTime : a.record.id.compareTo(b.record.id);
@@ -572,28 +629,7 @@ SessionJsonlMergeResult mergeSessionJsonlDetailed(
     ordered.add(next);
     emitted.add(next.record.id);
   }
-  final records = [for (final entry in ordered) entry.record];
-  final lines = [for (final entry in ordered) entry.line];
-  if (preferRemoteLeaf && _activeLeaf(records) != _activeLeaf(remote.records)) {
-    final target = _activeLeaf(remote.records);
-    final marker = LeafRecord(
-      id: 'cloud-sync-${cryptoSha256(remoteBytes).substring(0, 16)}',
-      parentId: target,
-      timestamp: DateTime.utc(2026, 1, 1),
-      targetId: target,
-    );
-    if (!chosen.containsKey(marker.id)) lines.add(jsonEncode(marker.toJson()));
-  }
-  return SessionJsonlMergeResult(
-    bytes: Uint8List.fromList(
-      utf8.encode('${jsonEncode(header.toJson())}\n${lines.join('\n')}\n'),
-    ),
-    localNeedsBackup: localNeedsBackup,
-    remoteNeedsBackup: remoteNeedsBackup,
-    remoteExtendsLocal: _sessionRecordPrefix(local, remote),
-    localExtendsRemote: _sessionRecordPrefix(remote, local),
-    divergentRecordIds: Set.unmodifiable(divergent),
-  );
+  return ordered;
 }
 
 final class _SessionMergeLine {

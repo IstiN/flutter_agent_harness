@@ -150,4 +150,21 @@ void main() {
       expect(session.disposeCalls, 1);
     },
   );
+
+  testWidgets('non-state camera errors map to actionable browser messages', (
+    tester,
+  ) async {
+    final cases = <(String, String)>[
+      ('NotAllowedError', 'permission was denied'),
+      ('NotFoundError', 'No camera was found'),
+      ('NotReadableError', 'could not be read'),
+      ('weird-browser-error', 'weird-browser-error'),
+    ];
+    for (final (raw, expected) in cases) {
+      await _open(tester, () async => throw Exception(raw));
+      expect(find.textContaining(expected), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('faWebCameraCancelButton')));
+      await _flush(tester);
+    }
+  });
 }

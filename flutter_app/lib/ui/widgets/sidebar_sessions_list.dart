@@ -292,6 +292,72 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   // Expanded
   // ---------------------------------------------------------------------------
 
+  List<SessionEntry> _buildSessionEntries(
+    List<FlutterManagedSession> live,
+    Set<String> liveIds,
+    List<SessionMetadata> persistedSessions,
+    Map<String, SessionMetadata> persistedById,
+    Map<String, String> persistedCwdById,
+  ) => <SessionEntry>[
+    for (final session in live)
+      SessionEntry(
+        id: session.id,
+        // Hosted sessions: the manager slot's stamps are pinned at boot;
+        // after a broadcast session switch the persisted metadata (the
+        // SW poll) carries the LIVE session's real times. Without this
+        // the active dot's row never changes its label.
+        createdAt: persistedById[session.id]?.createdAt ?? session.createdAt,
+        lastUpdatedAt:
+            persistedById[session.id]?.lastUpdatedAt ?? session.lastUpdatedAt,
+        lastMessageAt: persistedById[session.id]?.lastMessageAt,
+        cwd: persistedCwdById[session.id] ?? session.service.env.sessionCwd,
+        live: session,
+      ),
+    for (final metadata in persistedSessions)
+      if (!liveIds.contains(metadata.id))
+        SessionEntry(
+          id: metadata.id,
+          createdAt: metadata.createdAt,
+          lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
+          lastMessageAt: metadata.lastMessageAt,
+          cwd: metadata.cwd,
+          persisted: metadata,
+        ),
+    // Newest REAL message first. File mtime is deliberately excluded:
+    // opening, hydration and tool/ledger writes must not move a row.
+    // createdAt + id are the deterministic fallback for empty sessions.
+  ]..sort(_compareSessionEntriesByLastMessage);
+
+  Set<String> _contextParentsFor(
+    List<SessionEntry> entries,
+    List<SessionEntry> visible,
+    Map<String, SessionMetadata> persistedById,
+    String query,
+  ) {
+    final contextParents = <String>{};
+    if (query.isEmpty) return contextParents;
+    final visibleIds = {for (final e in visible) e.id};
+    final entryById = {for (final e in entries) e.id: e};
+    for (final e in visible) {
+      final parentId = subagentParentId(
+        persistedById[e.id] ??
+            SessionMetadata(
+              id: e.id,
+              createdAt: e.createdAt,
+              cwd: e.cwd ?? '',
+              path: '',
+            ),
+      );
+      if (parentId != null &&
+          entryById.containsKey(parentId) &&
+          !visibleIds.contains(parentId)) {
+        contextParents.add(parentId);
+      }
+    }
+    visible.addAll([for (final id in contextParents) entryById[id]!]);
+    return contextParents;
+  }
+
   Widget _buildExpanded(FahColors colors) {
     final persistedSessions = _visiblePersistedSessions;
     final live = widget.manager.sessions;
@@ -304,35 +370,13 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     // Live sessions plus the persisted ones not currently open — the full
     // on-disk history stays reachable from the sidebar, like the mobile
     // chat sheet's persisted tail.
-    final entries = <SessionEntry>[
-      for (final session in live)
-        SessionEntry(
-          id: session.id,
-          // Hosted sessions: the manager slot's stamps are pinned at boot;
-          // after a broadcast session switch the persisted metadata (the
-          // SW poll) carries the LIVE session's real times. Without this
-          // the active dot's row never changes its label.
-          createdAt: persistedById[session.id]?.createdAt ?? session.createdAt,
-          lastUpdatedAt:
-              persistedById[session.id]?.lastUpdatedAt ?? session.lastUpdatedAt,
-          lastMessageAt: persistedById[session.id]?.lastMessageAt,
-          cwd: persistedCwdById[session.id] ?? session.service.env.sessionCwd,
-          live: session,
-        ),
-      for (final metadata in persistedSessions)
-        if (!liveIds.contains(metadata.id))
-          SessionEntry(
-            id: metadata.id,
-            createdAt: metadata.createdAt,
-            lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
-            lastMessageAt: metadata.lastMessageAt,
-            cwd: metadata.cwd,
-            persisted: metadata,
-          ),
-      // Newest REAL message first. File mtime is deliberately excluded:
-      // opening, hydration and tool/ledger writes must not move a row.
-      // createdAt + id are the deterministic fallback for empty sessions.
-    ]..sort(_compareSessionEntriesByLastMessage);
+    final entries = _buildSessionEntries(
+      live,
+      liveIds,
+      persistedSessions,
+      persistedById,
+      persistedCwdById,
+    );
     // Live search (issue #200): a pure filter over the in-memory
     // projection — zero I/O. Name matches rank first; a blank query
     // keeps the list exactly as it was.
@@ -350,28 +394,12 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     // context and force-expanded; non-matching siblings stay hidden
     // (the rank filter already dropped them). A matching PARENT keeps
     // its collapse state: nothing is forced for it.
-    final contextParents = <String>{};
-    if (query.isNotEmpty) {
-      final visibleIds = {for (final e in visible) e.id};
-      final entryById = {for (final e in entries) e.id: e};
-      for (final e in visible) {
-        final parentId = subagentParentId(
-          persistedById[e.id] ??
-              SessionMetadata(
-                id: e.id,
-                createdAt: e.createdAt,
-                cwd: e.cwd ?? '',
-                path: '',
-              ),
-        );
-        if (parentId != null &&
-            entryById.containsKey(parentId) &&
-            !visibleIds.contains(parentId)) {
-          contextParents.add(parentId);
-        }
-      }
-      visible.addAll([for (final id in contextParents) entryById[id]!]);
-    }
+    final contextParents = _contextParentsFor(
+      entries,
+      visible,
+      persistedById,
+      query,
+    );
     // The click highlights the row IN PLACE (selection =
     // selectedSessionId); the list never reorders under the finger.
     final rows = sessionTreeRows(

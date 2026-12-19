@@ -22,18 +22,20 @@ extension AgentServiceCustomTools on AgentService {
     try {
       final bindings = buildCustomToolBindings(product);
       _bindings[this] = bindings;
-      for (final binding in bindings) {
-        final name = binding.tool.name;
-        toolsAvailability.registerLateTools([
-          binding.tool,
-        ], availabilityId: name);
-        toolsAvailability.setAbsentReasonOverride(name, null);
-      }
+      _registerCustomToolBindings(bindings);
     } on Object catch (error) {
       AppLog.i(
         'custom-tools',
         'custom tools unavailable (${error.runtimeType})',
       );
+    }
+  }
+
+  void _registerCustomToolBindings(List<CustomToolBinding> bindings) {
+    for (final binding in bindings) {
+      final name = binding.tool.name;
+      toolsAvailability.registerLateTools([binding.tool], availabilityId: name);
+      toolsAvailability.setAbsentReasonOverride(name, null);
     }
   }
 

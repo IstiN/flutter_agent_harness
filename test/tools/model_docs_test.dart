@@ -3,6 +3,10 @@
 // in the LICENSE file.
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/cli/agent_cli_tools.dart'
+    show resolveModelDocsTarget;
+import 'package:flutter_agent_harness/src/model_roles/media_model_slots.dart';
+import 'package:flutter_agent_harness/src/model_roles/models_config.dart';
 import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -169,6 +173,161 @@ void main() {
       expect(ModelDocsCategory.parse(null), ModelDocsCategory.video);
       expect(ModelDocsCategory.parse('speech'), ModelDocsCategory.speech);
       expect(ModelDocsCategory.parse('weird'), ModelDocsCategory.video);
+    });
+  });
+
+  group('resolveModelDocsTarget', () {
+    Future<ModelDocsTarget?> resolve(
+      ModelDocsCategory category, {
+      ModelsConfig? config,
+      String? override,
+      Future<String?> Function(String)? resolveKey,
+    }) => resolveModelDocsTarget(
+      modelsConfig: config,
+      category: category,
+      override: override,
+      mainBaseUrl: 'https://api.minimax.io/v1',
+      mainModelId: 'main-model',
+      mainApiKey: 'main-key',
+      resolveKey: resolveKey ?? (_) async => 'slot-key',
+    );
+
+    test('speech and music categories have no llms.txt target', () async {
+      expect(await resolve(ModelDocsCategory.speech), isNull);
+      expect(await resolve(ModelDocsCategory.music), isNull);
+    });
+
+    test('empty slot config and missing slot return null', () async {
+      expect(
+        await resolve(ModelDocsCategory.video, config: ModelsConfig()),
+        isNull,
+      );
+      expect(
+        await resolve(ModelDocsCategory.image, config: ModelsConfig()),
+        isNull,
+      );
+    });
+
+    test(
+      'video target uses slot endpoint and per-call model override',
+      () async {
+        final config = ModelsConfig(
+          slots: {
+            'videoGeneration': const MediaSlotModelConfig(
+              providerKind: 'openai-completions',
+              baseUrl: 'https://api.minimax.io/v1',
+              modelId: 'MiniMax-H3',
+            ),
+          },
+        );
+        final plain = await resolve(ModelDocsCategory.video, config: config);
+        expect(plain!.baseUrl, 'https://api.minimax.io/v1');
+        expect(plain.modelId, 'MiniMax-H3');
+        expect(plain.apiKey, 'main-key');
+        final overridden = await resolve(
+          ModelDocsCategory.video,
+          config: config,
+          override: '  custom-video ',
+        );
+        expect(overridden!.modelId, 'custom-video');
+      },
+    );
+
+    test(
+      'image target resolves the imageGeneration slot and override',
+      () async {
+        final config = ModelsConfig(
+          slots: {
+            'imageGeneration': const MediaSlotModelConfig(
+              providerKind: 'openai-completions',
+              baseUrl: 'https://api.minimax.io/v1',
+              modelId: 'image-1',
+            ),
+          },
+        );
+        final target = await resolve(ModelDocsCategory.image, config: config);
+        expect(target!.baseUrl, 'https://api.minimax.io/v1');
+        expect(target.modelId, 'image-1');
+        final overridden = await resolve(
+          ModelDocsCategory.image,
+          config: config,
+          override: 'image-2',
+        );
+        expect(overridden!.modelId, 'image-2');
+      },
+    );
+  });
+
+  group('resolveHostModelDocsTarget', () {
+    test('resolves video/image slots and rejects speech/music', () async {
+      final media = MediaToolServices(
+        modelsConfig: ModelsConfig(
+          slots: {
+            'videoGeneration': const MediaSlotModelConfig(
+              providerKind: 'openai-completions',
+              baseUrl: 'https://api.minimax.io/v1',
+              modelId: 'MiniMax-H3',
+            ),
+            'imageGeneration': const MediaSlotModelConfig(
+              providerKind: 'openai-completions',
+              baseUrl: 'https://api.minimax.io/v1',
+              modelId: 'image-1',
+            ),
+          },
+        ),
+        resolveKey: (name) async => 'slot-key',
+        mainApiKey: () => 'main-key',
+      );
+      final video = await resolveHostModelDocsTarget(
+        media: media,
+        category: ModelDocsCategory.video,
+        override: null,
+        mainBaseUrl: 'https://api.minimax.io/v1',
+        mainModelId: 'main',
+      );
+      expect(video!.modelId, 'MiniMax-H3');
+      final image = await resolveHostModelDocsTarget(
+        media: media,
+        category: ModelDocsCategory.image,
+        override: 'fresh-image',
+        mainBaseUrl: 'https://api.minimax.io/v1',
+        mainModelId: 'main',
+      );
+      expect(image!.modelId, 'fresh-image');
+      expect(
+        await resolveHostModelDocsTarget(
+          media: media,
+          category: ModelDocsCategory.speech,
+          override: null,
+          mainBaseUrl: 'https://api.minimax.io/v1',
+          mainModelId: 'main',
+        ),
+        isNull,
+      );
+      final empty = MediaToolServices(
+        modelsConfig: ModelsConfig(),
+        mainApiKey: () => 'main-key',
+      );
+      expect(
+        await resolveHostModelDocsTarget(
+          media: empty,
+          category: ModelDocsCategory.video,
+          override: null,
+          mainBaseUrl: 'https://api.minimax.io/v1',
+          mainModelId: 'main',
+        ),
+        isNull,
+      );
+      expect(
+        await resolveHostModelDocsTarget(
+          media: empty,
+          category: ModelDocsCategory.image,
+          override: null,
+          mainBaseUrl: 'https://api.minimax.io/v1',
+          mainModelId: 'main',
+        ),
+        isNull,
+      );
     });
   });
 }

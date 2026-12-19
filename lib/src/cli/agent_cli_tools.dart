@@ -19,6 +19,7 @@ import '../agent/agent_tool.dart';
 import '../context.dart';
 import '../env/execution_env.dart';
 import '../exceptions.dart';
+import '../model_roles/models_config.dart';
 import '../prompts/prompts.g.dart' show readSqliteSectionPrompt;
 import '../tools/availability.dart';
 import '../tools/builtin_tools.dart';
@@ -760,43 +761,15 @@ extension AgentCliTools on AgentCli {
   Future<ModelDocsTarget?> _resolveModelDocsTarget(
     ModelDocsCategory category,
     String? override,
-  ) async {
-    final modelsConfig = config.modelsConfig;
-    final model = (override ?? '').trim();
-    switch (category) {
-      case ModelDocsCategory.video:
-        final endpoint = await resolveVideoGenerationEndpoint(
-          modelsConfig,
-          mainBaseUrl: agent.state.model.baseUrl,
-          mainModelId: agent.state.model.id,
-          mainApiKey: apiKey,
-          resolveKey: resolveMediaKey,
-        );
-        if (endpoint == null) return null;
-        return ModelDocsTarget(
-          baseUrl: endpoint.baseUrl,
-          modelId: model.isNotEmpty ? model : endpoint.modelId,
-          apiKey: endpoint.apiKey,
-        );
-      case ModelDocsCategory.image:
-        final endpoint = await resolveImageGenerationEndpoint(
-          modelsConfig,
-          mainBaseUrl: agent.state.model.baseUrl,
-          mainModelId: agent.state.model.id,
-          mainApiKey: apiKey,
-          resolveKey: resolveMediaKey,
-        );
-        if (endpoint == null) return null;
-        return ModelDocsTarget(
-          baseUrl: endpoint.baseUrl,
-          modelId: model.isNotEmpty ? model : endpoint.modelId,
-          apiKey: endpoint.apiKey,
-        );
-      case ModelDocsCategory.speech:
-      case ModelDocsCategory.music:
-        return null;
-    }
-  }
+  ) => resolveModelDocsTarget(
+    modelsConfig: config.modelsConfig,
+    category: category,
+    override: override,
+    mainBaseUrl: agent.state.model.baseUrl,
+    mainModelId: agent.state.model.id,
+    mainApiKey: apiKey,
+    resolveKey: resolveMediaKey,
+  );
 
   /// Aligns ONE conditional tool's registration with [wanted]: registers
   /// [build]'s instance when missing, unregisters when surplus. Idempotent.
@@ -1133,5 +1106,52 @@ extension AgentCliTools on AgentCli {
     return deferred
         ? 'deferred — mount with others or tools: {$id: on}'
         : 'on (${decision.scope.name})';
+  }
+}
+
+/// Resolves a per-model llms.txt target from the configured media slot.
+@internal
+Future<ModelDocsTarget?> resolveModelDocsTarget({
+  required ModelsConfig? modelsConfig,
+  required ModelDocsCategory category,
+  required String? override,
+  required String mainBaseUrl,
+  required String mainModelId,
+  required String mainApiKey,
+  required Future<String?> Function(String name) resolveKey,
+}) async {
+  final model = (override ?? '').trim();
+  switch (category) {
+    case ModelDocsCategory.video:
+      final endpoint = await resolveVideoGenerationEndpoint(
+        modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: mainApiKey,
+        resolveKey: (name) => resolveKey(name),
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.image:
+      final endpoint = await resolveImageGenerationEndpoint(
+        modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: mainApiKey,
+        resolveKey: (name) => resolveKey(name),
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.speech:
+    case ModelDocsCategory.music:
+      return null;
   }
 }

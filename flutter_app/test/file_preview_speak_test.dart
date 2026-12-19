@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:fa/ui/widgets/file_preview.dart';
+import 'package:fa/ui/widgets/file_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:fa_ui/fa_ui.dart' show FaChatHost, FaSpeechPlayback;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -86,5 +87,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(stopped, 1);
     expect(find.byIcon(Icons.volume_up_outlined), findsOneWidget);
+  });
+
+  testWidgets('markdown frontmatter renders metadata card', (tester) async {
+    final env = MemoryExecutionEnv();
+    await env.writeFile(
+      '/docs/note.md',
+      '---\ntitle: Sprint\nauthor: Ann\ntags: [a, b]\n---\n\n# Body',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FileBrowser(env: env, initialPath: '/docs'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('note.md'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sprint'), findsOneWidget);
+    expect(find.textContaining('author: Ann'), findsWidgets);
+  });
+
+  testWidgets('download action reports read failures and plugin failures', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    await env.writeFile('/docs/note.txt', 'payload');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FilePreviewDownloadAction(
+            env: env,
+            path: '/docs/missing.txt',
+            name: 'missing.txt',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('filePreviewDownload')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(FilePreviewDownloadAction), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FilePreviewDownloadAction(
+            env: env,
+            path: '/docs/note.txt',
+            name: 'note.txt',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('filePreviewDownload')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(FilePreviewDownloadAction), findsOneWidget);
   });
 }

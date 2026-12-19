@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -105,11 +106,8 @@ final class _RetryDrive implements RemoteDriveProvider {
       throw UnimplementedError();
 
   @override
-  Future<DriveItemMeta> rename(
-    String id,
-    String newPath, {
-    String? ifMatch,
-  }) => throw UnimplementedError();
+  Future<DriveItemMeta> rename(String id, String newPath, {String? ifMatch}) =>
+      throw UnimplementedError();
 
   @override
   Future<void> delete(String id, {String? baseRevision}) =>
@@ -335,5 +333,79 @@ void main() {
     final mgr = manager(null);
     addTearDown(mgr.dispose);
     await mgr.debugDriveLeaseRetry(metadata);
+  });
+
+  test(
+    'foreign inspect and drive lease-loss seams cover their contracts',
+    () async {
+      final driveStore = DriveSessionLeaseStore(provider: () => _RetryDrive());
+      final inspecting = manager(driveStore);
+      addTearDown(inspecting.dispose);
+      expect(await inspecting.debugLiveForeignDriveLease(metadata), isNull);
+
+      final lease = SessionLease(
+        host: 'cli',
+        sessionId: 'session',
+        pid: 2,
+        bootId: 'other',
+        heartbeatAt: DateTime.utc(2026).toIso8601String(),
+        acquiredAt: DateTime.utc(2026).toIso8601String(),
+      );
+      final store = _RetryLeaseStore([
+        LeaseAcquired(lease),
+        LeaseAcquired(lease),
+      ]);
+      final mgr = manager(store);
+      addTearDown(mgr.dispose);
+      await mgr.debugDriveLeaseRetry(metadata);
+      await mgr.debugOnDriveLeaseLost(metadata.id, null);
+      await mgr.debugDriveLeaseRetry(metadata);
+      await mgr.debugOnDriveLeaseLost(metadata.id, lease);
+    },
+  );
+
+  test('per-turn drive lease activation opens the session as writer', () async {
+    final store = DriveSessionLeaseStore(provider: () => _RetryDrive());
+    final mgr = manager(store);
+    addTearDown(mgr.dispose);
+    final service = AgentService(
+      agent: Agent(
+        model: Model(
+          id: 'test-model',
+          api: 'test-api',
+          provider: 'test',
+          baseUrl: 'https://example.com',
+          contextWindow: 100000,
+          maxTokens: 4096,
+        ),
+        systemPrompt: 'test',
+        streamFunction: (model, context, {cancelToken}) {
+          final stream = AssistantMessageEventStream();
+          stream.end();
+          return stream;
+        },
+        toolRegistry: ToolRegistry(const []),
+      ),
+      env: env,
+      sessionsRoot: '/sessions',
+      repo: repo,
+      watchExternalSessions: false,
+      includeSharedSessionRoots: false,
+    );
+    addTearDown(service.dispose);
+    await mgr.openSession(
+      metadata,
+      config: AgentConfig(
+        providerKind: 'test',
+        modelId: 'test-model',
+        baseUrl: 'https://example.com',
+        apiKey: '',
+      ),
+      serviceFactory: () => service,
+    );
+    expect(mgr.activeId, 'session');
+    // Re-selecting the loaded slot takes the reacquire path (per-turn lease).
+    await mgr.switchTo('session');
+    expect(mgr.activeId, 'session');
   });
 }

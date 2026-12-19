@@ -194,7 +194,16 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     AgentService? service,
     JsAppPanelPresenter? present,
   ) {
-    if (info == null || service == null || present == null) return null;
+    if (info == null) return null;
+    return _panelPresentForService(info, service, present);
+  }
+
+  VoidCallback? _panelPresentForService(
+    JsAppInfo info,
+    AgentService? service,
+    JsAppPanelPresenter? present,
+  ) {
+    if (service == null || present == null) return null;
     return () => unawaited(
       present(
         context: context,

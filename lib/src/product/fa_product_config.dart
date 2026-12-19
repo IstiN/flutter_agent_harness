@@ -1400,14 +1400,7 @@ final class FaProductConfig {
     final title = entry['title'];
     final icon = entry['icon'];
     final appId = entry['appId'];
-    final validTitle =
-        title == null || (title is String && title.trim().isNotEmpty);
-    final validIcon =
-        icon == null ||
-        (icon is String && faProductRailIconNames.contains(icon));
-    final validAppId =
-        appId == null || (appId is String && appId.trim().isNotEmpty);
-    if (uri == null || !validTitle || !validIcon || !validAppId) {
+    if (!_validRailBalance(uri, title, icon, appId)) {
       warn(
         'product rail[$index] balance dropped: expected an absolute http(s) '
         'topUpUrl, an optional non-empty title, and an icon from '
@@ -1416,7 +1409,7 @@ final class FaProductConfig {
       return null;
     }
     return FaProductRailBalance(
-      topUpUrl: uri,
+      topUpUrl: uri!,
       title: title is String ? title.trim() : null,
       icon: icon as String?,
       appId: appId is String ? appId.trim() : null,
@@ -1842,69 +1835,99 @@ List<CustomToolConfig> _parseCustomTools(Object? raw) {
   final result = <CustomToolConfig>[];
   for (final item in raw) {
     if (item is! Map) throw const FormatException('customTools entry map');
-    final name = item['name'];
-    if (name is! String ||
-        !RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(name) ||
-        !seen.add(name)) {
-      throw const FormatException(
-        'customTools.name must be unique lower snake case (1..64)',
-      );
-    }
-    final description = item['description'];
-    if (description is! String ||
-        description.trim().isEmpty ||
-        description.length > 2000) {
-      throw const FormatException(
-        'customTools.description must be 1..2000 chars',
-      );
-    }
-    final module = item['module'];
-    if (module is! String ||
-        !module.startsWith('assets/') ||
-        module.contains('..') ||
-        module.contains('\\') ||
-        !module.endsWith('.js')) {
-      throw const FormatException(
-        'customTools.module must be a bundled assets/*.js path',
-      );
-    }
-    final parameters = item['parameters'];
-    if (parameters is! Map || parameters['type'] != 'object') {
-      throw const FormatException(
-        'customTools.parameters must be an object JSON schema',
-      );
-    }
-    final schema = parameters.cast<String, Object?>();
-    try {
-      jsonEncode(schema);
-    } on Object {
-      throw FormatException('customTools.$name.parameters must be JSON');
-    }
-    final hint = item['discoveryHint'];
-    if (hint != null &&
-        (hint is! String || hint.trim().isEmpty || hint.length > 500)) {
-      throw const FormatException(
-        'customTools.discoveryHint must be 1..500 chars',
-      );
-    }
-    final tier = item['approvalTier'] ?? 'exec';
-    if (tier is! String || !const {'read', 'write', 'exec'}.contains(tier)) {
-      throw const FormatException(
-        'customTools.approvalTier must be read, write or exec',
-      );
-    }
+    final name = _customToolName(item, seen);
+    final description = _customToolDescription(item);
+    final module = _customToolModule(item);
+    final schema = _customToolParameters(item);
+    final hint = _customToolHint(item);
+    final tier = _customToolTier(item);
     result.add(
       CustomToolConfig._(
         name: name,
-        description: description.trim(),
+        description: description,
         module: module,
         parameters: Map.unmodifiable(schema),
-        discoveryHint: hint is String ? hint.trim() : null,
+        discoveryHint: hint,
         approvalTier: tier,
       ),
     );
   }
   return List.unmodifiable(result);
+}
+
+String _customToolName(Map<Object?, Object?> item, Set<String> seen) {
+  final name = item['name'];
+  if (name is! String ||
+      !RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(name) ||
+      !seen.add(name)) {
+    throw const FormatException(
+      'customTools.name must be unique lower snake case (1..64)',
+    );
+  }
+  return name;
+}
+
+String _customToolDescription(Map<Object?, Object?> item) {
+  final description = item['description'];
+  if (description is! String ||
+      description.trim().isEmpty ||
+      description.length > 2000) {
+    throw const FormatException(
+      'customTools.description must be 1..2000 chars',
+    );
+  }
+  return description.trim();
+}
+
+String _customToolModule(Map<Object?, Object?> item) {
+  final module = item['module'];
+  if (module is! String ||
+      !module.startsWith('assets/') ||
+      module.contains('..') ||
+      module.contains('\\') ||
+      !module.endsWith('.js')) {
+    throw const FormatException(
+      'customTools.module must be a bundled assets/*.js path',
+    );
+  }
+  return module;
+}
+
+Map<String, Object?> _customToolParameters(Map<Object?, Object?> item) {
+  final parameters = item['parameters'];
+  if (parameters is! Map || parameters['type'] != 'object') {
+    throw const FormatException(
+      'customTools.parameters must be an object JSON schema',
+    );
+  }
+  final schema = parameters.cast<String, Object?>();
+  try {
+    jsonEncode(schema);
+  } on Object {
+    throw const FormatException('customTools parameters must be JSON');
+  }
+  return schema;
+}
+
+String? _customToolHint(Map<Object?, Object?> item) {
+  final hint = item['discoveryHint'];
+  if (hint != null &&
+      (hint is! String || hint.trim().isEmpty || hint.length > 500)) {
+    throw const FormatException(
+      'customTools.discoveryHint must be 1..500 chars',
+    );
+  }
+  return hint is String ? hint.trim() : null;
+}
+
+String _customToolTier(Map<Object?, Object?> item) {
+  final tier = item['approvalTier'] ?? 'exec';
+  if (tier is! String || !const {'read', 'write', 'exec'}.contains(tier)) {
+    throw const FormatException(
+      'customTools.approvalTier must be read, write or exec',
+    );
+  }
+  return tier;
 }
 
 /// The host-session bridge section of a product profile (issue #2391):
@@ -2222,4 +2245,14 @@ final class HostSessionAdoptConfig {
 
   /// The host app's persisted refresh-token key.
   final String refreshKey;
+}
+
+bool _validRailBalance(Uri? uri, Object? title, Object? icon, Object? appId) {
+  final validTitle =
+      title == null || (title is String && title.trim().isNotEmpty);
+  final validIcon =
+      icon == null || (icon is String && faProductRailIconNames.contains(icon));
+  final validAppId =
+      appId == null || (appId is String && appId.trim().isNotEmpty);
+  return uri != null && validTitle && validIcon && validAppId;
 }

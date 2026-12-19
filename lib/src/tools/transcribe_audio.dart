@@ -345,6 +345,28 @@ String transcribeAudioFormat(String filename) {
 }
 
 String _chatCompletionTranscript(String body) {
+  final content = _transcriptMessageContent(body);
+  if (content is String) return content.trim();
+  if (content is List) {
+    final text = content
+        .whereType<Map>()
+        .where(_isTranscriptTextPart)
+        .map((part) => part['text'] as String)
+        .join();
+    if (text.isNotEmpty) return text.trim();
+  }
+  throw StateError(
+    'Transcription chat-completions assistant message contains no text.',
+  );
+}
+
+bool _isTranscriptTextPart(Map part) =>
+    part['text'] is String &&
+    (part['type'] == null ||
+        part['type'] == 'text' ||
+        part['type'] == 'output_text');
+
+Object? _transcriptMessageContent(String body) {
   final Object? decoded;
   try {
     decoded = jsonDecode(body);
@@ -370,25 +392,7 @@ String _chatCompletionTranscript(String body) {
       'Transcription chat-completions response has no assistant message.',
     );
   }
-  final content = message['content'];
-  if (content is String) return content.trim();
-  if (content is List) {
-    final text = content
-        .whereType<Map>()
-        .where(
-          (part) =>
-              part['text'] is String &&
-              (part['type'] == null ||
-                  part['type'] == 'text' ||
-                  part['type'] == 'output_text'),
-        )
-        .map((part) => part['text'] as String)
-        .join();
-    if (text.isNotEmpty) return text.trim();
-  }
-  throw StateError(
-    'Transcription chat-completions assistant message contains no text.',
-  );
+  return message['content'];
 }
 
 Future<String> _transcribeChatCompletions(

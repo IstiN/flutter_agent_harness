@@ -130,22 +130,19 @@ final class MediaGateway {
         'point the imageGeneration slot at an OpenAI-compatible endpoint.',
       );
     }
-    final usedModel = (model != null && model.trim().isNotEmpty)
-        ? model.trim()
-        : endpoint.modelId;
+    final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
     final body = <String, Object?>{
       ...?parameters,
       'model': usedModel,
       'prompt': trimmed,
       'n': parameters?['n'] ?? 1,
       'response_format': parameters?['response_format'] ?? 'b64_json',
-      if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
-      if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
-        'aspect_ratio': aspectRatio.trim(),
-      if (resolution != null && resolution.trim().isNotEmpty)
-        'resolution': resolution.trim(),
-      if (quality != null && quality.trim().isNotEmpty)
-        'quality': quality.trim(),
+      ..._imageOptionalFields(
+        size: size,
+        aspectRatio: aspectRatio,
+        resolution: resolution,
+        quality: quality,
+      ),
     };
     final decoded = await _postJson(
       endpoint,
@@ -179,9 +176,7 @@ final class MediaGateway {
     final endpoint = await _requireEndpoint(MediaSlot.audioTts);
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
-    final usedModel = (model != null && model.trim().isNotEmpty)
-        ? model.trim()
-        : endpoint.modelId;
+    final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
     if (_isGoogleEndpoint(endpoint)) {
       return _speakGoogle(
         endpoint,
@@ -189,31 +184,53 @@ final class MediaGateway {
         _resolveVoice(argument, configured, 'Kore'),
       );
     }
-    final managedModel =
-        usedModel.trim().toLowerCase() == 'aiin/aiin_speech' ||
-        usedModel.trim().toLowerCase() == 'ain/aiin_speech';
-    if (managedModel) {
-      final explicit = argument != null && argument.isNotEmpty ? argument : '';
-      final response = await _postSpeech(
-        endpoint,
-        trimmed,
-        explicit,
-        managed: true,
-        model: usedModel,
-        parameters: parameters,
-      );
-      final audio = _managedSpeechAudio(response);
-      return _save(
-        'speech',
-        audio.extension,
-        audio.bytes,
-        detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
-      );
+    if (_isManagedSpeechAlias(endpoint) || _isManagedSpeechModelId(usedModel)) {
+      return _speakManaged(endpoint, trimmed, argument, usedModel, parameters);
     }
-    final usedVoice = _resolveVoice(argument, configured, 'alloy');
-    final response = await _postSpeech(
+    return _speakOpenAi(
       endpoint,
       trimmed,
+      _resolveVoice(argument, configured, 'alloy'),
+      usedModel,
+      parameters,
+    );
+  }
+
+  Future<GeneratedMediaFile> _speakManaged(
+    MediaEndpoint endpoint,
+    String text,
+    String? argument,
+    String usedModel,
+    Map<String, Object?>? parameters,
+  ) async {
+    final explicit = argument != null && argument.isNotEmpty ? argument : '';
+    final response = await _postSpeech(
+      endpoint,
+      text,
+      explicit,
+      managed: true,
+      model: usedModel,
+      parameters: parameters,
+    );
+    final audio = _managedSpeechAudio(response);
+    return _save(
+      'speech',
+      audio.extension,
+      audio.bytes,
+      detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
+    );
+  }
+
+  Future<GeneratedMediaFile> _speakOpenAi(
+    MediaEndpoint endpoint,
+    String text,
+    String usedVoice,
+    String usedModel,
+    Map<String, Object?>? parameters,
+  ) async {
+    final response = await _postSpeech(
+      endpoint,
+      text,
       usedVoice,
       model: usedModel,
       parameters: parameters,
@@ -225,6 +242,27 @@ final class MediaGateway {
       detail: 'voice "$usedVoice"',
     );
   }
+
+  static String _overrideOrEndpointModel(String? model, String fallback) =>
+      (model != null && model.trim().isNotEmpty) ? model.trim() : fallback;
+
+  static bool _isManagedSpeechModelId(String model) =>
+      model.trim().toLowerCase() == 'aiin/aiin_speech' ||
+      model.trim().toLowerCase() == 'ain/aiin_speech';
+
+  static Map<String, Object?> _imageOptionalFields({
+    String? size,
+    String? aspectRatio,
+    String? resolution,
+    String? quality,
+  }) => <String, Object?>{
+    if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
+    if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
+      'aspect_ratio': aspectRatio.trim(),
+    if (resolution != null && resolution.trim().isNotEmpty)
+      'resolution': resolution.trim(),
+    if (quality != null && quality.trim().isNotEmpty) 'quality': quality.trim(),
+  };
 
   /// Synthesizes speech and caches the audio under `generated/tts/`.
   ///
@@ -239,14 +277,44 @@ final class MediaGateway {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw StateError('text is required');
     final endpoint = await _requireEndpoint(MediaSlot.audioTts);
+    final plan = _speechCachePlan(endpoint, trimmed, voice);
+    final dir = '$generatedMediaDir/tts';
+    final cached = await _readCachedSpeech(
+      dir,
+      plan.key,
+      plan.possibleExtensions,
+      plan.usedVoice,
+    );
+    if (cached != null) return cached;
+    final audio = await _synthesizeSpeech(endpoint, trimmed, plan);
+    final path = '$dir/${plan.key}.${audio.extension}';
+    await _ensureGeneratedDir(dir);
+    final result = await env.writeBinaryFile(path, audio.bytes);
+    if (result.isErr) {
+      throw StateError(
+        'Could not store the generated file: ${result.errorOrNull!.message}',
+      );
+    }
+    AppAnalytics.instance.mediaGenerated('speak');
+    return GeneratedMediaFile(
+      path: path,
+      bytes: audio.bytes,
+      detail: 'voice "${plan.usedVoice ?? 'auto'}"',
+    );
+  }
+
+  ({
+    String? usedVoice,
+    String key,
+    List<String> possibleExtensions,
+    bool google,
+    bool managed,
+    String trimmed,
+  })
+  _speechCachePlan(MediaEndpoint endpoint, String trimmed, String? voice) {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final google = _isGoogleEndpoint(endpoint);
-    // AIIN's managed `aiin/aiin_speech` alias picks the upstream leg and its
-    // voice/format server-side (e.g. Gemini TTS wants Kore + wav, Qwen wants
-    // serena + mp3). Sending a hard-coded OpenAI voice ("alloy") +
-    // response_format "mp3" made every Gemini leg answer HTTP 400. Omit both
-    // unless the slot explicitly configured a voice; let the alias decide.
     final managed = _isManagedSpeechAlias(endpoint);
     // Ignore a saved OpenAI-style voice on the managed alias: the server
     // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
@@ -257,11 +325,13 @@ final class MediaGateway {
             configured.toLowerCase() != 'alloy'
         ? configured
         : null;
-    final usedVoice = managed
-        ? (argument != null && argument.isNotEmpty
-              ? argument
-              : configuredUsable)
-        : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
+    final usedVoice = _speechCacheVoice(
+      argument,
+      configured,
+      configuredUsable,
+      google,
+      managed,
+    );
     final key = sha256
         .convert(
           utf8.encode(
@@ -274,10 +344,35 @@ final class MediaGateway {
           ),
         )
         .toString();
-    final dir = '$generatedMediaDir/tts';
     final possibleExtensions = managed
         ? const ['wav', 'mp3', 'ogg', 'flac']
         : [google ? 'wav' : 'mp3'];
+    return (
+      usedVoice: usedVoice,
+      key: key,
+      possibleExtensions: possibleExtensions,
+      google: google,
+      managed: managed,
+      trimmed: trimmed,
+    );
+  }
+
+  String? _speechCacheVoice(
+    String? argument,
+    String? configured,
+    String? configuredUsable,
+    bool google,
+    bool managed,
+  ) => managed
+      ? (argument != null && argument.isNotEmpty ? argument : configuredUsable)
+      : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
+
+  Future<GeneratedMediaFile?> _readCachedSpeech(
+    String dir,
+    String key,
+    List<String> possibleExtensions,
+    String? usedVoice,
+  ) async {
     for (final extension in possibleExtensions) {
       final path = '$dir/$key.$extension';
       final existing = await env.readBinaryFile(path);
@@ -290,42 +385,49 @@ final class MediaGateway {
         );
       }
     }
-    final Uint8List bytes;
-    var extension = google ? 'wav' : 'mp3';
-    if (google) {
-      bytes = await _speakGoogleBytes(endpoint, trimmed, usedVoice ?? 'Kore');
-    } else {
-      final response = await _postSpeech(
-        endpoint,
-        trimmed,
-        usedVoice ?? '',
-        managed: managed,
+    return null;
+  }
+
+  Future<({Uint8List bytes, String extension})> _synthesizeSpeech(
+    MediaEndpoint endpoint,
+    String text,
+    ({
+      String? usedVoice,
+      String key,
+      List<String> possibleExtensions,
+      bool google,
+      bool managed,
+      String trimmed,
+    })
+    plan,
+  ) async {
+    if (plan.google) {
+      return (
+        bytes: await _speakGoogleBytes(
+          endpoint,
+          plan.trimmed,
+          plan.usedVoice ?? 'Kore',
+        ),
+        extension: 'wav',
       );
-      final audio = managed
-          ? _managedSpeechAudio(response)
-          : (bytes: response.bodyBytes, extension: 'mp3');
-      bytes = audio.bytes;
-      extension = audio.extension;
     }
-    final path = '$dir/$key.$extension';
+    final response = await _postSpeech(
+      endpoint,
+      text,
+      plan.usedVoice ?? '',
+      managed: plan.managed,
+    );
+    if (plan.managed) return _managedSpeechAudio(response);
+    return (bytes: response.bodyBytes, extension: 'mp3');
+  }
+
+  Future<void> _ensureGeneratedDir(String dir) async {
     final dirResult = await env.createDir(dir);
     if (dirResult.isErr) {
       throw StateError(
         'Could not create $dir: ${dirResult.errorOrNull!.message}',
       );
     }
-    final result = await env.writeBinaryFile(path, bytes);
-    if (result.isErr) {
-      throw StateError(
-        'Could not store the generated file: ${result.errorOrNull!.message}',
-      );
-    }
-    AppAnalytics.instance.mediaGenerated('speak');
-    return GeneratedMediaFile(
-      path: path,
-      bytes: bytes,
-      detail: 'voice "${usedVoice ?? 'auto'}"',
-    );
   }
 
   /// Whether [endpoint] is AIIN's managed speech alias, whose server-side
@@ -354,29 +456,23 @@ final class MediaGateway {
 
   /// Sniffs the audio container from the first bytes so managed alias
   /// responses (Gemini wav vs Qwen mp3) land with the honest extension.
+  @visibleForTesting
+  static String speechExtensionFor(Uint8List bytes) =>
+      _speechExtensionFor(bytes);
+
   static String _speechExtensionFor(Uint8List bytes) {
-    if (bytes.length >= 12 &&
-        bytes[0] == 0x52 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x46) {
-      return 'wav';
-    }
-    if (bytes.length >= 4 &&
-        bytes[0] == 0x4f &&
-        bytes[1] == 0x67 &&
-        bytes[2] == 0x67 &&
-        bytes[3] == 0x53) {
-      return 'ogg';
-    }
-    if (bytes.length >= 4 &&
-        bytes[0] == 0x66 &&
-        bytes[1] == 0x4c &&
-        bytes[2] == 0x61 &&
-        bytes[3] == 0x43) {
-      return 'flac';
-    }
+    if (bytes.length >= 12 && _startsWithAscii(bytes, 'RIFF')) return 'wav';
+    if (_startsWithAscii(bytes, 'OggS')) return 'ogg';
+    if (_startsWithAscii(bytes, 'fLaC')) return 'flac';
     return 'mp3';
+  }
+
+  static bool _startsWithAscii(Uint8List bytes, String prefix) {
+    if (bytes.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i] != prefix.codeUnitAt(i)) return false;
+    }
+    return true;
   }
 
   /// Resolves the TTS voice: an explicit [argument], else the slot's
@@ -1064,42 +1160,49 @@ final class MediaGateway {
     required String what,
   }) async {
     final b64 = (entry['b64_json'] ?? entry['b64_audio'])?.toString();
-    if (b64 != null && b64.isNotEmpty) {
-      return base64Decode(b64);
-    }
+    if (b64 != null && b64.isNotEmpty) return base64Decode(b64);
     final url = entry['url']?.toString();
     if (url != null && url.isNotEmpty) {
-      final parsed = Uri.tryParse(url);
-      final base = Uri.tryParse(endpoint.baseUrl);
-      final uri = parsed == null
-          ? null
-          : parsed.hasScheme
-          ? parsed
-          : base?.resolve(url);
-      if (uri == null) {
-        throw StateError('$what returned an invalid URL: $url');
-      }
-      final sameOrigin = uri.host == base?.host;
-      final client = _httpClient ?? http.Client();
-      final http.Response response;
-      try {
-        response = await client.get(
-          uri,
-          headers: sameOrigin && endpoint.apiKey.isNotEmpty
-              ? {'authorization': 'Bearer ${endpoint.apiKey}'}
-              : null,
-        );
-      } finally {
-        if (_httpClient == null) client.close();
-      }
-      if (response.statusCode != 200) {
-        throw StateError(
-          '$what download failed (HTTP ${response.statusCode}) for $url',
-        );
-      }
-      return response.bodyBytes;
+      return _downloadPayloadUrl(url, endpoint, what: what);
     }
     throw StateError('$what returned neither b64_json nor a URL.');
+  }
+
+  Future<Uint8List> _downloadPayloadUrl(
+    String url,
+    MediaEndpoint endpoint, {
+    required String what,
+  }) async {
+    final uri = _resolvePayloadUri(url, endpoint.baseUrl);
+    if (uri == null) {
+      throw StateError('$what returned an invalid URL: $url');
+    }
+    final sameOrigin = uri.host == Uri.tryParse(endpoint.baseUrl)?.host;
+    final client = _httpClient ?? http.Client();
+    final http.Response response;
+    try {
+      response = await client.get(
+        uri,
+        headers: sameOrigin && endpoint.apiKey.isNotEmpty
+            ? {'authorization': 'Bearer ${endpoint.apiKey}'}
+            : null,
+      );
+    } finally {
+      if (_httpClient == null) client.close();
+    }
+    if (response.statusCode != 200) {
+      throw StateError(
+        '$what download failed (HTTP ${response.statusCode}) for $url',
+      );
+    }
+    return response.bodyBytes;
+  }
+
+  Uri? _resolvePayloadUri(String url, String baseUrl) {
+    final parsed = Uri.tryParse(url);
+    if (parsed == null) return null;
+    if (parsed.hasScheme) return parsed;
+    return Uri.tryParse(baseUrl)?.resolve(url);
   }
 
   /// True when [endpoint] points at Google's Generative Language API — the
