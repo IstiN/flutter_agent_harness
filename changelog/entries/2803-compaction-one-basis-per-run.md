@@ -14,12 +14,15 @@ live estimate, read by every gate, margin, verdict and receipt. The
 post-append re-read (`_refreshAndRebase`) re-measures on it:
 
 - minority removal with a surviving raw tail past `reserveTokens`: the
-  provider-earned basis carries forward, adjusted by the same-basis
-  delta the pass removed; the resident transcript is re-anchored at the
-  carried value so the post-hide notice, the ctx meter and the next
-  arming gate read the honest number; `basisReadTokens` reports the
-  signed basis switch (negative = anchor-loss drop, positive = growth,
-  gh-2097); the report renders `freed · % · basis re-read: ±N`.
+  provider-earned basis carries forward, scaled by the raw fraction the
+  transcript kept (`carried = before × rawAfter / rawBefore` — the raw
+  heuristic delta prices the removed records at chars/4 scale, the
+  scaling keeps the carry in the provider-earned family); the resident
+  transcript is re-anchored at the carried value so the post-hide
+  notice, the ctx meter and the next arming gate read the honest
+  number; `basisReadTokens` reports the signed basis switch (negative
+  = anchor-loss drop, positive = growth, gh-2097); the report renders
+  `freed · % · basis re-read: ±N`.
 - majority removal or a survivor under the reserve (gh-2759's
   whole-world/deep folds): the designed reset stands — the unanchored
   re-derivation of the new projection is the basis, receipts legacy.

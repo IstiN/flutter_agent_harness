@@ -120,7 +120,7 @@ void main() {
   /// the trigger (anchor 620, trailing ≈ 4 → basis ≈ 624 > 600), a deep
   /// pair just below the recency floor, filler pairs below it that the
   /// minimal fallback never needs to touch, and a protected two-record
-  /// tail. The fallback hides the deep pair only (frees ~237 raw tokens ≥
+  /// tail. The fallback hides the deep pair only (frees ~155 raw tokens ≥
   /// the 24-token `over`) — one pass, exactly like the field incident's
   /// 2-record batch — and the surviving raw tail stays well past the
   /// reserve, so the anchor still vouches for it. The appended
@@ -136,7 +136,7 @@ void main() {
         calls: [ToolCall(id: 'c0', name: 'read', arguments: const {})],
       ),
     );
-    await session.appendMessage(_result('c0', 'read', 'd' * 900));
+    await session.appendMessage(_result('c0', 'read', 'd' * 550));
     for (var i = 0; i < 8; i++) {
       await session.appendMessage(
         _assistant(
@@ -212,13 +212,28 @@ void main() {
     // SAME transcript at ~71% of its raw heuristic — the receipt's
     // after-count must stay in the provider-earned family (within the
     // freed the pass actually bought), never collapse to the fiction.
-    final ledgerFreed = 237; // the deep pair: assistant + ~900-char result.
+    final ledgerFreed = 155; // the deep pair: assistant + ~550-char result.
+    // The carry prices the removed pair at the family the run armed on:
+    // the anchor sits ABOVE the raw heuristic in this fixture
+    // (anchored ≈ 624 vs whole-transcript raw ≈ 405), so the honest
+    // provider-scale freed is LARGER than the raw pair (~155 × ~1.54 ≈
+    // 240) — and still far below the calibration fiction (~350-token
+    // drop to the ~170s).
     expect(
       pass.tokensBefore - pass.tokensAfter,
-      lessThanOrEqualTo(ledgerFreed + 40),
+      greaterThanOrEqualTo(ledgerFreed),
+      reason:
+          'the provider-earned family prices the removed pair at or '
+          'above its raw size '
+          '(got ${pass.tokensBefore} → ${pass.tokensAfter})',
+    );
+    expect(
+      pass.tokensBefore - pass.tokensAfter,
+      lessThan(300),
       reason:
           'the receipt pair must reflect what the pass removed '
-          '(~$ledgerFreed), not the calibration fiction '
+          '(~$ledgerFreed raw, scaled to the anchored family), '
+          'not the calibration fiction '
           '(got ${pass.tokensBefore} → ${pass.tokensAfter})',
     );
 

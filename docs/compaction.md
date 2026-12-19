@@ -471,8 +471,14 @@ removed:
 
 - **A minority removal with a surviving raw tail at least
   `reserveTokens` deep** — the anchor still vouches: the run carries
-  its provider-earned basis adjusted by the same-basis delta the pass
-  removed, re-anchors the resident transcript at the carried value
+  its provider-earned basis scaled by the raw fraction the transcript
+  kept (`carried = before × rawAfter / rawBefore` — the raw heuristic
+  delta prices the removed records at chars/4 scale, the basis is
+  provider-earned, and scaling by the anchored/raw ratio keeps the
+  carry in the family the basis was earned in; the record mix the
+  ratio averages over is the one approximate part — bounded by the
+  vouch fraction, self-corrected by the next live anchor). The run
+  re-anchors the resident transcript at the carried value
   (in-memory — the next live turn stamps the provider's fresh report),
   and `basisReadTokens` reports the SIGNED switch (negative = the
   anchor-loss drop, positive = gh-2097's growth). The receipt pair
@@ -482,6 +488,11 @@ removed:
   mostly markers and overhead) — gh-2759's designed reset applies: the
   unanchored re-derivation of the new projection IS the basis (resume
   parity reads exactly that), and the receipt keeps its legacy shape.
+  Deliberately asymmetric with the carried branch above: there the
+  anchor still vouches for what survived, so the provider-earned basis
+  travels; here the anchor prices a context that no longer exists, so
+  the legacy anchored-before → unanchored-after receipt shape stands
+  without a flip flag — that is gh-2759 parity, not a regression.
 
 When the whole ladder ends with the carried basis still over the
 trigger, the run exits `false` with a named exhaustion reason (basis,

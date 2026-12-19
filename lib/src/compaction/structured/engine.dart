@@ -542,23 +542,6 @@ final class StructuredCompactor {
     // `preRawValue <= 0`, and `postRaw < reserveTokens` never reaches
     // the carry.
     final carried = (beforeRunBasis * postRaw / preRawValue).round();
-    }
-    if (!_runBasisAnchored) {
-      _runBasisTokens = afterLive;
-      return (
-        tokens: afterLive,
-        basisReadTokens: afterLive > beforeRunBasis
-            ? afterLive - beforeRunBasis
-            : null,
-      );
-    }
-    final postRaw = estimate.tokens;
-    final preRawValue = preRaw ?? 0;
-    final anchorLost =
-        preRawValue <= 0 ||
-        (preRawValue - postRaw) > preRawValue * _anchorVouchFraction ||
-        postRaw < settings.reserveTokens;
-    final carried = max(0, beforeRunBasis - (preRawValue - postRaw));
     if (anchorLost) {
       // Majority / sub-reserve (or unassessable) removal: gh-2759's
       // designed reset — the unanchored re-derivation of the new
@@ -580,6 +563,21 @@ final class StructuredCompactor {
   /// `estimateContextTokens` prices the transcript anchored again. In
   /// memory only — the session records keep their curated (reset)
   /// anchors, and the next live turn stamps the provider's fresh report.
+  ///
+  /// Named no-op paths (the stamp silently does nothing and the resident
+  /// transcript stays unanchored for this turn — the phantom reappears
+  /// at the edges, self-corrected by the next live anchor):
+  /// - no assistant message in the resident transcript (nothing to
+  ///   stamp a usage report on), or
+  /// - the newest assistant is aborted/errored — the stamp is written
+  ///   but `estimateContextTokens`' validity rule
+  ///   (`_assistantUsage`) rejects that stop reason and never anchors
+  ///   on it, or
+  /// - `carried ≤ suffix` — the suffix alone eats the carried basis, so
+  ///   no positive anchor report can be derived from it.
+  /// Diagnostic visibility is a debug-log concern (the receipts already
+  /// say which basis a pass settled on); kept silent here to keep the
+  /// pass path log-free.
   void _stampCarriedAnchor(int carried) {
     var index = -1;
     for (var i = state.messages.length - 1; i >= 0; i--) {
