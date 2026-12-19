@@ -1,5 +1,9 @@
 allprojects {
     repositories {
+        // Flutter engine artifacts live in the Flutter Maven storage; keep
+        // it FIRST so a Maven Central 429 (rate-limit window) never gets a
+        // chance to disable the repository for the io.flutter downloads.
+        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
         google()
         mavenCentral()
     }
