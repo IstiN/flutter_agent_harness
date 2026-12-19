@@ -46,7 +46,7 @@ void main() {
     expect(source, contains('finally {\n      exit(130);\n    }'));
   });
 
-  void _fahUtilHelpers() {
+  void fahUtilHelpers() {
     test('sniffMime recognises magic bytes and rejects short/unknown data', () {
       expect(
         sniffMime(Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -245,5 +245,5 @@ void main() {
     });
   }
 
-  _fahUtilHelpers();
+  fahUtilHelpers();
 }

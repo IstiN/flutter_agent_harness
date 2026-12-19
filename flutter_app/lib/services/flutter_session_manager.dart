@@ -84,7 +84,6 @@ final class SessionDeleteException implements Exception {
         'is not in the '
         'session store (stale row — nothing was deleted)',
   });
-
   /// The id that could not be deleted.
   final String sessionId;
 
@@ -106,7 +105,6 @@ final class SessionDeleteException implements Exception {
 final class SessionDrivenElsewhereException implements Exception {
   /// Creates the exception.
   SessionDrivenElsewhereException(this.lease);
-
   /// The owner's live lease (banner material).
   final SessionLease lease;
 
@@ -127,7 +125,6 @@ final class SessionDrivenElsewhereException implements Exception {
 final class LeaseRefusedException implements Exception {
   /// Creates the exception.
   LeaseRefusedException(this.reason);
-
   /// Which enforcement leg failed.
   final LeaseRefuseReason reason;
 
@@ -153,7 +150,6 @@ Duration sessionLeaseHeartbeatInterval(SessionLeaseStore store) =>
     store is DriveSessionLeaseStore
     ? const Duration(seconds: 15)
     : const Duration(seconds: 5);
-
 enum _LeaseDriveOutcome { acquired, unenforced, invalidated }
 
 final class FlutterSessionManager extends ChangeNotifier {
@@ -228,7 +224,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// session pick waits for it instead of guessing a delay (a fresh device
   /// listed 0 sessions for seconds and minted a new chat).
   final Completer<void> _firstRemoteContent = Completer<void>();
-
   /// The drive's first ANSWER (an event, not a clock): boot waits for it
   /// before deciding that there is no session to resume.
   Future<void>? _driveSettled;
@@ -249,7 +244,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// pending-state UX without depending on file size or machine speed.
   @visibleForTesting
   static Future<void> Function(String sessionId)? debugOpenSessionGate;
-
   /// The execution environment shared by all sessions.
   final ExecutionEnv env;
 
@@ -264,7 +258,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// The ownership-lease store (from the shared env); null disables
   /// enforcement (tests, web) — the app then behaves exactly as before.
   final SessionLeaseStore? leaseStore;
-
   /// Whether the persisted-session listing merges the shared macOS App
   /// Group root with [sessionsRoot]. Tests pass false to stay hermetic —
   /// a dev box that really has the App Group container otherwise leaks
@@ -287,7 +280,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// without re-listing (and pre-cached sessions have no other manager-side
   /// metadata slot).
   final Map<String, SessionMetadata> _leaseMetadata = {};
-
   /// Invalidates acquisitions which are still away on the network when a
   /// session is released, closed, or the manager is disposed.
   final Map<String, int> _leaseGenerations = {};
@@ -310,7 +302,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// real agent-idle boundary, after its final persistence drain.
   final Map<String, VoidCallback> _streamingBoundaryListeners = {};
   final Map<String, bool> _sawStreaming = {};
-
   static const Duration _leaseRetryInitialDelay = Duration(seconds: 1);
   static const Duration _leaseRetryMaxDelay = Duration(seconds: 30);
   static const int _leaseRetryMaxAttempts = 30;
@@ -326,7 +317,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// allowed — only paths that know the size can guard).
   bool _tooLarge(SessionMetadata metadata) =>
       (metadata.sizeBytes ?? 0) > maxSessionLoadBytes;
-
   /// Legacy boot-notice payload retained for shell compatibility. Boot now
   /// opens an oversized last-active session windowed and leaves this null.
   SessionMetadata? bootSkippedOversize;
@@ -339,7 +329,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   final SubagentParentResolver _parentResolver;
 
   final Map<String, FlutterManagedSession> _sessions = {};
-
   /// Serialized remote-deletion reconciliation. Signals can land while a
   /// previous fresh listing is still away; the chain keeps ONE pass at a
   /// time and coalesces queued repeats to the newest signal.
@@ -365,7 +354,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// and per-surface pending hacks all settle against this. Null on local
   /// surfaces (desktop/mobile), where [activeId] stays authoritative.
   final ValueNotifier<String?> hostedLiveId = ValueNotifier<String?>(null);
-
   /// File (under [ExecutionEnv.cwd]) remembering the last ACTIVE session id
   /// across restarts — boot resumes the chat the user actually worked in,
   /// not just the newest file (which may be a fresh empty one).
@@ -388,7 +376,6 @@ final class FlutterSessionManager extends ChangeNotifier {
           .catchError((Object _) {}),
     );
   }
-
   /// Reads the persisted last-active session id (null when none/unreadable).
   /// The app-owned marker wins; a pre-upgrade legacy marker is the fallback
   /// and is migrated on the next [_rememberActive] write.
@@ -466,7 +453,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     invalidateListing();
     return _scheduleRemoteDeletionReconcile();
   }
-
   Future<void> _scheduleRemoteDeletionReconcile() {
     if (_leaseRetryDisposed) return Future<void>.value();
     final generation = ++_remoteReconcileGeneration;
@@ -527,7 +513,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     }
     return orphans;
   }
-
   /// null = the probe was interrupted by dispose; true/false when proven.
   Future<bool?> _remoteOrphanStillOnDisk(String path) async {
     try {
@@ -607,7 +592,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       persisted: fresh.isEmpty ? null : fresh.first,
     );
   }
-
   Future<void> _completeRemoteFallback({
     required bool evictedActive,
     required int fallbackSelection,
@@ -675,7 +659,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       debugPrint('[fah][drive] remote fallback mint failed: $error');
     }
   }
-
   Future<void> _drainEvictedRemoteSession(FlutterManagedSession managed) async {
     try {
       managed.service.abort();
@@ -767,7 +750,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       return const [];
     }
   }
-
   /// The shared in-flight listing plus a one-second completed-result
   /// window. Decoration notifications (preview/name/parent fills)
   /// otherwise launch another full 1000-file stat pass as soon as the
@@ -794,7 +776,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, SessionMetadata> _subagentResolutionPending = {};
   List<SessionMetadata> _subagentResolutionUniverse = const [];
   Future<void>? _subagentResolutionInFlight;
-
   /// Resolves legacy parent links for VISIBLE [sessions] only. Calls are
   /// coalesced into one drain; resolved links repaint once and subsequent
   /// listings reuse them. Misses are cached until [invalidateListing].
@@ -870,7 +851,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// index's names plus everything [warmSessionNames] has probed so far.
   /// UI surfaces render these synchronously and let the rest fill in.
   final Map<String, String> _sessionNameCache = {};
-
   /// Ids probed by [warmSessionNames] that carry NO session_info name —
   /// the negative half of the cache. Without it every projection would
   /// re-probe all unnamed tiles (the 883-of-908 majority on the real
@@ -889,7 +869,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// In-flight-name generations: a newer warm request supersedes an older
   /// one's remaining probes (the tile that asked may be long gone).
   int _nameWarmGeneration = 0;
-
   /// Issue #2053 AC4 — the bounded, cancellable lazy name fill. Probes
   /// ONLY the ids missing from [knownSessionNames], 4 at a time, entirely
   /// off the boot path; every landed name updates the cache and a single
@@ -959,7 +938,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       return const [];
     }
   }
-
   /// Every root whose sessions and last-active marker participate in boot
   /// continuity. The default root is always first and owns new writes.
   List<String> _sessionReadRoots() => includeSharedSessionRoots
@@ -1000,7 +978,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// the local repo's view.
   bool _isHostedListing(AgentService? active) =>
       active != null && active.liveSessionId != null;
-
   /// The active session, if any.
   FlutterManagedSession? get active =>
       _activeId == null ? null : _sessions[_activeId];
@@ -1024,7 +1001,6 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   @visibleForTesting
   void Function(List<SessionMetadata> sessions)? debugLastMessageRead;
-
   /// Adds last-user/assistant timestamps without doing work per listing.
   /// A row is re-read only after its size/mtime fingerprint changes.
   Future<List<SessionMetadata>> withLastMessages(
@@ -1064,7 +1040,6 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The active session id, if any.
   String? get activeId => _activeId;
-
   /// Whether any session is currently streaming.
   bool get anyStreaming => _sessions.values.any((s) => s.service.isStreaming);
 
@@ -1108,7 +1083,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     if (_tooLarge(metadata)) return false;
     return _preCaching.add(metadata.id);
   }
-
   /// Installs a successfully pre-cached service as a managed session.
   /// Does NOT set _activeId or _rememberActive — this is background work.
   void _installPreCached(SessionMetadata metadata, AgentService service) {
@@ -1168,7 +1142,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     _streamingBoundaryListeners[id] = listener;
     service.addListener(listener);
   }
-
   void _unwatchStreamingBoundary(String sessionId) {
     final listener = _streamingBoundaryListeners.remove(sessionId);
     final service = _sessions[sessionId]?.service;
@@ -1210,7 +1183,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     if (_retiredSessions.contains(sessionId)) return true;
     return _ensureWriteOwnershipAsync(sessionId, service, metadata);
   }
-
   Future<bool> _ensureWriteOwnershipAsync(
     String sessionId,
     AgentService service,
@@ -1336,7 +1308,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     final selection = ++_selectionGeneration;
     unawaited(_finishOpenSession(managed, selection, reacquire: false));
   }
-
   /// Re-keys the ACTIVE session slot to [newId] — the hosted equivalent
   /// of a session switch. The relay service adopts the SW's live session
   /// id on every session_new/session_open (from ANY surface, via the
@@ -1492,7 +1463,6 @@ final class FlutterSessionManager extends ChangeNotifier {
     );
     await service.loadSession(metadata);
   }
-
   SessionInputChannel _runningAgentInputFor(
     SessionMetadata metadata,
     ExecutionEnv inputEnv,

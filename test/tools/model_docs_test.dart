@@ -5,8 +5,6 @@
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/cli/agent_cli_tools.dart'
     show resolveModelDocsTarget;
-import 'package:flutter_agent_harness/src/model_roles/media_model_slots.dart';
-import 'package:flutter_agent_harness/src/model_roles/models_config.dart';
 import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
