@@ -24,6 +24,8 @@ dependencies:
     path: ../packages/fa_ui
   # ProgressiveBlur (graduated backdrop blur) for the sidebar chrome melt.
   liquid_glass_widgets: ^1.16.1
+  # Keeps Flutter dialogs over HtmlElementView (HTML preview iframe) clickable on web.
+  pointer_interceptor: ^0.9.3+7
   # The extension panel's worker-relay transports + protocol (issue #34).
   # Path dep: fa_browser_agent ships inside the repo's browser_ext/ and is
   # compiled into the SW separately; the app only shares the wire types.

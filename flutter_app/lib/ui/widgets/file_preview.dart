@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/file_speech.dart';
@@ -836,20 +837,24 @@ final class _FilePreviewDeleteActionState
   Future<void> _confirmAndDelete() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(context.l10n.filePreviewDeleteConfirmation(widget.name)),
-        actions: [
-          TextButton(
-            key: const ValueKey('filePreviewDeleteCancel'),
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(context.l10n.commonCancel),
+      builder: (dialogContext) => PointerInterceptor(
+        child: AlertDialog(
+          title: Text(
+            context.l10n.filePreviewDeleteConfirmation(widget.name),
           ),
-          FilledButton(
-            key: const ValueKey('filePreviewDeleteConfirm'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(context.l10n.commonDelete),
-          ),
-        ],
+          actions: [
+            TextButton(
+              key: const ValueKey('filePreviewDeleteCancel'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(context.l10n.commonCancel),
+            ),
+            FilledButton(
+              key: const ValueKey('filePreviewDeleteConfirm'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(context.l10n.commonDelete),
+            ),
+          ],
+        ),
       ),
     );
     if (confirmed != true || !mounted) return;
