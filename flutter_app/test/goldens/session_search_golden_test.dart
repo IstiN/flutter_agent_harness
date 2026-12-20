@@ -108,6 +108,13 @@ void main() {
   setUpAll(() async {
     await ensureGoldenFonts();
     await initializeDateFormatting('en');
+    // PR #2804: the baselines are re-captured by the golden-regen workflow
+    // on whatever macOS host is free, and the verify run can land on a
+    // different one — sub-visible rasterizer drift (measured 0.06%/0.12%)
+    // must not red the suite (see [CrossHostTolerantComparator]).
+    goldenFileComparator = CrossHostTolerantComparator(
+      (goldenFileComparator as LocalFileComparator).basedir,
+    );
   });
 
   /// Desktop sidebar with a realistic mixed list: named sessions and

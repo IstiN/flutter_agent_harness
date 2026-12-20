@@ -28,7 +28,7 @@
 /// quiet for N turns).
 part of 'engine.dart';
 
-typedef ViewRange = ({_LedgerView view, _CkptRange range});
+typedef ViewRange = ({LedgerView view, CkptRange range});
 typedef TransferFailedReplyResult = ({
   String? transfer,
   bool failed,
@@ -37,67 +37,6 @@ typedef TransferFailedReplyResult = ({
 });
 typedef TransferFailed = ({String? transfer, bool failed});
 typedef HeadingMissing = ({bool heading, List<String> missing});
-
-/// The merged hand-over pass's report metrics (GOAL #2394 AC14): the mode,
-/// the bucket, the REAL round-trip count and the hide list's buckets. A
-/// provider that reports no usage leaves [cacheHitRatio] `null` — never a
-/// fake zero (gh-2097).
-final class HandOverPassMetrics {
-  /// Creates the metrics.
-  const HandOverPassMetrics({
-    required this.bucket,
-    required this.calls,
-    required this.nudges,
-    required this.budgetRetries,
-    required this.hideList,
-    required this.transfer,
-    this.cacheHitRatio,
-  });
-
-  /// The mode the run chose — always `merged` for this pass.
-  static const String mode = 'merged';
-
-  /// `warm` while the S0 bucket's TTL held at call time, else `cold` (a
-  /// signal, never a condition — E11).
-  final String bucket;
-
-  /// Real round-trips the logical call consumed (nudge and budget retry
-  /// included).
-  final int calls;
-
-  /// Nudge round-trips (0 or 1).
-  final int nudges;
-
-  /// Output-budget retries (0 or 1).
-  final int budgetRetries;
-
-  /// The hide list's buckets as the report renders them
-  /// (`HandOverDisposeVerdict.render`); `none` when the reply proposed
-  /// nothing.
-  final String hideList;
-
-  /// `text` when a transfer text was persisted, `none` for a hide-only
-  /// reply (E5).
-  final String transfer;
-
-  /// Share of input tokens served from cache across the call, `null`
-  /// when the provider reported no usage.
-  final double? cacheHitRatio;
-
-  /// The one-line report form: `merged · bucket warm · calls 1 · cache
-  /// 92% · hide list 2 snapped · nudges 0 · budget retries 0 · transfer
-  /// text` (the cache term is omitted without usage).
-  String render() => [
-    mode,
-    'bucket $bucket',
-    'calls $calls',
-    if (cacheHitRatio != null) 'cache ${(cacheHitRatio! * 100).round()}%',
-    'hide list ${hideList == '' ? 'none' : hideList}',
-    'nudges $nudges',
-    'budget retries $budgetRetries',
-    'transfer $transfer',
-  ].join(' · ');
-}
 
 /// The pass's gate + fold range: `null` when the run ends here with the
 /// verdict `true` — an honest decline ([StructuredCompactor.exitReason]
@@ -109,7 +48,7 @@ Future<ViewRange?> _handOverRange(
   required bool force,
   required bool softTriggered,
 }) async {
-  final before = c._requestTokens();
+  final before = c._runTokens();
   if (!force && !softTriggered && before <= trigger) {
     c.exitReason = 'basis $before below trigger $trigger (hand-over gate)';
     return null;
@@ -302,8 +241,8 @@ HandOverDisposeVerdict _handOverVerdict(
   StructuredCompactor c, {
   required HandOverReply reply,
   required RequestSnapshot snapshot,
-  required _LedgerView view,
-  required _CkptRange range,
+  required LedgerView view,
+  required CkptRange range,
 }) {
   final foldFrom = view.seqs.seqOf(range.firstRecordId) ?? 0;
   final foldTo = view.seqs.seqOf(range.lastRecordId) ?? foldFrom;
@@ -327,7 +266,7 @@ HandOverDisposeVerdict _handOverVerdict(
 Future<bool> _appendHandOverRecords(
   StructuredCompactor c, {
   required HandOverDisposeVerdict verdict,
-  required _CkptRange range,
+  required CkptRange range,
   required String? transfer,
 }) async {
   if (verdict.recordIds.isNotEmpty) {
@@ -352,7 +291,7 @@ Future<bool> _appendHandOverRecords(
   return !c._ladderTerminated;
 }
 
-int _summarizedCount(_CkptRange range) {
+int _summarizedCount(CkptRange range) {
   var count = 0;
   for (final id in range.coveredRecordIds) {
     final seq = range.seqs.seqOf(id);
@@ -375,6 +314,7 @@ StructuredCompactionPass _handOverPassReport(
   required RequestSnapshot snapshot,
   required int before,
   required int after,
+  required int? basisReadTokens,
   required String? transfer,
   required int summarizedCount,
   required int durationMs,
@@ -389,7 +329,9 @@ StructuredCompactionPass _handOverPassReport(
   hiddenCount: verdict.recordIds.length,
   summarizedCount: summarizedCount,
   summary: transfer,
-  basisReadTokens: c._basisFlip(before, after),
+  // gh-2803: the rebase's signed basis flip — the merged pass's append
+  // is a projection boundary like any other.
+  basisReadTokens: basisReadTokens ?? c._basisFlip(before, after),
   durationMs: durationMs,
   usage: usage,
   handOver: HandOverPassMetrics(
@@ -418,7 +360,7 @@ Future<bool> _runHandOverPass(
 }) async {
   final handOver = c.handOver!;
   final snapshot = c.requestSnapshot!;
-  final before = c._requestTokens();
+  final before = c._runTokens();
   final armed = await _handOverRange(
     c,
     trigger: trigger,
@@ -497,7 +439,9 @@ Future<bool> _runHandOverPass(
   )) {
     return false;
   }
-  final after = await c._refreshState();
+  // gh-2803: the merged pass's append is a projection boundary like any
+  // other — the re-read rebases onto the run's ONE basis.
+  final (:tokens, :basisReadTokens) = await c._refreshAndRebase(before);
   c.hooks?.onPass(
     _handOverPassReport(
       c,
@@ -505,7 +449,8 @@ Future<bool> _runHandOverPass(
       verdict: verdict,
       snapshot: snapshot,
       before: before,
-      after: after,
+      after: tokens,
+      basisReadTokens: basisReadTokens,
       transfer: transfer.transfer,
       summarizedCount: transfer.transfer == null
           ? 0
@@ -519,7 +464,7 @@ Future<bool> _runHandOverPass(
 
 /// The mechanical `<open-user-requests>` ground truth of the fold range:
 /// the same #81 extraction the standalone checkpoint prompt rides.
-List<String> _handOverOpenAsks(_CkptRange range) => userRequestCandidateLines(
+List<String> _handOverOpenAsks(CkptRange range) => userRequestCandidateLines(
   [
     for (final record in range.visible)
       if (range.coveredRecordIds.contains(record.id) &&
@@ -543,8 +488,8 @@ List<String> _handOverOpenAsks(_CkptRange range) => userRequestCandidateLines(
 /// healed, issue #1131; pins inside them protected, gh-1409).
 String _handOverInstruction(
   StructuredCompactor c, {
-  required _LedgerView view,
-  required _CkptRange range,
+  required LedgerView view,
+  required CkptRange range,
   required List<String> openAsks,
   required int contextTokens,
   required String runStatus,
