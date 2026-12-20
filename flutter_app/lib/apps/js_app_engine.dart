@@ -1804,6 +1804,7 @@ class _AppWidgetFileReader implements WidgetFileReader {
   /// Normalizes [path] (both separators, `.`/`..` resolved lexically) and
   /// returns it only when it still resolves inside [dir]; null otherwise.
   String? _clamp(String path) {
+    final isAbsolute = path.startsWith('/');
     final out = <String>[];
     for (final segment in path.replaceAll('\\', '/').split('/')) {
       if (segment.isEmpty || segment == '.') continue;
@@ -1814,7 +1815,7 @@ class _AppWidgetFileReader implements WidgetFileReader {
       }
       out.add(segment);
     }
-    final normalized = out.join('/');
+    final normalized = isAbsolute ? '/${out.join('/')}' : out.join('/');
     final prefix = '$dir/';
     if (normalized == dir || normalized.startsWith(prefix)) return normalized;
     return null;
