@@ -21,11 +21,7 @@ import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/subagent_parent_resolver.dart';
 
 /// One managed chat session: the [AgentService] and the session id.
-typedef _RemoteFallbackPick = ({
-  int selection,
-  FlutterManagedSession? loaded,
-  SessionMetadata? persisted,
-});
+typedef _RemoteFallbackPick = ({int selection, FlutterManagedSession? loaded, SessionMetadata? persisted});
 
 final class FlutterManagedSession {
   /// Creates a managed session. [createdAt] defaults to now (fresh session);
