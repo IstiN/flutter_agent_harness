@@ -145,9 +145,11 @@ const coreToolFamilies = <String, Set<String>>{
   'web_search': {'web_search', 'web_fetch'},
   'memory': {
     'memory_add',
+    'memory_preview',
     'memory_search',
     'memory_list',
     'memory_update',
+    'memory_merge',
     'memory_delete',
   },
   'schedule_message': {'schedule_message'},
@@ -607,7 +609,8 @@ DiscoverableIdsDiscoverableNames _resolveLoadModeDemotion({
   }
   if (essentialNames != null) {
     // Name-level partition (default mode): family members split per name
-    // (`memory_add`/`memory_search` stay, list/update/delete defer; `reply` stays in the
+    // (`memory_add`/`memory_search` stay; preview/list/update/merge/delete
+    // defer; `reply` stays in the
     // deferred `task` family). Family-less ids (`dap`, `sqlite`) demote at
     // id level unless the id itself is an essential name (`lsp`).
     discoverableIds.addAll(

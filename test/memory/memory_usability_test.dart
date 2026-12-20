@@ -4,13 +4,16 @@
 //
 // Owner feedback 2026-12-17: memory entries had no id in tool output, no
 // update path, delete was id-only, and "show everything" / sensitive-tag
-// filters did not exist. These pin the add-only 0.2.5-compatible surface;
-// preview/duplicate-honesty waits for flutter_agent_memory 0.2.6.
+// filters did not exist. These pin phase 1 (ids/update/delete-by-text) and
+// the 0.2.6/0.3.0 phase: honest duplicate results, preview, merge,
+// first-class sensitive and BM25/alias retrieval.
 
 @TestOn('vm')
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_memory/flutter_agent_memory.dart'
+    show MemoryCapabilities;
 import 'package:test/test.dart';
 
 String _text(ToolExecutionResult result) =>
@@ -92,7 +95,7 @@ void main() {
     );
     expect(
       _text(await update.execute({'id': 'n_0001_abcd'}, null, null)),
-      contains('text or tags is required'),
+      contains('text, tags, or sensitive is required'),
     );
   });
 
@@ -224,6 +227,215 @@ void main() {
       'memory_list',
     ).execute({'limit': 1}, null, null);
     expect(_text(one), contains('1 memory:'));
+  });
+
+  test('the package capabilities this surface relies on are present', () {
+    expect(MemoryCapabilities.version, startsWith('0.3.'));
+    expect(MemoryCapabilities.writeResults, isTrue);
+    expect(MemoryCapabilities.preview, isTrue);
+    expect(MemoryCapabilities.merge, isTrue);
+    expect(MemoryCapabilities.sensitive, isTrue);
+    expect(MemoryCapabilities.search, isTrue);
+    expect(MemoryCapabilities.aliases, isTrue);
+  });
+
+  test('memory_add warns honestly when the fact already exists', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env);
+    final tools = memoryTools(controller);
+    final first = await _tool(
+      tools,
+      'memory_add',
+    ).execute({'text': 'duplicate durable fact'}, null, null);
+    final second = await _tool(
+      tools,
+      'memory_add',
+    ).execute({'text': 'duplicate durable fact'}, null, null);
+
+    expect(_text(first), contains('saved memory'));
+    final body = _text(second);
+    expect(body, contains('already stored'));
+    expect(body, contains('fingerprint'));
+    expect(body, contains(RegExp(r'id=n_')));
+    final listed = await controller.list(limit: null);
+    expect(listed, hasLength(1), reason: 'no phantom second record');
+  });
+
+  test('memory_preview writes nothing and predicts the duplicate', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env);
+    final tools = memoryTools(controller);
+
+    final preview = await _tool(
+      tools,
+      'memory_preview',
+    ).execute({'text': 'future durable fact'}, null, null);
+    expect(_text(preview), contains('would save memory'));
+    expect(await controller.list(limit: null), isEmpty);
+
+    await controller.add(text: 'future durable fact');
+    final duplicate = await _tool(
+      tools,
+      'memory_preview',
+    ).execute({'text': 'future durable fact'}, null, null);
+    expect(_text(duplicate), contains('would match existing'));
+    expect(_text(duplicate), contains('fingerprint'));
+  });
+
+  test('memory_merge unions tags and tombstones the duplicates', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env);
+    final keep = await controller.add(text: 'Tesla tyre fact', tags: ['tesla']);
+    final drop = await controller.add(
+      text: 'duplicate tyre fact',
+      tags: ['tyres'],
+    );
+    final tools = memoryTools(controller);
+
+    final merged = await _tool(tools, 'memory_merge').execute(
+      {
+        'keep_id': keep.id,
+        'drop_ids': [drop.id, 'n_missing'],
+      },
+      null,
+      null,
+    );
+    final body = _text(merged);
+    expect(body, contains('merged memory (project)'));
+    expect(body, contains(keep.id));
+    expect(body, contains(drop.id));
+    expect(body, isNot(contains('n_missing')), reason: 'honest removal list');
+
+    final remaining = await controller.list(limit: null);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    final kept = remaining.singleWhere((e) => e.id == keep.id);
+    expect(kept.tags, containsAll(['tesla', 'tyres']));
+
+    final ledger = await env.readTextFile('/.fah/memory/DELETIONS.md');
+    expect(ledger.valueOrNull ?? '', contains(drop.id));
+  });
+
+  test('memory_merge honors an explicit project scope', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env, userRoot: '/user');
+    final keep = await controller.add(text: 'project keeper fact');
+    final drop = await controller.add(text: 'project duplicate fact');
+    final user = await controller.add(
+      text: 'user-scope bystander fact',
+      scope: 'user',
+    );
+    final tools = memoryTools(controller);
+
+    final merged = await _tool(tools, 'memory_merge').execute(
+      {
+        'keep_id': keep.id,
+        'drop_ids': [drop.id],
+        'scope': 'project',
+      },
+      null,
+      null,
+    );
+    expect(_text(merged), contains('merged memory (project)'));
+    expect(_text(merged), contains(keep.id));
+    expect(_text(merged), contains(drop.id));
+
+    final remaining = await controller.list(limit: null);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    expect(remaining.map((e) => e.id), contains(user.id));
+  });
+
+  test('memory_merge folds duplicates inside the user scope', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env, userRoot: '/user');
+    final keep = await controller.add(
+      text: 'user keeper fact',
+      tags: ['personal'],
+      scope: 'user',
+    );
+    final drop = await controller.add(
+      text: 'user duplicate fact',
+      tags: ['private'],
+      scope: 'user',
+    );
+    final tools = memoryTools(controller);
+
+    final merged = await _tool(tools, 'memory_merge').execute(
+      {
+        'keep_id': keep.id,
+        'drop_ids': [drop.id, 'n_missing'],
+        'scope': 'user',
+      },
+      null,
+      null,
+    );
+    expect(_text(merged), contains('merged memory (user)'));
+    expect(_text(merged), contains(keep.id));
+    expect(_text(merged), contains(drop.id));
+    expect(
+      _text(merged),
+      isNot(contains('n_missing')),
+      reason: 'honest removal list',
+    );
+
+    final remaining = await controller.list(limit: null);
+    expect(remaining.map((e) => e.id), contains(keep.id));
+    expect(remaining.map((e) => e.id), isNot(contains(drop.id)));
+    final kept = remaining.singleWhere((e) => e.id == keep.id);
+    expect(kept.tags, containsAll(['personal', 'private']));
+  });
+
+  test('first-class sensitive survives list/search/update', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env);
+    final tools = memoryTools(controller);
+    final added = await _tool(tools, 'memory_add').execute(
+      {'text': 'home address is 1 Secret Street', 'sensitive': true},
+      null,
+      null,
+    );
+    expect(_text(added), contains('(sensitive)'));
+
+    final onlySensitive = await _tool(
+      tools,
+      'memory_list',
+    ).execute({'all': true, 'sensitive': true}, null, null);
+    expect(_text(onlySensitive), contains('Secret Street'));
+    final withoutSensitive = await _tool(
+      tools,
+      'memory_list',
+    ).execute({'all': true, 'sensitive': false}, null, null);
+    expect(_text(withoutSensitive), isNot(contains('Secret Street')));
+
+    final search = await _tool(
+      tools,
+      'memory_search',
+    ).execute({'query': 'Secret Street', 'sensitive': true}, null, null);
+    expect(_text(search), contains('Secret Street'));
+
+    final kept = (await controller.list(limit: null)).single;
+    final cleared = await controller.update(kept.id, sensitive: false);
+    expect(cleared!.sensitive, isFalse);
+    final after = await _tool(
+      tools,
+      'memory_list',
+    ).execute({'all': true, 'sensitive': true}, null, null);
+    expect(_text(after), contains('no memories stored yet'));
+  });
+
+  test('retrieval reaches a stored name from «как меня зовут»', () async {
+    final env = MemoryExecutionEnv();
+    final controller = MemoryController(env: env);
+    await controller.add(text: 'Владимир — это моё имя');
+
+    final search = await _tool(
+      memoryTools(controller),
+      'memory_search',
+    ).execute({'query': 'как меня зовут'}, null, null);
+    final body = _text(search);
+    expect(body, contains('Владимир'));
+    expect(body, contains('[match='));
   });
 
   test('memory_search can be restricted to sensitive tags', () async {
