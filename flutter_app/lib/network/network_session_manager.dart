@@ -483,16 +483,19 @@ final class NetworkSessionManager extends ChangeNotifier {
         account.refreshToken,
         now: _clock(),
       );
-      await _wallet.saveAccount(account.withTokens(tokens));
-      // gh-2683: an adopted host session receives the rotated pair back,
-      // so the host's own refresh never sees a stale (already-rotated)
-      // refresh token. Best-effort by contract — the wallet already owns
-      // the rotation.
+      // Apply the single-use rotated pair BEFORE any await: a slow or
+      // failing wallet persist must not leave the live request path or the
+      // host bridge on the already-consumed refresh token.
       _adoptedSessionWriter?.call(tokens.accessToken, tokens.refreshToken);
       _jwt = tokens.accessToken;
       _refreshRejectedAccount = null;
       _sessionExpired = false;
       notifyListeners();
+      try {
+        await _wallet.saveAccount(account.withTokens(tokens));
+      } on Object catch (e) {
+        AppLog.i('fa_network', 'wallet persist after refresh failed: $e');
+      }
       return _jwt;
     } on Object catch (e) {
       _jwt = null;
