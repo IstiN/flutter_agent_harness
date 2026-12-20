@@ -555,9 +555,24 @@ extension AgentServiceSessions on AgentService {
       chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
     );
     for (final (index, marker) in widgetMarkers) {
-      final at = index > rebuilt.length ? rebuilt.length : index;
+      final widgetId = marker.data?.toString() ?? '';
+      // The persisted `dynamic_widget` record can sit behind compaction /
+      // hidden ranges, so the raw message-count index drifts on a large
+      // (windowed) session and the marker disappears from view. Anchor
+      // the marker to its own tool-result row (`(widget <id>)` is unique)
+      // instead; fall back to the clamped count when that row is outside
+      // the loaded window.
+      var at = -1;
+      for (var i = 0; i < rebuilt.length; i++) {
+        final m = rebuilt[i];
+        if (m.role == 'tool' && m.content.contains('(widget $widgetId)')) {
+          at = i + 1;
+          break;
+        }
+      }
+      if (at < 0) at = index > rebuilt.length ? rebuilt.length : index;
       rebuilt.insert(at, marker);
-      dynamicMessages.byId(marker.data?.toString() ?? '')?.markerIndex = at;
+      dynamicMessages.byId(widgetId)?.markerIndex = at;
     }
     messages
       ..clear()
