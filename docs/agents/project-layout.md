@@ -32,7 +32,6 @@ graph TD
   R --> Tool[tool/ — crap_top.sh, fa-clip]
   R --> SDKd[sdk/web — wire-protocol reference client]
   R --> V[vendor/ — patched forks, see docs/vendor.md]
-  R --> Yo[yoclip/ — fa promo video workspace]
   R --> Misc[store_artefacts/, .fah, .repro, build<br/>+ local-only: logs/, test-results/,<br/>profile-reports/, generated/]
 ```
 

@@ -20,9 +20,6 @@ analyzer:
     # js) — the root package graph carries no flutter/fa dependency, so
     # analyzing it here would fail on resolution.
     - test/browser_ext/fixture/drive_web/**
-    # Standalone video-production workspace (own pubspec/analysis_options) —
-    # not part of the harness packages, gated by its own toolchain.
-    - yoclip/**
     # Reusable Flutter package with its own analysis_options.
     - packages/**
     # Standalone Flutter app (own pubspec/analysis_options) — gated by

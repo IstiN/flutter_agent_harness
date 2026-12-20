@@ -41,8 +41,7 @@ stage is selected — CI computes its own (the `test-core` shards pass
 diff-coverage / main ratchet) and never consumes the hook's coverage/
 dir. An explicit `--stages coverage` still runs the ratchet standalone.
 
-- `dart analyze` + dart format clean (explicit dirs — `yoclip/` is a
-  standalone video workspace with its own toolchain); example app also
+- `dart analyze` + dart format clean; example app also
   `flutter analyze --no-fatal-infos --no-fatal-warnings`.
 - No test hardcodes a platform-specific tool flag without a portable
   branch (gh-2404): `/usr/bin/time` is GNU on Linux CI but BSD on macOS —

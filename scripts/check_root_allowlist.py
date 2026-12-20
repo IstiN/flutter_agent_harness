@@ -77,13 +77,11 @@ ALLOWED = frozenset({
     "test",
     "tool",  # ONE tool dir (gh-2185 AC9)
     "vendor",  # patched forks — rationale: docs/vendor.md
-    "yoclip",  # fa promo-video workspace (binaries purged per-class)
     # curated agent-tooling state
     ".fah",
     ".github",
     ".kimi-code",
     ".dmtools",
-    ".pr-assets",
 })
 
 STATE_DIR_HINT = (

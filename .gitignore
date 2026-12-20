@@ -98,32 +98,12 @@ test/integration/screenshots/*.png
 profile-reports/
 .crap_profile_temp/
 fa-local/
+.pr-assets/
 # gh-2185 AC9: compiled fa-clip helper (swiftc output of
 # scripts/build_fa_clip.sh) — build artifact beside the Swift source.
 tool/fa-clip/fa-clip
 tool/fa-clip/fa-clip.dSYM/
 
-# gh-2185 AC11: yoclip/ (the fa promo-video workspace) keeps its CODE,
-# creative docs and render-bearing assets in git, but the heavy
-# regenerable binaries stay local-only:
-# - WAV masters (music/VO mixes): regenerable on macOS via
-#   yoclip/tools/build_audio.sh + build_music_v2.sh (say + ffmpeg);
-#   the m4a siblings of the same audio stay tracked (small, mux-time
-#   inputs of tools/render_all_v2.sh).
-# - V1 device crops (en_*/ru_*): derived crops of the committed
-#   flutter_app/test/goldens/store screenshots; the V1 scenes that used
-#   them are config-dead (not registered in yoclip.yaml/project.js).
-# - Unreferenced promo masters: the crops referenced by yoclip.yaml
-#   external_assets stay tracked; these uncropped parents do not.
-yoclip/assets/audio/*.wav
-yoclip/assets/voiceover/*.wav
-yoclip/assets/images/en_*.png
-yoclip/assets/images/ru_*.png
-yoclip/assets/images/promo/chat_dark.png
-yoclip/assets/images/promo/providers_dark.png
-yoclip/assets/images/promo/promo_stocks_dark.png
-yoclip/assets/images/promo/promo_fitness_light.png
-yoclip/assets/images/promo/promo_teacher_light.png
 # Runtime agent working directory (bash job logs, transient state).
 # .fah holds local-only junk (logs, sessions, bash_jobs, scratch) — but a
 # curated subset is committed on purpose: the project config, stream
