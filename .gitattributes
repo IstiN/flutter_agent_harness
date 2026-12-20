@@ -12,3 +12,6 @@ flutter_app/test/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text
 packages/fa_ui/test/**/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text
 test/integration/screenshots/**/*.png filter=lfs diff=lfs merge=lfs -text
 test/site/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text
+
+# Store release metadata screenshots in Git LFS; Git keeps only pointers.
+flutter_app/fastlane/**/*.png filter=lfs diff=lfs merge=lfs -text
