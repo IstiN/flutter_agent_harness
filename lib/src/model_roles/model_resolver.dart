@@ -367,7 +367,17 @@ final class ModelRolesResolver {
     // writes) is KNOWN to this version and must not be skipped as unknown.
     // honorBuildFilter: roles are a user-facing surface — the filter the
     // old name-only + kind-loop pair applied, now in the one seam.
-    var spec = resolveCliProviderSpec(ref.provider, honorBuildFilter: true);
+    // The entry's baseUrl rides the spec lookup: a generic
+    // `openai-completions` kind pointed at a custom endpoint must resolve
+    // to the plain openai spec, not the OpenRouter one — the OpenRouter
+    // labelling stamped `x-session-id` (and the OpenRouter compat shape)
+    // onto every custom endpoint, and browsers fail that request at CORS
+    // preflight (the header is not allowed on other gateways).
+    var spec = resolveCliProviderSpec(
+      ref.provider,
+      baseUrl: ref.baseUrl,
+      honorBuildFilter: true,
+    );
     if (spec == null) {
       // Issue #1552: the catalog missed — a hand-written config may name
       // a `customProviders:` entry (`provider: aiai`). The registry leg

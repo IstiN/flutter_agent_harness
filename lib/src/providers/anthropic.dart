@@ -288,7 +288,11 @@ final class _AnthropicStreamSession {
     cancelToken?.throwIfCancelled();
 
     final request =
-        http.Request('POST', Uri.parse('${model.baseUrl}/v1/messages'))
+        newProviderRequest(
+            'POST',
+            Uri.parse('${model.baseUrl}/v1/messages'),
+            cancelToken: cancelToken,
+          )
           ..headers.addAll(
             _buildHeaders(model, context, options, compat, apiKey),
           )
