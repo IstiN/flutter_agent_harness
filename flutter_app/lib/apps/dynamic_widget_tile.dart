@@ -8,7 +8,8 @@ import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/dynamic_messages.dart';
 import 'package:fa/apps/fa_js3d_host.dart';
 import 'package:fa/apps/fa_media_host.dart';
-import 'package:fa/apps/js_app_view.dart' show AppPermissionsDialog;
+import 'package:fa/apps/js_app_view.dart'
+    show AppPermissionsDialog, finishJsAppNode;
 import 'package:fa/apps/js_theme.dart';
 import 'package:fa/apps/viewport_reporter.dart';
 import 'package:fa/apps/widget_overflow_watch.dart';
@@ -374,6 +375,9 @@ class _DynamicWidgetCanvasState extends State<DynamicWidgetCanvas> {
                       final scheme = Theme.of(context).colorScheme;
                       final brightness = Theme.of(context).brightness;
                       final renderer = JsonWidgetRenderer(
+                        buildHooks: const JsonWidgetBuildHooks(
+                          finishNode: finishJsAppNode,
+                        ),
                         theme: JsonWidgetTheme.fromAccent(
                           scheme.primary,
                           brightness: brightness,
