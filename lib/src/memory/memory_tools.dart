@@ -1,6 +1,6 @@
-/// Agent tools for durable cross-session memory: `memory_add`, `memory_search`,
-/// `memory_list`, `memory_update`, `memory_delete`. Registered when a
-/// [MemoryController] is available.
+/// Agent tools for durable cross-session memory: `memory_add`, `memory_preview`,
+/// `memory_search`, `memory_list`, `memory_update`, `memory_merge`,
+/// `memory_delete`. Registered when a [MemoryController] is available.
 library;
 
 import 'package:flutter_agent_memory/flutter_agent_memory.dart';
@@ -11,7 +11,8 @@ import '../approval/approval.dart';
 import 'memory_controller.dart';
 
 /// Returns the memory tools backed by [controller].
-/// Writes (`add`/`update`/`delete`) are write-tier; search/list are read-tier.
+/// Writes (`add`/`update`/`merge`/`delete`) are write-tier; preview, search
+/// and list are read-tier.
 /// [onChanged] fires after every successful memory mutation — hosts use it
 /// to refresh the prompt's cached `<memory>` section.
 List<AgentTool> memoryTools(
@@ -21,11 +22,95 @@ List<AgentTool> memoryTools(
   if (controller == null) return const [];
   return [
     _memoryAddTool(controller, onChanged),
+    _memoryPreviewTool(controller),
     _memorySearchTool(controller),
     _memoryListTool(controller),
     _memoryUpdateTool(controller, onChanged),
+    _memoryMergeTool(controller, onChanged),
     _memoryDeleteTool(controller, onChanged),
   ];
+}
+
+/// `memory_merge` — fold duplicate entries into one kept id.
+AgentTool _memoryMergeTool(
+  MemoryController controller,
+  void Function()? onChanged,
+) {
+  return AgentTool(
+    name: 'memory_merge',
+    description:
+        'Merge duplicate memory entries into keep_id. Tags (and relations) '
+        'are unioned, drop_ids are tombstoned recoverably, and the kept id '
+        'stays stable. Use memory_list/search to find the duplicates first.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'keep_id': {'type': 'string', 'description': 'The entry id to keep.'},
+        'drop_ids': {
+          'type': 'array',
+          'items': {'type': 'string'},
+          'minItems': 1,
+          'description': 'Entry ids to merge into keep_id and tombstone.',
+        },
+        'merge_tags': {
+          'type': 'boolean',
+          'description': 'Union tags from dropped entries (default true).',
+        },
+        'append_text': {
+          'type': 'boolean',
+          'description':
+              'Append dropped texts when not already contained (default false).',
+        },
+        'scope': {
+          'type': 'string',
+          'enum': ['project', 'user'],
+          'description':
+              'Restrict the lookup to one scope; default scans both.',
+        },
+      },
+      'required': ['keep_id', 'drop_ids'],
+    },
+    tier: ApprovalTier.write,
+    execute: (args, cancelToken, onUpdate) async {
+      final keepId = (args['keep_id'] as String? ?? '').trim();
+      final rawDropIds = args['drop_ids'];
+      final dropIds = rawDropIds is List
+          ? [for (final id in rawDropIds.cast<String>()) id.trim()]
+          : <String>[];
+      dropIds.removeWhere((id) => id.isEmpty);
+      if (keepId.isEmpty) {
+        return ToolExecutionResult.text('error: keep_id is required');
+      }
+      if (dropIds.isEmpty) {
+        return ToolExecutionResult.text('error: drop_ids is required');
+      }
+      final MemoryMergeOutcome? outcome;
+      try {
+        outcome = await controller.merge(
+          keepId,
+          dropIds,
+          mergeTags: args['merge_tags'] as bool? ?? true,
+          appendText: args['append_text'] as bool? ?? false,
+          scope: args['scope'] as String?,
+        );
+      } on Object catch (error) {
+        return ToolExecutionResult.text('error: $error');
+      }
+      if (outcome == null) {
+        return ToolExecutionResult.text(
+          'error: no memory entry with id $keepId',
+        );
+      }
+      onChanged?.call();
+      final removed = outcome.removedIds.isEmpty
+          ? 'none (no matching drop ids)'
+          : outcome.removedIds.join(', ');
+      return ToolExecutionResult.text(
+        'merged memory (${outcome.entry.scope}) id=${outcome.entry.id}: '
+        '${outcome.entry.displayLine}; removed: $removed',
+      );
+    },
+  );
 }
 
 /// `memory_delete` — remove by stable id OR exact normalized text.
@@ -118,8 +203,13 @@ AgentTool _memoryUpdateTool(
         'tags': {
           'type': 'array',
           'items': {'type': 'string'},
+          'description': 'Replacement tags.',
+        },
+        'sensitive': {
+          'type': 'boolean',
           'description':
-              'Replacement tags. Use sensitive for addresses/contact facts.',
+              'Set the first-class sensitive flag. Omit to preserve the '
+              'current marking.',
         },
         'scope': {
           'type': 'string',
@@ -143,8 +233,11 @@ AgentTool _memoryUpdateTool(
       }
       final rawTags = args['tags'];
       final tags = rawTags is List ? rawTags.cast<String>() : null;
-      if (text == null && tags == null) {
-        return ToolExecutionResult.text('error: text or tags is required');
+      final sensitive = args['sensitive'] as bool?;
+      if (text == null && tags == null && sensitive == null) {
+        return ToolExecutionResult.text(
+          'error: text, tags, or sensitive is required',
+        );
       }
       final scope = args['scope'] as String?;
       final entry = await controller.update(
@@ -152,6 +245,7 @@ AgentTool _memoryUpdateTool(
         text: text,
         tags: tags,
         scope: scope,
+        sensitive: sensitive,
       );
       if (entry == null) {
         return ToolExecutionResult.text('error: no memory entry with id $id');
@@ -187,9 +281,13 @@ AgentTool _memoryAddTool(
         'tags': {
           'type': 'array',
           'items': {'type': 'string'},
+          'description': 'Optional tags for categorization and retrieval.',
+        },
+        'sensitive': {
+          'type': 'boolean',
           'description':
-              'Optional tags for categorization and retrieval. Use sensitive '
-              'for addresses, contact details, or other private facts.',
+              'Mark addresses, contact details, or other private facts. '
+              'Filterable in memory_list/search.',
         },
         'scope': {
           'type': 'string',
@@ -207,14 +305,81 @@ AgentTool _memoryAddTool(
       }
       final tags = (args['tags'] as List?)?.cast<String>() ?? const [];
       final scope = args['scope'] as String? ?? 'project';
-      final entry = await controller.add(
+      final sensitive = args['sensitive'] as bool? ?? false;
+      final outcome = await controller.remember(
         text: text.trim(),
         tags: tags,
         scope: scope,
+        sensitive: sensitive,
       );
+      if (!outcome.created) {
+        return ToolExecutionResult.text(
+          'already stored (${outcome.matchedBy ?? 'duplicate'}) '
+          'id=${outcome.entry.id}: ${outcome.entry.displayLine}',
+        );
+      }
       onChanged?.call();
       return ToolExecutionResult.text(
-        'saved memory (${entry.scope}) id=${entry.id}: ${entry.displayLine}',
+        'saved memory (${outcome.entry.scope}) id=${outcome.entry.id}: '
+        '${outcome.entry.displayLine}',
+      );
+    },
+  );
+}
+
+/// `memory_preview` — dry-run a note write, including enrichment.
+AgentTool _memoryPreviewTool(MemoryController controller) {
+  return AgentTool(
+    name: 'memory_preview',
+    description:
+        'Preview exactly what memory_add would store, without writing. Call '
+        'this first when a fact is non-trivial or the user should confirm it; '
+        'the result also says whether an existing entry already matches.',
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'text': {
+          'type': 'string',
+          'description': 'The fact that would be stored.',
+        },
+        'tags': {
+          'type': 'array',
+          'items': {'type': 'string'},
+          'description': 'Optional tags that would be stored.',
+        },
+        'scope': {
+          'type': 'string',
+          'enum': ['project', 'user'],
+          'description': 'Where memory_add would store it.',
+        },
+        'sensitive': {
+          'type': 'boolean',
+          'description': 'Whether the previewed write is marked sensitive.',
+        },
+      },
+      'required': ['text'],
+    },
+    tier: ApprovalTier.read,
+    execute: (args, cancelToken, onUpdate) async {
+      final text = args['text'] as String? ?? '';
+      if (text.trim().isEmpty) {
+        return ToolExecutionResult.text('error: text is required');
+      }
+      final outcome = await controller.preview(
+        text: text.trim(),
+        tags: (args['tags'] as List?)?.cast<String>() ?? const [],
+        scope: args['scope'] as String? ?? 'project',
+        sensitive: args['sensitive'] as bool? ?? false,
+      );
+      if (!outcome.created) {
+        return ToolExecutionResult.text(
+          'would match existing (${outcome.matchedBy ?? 'duplicate'}) '
+          'id=${outcome.entry.id}: ${outcome.entry.displayLine}',
+        );
+      }
+      return ToolExecutionResult.text(
+        'would save memory (${outcome.entry.scope}) id=${outcome.entry.id}: '
+        '${outcome.entry.displayLine}',
       );
     },
   );
@@ -244,8 +409,11 @@ AgentTool _memorySearchTool(MemoryController controller) {
         'tags': {
           'type': 'array',
           'items': {'type': 'string'},
-          'description':
-              'Any-of tag filter, e.g. [sensitive] for private facts.',
+          'description': 'Any-of tag filter.',
+        },
+        'sensitive': {
+          'type': 'boolean',
+          'description': 'true = only sensitive; false = exclude sensitive.',
         },
       },
       'required': ['query'],
@@ -260,11 +428,12 @@ AgentTool _memorySearchTool(MemoryController controller) {
         query.trim(),
         scope: args['scope'] as String?,
         tags: (args['tags'] as List?)?.cast<String>(),
+        sensitive: args['sensitive'] as bool?,
       );
       if (entries.isEmpty) {
         return ToolExecutionResult.text('no memories found for "$query"');
       }
-      final lines = [for (final e in entries) '${e.scope}: ${e.toolLine}'];
+      final lines = [for (final e in entries) '${e.scope}: ${e.searchLine}'];
       return ToolExecutionResult.text(
         '${entries.length} memor${entries.length == 1 ? 'y' : 'ies'} '
         'found:\n${lines.join('\n')}',
@@ -300,7 +469,11 @@ AgentTool _memoryListTool(MemoryController controller) {
         'tags': {
           'type': 'array',
           'items': {'type': 'string'},
-          'description': 'Any-of tag filter, e.g. [sensitive].',
+          'description': 'Any-of tag filter.',
+        },
+        'sensitive': {
+          'type': 'boolean',
+          'description': 'true = only sensitive; false = exclude sensitive.',
         },
       },
     },
@@ -312,11 +485,12 @@ AgentTool _memoryListTool(MemoryController controller) {
         limit: limit,
         scope: args['scope'] as String?,
         tags: (args['tags'] as List?)?.cast<String>(),
+        sensitive: args['sensitive'] as bool?,
       );
       if (entries.isEmpty) {
         return ToolExecutionResult.text('no memories stored yet');
       }
-      final lines = [for (final e in entries) '${e.scope}: ${e.toolLine}'];
+      final lines = [for (final e in entries) '${e.scope}: ${e.searchLine}'];
       return ToolExecutionResult.text(
         '${entries.length} memor${entries.length == 1 ? 'y' : 'ies'}:\n'
         '${lines.join('\n')}',
