@@ -494,6 +494,13 @@ final class DriveSyncEngine {
     );
   }
 
+  static bool _isSessionLog(DrivePath path) {
+    final segments = path.segments;
+    return segments.length >= 2 &&
+        segments[segments.length - 2] == 'sessions' &&
+        segments.last.endsWith('.jsonl');
+  }
+
   Future<DriveResult<RemoteDriveItem>> _uploadPendingFile({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -508,6 +515,23 @@ final class DriveSyncEngine {
     final remoteSize = file?.remoteSize;
     final remoteSha = file?.remoteSha256;
     final parsedBase = _driveRevisionNumber(baseRevision);
+    // Append-only session logs: a local copy SHORTER than the known remote
+    // revision is a stale cache (e.g. a pre-logout browser copy), never a
+    // legitimate edit. Never full-upload it over the newer remote session
+    // — surface a conflict instead so the pull/hydration path can recover.
+    if (remoteSize != null &&
+        remoteSize > 0 &&
+        remoteSha != null &&
+        operation.bytes.length < remoteSize &&
+        _isSessionLog(operation.path) &&
+        cryptoSha256(operation.bytes) != remoteSha) {
+      return DriveResult.failure(
+        const DriveProviderException(
+          DriveErrorKind.preconditionFailed,
+          'local session log is shorter than the remote revision',
+        ),
+      );
+    }
     if (appendProvider != null &&
         parsedBase != null &&
         remoteSize != null &&

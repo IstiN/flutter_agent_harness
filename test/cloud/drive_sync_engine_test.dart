@@ -1076,6 +1076,34 @@ void main() {
     },
   );
 
+  test('stale shorter session log never overwrites the remote revision', () async {
+    final remote = FakeRemoteDriveProvider();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-stale-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/stale.jsonl');
+    await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('{"a":1}\n{"b":2}\n'),
+    );
+    await engine.flush(scope, identity);
+    await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
+    final snapshot = await engine.flush(scope, identity);
+    expect(remote.appendCalls, 0);
+    expect(remote.uploadCalls, 1);
+    expect(remote.textAt(scope, session), '{"a":1}\n{"b":2}\n');
+    expect(
+      snapshot.files[session.absolute]!.status,
+      DriveSyncStatus.conflict,
+    );
+  });
+
   test('failed append falls back to full upload instead of looping', () async {
     final remote = FakeRemoteDriveProvider();
     var ids = 0;
