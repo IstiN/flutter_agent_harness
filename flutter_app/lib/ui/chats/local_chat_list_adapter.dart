@@ -24,6 +24,8 @@ abstract interface class LocalChatListChangeSource
 }
 
 /// Deterministic local source for controller and widget tests.
+typedef _FolderLabel = ({String? name, String? path});
+
 final class StaticChatListAdapter implements LocalChatListSource {
   StaticChatListAdapter(this.entries);
 
@@ -430,7 +432,7 @@ final class LocalChatListAdapter implements LocalChatListChangeSource {
     r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
 
-  static ({String? name, String? path}) _folder(String? cwd) {
+  static _FolderLabel _folder(String? cwd) {
     if (cwd == null || cwd.isEmpty) return (name: null, path: null);
     final name = p.basename(cwd);
     if (name.isEmpty || name == '/' || name == '.') {

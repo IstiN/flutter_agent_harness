@@ -21,6 +21,12 @@ import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/subagent_parent_resolver.dart';
 
 /// One managed chat session: the [AgentService] and the session id.
+typedef _RemoteFallbackPick = ({
+  int selection,
+  FlutterManagedSession? loaded,
+  SessionMetadata? persisted,
+});
+
 final class FlutterManagedSession {
   /// Creates a managed session. [createdAt] defaults to now (fresh session);
   /// disk-opened sessions pass their file-header creation time.
@@ -572,8 +578,10 @@ final class FlutterSessionManager extends ChangeNotifier {
     return null;
   }
 
-  ({int selection, FlutterManagedSession? loaded, SessionMetadata? persisted})
-  _pickRemoteFallback(bool evictedActive, List<SessionMetadata> fresh) {
+  _RemoteFallbackPick _pickRemoteFallback(
+    bool evictedActive,
+    List<SessionMetadata> fresh,
+  ) {
     if (!evictedActive) {
       return (selection: _selectionGeneration, loaded: null, persisted: null);
     }

@@ -153,7 +153,8 @@ Uint8List _canvasJpeg(web.HTMLVideoElement video) {
     // The requested 2D context is guaranteed by the canvas API. Calling the
     // method through JS interop avoids an always-true JS-type runtime check
     // (and keeps this module Wasm-compatible).
-    context.callMethod('drawImage'.toJS, video, 0.toJS, 0.toJS);
+    final offset = 0.toJS;
+    context.callMethod('drawImage'.toJS, video, offset, offset);
     final dataUrl = canvas.toDataURL('image/jpeg', 0.92.toJS);
     const prefix = 'data:image/jpeg;base64,';
     if (!dataUrl.startsWith(prefix)) {

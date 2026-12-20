@@ -68,6 +68,26 @@ final class GeneratedMediaFile {
 /// edits to `media_models.json` take effect without a reconnect. All
 /// failures surface as [StateError] with an actionable, user-readable
 /// message (never a bare exception).
+typedef _SpeechAudio = ({Uint8List bytes, String extension});
+
+final class _SpeechCachePlan {
+  const _SpeechCachePlan({
+    required this.usedVoice,
+    required this.key,
+    required this.possibleExtensions,
+    required this.google,
+    required this.managed,
+    required this.trimmed,
+  });
+
+  final String? usedVoice;
+  final String key;
+  final List<String> possibleExtensions;
+  final bool google;
+  final bool managed;
+  final String trimmed;
+}
+
 final class MediaGateway {
   /// Creates a gateway over [env]. [_fallback] supplies the main
   /// connection's endpoint details (called per request, so provider
@@ -303,15 +323,11 @@ final class MediaGateway {
     );
   }
 
-  ({
-    String? usedVoice,
-    String key,
-    List<String> possibleExtensions,
-    bool google,
-    bool managed,
+  _SpeechCachePlan _speechCachePlan(
+    MediaEndpoint endpoint,
     String trimmed,
-  })
-  _speechCachePlan(MediaEndpoint endpoint, String trimmed, String? voice) {
+    String? voice,
+  ) {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final google = _isGoogleEndpoint(endpoint);
@@ -347,7 +363,7 @@ final class MediaGateway {
     final possibleExtensions = managed
         ? const ['wav', 'mp3', 'ogg', 'flac']
         : [google ? 'wav' : 'mp3'];
-    return (
+    return _SpeechCachePlan(
       usedVoice: usedVoice,
       key: key,
       possibleExtensions: possibleExtensions,
@@ -388,18 +404,10 @@ final class MediaGateway {
     return null;
   }
 
-  Future<({Uint8List bytes, String extension})> _synthesizeSpeech(
+  Future<_SpeechAudio> _synthesizeSpeech(
     MediaEndpoint endpoint,
     String text,
-    ({
-      String? usedVoice,
-      String key,
-      List<String> possibleExtensions,
-      bool google,
-      bool managed,
-      String trimmed,
-    })
-    plan,
+    _SpeechCachePlan plan,
   ) async {
     if (plan.google) {
       return (
@@ -441,7 +449,7 @@ final class MediaGateway {
   /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
   /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
   /// is wrapped into a playable WAV; otherwise the container is sniffed.
-  static ({Uint8List bytes, String extension}) _managedSpeechAudio(
+  static _SpeechAudio _managedSpeechAudio(
     http.Response response,
   ) {
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();

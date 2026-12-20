@@ -14,6 +14,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 ///   Files is visible; [notifyFocus] pulls on window focus;
 /// - [signOut] pauses ALL network (state `localOnly('signed out')`), keeps
 ///   captured writes queued, and [signIn] re-arms the fence + flush.
+typedef DriveSyncCounters = ({int files, int local, int pending});
+
 final class DriveSyncController extends ChangeNotifier {
   DriveSyncController({
     required this.engine,
@@ -403,7 +405,7 @@ final class DriveSyncController extends ChangeNotifier {
   /// how many are hydrated locally and how many writes sit in the queue.
   /// Without them a «nothing appeared» report cannot be told apart from a
   /// pull that saw nothing.
-  ({int files, int local, int pending}) get counters {
+  DriveSyncCounters get counters {
     final snapshot = _snapshot;
     if (snapshot == null) return (files: 0, local: 0, pending: 0);
     return (
@@ -653,7 +655,7 @@ final class DriveSyncController extends ChangeNotifier {
       if ((!_contentPullAnnounced || changed) && !_contentPulled.isClosed) {
         _contentPulled.add(null);
       }
-      print(
+      debugPrint(
         '[fah][drive] controller.pull: changed=$changed '
         'paths=${_lastPulledPaths.length} '
         'announce=${!_contentPullAnnounced || changed}',
@@ -698,14 +700,14 @@ final class DriveSyncController extends ChangeNotifier {
           storageBefore,
           allowInitialLoad: true,
         );
-        print(
+        debugPrint(
           '[fah][drive] controller.$label: action=${actionMs}ms '
           'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
           '${next.storageRevision} changed=true',
         );
       } else {
         changed = hadError;
-        print(
+        debugPrint(
           '[fah][drive] controller.$label: action=${actionMs}ms '
           'rev=$revBefore unchanged — no snapshot/UI update',
         );
@@ -722,7 +724,7 @@ final class DriveSyncController extends ChangeNotifier {
     } finally {
       if (changed) {
         notifyListeners();
-        print('[fah][drive] controller.$label: notifyListeners()');
+        debugPrint('[fah][drive] controller.$label: notifyListeners()');
       }
       _scheduleFlushRetry();
     }

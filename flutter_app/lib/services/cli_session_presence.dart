@@ -91,11 +91,12 @@ StringStringPair sessionRootAndSlugForPath({
   if (parsed == null) {
     return (defaultRoot, encodeSessionCwd(fallbackCwd));
   }
+  final (root, slug) = parsed;
   String normalizeRoot(String value) => value.replaceAll(RegExp(r'/+'), '/');
-  if (normalizeRoot(parsed.$1) == normalizeRoot(defaultRoot)) {
+  if (normalizeRoot(root) == normalizeRoot(defaultRoot)) {
     // Preserve the manager's exact root spelling (`//sessions` in the web
     // sandbox): FileMessagingRepository.peek uses it verbatim.
-    return (defaultRoot, parsed.$2);
+    return (defaultRoot, slug);
   }
   return parsed;
 }
