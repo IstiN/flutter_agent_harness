@@ -288,6 +288,24 @@ extension AgentServiceWiring on AgentService {
   /// is (re-)injected. Names the store never carried (dotenv entries,
   /// `request_secret` grants) are never revoked by a store edit.
   /// Internal: shared across the agent_service facade files.
+  /// Role-resolver secrets: the live secrets snapshot PLUS the host-session
+  /// bridged key under its endpoint key slot. The host key is memory-only
+  /// (never in the secrets store), so without this a role pinned to the
+  /// main AIIN model failed with `missing API key: FA_KEY_API_AIIN_BY`.
+  Map<String, String> roleSecretsSnapshot([
+    Map<String, String>? base,
+  ]) {
+    final out = <String, String>{
+      ...?base ?? secretsEnv?.secretsSnapshot(),
+    };
+    final host = HostSessionHandle.instance.state;
+    if (host != null && host.bridgedKey.isNotEmpty) {
+      out[CustomProviderRegistry.keyNameFor(host.provider.baseUrl)] =
+          host.bridgedKey;
+    }
+    return out;
+  }
+
   void reconcileSessionKeySecrets() {
     final env = secretsEnv;
     final store = sessionKeys;
@@ -302,6 +320,7 @@ extension AgentServiceWiring on AgentService {
       if (value == null || value.isEmpty) continue;
       if (env.secretsSnapshot()[name] == value) continue;
       env.addSecrets({name: value});
+      taskRolesResolver?.addSecret(name, value);
       registerRedactionSecret(name, value);
       storeSecretNames.add(name);
     }
@@ -321,6 +340,7 @@ extension AgentServiceWiring on AgentService {
     // persisted or injected — [RequestSecretResult.persisted] reflects that.
     await sessionKeys?.set(result.name, result.value);
     secretsEnv?.addSecrets({result.name: result.value});
+    taskRolesResolver?.addSecret(result.name, result.value);
     registerRedactionSecret(result.name, result.value);
     return RequestSecretResult(
       name: result.name,

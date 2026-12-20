@@ -327,7 +327,7 @@ class AgentService extends ChangeNotifier
     if (taskModelsStore != null) {
       taskRolesResolver = ModelRolesResolver(
         config: ModelRolesConfig(roles: StoreBackedRolesMap(taskModelsStore)),
-        secrets: bootSecrets,
+        secrets: roleSecretsSnapshot(bootSecrets),
         customProviders: customProviders,
         streamFactory: rolesStreamFactory,
       );
@@ -907,7 +907,7 @@ class AgentService extends ChangeNotifier
           pathOverrides: yamlRoles?.pathOverrides ?? const [],
           retry: yamlRoles?.retry ?? const ModelRolesRetryPolicy(),
         ),
-        secrets: secretsEnv?.secretsSnapshot() ?? const {},
+        secrets: roleSecretsSnapshot(),
         // Issue #1552: yaml `roles:` chains may name saved providers by
         // name (`provider: aiai`) — the registry leg resolves them through
         // the live provider registry exactly like the kind+baseUrl form.
