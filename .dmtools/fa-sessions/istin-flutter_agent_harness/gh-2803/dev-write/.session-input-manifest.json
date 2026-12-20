@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-19T23:53:36.694Z",
+  "ticketKey": "gh-2803",
+  "headSha": "f160892db32fd5fb28ea028711b3c5aa6ba4218c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:8d9392fe1522948d",
+      "size": 184
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:518b13af139efb4a",
+      "size": 81521
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:34af9d3ca9249b45",
+      "size": 895563
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:94d74ae8f88e1fe8",
+      "size": 1331
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:3508552f9f12fcad",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:67cff947b8b57521",
+      "size": 7003
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:71c47154c4f6af55",
+      "size": 3937
+    },
+    "request.md": {
+      "hash": "fnv1a64:adbd881da101d694",
+      "size": 8620
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cf84c752c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2117d586aad3eaf9",
+      "size": 8758
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:adbd881da101d694",
+      "size": 8620
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-19:dace26ef",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-19",
+      "updatedAt": "2026-12-19",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply — thread `PRRT_kwDOTXdlLc7GhvmV` (engine.dart:518, 💡 carried basis adjusts by a raw, uncalibrated delta)\n\nFixed — the carry no longer subtracts a raw delta; it now scales the basis by the raw fraction the transcript kept, so the arithmetic stays on the family `beforeRunBasis` was earned in.\n\n## What changed\n\n`lib/src/compaction/structured/engine.dart` (`_refreshAndRebase`, the minority-removal carry branch):\n\n```dart\n// before\nfinal carried = max(0, beforeRunBasis - (preRawValue - postRaw));\n// after\nfinal carried = (beforeRunBasis * postRaw / preRawValue).round();\n```\n\nWe took your second option (\"the anchored/raw ratio measured at arm time\") rather than `state.overheadCalibration`: the stale first-anchor calibration is exactly the very-large-context misfit this ticket deliberately leaves open (direction 4). The ratio used is `beforeRunBasis / preRawValue` — both numbers are already in hand at the re-read site (the raw side comes from the `resetLoadedUsageAnchors` pre-read), so it costs no extra estimate pass, and because it is re-measured per rebase against the carried basis it stays the *same* ratio algebraically (`before × postRaw/preRaw` = the proportional carry), not a drifting re-fit. Under a constant provider/raw ratio `r` with `before = r × rawBefore` it computes exactly `r × rawAfter` — the honest provider-scale survivor price.\n\n## Why this shape (and what stays approximate)\n\n- Direction-safe both ways: on the incident session (anchor ≈ raw × 1.04) it scales the freed tokens *up*; on sessions where the anchor prices *below* raw it scales *down* — the thread's `(1 − cal)/cal × removed` phantom direction is closed symmetrically.\n- The vouch gate already bounds the branch: `preRawValue > 0`, `(preRaw − postRaw) ≤ 0.5 × preRaw`, `postRaw ≥ reserveTokens` — both factors of the ratio are strictly positive there, no new guards needed.\n- The remaining approximation is the record **mix**: the ratio is a whole-transcript average while the removed records sit mostly pre-anchor. That is now stated in the `_refreshAndRebase` doc (which no longer reads as exact — your wording point), bounded by the vouch fraction, and self-corrected by the next live anchor. The same phrasing went into `docs/compaction.md` (gh-2803 section) and the changelog entry.\n\n## Test\n\n`test/compaction/structured_basis_flip_receipt_test.dart` — new **T3** pins the calibrated carry on a fixture whose anchor prices ~1.5× above its raw heuristic (the overhead/real-tokenizer direction). RED before the fix: the carry subtracted the raw 295 (904 → 609), under-reporting the freed tokens; GREEN after: 904 → ~464, i.e. the removed pair priced at the anchored family (asserted window, plus the signed negative flip note and the resident-basis honesty check). T1's fixture was retuned for the calibrated arithmetic (deep pair 900→550 chars) so the honest provider-family margin stays inside the gh-2044 fragile band — all original ACs hold: receipt 624 → 409 (freed 215 provider-scale vs 155 raw), signed flip −231, escalation still runs, resident basis honest. T1/T2 green, full `test/compaction/` suite green, `dart analyze` clean."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-19:ee076c08",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-19",
+      "updatedAt": "2026-12-19",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: gh-2803's one-basis-per-run fix is correct and well-tested: every gate, margin, verdict and receipt now reads the carried `_runTokens()` basis, `_refreshAndRebase` keeps the provider-earned basis across anchor-loss boundaries (signed `basisReadTokens`), a ladder that ends still over the trigger exits `false` with a named exhaustion diagnostic, and T1/T2 pin all of it (new tests green; `dart analyze` clean on all changed files). Ticket ACs verified: no cross-basis `ok=true` receipt on the incident shape, the honest thin margin reaches the fragile-band escalation the phantom used to suppress, the 01a288d1 loop shape cannot re-arm silently, and non-flip receipt formats stay byte-identical.\n\n**Key Issues**: none blocking. One 💡 suggestion thread: the carried basis adjusts by a raw (uncalibrated) delta — engine.dart:518.\n\n**Next Steps** (polish only — none gate the merge):\n1. Digest — engine.dart:492: the unanchored→anchored adopt branch reports a signed delta that can be negative on anchor *gain*, while the docs define \"negative = anchor-loss drop\"; consider direction-neutral wording (\"basis switched, signed delta\").\n2. Digest — engine.dart:540-557: `_stampCarriedAnchor` silently no-ops when the newest assistant is aborted/errored (`_assistantUsage` rejects those stop reasons) or when `carried ≤ suffix`; the resident transcript then stays unanchored for that turn and the phantom path reappears at the edges — worth a naming comment or debug log.\n3. Digest — auto_compactor.dart:162: doc still says \"renders as `basis re-read: +N`\"; the value is signed since this PR.\n4. Digest — docs/compaction.md (gh-2803 section): the majority-removal reset branch deliberately keeps the legacy anchored-before → unanchored-after receipt without a flip flag (gh-2759 parity); one sentence making that asymmetry explicit would preempt the next reader filing it as a regression."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-19:d9699c27",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-19",
+      "updatedAt": "2026-12-19",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the carried basis adjusts by a raw, uncalibrated delta — \"same-basis\" is same-family, not same-scale**\n\n`carried = beforeRunBasis - (preRawValue - postRaw)` (engine.dart:518): `preRaw`/`postRaw` come from `estimateContextTokens(resetLoadedUsageAnchors(...))` — plain chars/4, no calibration — while `beforeRunBasis` is the provider-earned anchored number from `_requestTokens()`. With this session's first-anchor calibration (~0.71 on the incident session) the raw delta overstates the honest anchored delta by ~1.4×, so the carried basis under-reports the resident context by roughly `(1 - cal) / cal × removed`:\n\n- incident shape (2-record hide ≈ 0.5% of ~360k): ~0.2% skew — noise, harmless;\n- the skew grows toward the `_anchorVouchFraction` boundary: a near-50% minority removal on a strongly miscalibrated session (cal ≈ 0.5) would carry a basis understated by ~half the removed size — the same phantom direction this PR removes, just bounded and one turn long.\n\nThe next live turn stamps the provider's fresh anchor, so the error self-corrects within one turn and cannot loop — precision polish, not a loop regression. Two cheap options: scale the removed delta by `state.overheadCalibration` (or the anchored/raw ratio measured at arm time), and/or note the approximation in the `_refreshAndRebase` doc — \"adjusted by the same-basis delta the pass removed\" currently reads as exact.\n\nWould raise to ⚠️ if your fleet telemetry shows minority folds approaching the vouch cap on heavily miscalibrated sessions."
+    }
+  ]
+}
