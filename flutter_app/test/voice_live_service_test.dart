@@ -1,0 +1,166 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/voice_live_service.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final class _FakeAsr implements AsrApi {
+  bool granted = true;
+  int starts = 0;
+  int stops = 0;
+
+  @override
+  Future<bool> get isAvailable async => true;
+
+  @override
+  Future<bool> requestAccess() async => granted;
+
+  @override
+  Future<void> startRecording() async => starts++;
+
+  @override
+  Future<AsrRecording> stopRecording() async {
+    stops++;
+    return (path: '/tmp/u.wav', durationMs: 1000, sampleRate: 16000);
+  }
+
+  @override
+  Future<Uint8List> readRecording(String path) async =>
+      Uint8List.fromList([1, 2, 3]);
+}
+
+final class _FakeStt implements VoiceSttClient {
+  String text = 'hello';
+  int calls = 0;
+
+  @override
+  Future<String> transcribe(
+    Uint8List wav, {
+    String? language,
+    String? filename,
+  }) async {
+    calls++;
+    return text;
+  }
+}
+
+final class _FakeTts implements VoiceTtsClient {
+  final chunks = <String>[];
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String? voice}) async* {
+    chunks.add(text);
+    yield Uint8List.fromList([9, 8]);
+  }
+}
+
+final class _FakeSink implements VoiceAudioSink {
+  final played = <Uint8List>[];
+  int cleared = 0;
+
+  @override
+  Future<void> play(Uint8List pcm16) async => played.add(pcm16);
+
+  @override
+  Future<void> clear() async => cleared++;
+}
+
+final class _FakeChat implements VoiceChatBridge {
+  final steered = <String>[];
+  final deltas = StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get assistantTextDeltas => deltas.stream;
+
+  @override
+  void steerUserText(String text) => steered.add(text);
+}
+
+void main() {
+  test('starts, records a turn, steers, speaks and stops', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt();
+    final tts = _FakeTts();
+    final sink = _FakeSink();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+    );
+    await service.start();
+    expect(service.isActive, isTrue);
+    expect(service.isRecording, isTrue);
+    expect(service.state, VoiceTurnState.listening);
+    expect(asr.starts, 1);
+
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    expect(stt.calls, 1);
+    expect(chat.steered, ['hello']);
+    expect(service.transcript, 'hello');
+
+    chat.deltas.add('Hi there.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.assistantText, 'Hi there.');
+    expect(tts.chunks, ['Hi there.']);
+    expect(sink.played, isNotEmpty);
+
+    await service.stop();
+    expect(service.isActive, isFalse);
+    expect(service.state, VoiceTurnState.idle);
+    expect(sink.cleared, greaterThanOrEqualTo(1));
+    service.dispose();
+  });
+
+  test('denied microphone surfaces an inline error', () async {
+    final asr = _FakeAsr()..granted = false;
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: _FakeChat(),
+    );
+    await service.start();
+    expect(service.error, contains('Microphone access was denied'));
+    await service.stop();
+    service.dispose();
+  });
+
+  test('missing chat service reports an error instead of throwing', () async {
+    final service = VoiceLiveService(asr: _FakeAsr());
+    await service.start();
+    expect(service.error, contains('No active chat service'));
+    expect(service.isActive, isFalse);
+    service.dispose();
+  });
+
+  test('mute toggles and caps a recording turn', () async {
+    final asr = _FakeAsr();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: _FakeChat(),
+    );
+    await service.start();
+    service.toggleMute();
+    expect(service.muted, isTrue);
+    expect(asr.stops, 1);
+    service.toggleMute();
+    expect(service.muted, isFalse);
+    await service.stop();
+    service.dispose();
+  });
+}

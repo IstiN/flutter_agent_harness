@@ -1,0 +1,301 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+import 'dart:async';
+
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/asr_service.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+/// App-side owner of the voice2voice live session.
+///
+/// Production uses the existing media slots and the active chat session:
+/// - ASR resolves through [AgentService.resolveAsrTranscriber] (the
+///   `transcription` slot / provider fallback);
+/// - TTS resolves through [AgentService.mediaGateway] (`audioTts` slot);
+/// - transcripts steer the ONE active session via [AgentService.sendText];
+/// - assistant deltas come from [AgentVoiceChatBridge] and are chunked by
+///   `fa_voice` into streamed TTS playback.
+///
+/// The current microphone edge is turn-based (the existing [AsrApi]
+/// recording → `submitUtterance`), so it works on every platform that
+/// already supports the composer mic; a true PCM edge can replace the
+/// source later through the same `fa_voice` contracts.
+class VoiceLiveService extends ChangeNotifier {
+  /// Creates the service over the active [AgentService].
+  VoiceLiveService({
+    this.service,
+    AsrApi? asr,
+    VoiceAudioSink? sink,
+    VoiceSttClient? stt,
+    VoiceTtsClient? tts,
+    VoiceChatBridge? chat,
+  }) : _asr = asr ?? createAsrService(),
+       _sinkOverride = sink,
+       _sttOverride = stt,
+       _ttsOverride = tts,
+       _chatOverride = chat;
+
+  /// The active chat service (null in unit tests supplying all overrides).
+  final AgentService? service;
+
+  final AsrApi _asr;
+  final VoiceAudioSink? _sinkOverride;
+  final VoiceSttClient? _sttOverride;
+  final VoiceTtsClient? _ttsOverride;
+  final VoiceChatBridge? _chatOverride;
+
+  VoiceLiveSession? _session;
+  AgentVoiceChatBridge? _ownedBridge;
+  StreamSubscription<VoiceLiveEvent>? _events;
+  var _active = false;
+  var _recording = false;
+  var _muted = false;
+  var _state = VoiceTurnState.idle;
+  var _transcript = '';
+  var _assistant = '';
+  String? _error;
+
+  /// Whether a live session is running.
+  bool get isActive => _active;
+
+  /// Whether the microphone is currently recording a turn.
+  bool get isRecording => _recording;
+
+  /// Whether the microphone is muted.
+  bool get muted => _muted;
+
+  /// Current turn state.
+  VoiceTurnState get state => _state;
+
+  /// Latest recognised user transcript.
+  String get transcript => _transcript;
+
+  /// Streamed assistant answer text (what is being spoken).
+  String get assistantText => _assistant;
+
+  /// Latest recoverable error (inline in the overlay).
+  String? get error => _error;
+
+  /// Starts a live session (or stops it when already active).
+  Future<void> toggle() => _active ? stop() : start();
+
+  /// Starts the session and opens the first recording turn.
+  Future<void> start() async {
+    if (_active) return;
+    _error = null;
+    _transcript = '';
+    _assistant = '';
+    final chat = _chatOverride ?? _buildBridge();
+    if (chat == null) return;
+    final session = VoiceLiveSession(
+      sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
+      stt: _sttOverride ?? _GatewayVoiceStt(service!),
+      tts: _ttsOverride ?? _GatewayVoiceTts(service!),
+      chat: chat,
+    );
+    _session = session;
+    _events = session.events.listen(_onEvent);
+    await session.start();
+    _active = true;
+    _state = VoiceTurnState.listening;
+    notifyListeners();
+    await _startRecording();
+  }
+
+  VoiceChatBridge? _buildBridge() {
+    final chatService = service;
+    if (chatService == null) {
+      _error = 'No active chat service for voice mode.';
+      notifyListeners();
+      return null;
+    }
+    final bridge = AgentVoiceChatBridge(
+      agent: chatService.agent,
+      steer: (text) => chatService.sendText(text),
+    );
+    _ownedBridge = bridge;
+    return bridge;
+  }
+
+  Future<void> _startRecording() async {
+    if (!_active || _recording || _muted) return;
+    try {
+      final ok = await _asr.requestAccess();
+      if (!ok) {
+        _error = 'Microphone access was denied.';
+        notifyListeners();
+        return;
+      }
+      await _asr.startRecording();
+      _recording = true;
+      _error = null;
+      _state = VoiceTurnState.listening;
+      notifyListeners();
+    } on Object catch (error) {
+      _error = 'Microphone unavailable: $error';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _finishRecording() async {
+    if (!_recording) return;
+    _recording = false;
+    try {
+      final recording = await _asr.stopRecording();
+      final bytes = await _asr.readRecording(recording.path);
+      final filename = recording.path.split(RegExp(r'[/\\]')).last;
+      final session = _session;
+      if (session == null || !_active) return;
+      _state = VoiceTurnState.thinking;
+      notifyListeners();
+      await session.submitUtterance(bytes, filename: filename);
+    } on Object catch (error) {
+      _error = 'Voice input failed: $error';
+      notifyListeners();
+      _state = VoiceTurnState.listening;
+    }
+  }
+
+  /// Mic affordance: start/stop a recording turn, or barge in on playback.
+  Future<void> onMicTap() async {
+    if (!_active) {
+      await start();
+      return;
+    }
+    if (_recording) {
+      await _finishRecording();
+      return;
+    }
+    if (_state == VoiceTurnState.speaking ||
+        _state == VoiceTurnState.thinking) {
+      _session?.interrupt();
+      _assistant = '';
+      notifyListeners();
+    }
+    await _startRecording();
+  }
+
+  /// Toggles the microphone mute flag.
+  void toggleMute() {
+    _muted = !_muted;
+    if (_muted && _recording) {
+      _recording = false;
+      unawaited(
+        _asr.stopRecording().then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
+    notifyListeners();
+  }
+
+  void _onEvent(VoiceLiveEvent event) {
+    switch (event) {
+      case VoiceLiveStateEvent(:final state):
+        _state = state;
+        notifyListeners();
+      case VoiceLiveSpeechStartedEvent():
+        _state = VoiceTurnState.listening;
+        notifyListeners();
+      case VoiceLiveTranscriptEvent(:final text):
+        _transcript = text;
+        _assistant = '';
+        _error = null;
+        notifyListeners();
+      case VoiceLiveAssistantDeltaEvent(:final delta):
+        _assistant += delta;
+        notifyListeners();
+      case VoiceLiveBargeInEvent():
+        _assistant = '';
+        notifyListeners();
+      case VoiceLiveErrorEvent(:final message):
+        _error = message;
+        notifyListeners();
+    }
+  }
+
+  /// Stops the session, cancelling any recording or playback.
+  Future<void> stop() async {
+    if (!_active && _session == null) return;
+    final wasRecording = _recording;
+    _recording = false;
+    _active = false;
+    _state = VoiceTurnState.idle;
+    final session = _session;
+    _session = null;
+    final events = _events;
+    _events = null;
+    final bridge = _ownedBridge;
+    _ownedBridge = null;
+    // The overlay leaves immediately; the audio cleanup below is awaited by
+    // callers that care (tests/host shutdown) but never blocks the close UX.
+    notifyListeners();
+    if (wasRecording) {
+      try {
+        await _asr.stopRecording();
+      } on Object {
+        // Best effort — the session is being torn down.
+      }
+    }
+    await events?.cancel();
+    await session?.dispose();
+    if (bridge != null) await bridge.dispose();
+  }
+
+  @override
+  void dispose() {
+    unawaited(stop());
+    super.dispose();
+  }
+}
+
+/// Turn-based [VoiceSttClient] over the app's existing ASR resolver.
+final class _GatewayVoiceStt implements VoiceSttClient {
+  _GatewayVoiceStt(this.service);
+
+  final AgentService service;
+
+  @override
+  Future<String> transcribe(
+    Uint8List wav, {
+    String? language,
+    String? filename,
+  }) async {
+    final transcriber = await service.resolveAsrTranscriber();
+    if (transcriber == null) throw StateError(asrNoEndpointMessage);
+    return transcriber.transcribe(
+      bytes: wav,
+      filename: filename ?? 'utterance.wav',
+      language: language,
+    );
+  }
+}
+
+/// TTS client over the existing `audioTts` media gateway.
+final class _GatewayVoiceTts implements VoiceTtsClient {
+  _GatewayVoiceTts(this.service);
+
+  final AgentService service;
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String? voice}) async* {
+    final gateway = service.mediaGateway;
+    if (gateway == null) {
+      throw StateError('No TTS model is configured for voice mode.');
+    }
+    final file = await gateway.speakCached(text: text, voice: voice);
+    yield file.bytes;
+  }
+}
+
+/// Sink that serializes sentence playback through [FaChatHost].
+final class _FlutterVoiceAudioSink implements VoiceAudioSink {
+  @override
+  Future<void> play(Uint8List pcm16) =>
+      FaChatHost.playSpeechAndWait(pcm16, owner: this);
+
+  @override
+  Future<void> clear() => FaChatHost.stopSpeech();
+}

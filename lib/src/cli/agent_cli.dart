@@ -192,6 +192,7 @@ export 'agent_cli_prompt.dart' show AgentCliPromptComposition;
 import 'agent_cli_input.dart';
 export 'agent_cli_input.dart' show AgentCliInput;
 import 'agent_cli_steering.dart';
+export 'agent_cli_voice.dart';
 export 'agent_cli_steering.dart'
     show
         AgentCliSteering,

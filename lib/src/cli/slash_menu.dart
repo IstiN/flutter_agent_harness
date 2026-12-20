@@ -187,6 +187,7 @@ const builtinSlashCommands = <String, String>{
   '/providers': 'provider queue editor (issue #418)',
   // /provider-edit removed — edit/delete is now inline in /provider picker.
   '/mode': '[name] — show or switch the active mode',
+  '/voice': '[stop] — live voice2voice mode (steers the active session)',
   '/theme': '[name|reset] — switch TUI theme (bare opens picker)',
   '/session': '[name] — show current or switch/create a named session',
   '/session-new': '<name> — create a new named session',

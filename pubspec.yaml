@@ -56,6 +56,8 @@ dependencies:
   # Windows console code-page tables for ConsoleLineDecoder (bin/ only —
   # MultiByteToWideChar over kernel32; lib/ stays dart:ffi-free).
   ffi: ^2.1.0
+  fa_llm: ^0.2.1
+  fa_voice: ^0.1.0
   # 0.2.2/0.2.3: conflict-free deletions — KbTombstoneCapable tombstones
   # entity files in place (no git delete/modify conflicts), per-record
   # `deleted/` files + set-difference consolidation progress, union merge

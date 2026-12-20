@@ -19,7 +19,7 @@ flowchart TB
     end
     subgraph PKG["packages/ - sibling Dart packages"]
         FAUI["fa_ui: widgets incl. trajectory"]
-        DAP["dap_hub, fa_llm, fa_llm_mock"]
+        DAP["dap_hub, fa_llm, fa_llm_mock, fa_voice"]
     end
     CLI["fa CLI - bin/ + lib/src/cli: TUI, slash commands, headless"]
     APP["Flutter app - flutter_app/: desktop, mobile, web shells"]

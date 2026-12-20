@@ -86,6 +86,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     this.addProviderPage,
     this.restrictToProviderId,
     this.skipSingleProviderStep = false,
+    this.initialThinkingLevel,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -146,6 +147,10 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
   /// keep their provider step unchanged.
   final bool skipSingleProviderStep;
 
+  /// Pre-selected thinking rung for the generic role/default-chat flow
+  /// (`minimal|low|medium|high`; null = off).
+  final String? initialThinkingLevel;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -188,6 +193,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
           registry: registry,
           initialModel: _initialModelFor(only.single),
           initialVoice: _initialVoiceFor(only.single),
+          initialThinkingLevel: _initialThinkingLevelFor(only.single),
           modelsFetcher: modelsFetcher,
         );
       }
@@ -367,6 +373,20 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     };
   }
 
+  /// The thinking rung the model page prefills for [provider].
+  String? _initialThinkingLevelFor(Object provider) {
+    final initial = this.initial;
+    final baseUrl = switch (provider) {
+      ProviderPreset preset => preset.baseUrl ?? '',
+      CustomProvider custom => custom.baseUrl,
+      _ => '',
+    };
+    if (initial != null && initial.baseUrl == baseUrl) {
+      return initial.thinkingLevel;
+    }
+    return initialThinkingLevel;
+  }
+
   /// The voice the model page prefills for [provider]: the current
   /// override's voice when it points at this provider, otherwise null
   /// (a provider switch must not leak the old endpoint's voice).
@@ -394,6 +414,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
         registry: registry,
         initialModel: _initialModelFor(provider),
         initialVoice: _initialVoiceFor(provider),
+        initialThinkingLevel: _initialThinkingLevelFor(provider),
         modelsFetcher: modelsFetcher,
       ),
     );
@@ -460,6 +481,7 @@ class MediaSlotModelPage extends StatefulWidget {
     this.registry,
     this.initialModel = '',
     this.initialVoice,
+    this.initialThinkingLevel,
     this.apiKeyOverride,
     this.modelsFetcher,
     this.priceClient,
@@ -486,6 +508,9 @@ class MediaSlotModelPage extends StatefulWidget {
   /// the field only renders for the [MediaSlot.audioTts] slot.
   final String? initialVoice;
 
+  /// Pre-selected thinking rung for generic role/default-chat pickers.
+  final String? initialThinkingLevel;
+
   /// The API key the `/models` fetch authorizes with INSTEAD of the stored
   /// one — the provider editor passes the freshly typed (unsaved) key so
   /// the picker works before the provider is saved. Null falls back to
@@ -507,6 +532,14 @@ class MediaSlotModelPage extends StatefulWidget {
 class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   late final TextEditingController _modelController;
   late final TextEditingController _voiceController;
+  String? _thinkingLevel;
+  static const _thinkingLevels = <String?>[
+    null,
+    'minimal',
+    'low',
+    'medium',
+    'high',
+  ];
 
   /// The endpoint's `/models` ids feeding the model field's quick select.
   List<String> _endpointModels = const [];
@@ -592,6 +625,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     super.initState();
     _modelController = TextEditingController(text: widget.initialModel);
     _voiceController = TextEditingController(text: widget.initialVoice);
+    _thinkingLevel = widget.initialThinkingLevel;
     // The TTS voice presets derive from the typed model id — rebuild on
     // every edit so the picker appears/disappears live.
     _modelController.addListener(_onModelChanged);
@@ -870,6 +904,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
             ProviderPreset preset => preset.name,
             _ => null,
           },
+          thinkingLevel: widget.slot == null ? _thinkingLevel : null,
         ),
       ),
     );
@@ -912,6 +947,29 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                 emptyReason: _endpointModelsEmptyReason,
                 priceLabels: _priceLabels,
               ),
+              if (widget.slot == null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Thinking',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final level in _thinkingLevels)
+                      ChoiceChip(
+                        label: Text(level ?? 'off'),
+                        selected: _thinkingLevel == level,
+                        onSelected: (_) =>
+                            setState(() => _thinkingLevel = level),
+                      ),
+                  ],
+                ),
+              ],
               if (widget.slot == MediaSlot.audioTts) ...[
                 const SizedBox(height: 16),
                 // Known models get the preset picker (with sample previews);

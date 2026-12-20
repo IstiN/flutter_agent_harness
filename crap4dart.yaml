@@ -159,6 +159,7 @@ gates:
       - flutter_app/lib
       - packages/fa_ui/lib
       - packages/fa_llm/lib
+      - packages/fa_voice/lib
   file_naming: {enabled: false}
   magic_constants: {enabled: false}
   test_assertions: {enabled: false}

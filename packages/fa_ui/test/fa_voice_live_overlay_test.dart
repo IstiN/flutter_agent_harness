@@ -1,0 +1,79 @@
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show VoiceTurnState;
+import 'package:flutter_test/flutter_test.dart';
+
+Widget _host(Widget child) => MaterialApp(
+  theme: ThemeData.dark(useMaterial3: true),
+  home: Scaffold(body: Center(child: child)),
+);
+
+void main() {
+  testWidgets('renders states, transcript, answer, error and callbacks', (
+    tester,
+  ) async {
+    var closed = 0;
+    var mic = 0;
+    var muted = 0;
+    await tester.pumpWidget(
+      _host(
+        FaVoiceLiveOverlay(
+          state: VoiceTurnState.listening,
+          transcript: 'hello agent',
+          assistantText: 'working on it',
+          error: 'microphone denied',
+          meterLevel: 0.6,
+          onClose: () => closed++,
+          onMicTap: () => mic++,
+          onMute: () => muted++,
+        ),
+      ),
+    );
+    expect(find.text('Listening…'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-live-transcript')), findsOneWidget);
+    expect(find.text('“hello agent”'), findsOneWidget);
+    expect(find.text('working on it'), findsOneWidget);
+    expect(find.text('microphone denied'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('voice-live-close')));
+    await tester.tap(find.byKey(const ValueKey('voice-live-mic')));
+    await tester.tap(find.byKey(const ValueKey('voice-live-mute')));
+    expect(closed, 1);
+    expect(mic, 1);
+    expect(muted, 1);
+    await tester.pumpWidget(
+      _host(
+        FaVoiceLiveOverlay(
+          state: VoiceTurnState.speaking,
+          muted: true,
+          compact: true,
+          onMute: () {},
+        ),
+      ),
+    );
+    expect(find.text('Speaking'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-live-waveform')), findsNothing);
+    await tester.pumpWidget(
+      _host(const FaVoiceLiveOverlay(state: VoiceTurnState.thinking)),
+    );
+    expect(find.text('Thinking…'), findsOneWidget);
+    await tester.pumpWidget(
+      _host(const FaVoiceLiveOverlay(state: VoiceTurnState.idle)),
+    );
+    expect(find.text('Idle'), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-live-error')), findsNothing);
+  });
+
+  testWidgets('waveform painter repaints only when inputs change', (
+    tester,
+  ) async {
+    const a = FaVoiceWaveformPainter(level: 0.2, color: Colors.teal);
+    const b = FaVoiceWaveformPainter(level: 0.2, color: Colors.teal);
+    const c = FaVoiceWaveformPainter(level: 0.9, color: Colors.teal);
+    expect(a.shouldRepaint(b), isFalse);
+    expect(a.shouldRepaint(c), isTrue);
+    await tester.pumpWidget(_host(const CustomPaint(painter: a)));
+  });
+}

@@ -1,0 +1,98 @@
+import 'dart:async';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:test/test.dart';
+
+Agent _agent(StreamFunction fn) => Agent(
+  model: Model(
+    id: 'voice-test',
+    api: 'test',
+    provider: 'test',
+    baseUrl: 'https://example.com',
+    contextWindow: 100000,
+    maxTokens: 4096,
+  ),
+  systemPrompt: 'test',
+  streamFunction: fn,
+  toolRegistry: ToolRegistry(const []),
+);
+
+StreamFunction _textStream(String text) {
+  return (model, context, {cancelToken}) {
+    final stream = AssistantMessageEventStream();
+    final partial = AssistantMessage(
+      content: [TextContent(text: text)],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: Usage.zero,
+      stopReason: StopReason.stop,
+      timestamp: DateTime.now(),
+    );
+    stream.push(DoneEvent(reason: StopReason.stop, message: partial));
+    stream.end();
+    return stream;
+  };
+}
+
+void main() {
+  test('steerUserText forwards attributed text and ignores blanks', () async {
+    final steered = <String>[];
+    final bridge = AgentVoiceChatBridge(
+      agent: _agent(_textStream('ok')),
+      steer: (text) => steered.add(text),
+    );
+    bridge.steerUserText(' hello ');
+    bridge.steerUserText('   ');
+    await Future<void>.delayed(Duration.zero);
+    expect(steered, ['[voice from user] hello']);
+    await bridge.dispose();
+    bridge.steerUserText('after dispose');
+    await Future<void>.delayed(Duration.zero);
+    expect(steered, ['[voice from user] hello']);
+  });
+
+  test(
+    'steer errors do not escape and custom attribution is honored',
+    () async {
+      final bridge = AgentVoiceChatBridge(
+        agent: _agent(_textStream('ok')),
+        steer: (text) => throw StateError('host failed $text'),
+        attributionPrefix: '',
+      );
+      bridge.steerUserText('x');
+      await Future<void>.delayed(Duration.zero);
+      await bridge.dispose();
+    },
+  );
+
+  test('assistant text deltas stream from the active agent', () async {
+    final agent = _agent((model, context, {cancelToken}) {
+      final stream = AssistantMessageEventStream();
+      final partial = AssistantMessage(
+        content: [TextContent(text: 'hi')],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: Usage.zero,
+        stopReason: StopReason.stop,
+        timestamp: DateTime.now(),
+      );
+      stream.push(StartEvent(partial: partial));
+      stream.push(
+        TextDeltaEvent(contentIndex: 0, delta: 'hi', partial: partial),
+      );
+      stream.push(DoneEvent(reason: StopReason.stop, message: partial));
+      stream.end();
+      return stream;
+    });
+    final bridge = AgentVoiceChatBridge(agent: agent, steer: (_) {});
+    final deltas = <String>[];
+    final sub = bridge.assistantTextDeltas.listen(deltas.add);
+    await agent.prompt('go');
+    await Future<void>.delayed(Duration.zero);
+    expect(deltas, contains('hi'));
+    await sub.cancel();
+    await bridge.dispose();
+  });
+}

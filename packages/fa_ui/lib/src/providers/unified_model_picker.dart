@@ -98,6 +98,7 @@ class UnifiedModelPickerPage extends StatefulWidget {
     this.onDeviceProviders = const [],
     this.providerKindLabels = const {},
     this.addProviderPage,
+    this.initialThinkingLevel,
   });
 
   /// The active connection — its model is highlighted as "current".
@@ -125,6 +126,9 @@ class UnifiedModelPickerPage extends StatefulWidget {
   /// (issue #975: every add-provider entry opens the ONE settings flow).
   final WidgetBuilder? addProviderPage;
 
+  /// Pre-selected thinking rung (`minimal|low|medium|high`; null = off).
+  final String? initialThinkingLevel;
+
   @override
   State<UnifiedModelPickerPage> createState() => _UnifiedModelPickerPageState();
 }
@@ -137,6 +141,15 @@ class _UnifiedModelPickerPageState extends State<UnifiedModelPickerPage> {
   List<_ModelEntry> _entries = const [];
   var _loading = true;
   String? _error;
+  String? _thinkingLevel;
+
+  static const _thinkingLevels = <String?>[
+    null,
+    'minimal',
+    'low',
+    'medium',
+    'high',
+  ];
 
   /// The provider kind for a picked model entry — matches the dispatch
   /// hint so the stream adapter gets the right wire shape. The source
@@ -149,6 +162,7 @@ class _UnifiedModelPickerPageState extends State<UnifiedModelPickerPage> {
   @override
   void initState() {
     super.initState();
+    _thinkingLevel = widget.initialThinkingLevel;
     _searchController.addListener(() {
       if (mounted) setState(() {});
     });
@@ -498,6 +512,7 @@ class _UnifiedModelPickerPageState extends State<UnifiedModelPickerPage> {
           maxTokens: entry.maxTokens,
           supportsImages: entry.visionCapable,
           providerId: entry.providerId,
+          thinkingLevel: _thinkingLevel,
         ),
       );
       if (mounted) Navigator.of(context).pop();
@@ -549,6 +564,40 @@ class _UnifiedModelPickerPageState extends State<UnifiedModelPickerPage> {
                         )
                       : null,
                 ),
+              ),
+            ),
+            // Thinking/reasoning rung for the selected model.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Row(
+                children: [
+                  Text(
+                    'Thinking',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final level in _thinkingLevels)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(level ?? 'off'),
+                                selected: _thinkingLevel == level,
+                                onSelected: (_) =>
+                                    setState(() => _thinkingLevel = level),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             // Model list.

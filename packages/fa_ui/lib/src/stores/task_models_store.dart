@@ -20,8 +20,11 @@ final class TaskRole {
   /// role runs on this model instead of the main connection.
   static const subagent = 'subagent';
 
+  /// Fast conversational/filler model for voice2voice live sessions.
+  static const voice = 'voice';
+
   /// Every known role id.
-  static const all = [smol, subagent];
+  static const all = [smol, subagent, voice];
 }
 
 /// A per-role endpoint override: which model handles ONE task role when it
@@ -36,6 +39,7 @@ final class TaskRoleConfig {
     required this.modelId,
     this.apiKeyName,
     this.keyless = false,
+    this.thinkingLevel,
   });
 
   factory TaskRoleConfig.fromJson(Map<String, dynamic> json) => TaskRoleConfig(
@@ -44,6 +48,7 @@ final class TaskRoleConfig {
     modelId: (json['modelId'] ?? '').toString(),
     apiKeyName: json['apiKeyName']?.toString(),
     keyless: json['keyless'] == true,
+    thinkingLevel: json['thinkingLevel']?.toString(),
   );
 
   /// Provider adapter kind (currently `openai-completions`).
@@ -66,12 +71,16 @@ final class TaskRoleConfig {
   /// without the field keep the legacy interpretation (false).
   final bool keyless;
 
+  /// Optional thinking rung for this role (`minimal|low|medium|high`).
+  final String? thinkingLevel;
+
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
     'baseUrl': baseUrl,
     'modelId': modelId,
     if (apiKeyName != null) 'apiKeyName': apiKeyName,
     if (keyless) 'keyless': true,
+    if (thinkingLevel != null) 'thinkingLevel': thinkingLevel,
   };
 
   @override

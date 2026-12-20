@@ -1,0 +1,75 @@
+/// Bridges the pure `VoiceChatBridge` contract to the ONE active [Agent].
+library;
+
+// ignore_for_file: prefer_initializing_formals
+
+import 'dart:async';
+
+import 'package:fa_voice/fa_voice.dart';
+
+import '../agent/agent.dart';
+import '../agent/agent_loop_events.dart';
+import '../cancel_token.dart';
+import '../types.dart';
+
+/// Forwards voice transcripts into the host's steering path and exposes the
+/// active agent's streamed text deltas to the voice session.
+final class AgentVoiceChatBridge implements VoiceChatBridge {
+  /// Creates a bridge over [agent].
+  ///
+  /// [steer] is the host's single active-session steering entry point (the
+  /// CLI passes its attribution-aware steering, the app its service send /
+  /// steer path). [attributionPrefix] is prepended to the voice transcript.
+  AgentVoiceChatBridge({
+    required this.agent,
+    required FutureOr<void> Function(String text) steer,
+    this.attributionPrefix = '[voice from user] ',
+  }) : _steer = steer {
+    _unsubscribe = agent.subscribe(_onEvent);
+  }
+
+  /// The active agent session.
+  final Agent agent;
+
+  /// Attribution added before the transcript.
+  final String attributionPrefix;
+
+  final FutureOr<void> Function(String text) _steer;
+  final StreamController<String> _deltas = StreamController<String>.broadcast(
+    sync: true,
+  );
+  late final void Function() _unsubscribe;
+  var _disposed = false;
+
+  @override
+  Stream<String> get assistantTextDeltas => _deltas.stream;
+
+  @override
+  void steerUserText(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _disposed) return;
+    final payload = '$attributionPrefix$trimmed';
+    unawaited(
+      Future<void>.sync(() => _steer(payload)).catchError((Object _) {
+        // The host's steering path reports its own errors; a failed steer
+        // must not become an unhandled zone error from the audio callback.
+      }),
+    );
+  }
+
+  void _onEvent(AgentEvent event, CancelToken cancelToken) {
+    if (event is! MessageUpdateEvent) return;
+    final inner = event.assistantMessageEvent;
+    if (inner is TextDeltaEvent && inner.delta.isNotEmpty) {
+      _deltas.add(inner.delta);
+    }
+  }
+
+  /// Detaches from the agent and closes the delta stream.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _unsubscribe();
+    await _deltas.close();
+  }
+}

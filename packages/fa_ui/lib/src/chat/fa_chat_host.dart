@@ -102,6 +102,10 @@ typedef FaSpeechPlayer =
 /// Stops the currently playing speech (tests inject a no-plugin stub).
 typedef FaSpeechStopper = Future<void> Function();
 
+/// Playback override that waits for speech completion (voice2voice/tests).
+typedef FaChatSpeechPlayer =
+    Future<void> Function(Uint8List bytes, {Object? owner});
+
 /// Launches a js mini-app referenced by a tool result (fa-only feature).
 typedef FaChatAppLauncher = void Function(BuildContext context, String appId);
 
@@ -203,8 +207,7 @@ abstract final class FaChatHost {
 
   /// Saves a chat media asset (image/video) bytes under [name]; null hides
   /// the download icon in the message action row.
-  static Future<bool> Function(String name, Uint8List bytes)?
-  mediaDownloader;
+  static Future<bool> Function(String name, Uint8List bytes)? mediaDownloader;
 
   /// Playback override for synthesized speech bytes (tests/goldens); null
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
@@ -212,6 +215,10 @@ abstract final class FaChatHost {
 
   /// Stop override for tests/goldens; null uses [FaSpeechPlayback.stop].
   static FaSpeechStopper? speechStopper;
+
+  /// Playing-and-waiting override for voice2voice/tests; null uses
+  /// [FaSpeechPlayback.playBytesAndWait].
+  static FaChatSpeechPlayer? speechPlayerAndWait;
 
   /// Plays [bytes] through the installed speech player (or the default),
   /// publishing [owner] as the speaking action for the pause/stop icon.
@@ -226,6 +233,20 @@ abstract final class FaChatHost {
   }
 
   /// Stops the current speech playback and resets the speaking icon.
+  /// Plays [bytes] and waits for completion (voice2voice sentence queue).
+  static Future<void> playSpeechAndWait(
+    Uint8List bytes, {
+    Object? owner,
+  }) async {
+    final player = speechPlayerAndWait;
+    if (player != null) {
+      FaSpeechPlayback.activeOwner.value = owner;
+      await player(bytes, owner: owner);
+      return;
+    }
+    await FaSpeechPlayback.playBytesAndWait(bytes, owner: owner);
+  }
+
   static Future<void> stopSpeech() async {
     final stopper = speechStopper;
     if (stopper != null) {

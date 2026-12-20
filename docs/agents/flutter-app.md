@@ -87,3 +87,14 @@ the `JsExtensionHost`; engines are flutter_js (native) and a web worker
 untrusted extensions tombstone-skip (`untrusted`) and never run; install
 management happens through the CLI. Authoring guide and API reference:
 [js-extensions.md](../js-extensions.md).
+
+## Voice2Voice live overlay
+
+`VoiceLiveService` owns a `fa_voice` live session over the active
+`AgentService`: ASR resolves through the `transcription` media slot, TTS
+through `audioTts`, transcripts steer the active session, and streamed
+assistant text is spoken sentence-by-sentence. ChatScreen shows a
+`FaVoiceLiveOverlay` (Gemini-Live-style status pill, waveform, transcript and
+answer, mute/close/barge-in) pinned above the session while active; the mic
+edge is turn-based through `AsrApi` (streaming PCM hosts can inject a
+`VoiceAudioSource` later). The voice button sits above the composer.

@@ -1,0 +1,354 @@
+/// Transport-neutral live voice session orchestration.
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'sentence_chunker.dart';
+import 'voice_turn_controller.dart';
+
+/// One PCM16 frame from a microphone / audio edge.
+final class VoiceAudioFrame {
+  /// Creates a frame at [timestamp].
+  const VoiceAudioFrame(this.pcm16, {required this.timestamp});
+
+  /// PCM16 mono 16 kHz payload.
+  final Uint8List pcm16;
+
+  /// Frame timestamp on the source's monotonic timeline.
+  final Duration timestamp;
+}
+
+/// Microphone capture edge.
+abstract interface class VoiceAudioSource {
+  /// Frames emitted after [start].
+  Stream<VoiceAudioFrame> get frames;
+
+  /// Starts capture.
+  Future<void> start();
+
+  /// Stops capture and releases the device.
+  Future<void> stop();
+}
+
+/// Audio playback edge.
+abstract interface class VoiceAudioSink {
+  /// Plays one PCM16 chunk (implementation may queue).
+  Future<void> play(Uint8List pcm16);
+
+  /// Clears all queued/playing audio immediately (barge-in).
+  Future<void> clear();
+}
+
+/// Speech-to-text adapter.
+abstract interface class VoiceSttClient {
+  /// Transcribes [wav] bytes; [filename] carries the container hint for
+  /// turn-based edges (defaults to `utterance.wav`).
+  Future<String> transcribe(
+    Uint8List wav, {
+    String? language,
+    String? filename,
+  });
+}
+
+/// Streaming text-to-speech adapter.
+abstract interface class VoiceTtsClient {
+  /// Streams PCM16 audio chunks for [text].
+  Stream<Uint8List> synthesize(String text, {String? voice});
+}
+
+/// Bridge into the ONE active chat agent session.
+abstract interface class VoiceChatBridge {
+  /// Steers a finished user utterance into the active session.
+  void steerUserText(String text);
+
+  /// Assistant text deltas from the active session.
+  Stream<String> get assistantTextDeltas;
+}
+
+/// Live voice session settings.
+final class VoiceLiveConfig {
+  /// Creates session config.
+  const VoiceLiveConfig({this.language, this.voice});
+
+  /// Optional STT language hint.
+  final String? language;
+
+  /// Optional TTS voice id.
+  final String? voice;
+}
+
+/// Base class for [VoiceLiveSession] UI events.
+sealed class VoiceLiveEvent {
+  /// Creates an event.
+  const VoiceLiveEvent();
+}
+
+/// Turn state changed.
+final class VoiceLiveStateEvent extends VoiceLiveEvent {
+  /// Creates a state event.
+  const VoiceLiveStateEvent(this.state);
+
+  /// New turn state.
+  final VoiceTurnState state;
+}
+
+/// Speech was confirmed by VAD.
+final class VoiceLiveSpeechStartedEvent extends VoiceLiveEvent {
+  /// Creates a speech-start event.
+  const VoiceLiveSpeechStartedEvent();
+}
+
+/// A recognised user utterance.
+final class VoiceLiveTranscriptEvent extends VoiceLiveEvent {
+  /// Creates a transcript event.
+  const VoiceLiveTranscriptEvent(this.text);
+
+  /// Recognised text.
+  final String text;
+}
+
+/// Assistant text delta from the active agent.
+final class VoiceLiveAssistantDeltaEvent extends VoiceLiveEvent {
+  /// Creates an assistant-delta event.
+  const VoiceLiveAssistantDeltaEvent(this.delta);
+
+  /// Raw streamed text.
+  final String delta;
+}
+
+/// Barge-in occurred and playback was cleared.
+final class VoiceLiveBargeInEvent extends VoiceLiveEvent {
+  /// Creates a barge-in event.
+  const VoiceLiveBargeInEvent();
+}
+
+/// A recoverable session failure.
+final class VoiceLiveErrorEvent extends VoiceLiveEvent {
+  /// Creates an error event.
+  const VoiceLiveErrorEvent(this.message);
+
+  /// Human-readable error.
+  final String message;
+}
+
+/// Orchestrates audio source → turns → STT → agent steering → TTS → sink.
+final class VoiceLiveSession {
+  /// Creates a live session with injected edges and adapters.
+  VoiceLiveSession({
+    this.source,
+    required this.sink,
+    required this.stt,
+    required this.tts,
+    required this.chat,
+    this.config = const VoiceLiveConfig(),
+    VoiceTurnController? turnController,
+    SentenceChunker? chunker,
+  }) : turn = turnController ?? VoiceTurnController(),
+       _chunker = chunker ?? SentenceChunker();
+
+  /// Audio input edge (null for a host-driven turn source that calls
+  /// [submitUtterance] with a recorded payload).
+  final VoiceAudioSource? source;
+
+  /// Audio output edge.
+  final VoiceAudioSink sink;
+
+  /// Speech-to-text adapter.
+  final VoiceSttClient stt;
+
+  /// Text-to-speech adapter.
+  final VoiceTtsClient tts;
+
+  /// Active-agent steering bridge.
+  final VoiceChatBridge chat;
+
+  /// Session configuration.
+  final VoiceLiveConfig config;
+
+  /// Turn state machine (exposed for host UI wiring and tests).
+  final VoiceTurnController turn;
+
+  final SentenceChunker _chunker;
+  final StreamController<VoiceLiveEvent> _events =
+      StreamController<VoiceLiveEvent>.broadcast(sync: true);
+  StreamSubscription<VoiceAudioFrame>? _sourceSub;
+  StreamSubscription<String>? _assistantSub;
+  StreamSubscription<VoiceTurnEvent>? _turnSub;
+  StreamIterator<Uint8List>? _ttsIterator;
+  Future<void> _speakChain = Future<void>.value();
+  var _started = false;
+  var _generation = 0;
+
+  /// Broadcast stream of session events.
+  Stream<VoiceLiveEvent> get events => _events.stream;
+
+  /// Whether the session is running.
+  bool get isRunning => _started;
+
+  /// Starts capture, turn processing and assistant consumption.
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    _generation++;
+    turn.addCancelListener(_onBargeInCancel);
+    _turnSub = turn.events.listen(_onTurnEvent);
+    final input = source;
+    if (input != null) {
+      _sourceSub = input.frames.listen((frame) {
+        turn.feedAudio(frame.pcm16, timestamp: frame.timestamp);
+      });
+    }
+    _assistantSub = chat.assistantTextDeltas.listen(_onAssistantDelta);
+    turn.startListening();
+    if (input != null) await input.start();
+  }
+
+  /// Submits an already-recorded utterance (host turn-based audio edge).
+  ///
+  /// Used by platforms whose microphone edge records a complete file
+  /// instead of streaming PCM; the STT adapter receives [filename] as the
+  /// container hint. The same steering/TTS pipeline runs as a VAD turn.
+  Future<void> submitUtterance(
+    Uint8List audioBytes, {
+    String filename = 'utterance.wav',
+  }) async {
+    if (!_started || audioBytes.isEmpty) return;
+    turn.markThinking();
+    await _transcribeAndSteer(audioBytes, _generation, filename: filename);
+  }
+
+  /// Stops any active TTS/queued speech and returns the turn to listening
+  /// (used by turn-based edges for a push-to-talk barge-in).
+  void interrupt() {
+    if (!_started) return;
+    _generation++;
+    _chunker.clear();
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
+    turn.startListening();
+  }
+
+  /// Stops the session and cancels all active audio work.
+  Future<void> stop() async {
+    if (!_started) return;
+    _started = false;
+    _generation++;
+    turn.removeCancelListener(_onBargeInCancel);
+    final input = source;
+    if (input != null) await input.stop();
+    await _sourceSub?.cancel();
+    await _assistantSub?.cancel();
+    await _turnSub?.cancel();
+    _sourceSub = null;
+    _assistantSub = null;
+    _turnSub = null;
+    await _cancelTts();
+    turn.stop();
+    await sink.clear();
+  }
+
+  void _onTurnEvent(VoiceTurnEvent event) {
+    switch (event) {
+      case VoiceStateChangedEvent(:final state):
+        _emit(VoiceLiveStateEvent(state));
+      case VoiceSpeechStartedEvent():
+        _emit(const VoiceLiveSpeechStartedEvent());
+      case VoiceUtteranceReadyEvent(:final wavBytes):
+        final generation = _generation;
+        unawaited(_transcribeAndSteer(wavBytes, generation));
+      case VoiceBargeInEvent():
+        _emit(const VoiceLiveBargeInEvent());
+      case VoiceClearAudioBufferEvent():
+        break;
+    }
+  }
+
+  Future<void> _transcribeAndSteer(
+    Uint8List wav,
+    int generation, {
+    String? filename,
+  }) async {
+    try {
+      final text = (await stt.transcribe(
+        wav,
+        language: config.language,
+        filename: filename,
+      )).trim();
+      if (!_isActive(generation)) return;
+      if (text.isEmpty) {
+        turn.startListening();
+        return;
+      }
+      _emit(VoiceLiveTranscriptEvent(text));
+      chat.steerUserText(text);
+    } on Object catch (error) {
+      if (!_isActive(generation)) return;
+      _emit(VoiceLiveErrorEvent('STT failed: $error'));
+      turn.startListening();
+    }
+  }
+
+  void _onAssistantDelta(String delta) {
+    if (!_started || delta.isEmpty) return;
+    _emit(VoiceLiveAssistantDeltaEvent(delta));
+    final chunks = _chunker.add(delta);
+    final generation = _generation;
+    for (final chunk in chunks) {
+      _speakChain = _speakChain.then((_) async {
+        if (!_isActive(generation)) return;
+        await _speakSentence(chunk, generation);
+      });
+    }
+  }
+
+  Future<void> _speakSentence(String text, int generation) async {
+    if (!_isActive(generation)) return;
+    turn.markSpeaking();
+    final iterator = StreamIterator<Uint8List>(
+      tts.synthesize(text, voice: config.voice),
+    );
+    _ttsIterator = iterator;
+    try {
+      while (await iterator.moveNext()) {
+        if (!_isActive(generation)) break;
+        await sink.play(iterator.current);
+      }
+    } on Object catch (error) {
+      if (_isActive(generation)) {
+        _emit(VoiceLiveErrorEvent('TTS failed: $error'));
+      }
+    } finally {
+      await iterator.cancel();
+      if (identical(_ttsIterator, iterator)) _ttsIterator = null;
+    }
+    if (_isActive(generation)) turn.startListening();
+  }
+
+  void _onBargeInCancel() {
+    _generation++;
+    _chunker.clear();
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
+  }
+
+  Future<void> _cancelTts() async {
+    final iterator = _ttsIterator;
+    _ttsIterator = null;
+    if (iterator != null) {
+      await iterator.cancel();
+    }
+  }
+
+  bool _isActive(int generation) => _started && generation == _generation;
+
+  void _emit(VoiceLiveEvent event) {
+    if (!_events.isClosed) _events.add(event);
+  }
+
+  /// Stops the session and closes the event stream.
+  Future<void> dispose() async {
+    await stop();
+    await _events.close();
+  }
+}

@@ -37,7 +37,15 @@ import 'provider_catalog.dart'
 ///
 /// Exact omp role names (`default`, `smol`, `slow`, `plan`) plus the
 /// harness-local `subagent` delegation role.
-const modelRoleIds = ['default', 'smol', 'slow', 'plan', 'subagent', 'memory'];
+const modelRoleIds = [
+  'default',
+  'smol',
+  'slow',
+  'plan',
+  'subagent',
+  'memory',
+  'voice',
+];
 
 /// The role used for ordinary agent runs.
 const defaultModelRole = 'default';
@@ -54,6 +62,10 @@ const memoryModelRole = 'memory';
 /// without a specialist role — `explore` keeps `smol`, `review` keeps
 /// `slow`). Falls back to the parent model when unset.
 const subagentModelRole = 'subagent';
+
+/// The fast conversational/filler model for voice2voice live sessions.
+/// Unset falls back to [smolModelRole], then the default role chain.
+const voiceModelRole = 'voice';
 
 /// One entry of a role's fallback chain: a concrete model plus an optional
 /// API-key base-name override.
@@ -723,8 +735,11 @@ final class ModelRolesConfig {
             ..sort((a, b) => b.pattern.length.compareTo(a.pattern.length));
       if (matching.isNotEmpty) return matching.first.roles[role];
     }
-    return roles[role] ??
-        (role == defaultModelRole ? null : roles[defaultModelRole]);
+    if (roles[role] != null) return roles[role];
+    if (role == voiceModelRole) {
+      return roles[smolModelRole] ?? roles[defaultModelRole];
+    }
+    return role == defaultModelRole ? null : roles[defaultModelRole];
   }
 
   /// Whether [role] resolves EXPLICITLY for [cwd] — a top-level chain or a

@@ -119,6 +119,7 @@ AgentConfig liveConnectionConfig(AgentService service) {
     providerKind: service.providerKindValue,
     modelId: service.agent.state.model.id,
     baseUrl: service.activeBaseUrlValue,
+    thinkingLevel: service.agent.state.model.thinkingLevel,
     apiKey: service.activeApiKey,
   );
 }

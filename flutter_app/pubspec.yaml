@@ -44,6 +44,10 @@ dependencies:
   fa_llm:
     path: ../packages/fa_llm
 
+  # Pure-Dart voice2voice core/adapters (issue #2813).
+  fa_voice:
+    path: ../packages/fa_voice
+
   # The DAP/1 hub client (hosted): powers the settings DAP-hub section —
   # the machine-shared `~/.dap` config, identity, and the connection probe.
   # IO-bound (dart:io WebSocket + files); web gets the honest stub.
@@ -262,6 +266,10 @@ dependency_overrides:
   flutter_agent_memory: ^0.3.1
   fa_llm:
     path: ../packages/fa_llm
+
+  # Pure-Dart voice2voice core/adapters (issue #2813).
+  fa_voice:
+    path: ../packages/fa_voice
   # Same as the root pubspec_overrides.yaml: the vendored patched fork is
   # the renderer the real CLI runs; cli_visual tests compile its sources.
   # (composer fa_tui needs LineEditor, which the hosted 2.x predates.)

@@ -439,3 +439,6 @@ export 'src/drive/drive_provider.dart';
 export 'src/drive/env_local_drive_store.dart';
 export 'src/drive/jsr_drive_bridge.dart';
 export 'src/drive/local_drive_store.dart';
+
+// ── voice live (#2813; append-only) ──
+export 'src/voice/voice_live.dart';

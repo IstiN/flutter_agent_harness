@@ -53,12 +53,14 @@ class TaskModelsSection extends StatelessWidget {
   static const roleIcons = <String, IconData>{
     TaskRole.smol: Icons.bolt_outlined,
     TaskRole.subagent: Icons.groups_outlined,
+    TaskRole.voice: Icons.graphic_eq_outlined,
   };
 
   /// Display labels for known roles (the rest fall back to the raw id).
   static const roleTitles = <String, String>{
     TaskRole.smol: 'Quick model', // l10n:ignore
     TaskRole.subagent: 'Subagents model', // l10n:ignore
+    TaskRole.voice: 'Voice router model', // l10n:ignore
   };
 
   @override
@@ -112,6 +114,7 @@ class TaskModelsSection extends StatelessWidget {
                 modelId: current.modelId,
                 apiKeyName: current.apiKeyName,
                 keyless: current.keyless,
+                thinkingLevel: current.thinkingLevel,
               ),
         mainBaseUrl: mainBaseUrl,
         registry: registry,
@@ -136,6 +139,7 @@ class TaskModelsSection extends StatelessWidget {
         // gh-2660: the shared picker result must not lose keyless
         // provenance on the way into the role store.
         keyless: override.keyless,
+        thinkingLevel: override.thinkingLevel,
       ),
     );
   }

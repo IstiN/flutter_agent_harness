@@ -1889,6 +1889,7 @@ Future<void> runApp(List<String> args) async {
         resume: effective.resume,
         visionConfig: visionConfig,
         transcribeConfig: transcribeConfig,
+        voiceAudioFactory: createCliVoiceAudioEdge,
         // gh-1984: the read auto-route re-resolves the slot per read
         // (flag override kept); the audio/video read notes are the CLI
         // surface's opt-in.

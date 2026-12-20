@@ -71,6 +71,7 @@ final class MediaSlotOverride {
     this.unsupported = false,
     this.keyless = false,
     this.wire = TranscriptionWire.whisperMultipart,
+    this.thinkingLevel,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -86,6 +87,7 @@ final class MediaSlotOverride {
         unsupported: json['unsupported'] == true,
         keyless: json['keyless'] == true,
         wire: transcriptionWireFromName(json['wire']),
+        thinkingLevel: json['thinkingLevel']?.toString(),
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -134,6 +136,10 @@ final class MediaSlotOverride {
   /// chat-completions transport so existing stores remain byte-stable.
   final TranscriptionWire wire;
 
+  /// Optional thinking/reasoning rung (`minimal|low|medium|high`; null is
+  /// off) for the generic role/default-chat picker flow.
+  final String? thinkingLevel;
+
   /// JSON form persisted in the store file; absent fields stay absent.
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
@@ -146,6 +152,7 @@ final class MediaSlotOverride {
     if (unsupported) 'unsupported': true,
     if (keyless) 'keyless': true,
     if (wire != TranscriptionWire.whisperMultipart) 'wire': wire.wireName,
+    if (thinkingLevel != null) 'thinkingLevel': thinkingLevel,
   };
 
   @override

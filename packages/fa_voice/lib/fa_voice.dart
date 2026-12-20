@@ -1,0 +1,12 @@
+/// Pure-Dart voice2voice primitives for Flutter Agent Harness hosts.
+///
+/// No Flutter, no `dart:io`, no network: platform edges and provider clients
+/// are injected through the interfaces in [VoiceLiveSession].
+library;
+
+export 'src/end_of_turn_detector.dart';
+export 'src/sentence_chunker.dart';
+export 'src/voice_activity_detector.dart';
+export 'src/voice_audio.dart';
+export 'src/voice_live_session.dart';
+export 'src/voice_turn_controller.dart';

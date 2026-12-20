@@ -575,6 +575,31 @@ modelOverrides:
       expect(config.runtimePinned, isEmpty);
     });
 
+    test(
+      'voice role falls back to smol, then default, and explicit voice wins',
+      () {
+        expect(config.chainFor('voice')!.single.modelId, 'gpt-4o-mini');
+        final defaultsOnly = ModelRolesConfig(
+          roles: const {
+            'default': [ModelRef(provider: 'openai', modelId: 'gpt-4o')],
+          },
+        );
+        expect(defaultsOnly.chainFor('voice')!.single.modelId, 'gpt-4o');
+        final explicit = ModelRolesConfig.fromYaml(
+          _yaml('''
+roles:
+  default:
+    - openai/gpt-4o
+  smol:
+    - openai/gpt-4o-mini
+  voice:
+    - openai/gpt-4o-realtime
+'''),
+        );
+        expect(explicit.chainFor('voice')!.single.modelId, 'gpt-4o-realtime');
+      },
+    );
+
     test('unset roles inherit the default chain', () {
       expect(
         config.chainFor('plan', cwd: '/elsewhere')!.single.modelId,

@@ -683,7 +683,8 @@ class ChatMessageTile extends StatelessWidget {
               content,
               isError,
               isLight,
-              downloadPath: generatedImagePath ??
+              downloadPath:
+                  generatedImagePath ??
                   (toolMedia?.kind == SandboxMediaKind.audio ||
                           toolMedia?.kind == SandboxMediaKind.video
                       ? toolMedia!.path
@@ -810,8 +811,7 @@ class ChatMessageTile extends StatelessWidget {
             color: palette.dim.withValues(alpha: 0.5),
           ),
           const SizedBox(width: 8),
-          if (downloadPath != null &&
-              FaChatHost.mediaDownloader != null)
+          if (downloadPath != null && FaChatHost.mediaDownloader != null)
             _ToolMediaDownloadButton(
               path: downloadPath,
               images: images,
@@ -1041,7 +1041,10 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
     } on Object catch (error) {
       if (mounted) {
         final strings = FaChatStrings.of(context);
-        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
+        showFahErrorSnack(
+          context,
+          strings.chatDownloadMediaFailed(error.toString()),
+        );
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -1209,7 +1212,10 @@ class _ToolMediaDownloadButtonState extends State<_ToolMediaDownloadButton> {
     } on Object catch (error) {
       if (mounted) {
         final strings = FaChatStrings.of(context);
-        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
+        showFahErrorSnack(
+          context,
+          strings.chatDownloadMediaFailed(error.toString()),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);

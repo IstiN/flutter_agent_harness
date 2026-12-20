@@ -1,0 +1,317 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fa_voice/fa_voice.dart';
+import 'package:test/test.dart';
+
+import 'test_audio.dart';
+
+Future<void> _flush() async {
+  for (var i = 0; i < 6; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+final class FakeSource implements VoiceAudioSource {
+  final controller = StreamController<VoiceAudioFrame>.broadcast(sync: true);
+  var starts = 0;
+  var stops = 0;
+
+  @override
+  Stream<VoiceAudioFrame> get frames => controller.stream;
+
+  @override
+  Future<void> start() async => starts++;
+
+  @override
+  Future<void> stop() async => stops++;
+
+  void add(Uint8List pcm, int ms) {
+    controller.add(VoiceAudioFrame(pcm, timestamp: Duration(milliseconds: ms)));
+  }
+
+  Future<void> close() => controller.close();
+}
+
+final class FakeSink implements VoiceAudioSink {
+  final played = <Uint8List>[];
+  var clears = 0;
+  Completer<void>? gate;
+
+  @override
+  Future<void> play(Uint8List pcm16) async {
+    final g = gate;
+    if (g != null) await g.future;
+    played.add(pcm16);
+  }
+
+  @override
+  Future<void> clear() async => clears++;
+}
+
+final class FakeStt implements VoiceSttClient {
+  final calls = <Uint8List>[];
+  final languages = <String?>[];
+  Future<String> Function(Uint8List wav)? handler;
+
+  @override
+  Future<String> transcribe(
+    Uint8List wav, {
+    String? language,
+    String? filename,
+  }) {
+    calls.add(wav);
+    languages.add(language);
+    return handler?.call(wav) ?? Future.value('hello');
+  }
+}
+
+final class FakeTts implements VoiceTtsClient {
+  final calls = <String>[];
+  final voices = <String?>[];
+  final controllers = <StreamController<Uint8List>>[];
+  final cancels = <int>[];
+  Object? failWith;
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String? voice}) {
+    calls.add(text);
+    voices.add(voice);
+    final error = failWith;
+    if (error != null) return Stream<Uint8List>.error(error);
+    final c = StreamController<Uint8List>(onCancel: () => cancels.add(1));
+    controllers.add(c);
+    return c.stream;
+  }
+}
+
+final class FakeChat implements VoiceChatBridge {
+  final steered = <String>[];
+  final controller = StreamController<String>();
+
+  @override
+  Stream<String> get assistantTextDeltas => controller.stream;
+
+  @override
+  void steerUserText(String text) => steered.add(text);
+}
+
+void main() {
+  late FakeSource source;
+  late FakeSink sink;
+  late FakeStt stt;
+  late FakeTts tts;
+  late FakeChat chat;
+
+  VoiceLiveSession makeSession({
+    VoiceLiveConfig config = const VoiceLiveConfig(),
+  }) => VoiceLiveSession(
+    source: source,
+    sink: sink,
+    stt: stt,
+    tts: tts,
+    chat: chat,
+    config: config,
+  );
+
+  void feedUtterance(FakeSource src, {int endSpeechMs = 220}) {
+    for (var t = 0; t <= endSpeechMs; t += 20) {
+      src.add(speechFrame(), t);
+    }
+    for (var t = endSpeechMs + 20; t <= endSpeechMs + 720; t += 20) {
+      src.add(silenceFrame(), t);
+    }
+  }
+
+  setUp(() {
+    source = FakeSource();
+    sink = FakeSink();
+    stt = FakeStt();
+    tts = FakeTts();
+    chat = FakeChat();
+  });
+
+  tearDown(() async {
+    await source.close();
+    await chat.controller.close();
+    for (final c in tts.controllers) {
+      if (!c.isClosed) await c.close();
+    }
+  });
+
+  test(
+    'starts idempotently, forwards turns, steers and speaks the answer',
+    () async {
+      final session = makeSession(
+        config: const VoiceLiveConfig(language: 'ru', voice: 'alloy'),
+      );
+      final events = <VoiceLiveEvent>[];
+      session.events.listen(events.add);
+      await session.start();
+      await session.start();
+      expect(session.isRunning, isTrue);
+      expect(source.starts, 1);
+      feedUtterance(source);
+      await _flush();
+      expect(stt.calls, hasLength(1));
+      expect(stt.languages.single, 'ru');
+      expect(chat.steered, ['hello']);
+      expect(events.whereType<VoiceLiveTranscriptEvent>().single.text, 'hello');
+
+      chat.controller.add('Hi there. Next');
+      await _flush();
+      expect(tts.calls, ['Hi there.']);
+      expect(tts.voices.single, 'alloy');
+      final t = tts.controllers.single;
+      t.add(Uint8List.fromList([1, 2]));
+      await _flush();
+      t.add(Uint8List.fromList([3]));
+      await t.close();
+      await _flush();
+      expect(sink.played, [
+        [1, 2],
+        [3],
+      ]);
+      expect(
+        events.whereType<VoiceLiveAssistantDeltaEvent>().map((e) => e.delta),
+        ['Hi there. Next'],
+      );
+      expect(
+        events.whereType<VoiceLiveStateEvent>().map((e) => e.state),
+        containsAllInOrder([
+          VoiceTurnState.listening,
+          VoiceTurnState.thinking,
+          VoiceTurnState.speaking,
+          VoiceTurnState.listening,
+        ]),
+      );
+      await session.stop();
+      await session.stop();
+      expect(session.isRunning, isFalse);
+      expect(source.stops, 1);
+      expect(sink.clears, greaterThanOrEqualTo(1));
+      await session.dispose();
+    },
+  );
+
+  test('empty and failing STT resume listening with a visible error', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    stt.handler = (_) async => '   ';
+    feedUtterance(source);
+    await _flush();
+    expect(chat.steered, isEmpty);
+    expect(session.turn.state, VoiceTurnState.listening);
+
+    stt.handler = (_) async => throw StateError('boom');
+    feedUtterance(source, endSpeechMs: 300);
+    await _flush();
+    expect(
+      events.whereType<VoiceLiveErrorEvent>().last.message,
+      contains('STT failed'),
+    );
+    expect(session.turn.state, VoiceTurnState.listening);
+    await session.stop();
+  });
+
+  test('TTS errors are events and a later sentence still works', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    tts.failWith = StateError('no-audio');
+    chat.controller.add('One.');
+    await _flush();
+    expect(
+      events.whereType<VoiceLiveErrorEvent>().single.message,
+      contains('TTS failed'),
+    );
+    tts.failWith = null;
+    chat.controller.add('Two.');
+    await _flush();
+    expect(tts.calls, ['One.', 'Two.']);
+    final t = tts.controllers.single;
+    t.add(Uint8List.fromList([7]));
+    await t.close();
+    await _flush();
+    expect(sink.played, [
+      [7],
+    ]);
+    await session.stop();
+  });
+
+  test('barge-in cancels TTS, clears the sink and flushes chunker', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    await _flush();
+    chat.controller.add('Long answer. Tail');
+    await _flush();
+    expect(tts.calls, ['Long answer.']);
+    final t = tts.controllers.single;
+    t.add(Uint8List.fromList([1]));
+    await _flush();
+    expect(sink.played, [
+      [1],
+    ]);
+    feedUtterance(source, endSpeechMs: 200);
+    await _flush();
+    expect(events.whereType<VoiceLiveBargeInEvent>(), isNotEmpty);
+    expect(sink.clears, greaterThanOrEqualTo(1));
+    expect(tts.cancels, isNotEmpty);
+    expect(
+      events.whereType<VoiceLiveStateEvent>().map((e) => e.state),
+      contains(VoiceTurnState.speaking),
+    );
+    await session.stop();
+  });
+
+  test('stop cancels an in-flight TTS and empty deltas are ignored', () async {
+    final session = makeSession();
+    await session.start();
+    await _flush();
+    chat.controller.add('');
+    chat.controller.add('');
+    await _flush();
+    expect(tts.calls, isEmpty);
+    chat.controller.add('Speak me.');
+    await _flush();
+    expect(tts.calls, ['Speak me.']);
+    sink.gate = Completer<void>();
+    final t = tts.controllers.single;
+    t.add(Uint8List.fromList([9]));
+    await _flush();
+    await session.stop();
+    expect(source.stops, 1);
+    sink.gate!.complete();
+    await _flush();
+  });
+
+  test('host turn-based submitUtterance and interrupt paths', () async {
+    final session = VoiceLiveSession(
+      sink: sink,
+      stt: stt,
+      tts: tts,
+      chat: chat,
+    );
+    await session.start();
+    await session.submitUtterance(Uint8List(0));
+    expect(stt.calls, isEmpty);
+    await session.submitUtterance(
+      Uint8List.fromList([1, 2, 3]),
+      filename: 'memo.wav',
+    );
+    await _flush();
+    expect(stt.calls, hasLength(1));
+    expect(chat.steered, ['hello']);
+    session.interrupt();
+    await _flush();
+    expect(sink.clears, greaterThanOrEqualTo(1));
+    expect(session.turn.state, VoiceTurnState.listening);
+    await session.stop();
+    await session.dispose();
+  });
+}

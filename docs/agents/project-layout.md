@@ -24,7 +24,7 @@ graph TD
   R --> T[test/ — mirrors lib/]
   R --> P[prompts/ — LLM prompts as Markdown]
   R --> Bin[bin/ — fah/fa CLI + serve_a2a + self_manage]
-  R --> Pkg[packages/<br/>fa_ui, fa_llm]
+  R --> Pkg[packages/<br/>fa_ui, fa_llm, fa_voice]
   R --> App[flutter_app/ — Flutter chat example]
   R --> Docs[docs/ incl. goals/, knowledgebase/, vendor.md]
   R --> Site[site/ — GitHub Pages]
@@ -193,3 +193,13 @@ See [flutter-app.md](flutter-app.md) for the chat example structure, shim re-exp
 - `docs/subagents/` — the subagents-2.0 + long-term-memory master plan (phased: memory package publish, memory foundation, memory-aware compaction, session-backed retained subagents, agent-type menu); update the checklists there as work lands.
 - `site/` — static GitHub Pages landing; `.github/workflows/pages.yml` builds the web demo into `app/` (never committed). `site/privacy.html` is the published privacy policy (`PRIVACY.md` in the repo root is the source text — keep both in sync; the onboarding privacy page links to `https://fa1.dev/privacy.html`).
 - `scripts/` — codegen and quality-gate scripts.
+
+
+## `packages/fa_voice/`
+
+Pure-Dart voice2voice primitives (issue #2813): PCM16/WAV framing,
+voice-activity detection, smart end-of-turn, barge-in turn controller,
+sentence chunking and the transport-neutral `VoiceLiveSession`. Hosts inject
+audio source/sink and STT/TTS/chat adapters; `lib/src/voice/` bridges it to
+OpenRouter audio (`fa_llm`) and the active `Agent`, while the CLI `/voice`
+command and the Flutter chat overlay are the two surfaces.

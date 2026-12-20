@@ -71,3 +71,13 @@ granted at a TOFU trust prompt. Install sources: local dir/zip, `gh:owner/repo`,
 (project + user) auto-installs a pinned set at every start. Authoring guide,
 full `jsr.ext.*` API reference, and the security model:
 [js-extensions.md](../js-extensions.md).
+
+## Voice2Voice live mode (`/voice`)
+
+`/voice` starts a pure-Dart `fa_voice` live session over the active session:
+macOS captures PCM through `ffmpeg`/`ffplay` (`lib/io.dart` edge); transcripts
+steer the ONE active agent through `AgentCliSteering.steerResolved`, streamed
+assistant text is chunked and spoken through the OpenRouter TTS wire, and
+barge-in cancels playback. `/voice stop` (or `/voice` again) tears it down;
+no audio backend or key prints an actionable message. The platform-free core
+lives in `packages/fa_voice`; snapshots use a fake edge in tests.

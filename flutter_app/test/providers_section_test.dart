@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fa_ui/fa_ui.dart'
-    show MediaSlotModelPage, MediaSlotProviderPickerPage;
+    show FaChatModelConfig, MediaSlotModelPage, MediaSlotProviderPickerPage;
 
 StreamFunction _singleTextResponse(String text) {
   return (model, context, {cancelToken}) {
@@ -57,13 +57,12 @@ AgentService _fakeService({
 Future<ModelsEndpointInfo> _someModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (
-      const ['acme-1', 'acme-2'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+}) async => (
+  const ['acme-1', 'acme-2'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 Future<void> _pump(WidgetTester tester, Widget child) {
   return tester.pumpWidget(
@@ -455,5 +454,30 @@ void main() {
       expect(find.text('acme-img · Acme'), findsOneWidget);
       expect(find.textContaining('acme.example'), findsNothing);
     });
+  });
+
+  test('agentConfigFrom keeps the thinking rung on the model config', () {
+    final config = agentConfigFrom(
+      const FaChatModelConfig(
+        providerKind: 'openai-completions',
+        modelId: 'reasoner',
+        baseUrl: 'https://example.com/v1',
+        apiKey: '',
+        thinkingLevel: 'high',
+      ),
+    );
+    expect(config.thinkingLevel, 'high');
+    expect(config.toModel().thinkingLevel, 'high');
+    expect(config.toModel().reasoning, isTrue);
+    final off = agentConfigFrom(
+      const FaChatModelConfig(
+        providerKind: 'openai-completions',
+        modelId: 'plain',
+        baseUrl: 'https://example.com/v1',
+        apiKey: '',
+      ),
+    );
+    expect(off.thinkingLevel, isNull);
+    expect(off.toModel().reasoning, isFalse);
   });
 }

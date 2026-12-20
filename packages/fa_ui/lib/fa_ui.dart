@@ -104,3 +104,6 @@ export 'src/widgets/fa_logo.dart';
 export 'src/widgets/fa2_section_eyebrow.dart';
 export 'src/widgets/fa_icons.dart';
 export 'src/widgets/fa_route_header.dart';
+
+// ── voice live (#2813) ──
+export 'src/voice/fa_voice_live_overlay.dart';
