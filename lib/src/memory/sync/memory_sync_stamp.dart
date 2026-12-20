@@ -116,15 +116,21 @@ final class MemoryClock {
     required String noteId,
     required String text,
     List<String> tags = const [],
+    bool sensitive = false,
   }) {
     final counter = tick();
     return MemorySyncEvent(
       opId: '$runnerId@$counter:add',
       kind: SyncOpKind.add,
       noteId: noteId,
-      stamp: SyncStamp(counter: counter, kind: SyncOpKind.add, runnerId: runnerId),
+      stamp: SyncStamp(
+        counter: counter,
+        kind: SyncOpKind.add,
+        runnerId: runnerId,
+      ),
       text: text,
       tags: tags,
+      sensitive: sensitive,
     );
   }
 
@@ -161,6 +167,7 @@ final class MemorySyncEvent {
     required this.stamp,
     this.text,
     this.tags = const [],
+    this.sensitive = false,
   });
 
   /// Rebuilds an event from its [MemorySyncEvent.toJson] map.
@@ -170,11 +177,10 @@ final class MemorySyncEvent {
       opId: json['opId'] as String,
       kind: kind,
       noteId: json['noteId'] as String,
-      stamp: SyncStamp.fromJson(
-        (json['stamp'] as Map).cast<String, dynamic>(),
-      ),
+      stamp: SyncStamp.fromJson((json['stamp'] as Map).cast<String, dynamic>()),
       text: json['text'] as String?,
       tags: (json['tags'] as List?)?.cast<String>() ?? const [],
+      sensitive: json['sensitive'] == true,
     );
   }
 
@@ -193,6 +199,10 @@ final class MemorySyncEvent {
 
   final List<String> tags;
 
+  /// First-class sensitive flag carried alongside the payload so a remote
+  /// materialization keeps the marking (0.2.6).
+  final bool sensitive;
+
   /// Stable content hash of text + tags (migration/revisit dedup, E6).
   /// The package's text fingerprint (sha256 over the normalized text) plus
   /// a tag digest — equality means "the same fact", not "the same id".
@@ -207,10 +217,11 @@ final class MemorySyncEvent {
       noteId == other.noteId &&
       stamp == other.stamp &&
       text == other.text &&
+      sensitive == other.sensitive &&
       const ListEquality().equals(tags, other.tags);
 
   @override
-  int get hashCode => Object.hash(opId, kind, noteId, stamp, text);
+  int get hashCode => Object.hash(opId, kind, noteId, stamp, text, sensitive);
 
   @override
   String toString() => 'MemorySyncEvent($opId, $noteId)';
@@ -222,6 +233,7 @@ final class MemorySyncEvent {
     'stamp': stamp.toJson(),
     if (text != null) 'text': text,
     if (tags.isNotEmpty) 'tags': tags,
+    if (sensitive) 'sensitive': true,
   };
 }
 
