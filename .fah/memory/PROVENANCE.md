@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **800 live notes and
+The project-memory corpus under `.fah/memory/` holds **801 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -46,14 +46,19 @@ a child producer re-uploading an asset name the parent train's
 binaries job already attached deletes the draft asset first, then the
 upload body dies with `HTTP 408`, leaving the draft WITHOUT that
 publish-blocking asset — rerun the child `--failed` to re-attach,
-verify the required set, then `gh run rerun --failed` the tag train):
-**800** live notes total. This record is
+verify the required set, then `gh run rerun --failed` the tag train),
+and one with the gh-2807 ci-red reseed (n_1038_d1a8 — the stale app
+size floors: a jsr upgrade reds the app budget gates unless EVERY floor
+moves — the x64 floor is the gate's own `--reseed` output for the
+failing run's printed table, arm64/iOS bump only the jsr-verified rows,
+and the per-ticket pin test travels with the floor):
+**801** live notes total. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 800 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 801 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
   - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
     re-add).
   - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
@@ -86,6 +91,13 @@ both together.
     child `--failed` to re-attach, verify
     `scripts/release_required_assets.txt`, then `gh run rerun --failed`
     the tag train) — landed with PR #2788.
+  - +1 gh-2807 dev addition: n_1038_d1a8 (ci-red shape #3 — a
+    js_widget_runtime upgrade shipping larger three.js bundles reds the
+    app size-budget gates unless EVERY floor is reseeded; the reseed
+    playbook: x64 floor = the gate's byte-exact `--reseed` output for
+    the failing run's printed manifest table, arm64/iOS = bump-only the
+    jsr-verified rows, and the floor pin test travels per-ticket) —
+    landed with PR #2808.
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).
