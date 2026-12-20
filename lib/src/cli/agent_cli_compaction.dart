@@ -519,21 +519,10 @@ List<String> formatCompactionReport(
   bool details = false,
   String? headerLabel,
 }) {
-  final freedRaw = pass.tokensBefore - pass.tokensAfter;
-  // A restamped estimator can report a slightly larger after-count (same
-  // clamp as onDone's HEP end frame): "-30 freed" reads as a bug.
-  final freed = freedRaw < 0 ? 0 : freedRaw;
-  final pct = pass.tokensBefore == 0
-      ? 0
-      : (freed * 100 / pass.tokensBefore).round();
-  // gh-2097: an upward basis jump renders EXPLICITLY — the pass appended
-  // only shrinkers, so an after-count above the before-count is the
-  // session projection holding more than the in-memory view did at
-  // measurement time (a second writer), not a compaction regression.
-  // «0 freed · 0%» used to read the first honest measurement as one.
-  final outcome = pass.basisReadTokens != null
-      ? 'basis re-read: +${formatTokens(pass.basisReadTokens)}'
-      : '$freed freed · $pct%';
+  // gh-2097 + gh-2803: the freed/percent/basis-note segment — extracted so
+  // the CRAP ratchet keeps the printer's cyclomatic complexity under the
+  // repo gate (the sign-aware flip note added five branches).
+  final outcome = _reportOutcome(pass);
   final engine = pass.fallback == null ? '' : ' · ${pass.fallback}';
   final passSuffix = pass.pass == 1 ? '' : ' · pass ${pass.pass}';
   // gh-2507: an exit pass names itself (`compacted at exit`) instead of
@@ -582,6 +571,38 @@ List<String> formatCompactionReport(
       '```',
     ],
   ];
+}
+
+/// gh-2097 + gh-2803: the report's freed/percent segment with the signed
+/// basis-flip note.
+///
+/// A restamped estimator can report a slightly larger after-count (same
+/// clamp as onDone's HEP end frame): "-30 freed" reads as a bug. An upward
+/// basis jump renders EXPLICITLY — the pass appended only shrinkers, so an
+/// after-count above the before-count is the session projection holding
+/// more than the in-memory view did at measurement time (a second writer),
+/// not a compaction regression; «0 freed · 0%» used to read the first
+/// honest measurement as one. A NEGATIVE value is the anchor-loss drop
+/// (the boundary reset re-derived the after-count unanchored), so the
+/// note renders the sign instead of gluing `+` onto a minus, and a flip
+/// pass that ALSO freed tokens shows both — the honest relief (the
+/// receipt pair is same-basis) and the basis switch.
+String _reportOutcome(AutoCompactorPass pass) {
+  final freedRaw = pass.tokensBefore - pass.tokensAfter;
+  final freed = freedRaw < 0 ? 0 : freedRaw;
+  final pct = pass.tokensBefore == 0
+      ? 0
+      : (freed * 100 / pass.tokensBefore).round();
+  final basisNote = pass.basisReadTokens == null
+      ? null
+      : pass.basisReadTokens! < 0
+      ? 'basis re-read: ${formatTokens(pass.basisReadTokens)}'
+      : 'basis re-read: +${formatTokens(pass.basisReadTokens)}';
+  return basisNote == null
+      ? '$freed freed · $pct%'
+      : freed > 0
+      ? '$freed freed · $pct% · $basisNote'
+      : basisNote;
 }
 
 /// gh-2101: the details report's `llm:` line — the pass's metered work:

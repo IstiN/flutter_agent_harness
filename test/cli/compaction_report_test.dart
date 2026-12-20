@@ -226,6 +226,50 @@ void main() {
       expect(lines.join(), isNot(contains('freed')));
     });
 
+    test('a negative flip renders its sign without a glued plus', () {
+      // gh-2803: the anchor-loss drop (a fold append reset the usage
+      // anchors; the re-read re-derived the after-count unanchored) is a
+      // DOWNWARD basis switch — the note renders the sign itself rather
+      // than prefixing `+` onto the formatted minus.
+      final pass = AutoCompactorPass(
+        pass: 1,
+        tokensBefore: 373648,
+        // A restamped after-count slightly above the before-count: the
+        // clamp zeroes `freed`, so the note alone carries the line.
+        tokensAfter: 373653,
+        fallback: 'structured·hide-fallback',
+        ok: true,
+        hiddenRecords: 2,
+        basisReadTokens: -215,
+      );
+      expect(
+        formatCompactionReport(pass, auto: true).single,
+        contains('(basis re-read: -215)'),
+      );
+      expect(
+        formatCompactionReport(pass, auto: true).single,
+        isNot(contains('+-')),
+      );
+    });
+
+    test('a flip pass that also freed tokens shows both facts', () {
+      // gh-2803: the receipt pair is same-basis, so the honest relief and
+      // the basis switch render together.
+      final pass = AutoCompactorPass(
+        pass: 1,
+        tokensBefore: 373648,
+        tokensAfter: 372633,
+        fallback: 'structured·hide-fallback',
+        ok: true,
+        hiddenRecords: 2,
+        basisReadTokens: -1015,
+      );
+      expect(
+        formatCompactionReport(pass, auto: true).single,
+        contains('(1015 freed · 0% · basis re-read: -1k)'),
+      );
+    });
+
     test('a small restamp with no flip metadata keeps the 0 freed clamp', () {
       // The classic engine's restamp jitter (a slightly larger
       // after-count) carries NO basisReadTokens — its rendering is
