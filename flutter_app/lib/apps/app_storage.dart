@@ -80,8 +80,19 @@ final class AppStorage {
   /// here.
   static bool isSafeDir(String dir) {
     if (dir.isEmpty) return false;
-    if (dir.startsWith('/') || dir.startsWith('\\')) return false;
-    for (final segment in dir.split('/')) {
+    if (dir.startsWith('\\')) return false;
+    // Cloud-drive sessions live under the virtual `/drive/...` root and
+    // carry that absolute path as their sessionFile; dynamic widgets are
+    // materialised under `<sessionDir>/.widgets/<session>/<widget>`, so
+    // that one virtual root is an accepted dir shape. Other absolute
+    // paths stay rejected.
+    var relative = dir;
+    if (relative.startsWith('/drive/')) {
+      relative = relative.substring('/drive/'.length);
+    } else if (relative.startsWith('/')) {
+      return false;
+    }
+    for (final segment in relative.split('/')) {
       if (segment == '.' || segment == '..') return false;
       if (segment.isEmpty) return false;
     }

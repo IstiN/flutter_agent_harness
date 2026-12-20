@@ -94,7 +94,16 @@ void main() {
           isTrue,
         );
         expect(AppStorage.isSafeDir('apps/2048'), isTrue);
+        expect(
+          AppStorage.isSafeDir(
+            '/drive/sessions/---/.widgets/01a256c5-33fd-77c1-808f-5540720b680a/dm-hp98snj9kw',
+          ),
+          isTrue,
+        );
         for (final hostile in [
+          '/drive/../etc',
+          '/drive/sessions//x',
+          '/etc/passwd',
           '',
           '..',
           'apps/../evil',
