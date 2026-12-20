@@ -138,6 +138,12 @@ class FakeVideoController implements SandboxVideoController {
   }
 
   @override
+  Future<void> seek(Duration position) async {
+    this.position = position;
+    _positionChanges.add(position);
+  }
+
+  @override
   Widget buildSurface(BuildContext context) {
     // Ultra-wide so a full tool tile fits into a chat golden frame without
     // scrolling the tile header off the top.

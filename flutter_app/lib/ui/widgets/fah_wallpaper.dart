@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 
 /// The active theme pack's wallpaper layer: paints the pack's bundled image
 /// at its declared fit/opacity, filling whatever surface it is seated on
@@ -24,6 +25,9 @@ class FahWallpaper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!ProductConfigScope.of(context).wallpaperEnabled) {
+      return const SizedBox.shrink();
+    }
     final controller = FahThemeScope.maybeOf(context);
     final store = ThemePackScope.maybeOf(context);
     if (controller == null || store == null) return const SizedBox.shrink();

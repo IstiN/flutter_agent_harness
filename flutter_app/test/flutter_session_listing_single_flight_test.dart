@@ -8,6 +8,8 @@
 // counting lives in the core suite, test/session_listing_index_test.dart;
 // here the adapter's pre-existing preview windows would pollute a raw
 // readRange count.)
+import 'dart:async';
+
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -32,6 +34,20 @@ final class _Store {
 }
 
 void main() {
+  test('a short foreign session id cannot crash the listing log', () async {
+    final store = _Store();
+    final manager = FlutterSessionManager(
+      env: store.env,
+      sessionsRoot: '/sessions',
+      repo: store.repo,
+      sessionRootsResolver: (env, root) => [root, '/legacy'],
+    );
+    await store.repo.create(
+      const JsonlSessionCreateOptions(id: 'abc', cwd: '/work'),
+    );
+    expect((await manager.listPersistedSessions()).single.id, 'abc');
+  });
+
   test('AC5 — two concurrent loads share ONE repo listing', () async {
     final store = _Store();
     final manager = FlutterSessionManager(
@@ -207,5 +223,69 @@ void main() {
     expect(store.probes, isEmpty);
     expect(manager.knownSessionNames['s'], 'Known');
     expect(session.cachedId, 's');
+  });
+
+  group('bounded late-session polling', () {
+    Future<_Store> withMessage() async {
+      final store = _Store();
+      final session = await store.repo.create(
+        const JsonlSessionCreateOptions(id: 'late', cwd: '/work'),
+      );
+      await session.appendMessage(UserMessage.text('hello'));
+      return store;
+    }
+
+    test('returns a reusable session after the first settled pull', () async {
+      final store = await withMessage();
+      final manager = FlutterSessionManager(
+        env: store.env,
+        sessionsRoot: '/sessions',
+        includeSharedSessionRoots: false,
+        repo: store.repo,
+        driveSettled: Future<void>.value(),
+      );
+      final late = await manager.debugAwaitLateSessions(
+        pollInterval: const Duration(milliseconds: 1),
+        pollWindow: const Duration(milliseconds: 100),
+      );
+      expect(late?.id, 'late');
+    });
+
+    test(
+      'an unanswered mount times out and an empty list stays null',
+      () async {
+        final store = _Store();
+        final manager = FlutterSessionManager(
+          env: store.env,
+          sessionsRoot: '/sessions',
+          includeSharedSessionRoots: false,
+          repo: store.repo,
+          driveSettled: Completer<void>().future,
+        );
+        final late = await manager.debugAwaitLateSessions(
+          initialTimeout: const Duration(milliseconds: 1),
+          pollInterval: const Duration(milliseconds: 1),
+          pollWindow: const Duration(milliseconds: 20),
+        );
+        expect(late, isNull);
+      },
+    );
+
+    test('an over-budget late session is never selected', () async {
+      final store = await withMessage();
+      final manager = FlutterSessionManager(
+        env: store.env,
+        sessionsRoot: '/sessions',
+        includeSharedSessionRoots: false,
+        repo: store.repo,
+        driveSettled: Future<void>.value(),
+        maxSessionLoadBytes: 1,
+      );
+      final late = await manager.debugAwaitLateSessions(
+        pollInterval: const Duration(milliseconds: 1),
+        pollWindow: const Duration(milliseconds: 20),
+      );
+      expect(late, isNull);
+    });
   });
 }

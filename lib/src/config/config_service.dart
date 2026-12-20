@@ -746,6 +746,37 @@ final class ConfigService {
     ConfigScope? scope,
   }) async {
     final segments = _parseKey(key);
+    _validateSetValue(segments, key, value);
+    final (file, resolved) = await _resolveWriteFile(segments, scope, key: key);
+    final text = await _readTextOrNull(file) ?? '';
+    final oldDisplay = _lookupDisplay(text, segments) ?? '(absent)';
+    // A JSON array/object value renders as a yaml block (list-valued keys
+    // — `customProviders`, the `roles:` chains, `redact:` lists); any
+    // other value is the single scalar line `upsertYamlPath` always wrote.
+    final leafLines = configLeafLines(value, depth: segments.length - 1);
+    final edited = _upsertWithHostRepair(text, segments, leafLines);
+    // New or previously newline-less files still end with a newline.
+    final normalized = edited.isEmpty || edited.endsWith('\n')
+        ? edited
+        : '$edited\n';
+    await _validateAndWrite(file, normalized);
+    return ConfigSetResult(
+      key: key,
+      file: file,
+      scope: resolved.name,
+      oldDisplay: oldDisplay,
+      newDisplay: value,
+      application: applicationNote(segments.first),
+    );
+  }
+
+  void _validateSetValue(List<String> segments, String key, String value) {
+    if (_isHostWebToolSection(segments) && _tryDecodeJson(value) is! Map) {
+      throw ConfigException(
+        '"${segments.join('.')}" expects a JSON object with an HTTPS url, '
+        'for example {"url":"https://api.aiin.by/v1/web/fetch"}',
+      );
+    }
     if (value.trim().isEmpty) {
       throw ConfigException(
         'empty value for "$key" — removing a key is a manual file edit',
@@ -757,18 +788,48 @@ final class ConfigService {
     if (stdio != null) {
       throw ConfigException(_mcpStdioNote(stdio));
     }
-    final (file, resolved) = await _resolveWriteFile(segments, scope, key: key);
-    final text = await _readTextOrNull(file) ?? '';
-    final oldDisplay = _lookupDisplay(text, segments) ?? '(absent)';
-    // A JSON array/object value renders as a yaml block (list-valued keys
-    // — `customProviders`, the `roles:` chains, `redact:` lists); any
-    // other value is the single scalar line `upsertYamlPath` always wrote.
-    final leafLines = configLeafLines(value, depth: segments.length - 1);
-    final edited = upsertYamlPath(text, segments, leafLines);
-    // New or previously newline-less files still end with a newline.
-    final normalized = edited.isEmpty || edited.endsWith('\n')
-        ? edited
-        : '$edited\n';
+  }
+
+  String _upsertWithHostRepair(
+    String text,
+    List<String> segments,
+    List<String> leafLines,
+  ) {
+    try {
+      return upsertYamlPath(text, segments, leafLines);
+    } on ConfigException catch (error) {
+      return _repairLegacyHostScalar(text, segments, leafLines, error);
+    }
+  }
+
+  String _repairLegacyHostScalar(
+    String text,
+    List<String> segments,
+    List<String> leafLines,
+    ConfigException original,
+  ) {
+    final canRepair = _isHostWebToolUrl(segments);
+    final parent = canRepair
+        ? _walk(_tryParse(text), segments.sublist(0, 2))
+        : null;
+    if (!canRepair ||
+        parent == null ||
+        parent is YamlMap ||
+        parent is YamlList) {
+      throw original;
+    }
+    // Older agent runs could write `tools.webFetch: true`, after which the
+    // documented `tools.webFetch.url` correction could not descend into the
+    // scalar. Replace only that legacy host-transport scalar, preserving
+    // every sibling under `tools:`.
+    return upsertYamlPath(
+      removeYamlPath(text, segments.sublist(0, 2)),
+      segments,
+      leafLines,
+    );
+  }
+
+  Future<void> _validateAndWrite(String file, String normalized) async {
     // Never persist a file the next boot would reject.
     final errors = <ConfigDiagnostic>[];
     _collectDiagnostics(normalized, file, errors, <ConfigDiagnostic>[]);
@@ -781,14 +842,6 @@ final class ConfigService {
       case Ok():
         break;
     }
-    return ConfigSetResult(
-      key: key,
-      file: file,
-      scope: resolved.name,
-      oldDisplay: oldDisplay,
-      newDisplay: value,
-      application: applicationNote(segments.first),
-    );
   }
 
   /// Resolves the write scope: an explicit [scope] wins. By default the
@@ -1010,6 +1063,20 @@ final class ConfigService {
     _ => '$value',
   };
 }
+
+bool _isHostWebToolName(String value) =>
+    value == 'webFetch' || value == 'webSearch';
+
+bool _isHostWebToolSection(List<String> segments) =>
+    segments.length == 2 &&
+    segments.first == 'tools' &&
+    _isHostWebToolName(segments[1]);
+
+bool _isHostWebToolUrl(List<String> segments) =>
+    segments.length == 3 &&
+    segments.first == 'tools' &&
+    _isHostWebToolName(segments[1]) &&
+    segments[2] == 'url';
 
 /// Renders [raw] as a YAML scalar: booleans/numbers verbatim, plain-safe
 /// strings unquoted, everything else JSON-quoted (a JSON string is a valid

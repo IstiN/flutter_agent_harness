@@ -270,7 +270,36 @@ final class LeaseBeatLost extends LeaseBeat {
 /// open is recoverable, a two-writer session is corruption. Only a
 /// backend with no atomic rename (E5, web) stays fail-open
 /// ([LeaseUnenforced]).
-final class FileSessionLeaseStore {
+/// The lease seam a session driver holds: five methods, one implementation
+/// per backend. [FileSessionLeaseStore] needs an atomic rename, so a
+/// backend without one (web) stays unleased — until a store that claims
+/// the session through the platform's create-if-absent (409 = another
+/// driver holds it) implements the same surface.
+abstract interface class SessionLeaseStore {
+  /// Where this store keeps the lease for [sessionFilePath].
+  String sidecarPath(String sessionFilePath);
+
+  /// The current lease, if any (fail-open on an unreadable sidecar).
+  Future<LeaseInspect> inspect(String sessionFilePath);
+
+  /// Tries to take the drive for this process.
+  Future<LeaseAcquire> acquire({
+    required String sessionFilePath,
+    required String sessionId,
+    required String host,
+    required String bootId,
+    required int pid,
+    String? sessionName,
+  });
+
+  /// Refreshes the lease heartbeat of [bootId].
+  Future<LeaseBeat> heartbeat(String sessionFilePath, String bootId);
+
+  /// Gives the lease back when [bootId] still owns it.
+  Future<void> release(String sessionFilePath, String bootId);
+}
+
+class FileSessionLeaseStore implements SessionLeaseStore {
   /// Creates the store. [now] and [staleAfter] are injectable for tests;
   /// the heartbeat cadence lives with the owners (CLI ~4s on the inbox
   /// tick, app 5s timer) — the store only judges staleness.
@@ -319,6 +348,7 @@ final class FileSessionLeaseStore {
 
   /// The sidecar path for a session JSONL path:
   /// `<timestamp>_<sessionId>.jsonl` → `<timestamp>_<sessionId>.owner.json`.
+  @override
   String sidecarPath(String sessionFilePath) =>
       sessionFilePath.replaceAll(RegExp(r'\.jsonl$'), '.owner.json');
 
@@ -337,6 +367,7 @@ final class FileSessionLeaseStore {
   /// live owner publishes a second owner (#2262). Still undecodable after
   /// the bound → corrupt → free (E4, with the file simply overwritten by
   /// the next acquire).
+  @override
   Future<LeaseInspect> inspect(String sessionFilePath) async {
     final path = sidecarPath(sessionFilePath);
     SessionLease? lease;
@@ -372,6 +403,7 @@ final class FileSessionLeaseStore {
   /// enforceable backend a publish or verify failure REFUSES the drive
   /// ([LeaseRefused], bounded verify retries); on a no-rename backend the
   /// drive proceeds unleased ([LeaseUnenforced], E5).
+  @override
   Future<LeaseAcquire> acquire({
     required String sessionFilePath,
     required String sessionId,
@@ -452,6 +484,7 @@ final class FileSessionLeaseStore {
   /// beat degrades to a single write + post-write verify (documented,
   /// E5): acquire never publishes a sidecar on such backends
   /// ([LeaseUnenforced]), so there is nothing to tear in normal flow.
+  @override
   Future<LeaseBeat> heartbeat(String sessionFilePath, String bootId) async {
     final path = sidecarPath(sessionFilePath);
     final (lease, terminal) = await _readForBeat(path);
@@ -583,6 +616,7 @@ final class FileSessionLeaseStore {
 
   /// Graceful release: the sidecar is deleted — only when it is still
   /// OURS (a viewer exiting never deletes the owner's lease).
+  @override
   Future<void> release(String sessionFilePath, String bootId) async {
     final path = sidecarPath(sessionFilePath);
     final lease = await _readLease(path);

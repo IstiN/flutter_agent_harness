@@ -506,7 +506,7 @@ void main() {
       await expectGolden(tester, 'files_preview_audio');
     });
 
-    testWidgets('drive conflict keeps both choices visible on desktop', (
+    testWidgets('drive conflicts auto-resolve without a choice prompt', (
       tester,
     ) async {
       final env = MemoryExecutionEnv();
@@ -517,6 +517,7 @@ void main() {
         env: env,
         status: DriveSyncStatus.conflict,
         details: 'remote r2 raced local draft',
+        autoResolve: true,
       );
       await _pumpBrowser(
         tester,
@@ -524,9 +525,33 @@ void main() {
         driveSyncController: controller,
         initialPath: '/drive',
       );
-      expect(find.text('Conflict — choose a version'), findsOneWidget);
+      expect(find.text('Conflict — choose a version'), findsNothing);
       expect(find.text('18 B'), findsOneWidget);
       await expectGolden(tester, 'files_drive_conflict');
+    });
+
+    testWidgets('drive mount root hides its backing folder', (tester) async {
+      final env = MemoryExecutionEnv();
+      await env.writeFile('/notes.md', 'local root file');
+      await env.writeFile('/sessions/a.jsonl', 'session');
+      await env.writeFile('/drive/hidden.md', 'mount backing bytes');
+      final controller = await makeDriveStatusController(
+        env: env,
+        status: DriveSyncStatus.synced,
+        path: DrivePath.parse('/drive/sessions/a.jsonl'),
+      );
+      await _pumpBrowser(
+        tester,
+        env,
+        driveSyncController: controller,
+        drivePathMapper: (envPath) => DrivePath.parse(
+          '/drive${envPath.startsWith('/') ? '' : '/'}$envPath',
+        ),
+        initialPath: '/',
+      );
+      expect(find.text('drive'), findsNothing);
+      expect(find.text('sessions'), findsOneWidget);
+      await expectGolden(tester, 'files_drive_root');
     });
 
     testWidgets('drive quota state is legible on a phone', (tester) async {

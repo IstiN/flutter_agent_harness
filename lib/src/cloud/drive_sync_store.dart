@@ -59,10 +59,10 @@ final class DriveOperationRecord {
     delete: delete,
   );
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({bool base64EncodeBytes = true}) => {
     'operationId': operationId,
     'path': path.absolute,
-    'bytes': base64Encode(bytes),
+    'bytes': base64EncodeBytes ? base64Encode(bytes) : bytes,
     'sha256': sha256,
     'fingerprint': fingerprint,
     'baseRevision': baseRevision,
@@ -74,7 +74,14 @@ final class DriveOperationRecord {
 
   factory DriveOperationRecord.fromJson(Map<String, Object?> json) {
     final path = DrivePath.parse(json['path']! as String);
-    final bytes = Uint8List.fromList(base64Decode(json['bytes']! as String));
+    final encodedBytes = json['bytes'];
+    if (encodedBytes is! String) {
+      throw FormatException(
+        'pending drive operation bytes must be base64 text; '
+        'fields=${json.map((key, value) => MapEntry(key, value.runtimeType))}',
+      );
+    }
+    final bytes = Uint8List.fromList(base64Decode(encodedBytes));
     final sha = json['sha256']! as String;
     if (cryptoSha256(bytes) != sha) {
       throw const FormatException('pending drive operation hash mismatch');
@@ -104,11 +111,13 @@ final class DriveFileState {
     this.status = DriveSyncStatus.localOnly,
     this.dirty = false,
     this.providerDetails,
+    this.autoResolution,
     this.retryAt,
     this.lastSyncedAt,
     this.contentLocal = true,
     this.size,
     this.modifiedAt,
+    this.remoteSize,
     this.mime,
     this.lastHydratedAt,
     this.isDirectory = false,
@@ -122,6 +131,10 @@ final class DriveFileState {
   final DriveSyncStatus status;
   final bool dirty;
   final String? providerDetails;
+
+  /// Non-modal outcome of automatic conflict handling (merged/backed up).
+  /// Optional in the persisted schema so legacy snapshots decode unchanged.
+  final String? autoResolution;
   final DateTime? retryAt;
   final DateTime? lastSyncedAt;
 
@@ -135,6 +148,10 @@ final class DriveFileState {
 
   /// Cloud modification timestamp for placeholders.
   final DateTime? modifiedAt;
+
+  /// Last uploaded remote size (bytes) — lazy append computes the suffix
+  /// start from it; null for legacy rows (append falls back to full upload).
+  final int? remoteSize;
 
   /// Cloud media type for placeholders.
   final String? mime;
@@ -161,15 +178,21 @@ final class DriveFileState {
     int? localRevision,
     String? localSha256,
     String? remoteRevision,
+    bool clearRemoteRevision = false,
     String? remoteSha256,
+    bool clearRemoteSha256 = false,
     DriveSyncStatus? status,
     bool? dirty,
     String? providerDetails,
+    String? autoResolution,
+    bool clearAutoResolution = false,
     DateTime? retryAt,
+    bool clearRetryAt = false,
     DateTime? lastSyncedAt,
     bool? contentLocal,
     int? size,
     DateTime? modifiedAt,
+    int? remoteSize,
     String? mime,
     DateTime? lastHydratedAt,
     bool? isDirectory,
@@ -177,16 +200,24 @@ final class DriveFileState {
     collisionKey: collisionKey,
     localRevision: localRevision ?? this.localRevision,
     localSha256: localSha256 ?? this.localSha256,
-    remoteRevision: remoteRevision ?? this.remoteRevision,
-    remoteSha256: remoteSha256 ?? this.remoteSha256,
+    remoteRevision: clearRemoteRevision
+        ? null
+        : (remoteRevision ?? this.remoteRevision),
+    remoteSha256: clearRemoteSha256
+        ? null
+        : (remoteSha256 ?? this.remoteSha256),
     status: status ?? this.status,
     dirty: dirty ?? this.dirty,
     providerDetails: providerDetails ?? this.providerDetails,
-    retryAt: retryAt ?? this.retryAt,
+    autoResolution: clearAutoResolution
+        ? null
+        : (autoResolution ?? this.autoResolution),
+    retryAt: clearRetryAt ? null : (retryAt ?? this.retryAt),
     lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
     contentLocal: contentLocal ?? this.contentLocal,
     size: size ?? this.size,
     modifiedAt: modifiedAt ?? this.modifiedAt,
+    remoteSize: remoteSize ?? this.remoteSize,
     mime: mime ?? this.mime,
     lastHydratedAt: lastHydratedAt ?? this.lastHydratedAt,
     isDirectory: isDirectory ?? this.isDirectory,
@@ -201,11 +232,13 @@ final class DriveFileState {
     'status': status.name,
     'dirty': dirty,
     'providerDetails': providerDetails,
+    'autoResolution': autoResolution,
     'retryAt': retryAt?.toUtc().toIso8601String(),
     'lastSyncedAt': lastSyncedAt?.toUtc().toIso8601String(),
     'contentLocal': contentLocal,
     'size': size,
     'modifiedAt': modifiedAt?.toUtc().toIso8601String(),
+    'remoteSize': remoteSize,
     'mime': mime,
     'lastHydratedAt': lastHydratedAt?.toUtc().toIso8601String(),
     'isDirectory': isDirectory,
@@ -220,6 +253,7 @@ final class DriveFileState {
     status: DriveSyncStatus.values.byName(json['status']! as String),
     dirty: json['dirty']! as bool,
     providerDetails: json['providerDetails'] as String?,
+    autoResolution: json['autoResolution'] as String?,
     retryAt: json['retryAt'] is String
         ? DateTime.parse(json['retryAt']! as String).toUtc()
         : null,
@@ -231,6 +265,7 @@ final class DriveFileState {
     modifiedAt: json['modifiedAt'] is String
         ? DateTime.parse(json['modifiedAt']! as String).toUtc()
         : null,
+    remoteSize: json['remoteSize'] as int?,
     mime: json['mime'] as String?,
     // Legacy (pre-lazy) snapshots decode contentLocal=true with no
     // lastHydratedAt — without a backfill the evictable getter (which
@@ -291,14 +326,18 @@ final class DriveWorkspaceSnapshot {
     cursor: cursor ?? this.cursor,
   );
 
-  Map<String, Object?> payloadJson() => {
+  Map<String, Object?> payloadJson({bool base64EncodeBytes = true}) => {
     'schemaVersion': schemaVersion,
     'scopeKey': scopeKey,
     'nextLocalRevision': nextLocalRevision,
     'files': {
       for (final entry in files.entries) entry.key: entry.value.toJson(),
     },
-    'pending': pending.map((operation) => operation.toJson()).toList(),
+    'pending': pending
+        .map(
+          (operation) => operation.toJson(base64EncodeBytes: base64EncodeBytes),
+        )
+        .toList(),
     'cursor': cursor,
   };
 

@@ -806,7 +806,9 @@ final class MessengerSectionHeader extends StatelessWidget {
                         ],
                         Expanded(
                           child: Text(
-                            links[index].label,
+                            links[index].labelFor(
+                              Localizations.localeOf(context).toLanguageTag(),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -860,7 +862,9 @@ final class MessengerSectionHeader extends StatelessWidget {
                   ],
                   Flexible(
                     child: Text(
-                      link.label,
+                      link.labelFor(
+                        Localizations.localeOf(context).toLanguageTag(),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(

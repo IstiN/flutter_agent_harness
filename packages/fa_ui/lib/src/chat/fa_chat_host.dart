@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import 'fa_chat_service.dart';
 import 'fa_chat_transcript_synchronizer.dart';
+import 'speech_playback.dart';
 
 /// A file picked by the host for attachment (already read into memory).
 typedef FaChatUploadFile = ({String name, Uint8List bytes, String mimeType});
@@ -84,6 +85,22 @@ abstract interface class FaChatVoiceInputConfiguration {
   /// Whether a transcription model/endpoint is currently configured.
   Future<bool> get isConfigured;
 }
+
+/// Text-to-speech backend behind the message «speak» action. Implementations
+/// synthesize from the connected TTS media slot and return the audio bytes;
+/// the UI plays them through [FaSpeechPlayer] (or the default player).
+abstract interface class FaChatSpeech {
+  /// Synthesizes [text] and returns the audio bytes. Implementations should
+  /// cache by content so repeating the same utterance reuses the stored file.
+  Future<Uint8List> synthesize(String text);
+}
+
+/// Plays synthesized speech bytes. Null uses [FaSpeechPlayback.playBytes].
+typedef FaSpeechPlayer =
+    Future<void> Function(Uint8List bytes, {Object? owner});
+
+/// Stops the currently playing speech (tests inject a no-plugin stub).
+typedef FaSpeechStopper = Future<void> Function();
 
 /// Launches a js mini-app referenced by a tool result (fa-only feature).
 typedef FaChatAppLauncher = void Function(BuildContext context, String appId);
@@ -179,6 +196,45 @@ abstract final class FaChatHost {
 
   /// Voice input for the composer mic button; null hides the mic.
   static FaChatVoiceInput? voiceInput;
+
+  /// Text-to-speech backend for the message «speak» action; null hides the
+  /// speaker button next to Copy.
+  static FaChatSpeech? speech;
+
+  /// Saves a chat media asset (image/video) bytes under [name]; null hides
+  /// the download icon in the message action row.
+  static Future<bool> Function(String name, Uint8List bytes)?
+  mediaDownloader;
+
+  /// Playback override for synthesized speech bytes (tests/goldens); null
+  /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
+  static FaSpeechPlayer? speechPlayer;
+
+  /// Stop override for tests/goldens; null uses [FaSpeechPlayback.stop].
+  static FaSpeechStopper? speechStopper;
+
+  /// Plays [bytes] through the installed speech player (or the default),
+  /// publishing [owner] as the speaking action for the pause/stop icon.
+  static Future<void> playSpeech(Uint8List bytes, {Object? owner}) async {
+    final player = speechPlayer;
+    if (player != null) {
+      FaSpeechPlayback.activeOwner.value = owner;
+      await player(bytes, owner: owner);
+      return;
+    }
+    await FaSpeechPlayback.playBytes(bytes, owner: owner);
+  }
+
+  /// Stops the current speech playback and resets the speaking icon.
+  static Future<void> stopSpeech() async {
+    final stopper = speechStopper;
+    if (stopper != null) {
+      await stopper();
+    } else {
+      await FaSpeechPlayback.stop();
+    }
+    FaSpeechPlayback.activeOwner.value = null;
+  }
 
   /// Mini-app launcher for js-app tool results; null hides the affordance.
   static FaChatAppLauncher? appLauncher;

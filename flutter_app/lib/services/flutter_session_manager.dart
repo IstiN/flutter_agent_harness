@@ -9,6 +9,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_lease_boot_id.dart';
+import 'package:fa/services/cloud/drive_lease_registry.dart';
+import 'package:fa/services/cloud/drive_session_lease_store.dart';
+import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
@@ -17,6 +21,8 @@ import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/subagent_parent_resolver.dart';
 
 /// One managed chat session: the [AgentService] and the session id.
+typedef _RemoteFallbackPick = ({int selection, FlutterManagedSession? loaded, SessionMetadata? persisted});
+
 final class FlutterManagedSession {
   /// Creates a managed session. [createdAt] defaults to now (fresh session);
   /// disk-opened sessions pass their file-header creation time.
@@ -80,7 +86,6 @@ final class SessionDeleteException implements Exception {
         'is not in the '
         'session store (stale row — nothing was deleted)',
   });
-
   /// The id that could not be deleted.
   final String sessionId;
 
@@ -96,13 +101,12 @@ final class SessionDeleteException implements Exception {
   }
 }
 
-/// Opening this session for DRIVE was refused: another host holds a
-/// live ownership lease (#428). No takeover exists — the app opens the
-/// session as a VIEWER (attach path) and the composer mails the owner.
+/// Another host holds the live ownership lease (#428). The manager catches
+/// this internally and opens the SAME ordinary chat in input-forwarding
+/// mode; no takeover and no separate viewer model exist.
 final class SessionDrivenElsewhereException implements Exception {
   /// Creates the exception.
   SessionDrivenElsewhereException(this.lease);
-
   /// The owner's live lease (banner material).
   final SessionLease lease;
 
@@ -123,7 +127,6 @@ final class SessionDrivenElsewhereException implements Exception {
 final class LeaseRefusedException implements Exception {
   /// Creates the exception.
   LeaseRefusedException(this.reason);
-
   /// Which enforcement leg failed.
   final LeaseRefuseReason reason;
 
@@ -139,8 +142,17 @@ final class LeaseRefusedException implements Exception {
 /// the app became a second writer on a live-leased session. Web has no
 /// atomic publish (E5) and stays unenforced by design. Every production
 /// construction site must pass `leaseStore: defaultLeaseStore(env)`.
-FileSessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
-    kIsWeb ? null : FileSessionLeaseStore(env: env);
+SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
+    kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
+
+/// Heartbeat cadence sized to the backing store's staleness budget.
+/// File leases expire after 15s; drive leases use a 15s cadence with a 45s
+/// stale window so a frozen/throttled hidden tab stops renewing reliably.
+Duration sessionLeaseHeartbeatInterval(SessionLeaseStore store) =>
+    store is DriveSessionLeaseStore
+    ? const Duration(seconds: 15)
+    : const Duration(seconds: 5);
+enum _LeaseDriveOutcome { acquired, unenforced, invalidated }
 
 final class FlutterSessionManager extends ChangeNotifier {
   /// Creates a session manager.
@@ -155,6 +167,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     sessionRootsResolver,
     SubagentParentResolver? parentResolver,
     Stream<void>? externalContentChanged,
+    Future<void>? driveSettled,
   }) : _sessionRootsResolver = sessionRootsResolver ?? allSessionRootsForEnv,
        _repo =
            repo ??
@@ -182,16 +195,44 @@ final class FlutterSessionManager extends ChangeNotifier {
     // first pull) can materialize session files AFTER boot already listed
     // the raw namespace — each signal drops the cached listing and wakes
     // listeners so the chat list catches up without an app restart.
+    _driveSettled = driveSettled;
     if (externalContentChanged != null) {
       _externalContentSub = externalContentChanged.listen((_) {
+        // The owner needs to see this line: without it a «nothing appeared
+        // on the other device» report cannot be told apart from «the pull
+        // never ran» or «it ran but the open chat keeps its own copy».
+        final now = DateTime.now();
+        if (_lastRemoteLog == null ||
+            now.difference(_lastRemoteLog!) > const Duration(minutes: 2)) {
+          _lastRemoteLog = now;
+          debugPrint(
+            '[fah][drive] remote content changed — listing invalidated '
+            '(${_sessions.length} loaded); further repeats are logged every '
+            'two minutes',
+          );
+        }
+        if (!_firstRemoteContent.isCompleted) _firstRemoteContent.complete();
         invalidateListing();
         notifySessionListeners();
+        unawaited(_scheduleRemoteDeletionReconcile());
       });
     }
   }
 
   /// gh-2699: the external "new session files may exist" signal.
   StreamSubscription<void>? _externalContentSub;
+
+  /// Completes on the FIRST remote-content signal of this process: the boot
+  /// session pick waits for it instead of guessing a delay (a fresh device
+  /// listed 0 sessions for seconds and minted a new chat).
+  final Completer<void> _firstRemoteContent = Completer<void>();
+  /// The drive's first ANSWER (an event, not a clock): boot waits for it
+  /// before deciding that there is no session to resume.
+  Future<void>? _driveSettled;
+
+  /// Throttle for the «remote content changed» line: the pull runs every
+  /// 12s and an unthrottled line buries everything else in the console.
+  DateTime? _lastRemoteLog;
 
   /// The default per-session load budget (64 MiB): beyond it the session
   /// file would balloon to many times its size as Dart objects and wedge a
@@ -205,7 +246,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// pending-state UX without depending on file size or machine speed.
   @visibleForTesting
   static Future<void> Function(String sessionId)? debugOpenSessionGate;
-
   /// The execution environment shared by all sessions.
   final ExecutionEnv env;
 
@@ -219,8 +259,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The ownership-lease store (from the shared env); null disables
   /// enforcement (tests, web) — the app then behaves exactly as before.
-  final FileSessionLeaseStore? leaseStore;
-
+  final SessionLeaseStore? leaseStore;
   /// Whether the persisted-session listing merges the shared macOS App
   /// Group root with [sessionsRoot]. Tests pass false to stay hermetic —
   /// a dev box that really has the App Group container otherwise leaks
@@ -234,21 +273,52 @@ final class FlutterSessionManager extends ChangeNotifier {
   final List<String> Function(ExecutionEnv env, String defaultRoot)
   _sessionRootsResolver;
 
-  /// The sidecar path of the lease this manager holds, if driving leased.
-  String? _heldLeasePath;
+  /// Sidecar paths by session id. Multiple runs may stream concurrently, so
+  /// ownership and retries must never overwrite another session's lease.
+  final Map<String, String> _heldLeasePaths = {};
 
-  /// Heartbeat keeping our lease live while a managed session is open.
+  /// The last known path/header for every loaded session. Releasing a lease
+  /// must not forget this: a later activation has to resolve ownership again
+  /// without re-listing (and pre-cached sessions have no other manager-side
+  /// metadata slot).
+  final Map<String, SessionMetadata> _leaseMetadata = {};
+  /// Invalidates acquisitions which are still away on the network when a
+  /// session is released, closed, or the manager is disposed.
+  final Map<String, int> _leaseGenerations = {};
+  final Set<String> _retiredSessions = {};
+
+  /// All acquisition callers share one network request per id. In particular,
+  /// activation and a background retry must never publish/release competing
+  /// claims with the same boot id.
+  final Map<String, Future<LeaseAcquire?>> _leaseAcquisitions = {};
+  final Map<String, Future<void>> _leaseReleases = {};
+  final Map<String, Future<void>> _leaseDrains = {};
+  final Map<String, int> _leaseHandoffCounts = {};
+
+  final Map<String, Timer> _leaseRetryTimers = {};
+  final Map<String, int> _leaseRetryAttempts = {};
+  final Set<String> _leaseRetryInFlight = {};
+  bool _leaseRetryDisposed = false;
+
+  /// One listener per managed service releases an inactive lease only at the
+  /// real agent-idle boundary, after its final persistence drain.
+  final Map<String, VoidCallback> _streamingBoundaryListeners = {};
+  final Map<String, bool> _sawStreaming = {};
+  static const Duration _leaseRetryInitialDelay = Duration(seconds: 1);
+  static const Duration _leaseRetryMaxDelay = Duration(seconds: 30);
+  static const int _leaseRetryMaxAttempts = 30;
+
+  /// One heartbeat loop refreshes every currently held session lease.
   Timer? _leaseTimer;
 
   /// Per-manager lease identity (E3): pid recycling cannot impersonate a
   /// dead owner because this differs per app launch.
-  late final String _leaseBootId = FileSessionLeaseStore.newBootId();
+  late final String _leaseBootId = driveLeaseBootId();
 
   /// True when [metadata]'s file is over the load budget (unknown size is
   /// allowed — only paths that know the size can guard).
   bool _tooLarge(SessionMetadata metadata) =>
       (metadata.sizeBytes ?? 0) > maxSessionLoadBytes;
-
   /// Legacy boot-notice payload retained for shell compatibility. Boot now
   /// opens an oversized last-active session windowed and leaves this null.
   SessionMetadata? bootSkippedOversize;
@@ -261,6 +331,12 @@ final class FlutterSessionManager extends ChangeNotifier {
   final SubagentParentResolver _parentResolver;
 
   final Map<String, FlutterManagedSession> _sessions = {};
+  /// Serialized remote-deletion reconciliation. Signals can land while a
+  /// previous fresh listing is still away; the chain keeps ONE pass at a
+  /// time and coalesces queued repeats to the newest signal.
+  Future<void> _remoteReconcileChain = Future<void>.value();
+  int _remoteReconcileGeneration = 0;
+  bool _remoteFallbackSelecting = false;
 
   /// Same-id disk opens share one service factory + load. Selection intent
   /// still belongs to each caller: the LAST tap activates the shared result,
@@ -280,7 +356,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// and per-surface pending hacks all settle against this. Null on local
   /// surfaces (desktop/mobile), where [activeId] stays authoritative.
   final ValueNotifier<String?> hostedLiveId = ValueNotifier<String?>(null);
-
   /// File (under [ExecutionEnv.cwd]) remembering the last ACTIVE session id
   /// across restarts — boot resumes the chat the user actually worked in,
   /// not just the newest file (which may be a fresh empty one).
@@ -303,7 +378,6 @@ final class FlutterSessionManager extends ChangeNotifier {
           .catchError((Object _) {}),
     );
   }
-
   /// Reads the persisted last-active session id (null when none/unreadable).
   /// The app-owned marker wins; a pre-upgrade legacy marker is the fallback
   /// and is migrated on the next [_rememberActive] write.
@@ -370,6 +444,265 @@ final class FlutterSessionManager extends ChangeNotifier {
         });
   }
 
+  /// Invalidates the cached listing, then reconciles loaded sessions
+  /// against a FRESH disk listing. The external Drive content signal and
+  /// the shell's pull handler share this serialized chain: a loaded session
+  /// whose known persisted file is gone from disk is evicted locally (never
+  /// deleted again — it is already gone), while brand-new unsaved chats and
+  /// files still on disk are left alone.
+  Future<void> reconcileRemoteDeletions() {
+    if (_leaseRetryDisposed) return Future<void>.value();
+    invalidateListing();
+    return _scheduleRemoteDeletionReconcile();
+  }
+  Future<void> _scheduleRemoteDeletionReconcile() {
+    if (_leaseRetryDisposed) return Future<void>.value();
+    final generation = ++_remoteReconcileGeneration;
+    final next = _remoteReconcileChain.then((_) async {
+      // Only the newest queued signal needs a pass: a repeat while the
+      // previous pass was away is served by the same fresh listing.
+      if (_leaseRetryDisposed || generation != _remoteReconcileGeneration) {
+        return;
+      }
+      try {
+        await _reconcileRemoteDeletions();
+      } on Object catch (error) {
+        debugPrint('[fah][drive] remote reconcile failed: $error');
+      }
+    });
+    _remoteReconcileChain = next;
+    return next;
+  }
+
+  @visibleForTesting
+  Future<void> debugAwaitRemoteReconcile() => _remoteReconcileChain;
+
+  Future<void> _reconcileRemoteDeletions() async {
+    if (_leaseRetryDisposed) return;
+    final List<SessionMetadata> fresh;
+    try {
+      fresh = await _listAcrossRoots();
+    } on Object catch (error) {
+      debugPrint('[fah][drive] remote reconcile: fresh listing failed: $error');
+      return;
+    }
+    if (_leaseRetryDisposed) return;
+    final activeHosted = _isHostedListing(active?.service);
+    final orphans = await _collectRemoteOrphans(fresh, activeHosted);
+    if (orphans.isEmpty) return;
+    await _activateRemoteFallback(fresh, orphans);
+  }
+
+  Future<List<FlutterManagedSession>> _collectRemoteOrphans(
+    List<SessionMetadata> fresh,
+    bool activeHosted,
+  ) async {
+    final freshIds = {for (final row in fresh) row.id};
+    final orphans = <FlutterManagedSession>[];
+    for (final managed in List<FlutterManagedSession>.of(_sessions.values)) {
+      if (freshIds.contains(managed.id)) continue;
+      // Hosted rows live in the service worker's storage; a local disk
+      // listing cannot prove them deleted.
+      if (managed.service.liveSessionId != null || activeHosted) continue;
+      final metadata = _leaseMetadata[managed.id];
+      final path = metadata?.path ?? managed.service.sessionFile;
+      if (path == null || path.isEmpty) continue;
+      final exists = await _remoteOrphanStillOnDisk(path);
+      if (exists == null) return orphans;
+      if (exists) continue;
+      if (!identical(_sessions[managed.id], managed)) continue;
+      orphans.add(managed);
+    }
+    return orphans;
+  }
+  /// null = the probe was interrupted by dispose; true/false when proven.
+  Future<bool?> _remoteOrphanStillOnDisk(String path) async {
+    try {
+      final exists = (await env.exists(path)).valueOrNull ?? false;
+      if (_leaseRetryDisposed) return null;
+      // A file still on disk is a temporary new-session file (or a listing
+      // snapshot racing the materialise) — never evict it.
+      return exists;
+    } on Object {
+      // Cannot prove the file is gone — leave the loaded session alone.
+      return true;
+    }
+  }
+
+  Future<void> _activateRemoteFallback(
+    List<SessionMetadata> fresh,
+    List<FlutterManagedSession> orphans,
+  ) async {
+    final orphanIds = {for (final managed in orphans) managed.id};
+    final evictedActive = _activeId != null && orphanIds.contains(_activeId);
+    final cloneSource = _cloneSourceForOrphans(orphans, evictedActive);
+    for (final managed in orphans) {
+      _retiredSessions.add(managed.id);
+      _leaseMetadata.remove(managed.id);
+      _unwatchStreamingBoundary(managed.id);
+      _lastMessageCache.remove(managed.id);
+      _sessions.remove(managed.id);
+    }
+    final picked = _pickRemoteFallback(evictedActive, fresh);
+    notifyListeners();
+    final awaitingFallback = evictedActive && picked.loaded == null;
+    if (awaitingFallback) _remoteFallbackSelecting = true;
+    try {
+      for (final managed in orphans) {
+        await _drainEvictedRemoteSession(managed);
+      }
+      await _completeRemoteFallback(
+        evictedActive: evictedActive,
+        fallbackSelection: picked.selection,
+        loadedFallback: picked.loaded,
+        persistedFallback: picked.persisted,
+        cloneSource: cloneSource,
+      );
+    } finally {
+      _remoteFallbackSelecting = false;
+    }
+  }
+
+  AgentService? _cloneSourceForOrphans(
+    List<FlutterManagedSession> orphans,
+    bool evictedActive,
+  ) {
+    if (!evictedActive) return null;
+    for (final managed in orphans) {
+      if (managed.service.configForClone != null) return managed.service;
+    }
+    return null;
+  }
+
+  _RemoteFallbackPick _pickRemoteFallback(
+    bool evictedActive,
+    List<SessionMetadata> fresh,
+  ) {
+    if (!evictedActive) {
+      return (selection: _selectionGeneration, loaded: null, persisted: null);
+    }
+    final selection = ++_selectionGeneration;
+    final loaded = _pickLoadedFallback(fresh);
+    if (loaded != null) {
+      _activeId = loaded.id;
+      _rememberActive(loaded.id);
+      return (selection: selection, loaded: loaded, persisted: null);
+    }
+    _activeId = null;
+    _rememberActive(null);
+    return (
+      selection: selection,
+      loaded: null,
+      persisted: fresh.isEmpty ? null : fresh.first,
+    );
+  }
+  Future<void> _completeRemoteFallback({
+    required bool evictedActive,
+    required int fallbackSelection,
+    required FlutterManagedSession? loadedFallback,
+    required SessionMetadata? persistedFallback,
+    required AgentService? cloneSource,
+  }) async {
+    if (_leaseRetryDisposed || !evictedActive) return;
+    if (fallbackSelection != _selectionGeneration) return;
+    if (loadedFallback != null) {
+      await _finishRemoteLoadedFallback(loadedFallback, fallbackSelection);
+      return;
+    }
+    if (persistedFallback != null) {
+      await _openRemotePersistedFallback(persistedFallback, cloneSource);
+      return;
+    }
+    if (cloneSource != null) await _mintRemoteFallback(cloneSource);
+  }
+
+  Future<void> _finishRemoteLoadedFallback(
+    FlutterManagedSession loadedFallback,
+    int fallbackSelection,
+  ) async {
+    if (!identical(_sessions[loadedFallback.id], loadedFallback)) return;
+    try {
+      await _finishOpenSession(loadedFallback, fallbackSelection);
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote fallback activation '
+        '${loadedFallback.id} failed: $error',
+      );
+    }
+  }
+
+  Future<void> _openRemotePersistedFallback(
+    SessionMetadata persistedFallback,
+    AgentService? source,
+  ) async {
+    if (source == null) return;
+    try {
+      await openSession(
+        persistedFallback,
+        config: source.configForClone!,
+        serviceFactory: () => source.clone(),
+      );
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote fallback open ${persistedFallback.id} '
+        'failed: $error',
+      );
+      _remoteFallbackSelecting = false;
+      if (!_leaseRetryDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> _mintRemoteFallback(AgentService source) async {
+    _remoteFallbackSelecting = false;
+    try {
+      await ensureActiveSession(
+        config: source.configForClone!,
+        serviceFactory: () async => source.clone(),
+      );
+    } on Object catch (error) {
+      debugPrint('[fah][drive] remote fallback mint failed: $error');
+    }
+  }
+  Future<void> _drainEvictedRemoteSession(FlutterManagedSession managed) async {
+    try {
+      managed.service.abort();
+    } on Object {
+      // An already-disposed service must not stop the eviction.
+    }
+    try {
+      await managed.service.waitForIdle();
+    } on Object {
+      // Best-effort drain — never resurrect or re-delete.
+    }
+    try {
+      await _releaseDriveLeaseForId(managed.id);
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote eviction release ${managed.id} failed: $error',
+      );
+    }
+  }
+
+  /// The remaining loaded session to make active, ordered by the FRESH
+  /// listing (newest first). Loaded sessions with no listing row yet
+  /// (temporary new-session files) follow in activity order instead of
+  /// being dropped.
+  FlutterManagedSession? _pickLoadedFallback(List<SessionMetadata>? freshRows) {
+    final seen = <String>{};
+    for (final row in freshRows ?? const <SessionMetadata>[]) {
+      final managed = _sessions[row.id];
+      if (managed != null && seen.add(row.id)) return managed;
+    }
+    final remaining =
+        _sessions.values.where((managed) => seen.add(managed.id)).toList()
+          ..sort((a, b) {
+            final byTime = b.lastUpdatedAt.compareTo(a.lastUpdatedAt);
+            if (byTime != 0) return byTime;
+            return b.id.compareTo(a.id);
+          });
+    return remaining.isEmpty ? null : remaining.first;
+  }
+
   /// Drops the shared in-flight listing (and any result it may have
   /// seeded) so the next [listPersistedSessions] re-lists from the repo —
   /// the explicit invalidation point for deletes, closes and refreshes.
@@ -421,7 +754,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       return const [];
     }
   }
-
   /// The shared in-flight listing plus a one-second completed-result
   /// window. Decoration notifications (preview/name/parent fills)
   /// otherwise launch another full 1000-file stat pass as soon as the
@@ -448,7 +780,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, SessionMetadata> _subagentResolutionPending = {};
   List<SessionMetadata> _subagentResolutionUniverse = const [];
   Future<void>? _subagentResolutionInFlight;
-
   /// Resolves legacy parent links for VISIBLE [sessions] only. Calls are
   /// coalesced into one drain; resolved links repaint once and subsequent
   /// listings reuse them. Misses are cached until [invalidateListing].
@@ -524,7 +855,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// index's names plus everything [warmSessionNames] has probed so far.
   /// UI surfaces render these synchronously and let the rest fill in.
   final Map<String, String> _sessionNameCache = {};
-
   /// Ids probed by [warmSessionNames] that carry NO session_info name —
   /// the negative half of the cache. Without it every projection would
   /// re-probe all unnamed tiles (the 883-of-908 majority on the real
@@ -543,7 +873,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// In-flight-name generations: a newer warm request supersedes an older
   /// one's remaining probes (the tile that asked may be long gone).
   int _nameWarmGeneration = 0;
-
   /// Issue #2053 AC4 — the bounded, cancellable lazy name fill. Probes
   /// ONLY the ids missing from [knownSessionNames], 4 at a time, entirely
   /// off the boot path; every landed name updates the cache and a single
@@ -613,7 +942,6 @@ final class FlutterSessionManager extends ChangeNotifier {
       return const [];
     }
   }
-
   /// Every root whose sessions and last-active marker participate in boot
   /// continuity. The default root is always first and owns new writes.
   List<String> _sessionReadRoots() => includeSharedSessionRoots
@@ -622,14 +950,31 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The local listing: the default repo, or a merge across every session
   /// root (app-owned + mounted legacy; macOS App Group + fallback).
-  Future<List<SessionMetadata>> _listAcrossRoots() {
+  Future<List<SessionMetadata>> _listAcrossRoots() async {
     final roots = _sessionReadRoots();
-    if (roots.length <= 1) return _repo.list();
-    return mergeSessionsAcrossRoots(
+    if (roots.length <= 1) {
+      final listed = await _repo.list();
+      _logListing(roots, listed);
+      return listed;
+    }
+    final merged = await mergeSessionsAcrossRoots(
       roots: roots,
       listRoot: (root) async => root == sessionsRoot
           ? _repo.list()
           : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
+    );
+    _logListing(roots, merged);
+    return merged;
+  }
+
+  /// One compact line per listing pass: the roots and the ids that came
+  /// back. Comparing this line between two windows shows the missing
+  /// session immediately instead of a «3 vs 4» argument.
+  void _logListing(List<String> roots, List<SessionMetadata> sessions) {
+    debugPrint(
+      '[fah][sessions] list: roots=${roots.join(',')} '
+      'count=${sessions.length} '
+      'ids=${sessions.map((m) => m.id.length > 13 ? m.id.substring(0, 13) : m.id).join(',')}',
     );
   }
 
@@ -637,7 +982,6 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// the local repo's view.
   bool _isHostedListing(AgentService? active) =>
       active != null && active.liveSessionId != null;
-
   /// The active session, if any.
   FlutterManagedSession? get active =>
       _activeId == null ? null : _sessions[_activeId];
@@ -659,11 +1003,14 @@ final class FlutterSessionManager extends ChangeNotifier {
   final Map<String, ({int? size, int? mtime, DateTime? at})> _lastMessageCache =
       {};
 
+  @visibleForTesting
+  void Function(List<SessionMetadata> sessions)? debugLastMessageRead;
   /// Adds last-user/assistant timestamps without doing work per listing.
   /// A row is re-read only after its size/mtime fingerprint changes.
   Future<List<SessionMetadata>> withLastMessages(
     List<SessionMetadata> sessions,
   ) async {
+    debugLastMessageRead?.call(sessions);
     final enriched = await _repo.mapBounded(sessions, _withLastMessage);
     return enriched..sort(compareSessionLastMessage);
   }
@@ -697,7 +1044,6 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The active session id, if any.
   String? get activeId => _activeId;
-
   /// Whether any session is currently streaming.
   bool get anyStreaming => _sessions.values.any((s) => s.service.isStreaming);
 
@@ -717,6 +1063,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required AgentConfig config,
     required FutureOr<AgentService> Function() serviceFactory,
   }) async {
+    _leaseMetadata[metadata.id] = metadata;
     if (!_preCacheAdmitted(metadata)) return;
     try {
       final service = await serviceFactory();
@@ -740,18 +1087,143 @@ final class FlutterSessionManager extends ChangeNotifier {
     if (_tooLarge(metadata)) return false;
     return _preCaching.add(metadata.id);
   }
-
   /// Installs a successfully pre-cached service as a managed session.
   /// Does NOT set _activeId or _rememberActive — this is background work.
   void _installPreCached(SessionMetadata metadata, AgentService service) {
-    if (_sessions.containsKey(metadata.id)) return; // lost a race
-    _sessions[metadata.id] = FlutterManagedSession(
+    if (_leaseRetryDisposed ||
+        _retiredSessions.contains(metadata.id) ||
+        _sessions.containsKey(metadata.id)) {
+      return; // disposed, closed, or lost a race
+    }
+    final managed = FlutterManagedSession(
       id: metadata.id,
       service: service,
       createdAt: metadata.createdAt,
       lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
     );
+    _sessions[metadata.id] = managed;
+    _watchStreamingBoundary(managed);
     notifyListeners();
+  }
+
+  int _leaseGeneration(String sessionId) => _leaseGenerations[sessionId] ?? 0;
+
+  void _watchStreamingBoundary(FlutterManagedSession managed) {
+    final id = managed.id;
+    if (_streamingBoundaryListeners.containsKey(id)) return;
+    final service = managed.service;
+    service.ensureWriteOwnership = () => _ensureWriteOwnership(id, service);
+    void listener() {
+      if (_leaseRetryDisposed || !identical(_sessions[id]?.service, service)) {
+        return;
+      }
+      if (service.isStreaming) {
+        _sawStreaming[id] = true;
+        return;
+      }
+      final sawStreaming = _sawStreaming[id] == true;
+      if (!sawStreaming && _activeId == id) {
+        // Never started a turn in this tab: keep the open-time claim.
+        return;
+      }
+      if (sawStreaming) {
+        _sawStreaming[id] = false;
+        // A turn just ended: release the session even though the tab stays
+        // open, so another tab can take over immediately.
+        if (_heldLeasePaths.containsKey(id)) {
+          unawaited(_releaseLeaseAfterTurnEnd(id));
+          return;
+        }
+      }
+      if (_activeId == id) return;
+      if (!_heldLeasePaths.containsKey(id) &&
+          !_leaseRetryAttempts.containsKey(id)) {
+        return;
+      }
+      unawaited(_releaseInactiveLeaseAfterIdle(id));
+    }
+
+    _streamingBoundaryListeners[id] = listener;
+    service.addListener(listener);
+  }
+  void _unwatchStreamingBoundary(String sessionId) {
+    final listener = _streamingBoundaryListeners.remove(sessionId);
+    final service = _sessions[sessionId]?.service;
+    if (listener != null && service != null) {
+      service.removeListener(listener);
+    }
+  }
+
+  bool _leaseEligible(String sessionId) {
+    final managed = _sessions[sessionId];
+    return managed != null &&
+        !_retiredSessions.contains(sessionId) &&
+        (_activeId == sessionId || managed.service.isStreaming);
+  }
+
+  Future<void> _releaseLeaseAfterTurnEnd(String sessionId) async {
+    // Per-turn release everywhere (owner contract): a turn-end frees the
+    // lease so another device can open; the next local send re-acquires.
+    final generation = _leaseGeneration(sessionId);
+    final managed = _sessions[sessionId];
+    if (managed == null) return;
+    await managed.service.waitForIdle();
+    if (_leaseRetryDisposed ||
+        generation != _leaseGeneration(sessionId) ||
+        managed.service.isStreaming) {
+      return;
+    }
+    await _releaseDriveLeaseForId(sessionId);
+  }
+
+  /// Acquires writer ownership right before a user prompt (the lease was
+  /// released at the previous turn's end). If a foreign owner is live the
+  /// service becomes a viewer/forwarder instead and the caller forwards.
+  FutureOr<bool> _ensureWriteOwnership(String sessionId, AgentService service) {
+    if (_leaseRetryDisposed) return true;
+    if (_heldLeasePaths.containsKey(sessionId)) return true;
+    final metadata = _leaseMetadata[sessionId];
+    if (metadata == null) return true;
+    if (_retiredSessions.contains(sessionId)) return true;
+    return _ensureWriteOwnershipAsync(sessionId, service, metadata);
+  }
+  Future<bool> _ensureWriteOwnershipAsync(
+    String sessionId,
+    AgentService service,
+    SessionMetadata metadata,
+  ) async {
+    debugPrint(
+      '[fah][lease] ${sessionId}: ensure-writer attempt (held=$_heldLeasePaths '
+      'retry=${_leaseRetryAttempts[sessionId]} viewer=${service.isRunningAgentAttached})',
+    );
+    try {
+      final outcome = await _acquireDriveLease(metadata);
+      debugPrint('[fah][lease] ${sessionId}: ensure-writer outcome=$outcome');
+      switch (outcome) {
+        case _LeaseDriveOutcome.acquired:
+          if (service.isRunningAgentAttached) {
+            await service.reloadAsSessionWriter(metadata);
+          }
+          return true;
+        case _LeaseDriveOutcome.unenforced:
+        case _LeaseDriveOutcome.invalidated:
+          return true;
+      }
+    } on SessionDrivenElsewhereException catch (error) {
+      debugPrint(
+        '[fah][lease] ${sessionId}: ensure-writer BLOCKED by '
+        '${error.lease.host}/${error.lease.pid}/${error.lease.bootId}/'
+        '${error.lease.heartbeatAt} — attaching viewer + scheduling retry',
+      );
+      service.attachToRunningAgent(
+        input: _runningAgentInputFor(metadata, service.env),
+        owner: error.lease,
+      );
+      if (_isPerTurnDriveLease) {
+        _scheduleDriveLeaseRetry(metadata);
+      }
+      return false;
+    }
   }
 
   /// Creates a new session and makes it active.
@@ -759,19 +1231,30 @@ final class FlutterSessionManager extends ChangeNotifier {
     required AgentConfig config,
     required Future<AgentService> Function() serviceFactory,
   }) async {
+    // Creation is selection intent too: a slow factory/initialize must not
+    // activate over a newer open (and a newer create must beat an old open).
+    final selection = ++_selectionGeneration;
     final service = await serviceFactory();
+    service.onSessionMaterialised = _onCreatedSessionMaterialised;
     await service.initialize();
     final id = service.currentSessionId;
     if (id == null) {
       throw StateError('AgentService did not initialize a session id');
     }
+    SessionMetadata? metadata;
     try {
-      final metadata = (await _repo.list())
-          .where((m) => m.id == id)
-          .firstOrNull;
-      if (metadata != null) await _acquireDriveLease(metadata);
+      metadata = (await _repo.list()).where((m) => m.id == id).firstOrNull;
     } on Object {
-      // Lease lookup must never block session creation (fail-open).
+      // Lease lookup must never block session creation (fail-open). Once a
+      // path IS known, however, ownership itself remains fail-closed.
+    }
+    if (metadata != null) {
+      _leaseMetadata[id] = metadata;
+      try {
+        await _acquireDriveLease(metadata);
+      } on SessionDrivenElsewhereException catch (error) {
+        await _attachLoadedSession(service, metadata, error.lease);
+      }
     }
     final now = DateTime.now();
     final managed = FlutterManagedSession(
@@ -780,15 +1263,31 @@ final class FlutterSessionManager extends ChangeNotifier {
       createdAt: now,
       lastUpdatedAt: now,
     );
-    _sessions[id] = managed;
-    _activeId = id;
-    _rememberActive(id);
+    // A stale create still remains available in the manager; only its
+    // activation is gated by the intent generation.
+    if (!_leaseRetryDisposed && !_retiredSessions.contains(id)) {
+      _sessions[id] = managed;
+      _watchStreamingBoundary(managed);
+    }
     // Issue #2053: the session file now exists on disk (the repo already
     // upserted the listing index) — the next persisted listing must not
     // be served from a pre-create pass.
     invalidateListing();
-    notifyListeners();
-    return managed;
+    return _finishOpenSession(managed, selection, reacquire: false);
+  }
+
+  Future<void> _onCreatedSessionMaterialised(SessionMetadata metadata) async {
+    _leaseMetadata[metadata.id] = metadata;
+    if (!_leaseEligible(metadata.id) ||
+        _heldLeasePaths.containsKey(metadata.id)) {
+      return;
+    }
+    final managed = _sessions[metadata.id]!;
+    try {
+      await _acquireDriveLease(metadata);
+    } on SessionDrivenElsewhereException catch (error) {
+      await _attachLoadedSession(managed.service, metadata, error.lease);
+    }
   }
 
   /// Adds an existing [AgentService] as a managed session, making it active.
@@ -800,17 +1299,19 @@ final class FlutterSessionManager extends ChangeNotifier {
     DateTime? createdAt,
     DateTime? lastUpdatedAt,
   }) {
-    _sessions[id] = FlutterManagedSession(
+    _unwatchStreamingBoundary(id);
+    _retiredSessions.remove(id);
+    final managed = FlutterManagedSession(
       id: id,
       service: service,
       createdAt: createdAt,
       lastUpdatedAt: lastUpdatedAt,
     );
-    _activeId = id;
-    _rememberActive(id);
-    notifyListeners();
+    _sessions[id] = managed;
+    _watchStreamingBoundary(managed);
+    final selection = ++_selectionGeneration;
+    unawaited(_finishOpenSession(managed, selection, reacquire: false));
   }
-
   /// Re-keys the ACTIVE session slot to [newId] — the hosted equivalent
   /// of a session switch. The relay service adopts the SW's live session
   /// id on every session_new/session_open (from ANY surface, via the
@@ -844,23 +1345,22 @@ final class FlutterSessionManager extends ChangeNotifier {
     required FutureOr<AgentService> Function() serviceFactory,
   }) async {
     final selection = ++_selectionGeneration;
+    _retiredSessions.remove(metadata.id);
+    _leaseMetadata[metadata.id] = metadata;
     final existing = _sessions[metadata.id];
     if (existing != null) {
       debugPrint(
         '[fah][sessions] open ${metadata.id}: slot already loaded — '
         'activating',
       );
-      _activeId = metadata.id;
-      _rememberActive(metadata.id);
-      notifyListeners();
-      return existing;
+      return _finishOpenSession(existing, selection);
     }
     final pending = _openingSessions[metadata.id];
     if (pending != null) {
       debugPrint(
         '[fah][sessions] open ${metadata.id}: awaiting the in-flight open',
       );
-      return _finishOpenSession(await pending, selection);
+      return _finishOpenSession(await pending, selection, reacquire: false);
     }
     debugPrint(
       '[fah][sessions] open ${metadata.id}: not in memory — loading from '
@@ -873,7 +1373,11 @@ final class FlutterSessionManager extends ChangeNotifier {
     );
     _openingSessions[metadata.id] = opening;
     try {
-      return _finishOpenSession(await opening, selection);
+      return await _finishOpenSession(
+        await opening,
+        selection,
+        reacquire: false,
+      );
     } finally {
       if (identical(_openingSessions[metadata.id], opening)) {
         _openingSessions.remove(metadata.id);
@@ -897,11 +1401,28 @@ final class FlutterSessionManager extends ChangeNotifier {
     // exactly the file the budget exists for — SessionTooLargeException
     // is that fallback's guard, nothing else.
     final oversized = _tooLarge(metadata);
-    // Ownership lease (#428): a live lease means another host is
-    // DRIVING this session — refuse before any second writer exists.
-    await _acquireDriveLease(metadata);
+    // Ownership lease (#428): a live lease means another host is already
+    // DRIVING. Open the SAME ordinary AgentService chat in input-forwarding
+    // mode — no second writer, no separate viewer model, no popup.
+    SessionLease? runningOwner;
+    if (_isPerTurnDriveLease) {
+      runningOwner = await _liveForeignDriveLease(metadata);
+    } else {
+      try {
+        await _acquireDriveLease(metadata);
+      } on SessionDrivenElsewhereException catch (error) {
+        runningOwner = error.lease;
+      }
+    }
     final leaseMs = openWatch.elapsedMilliseconds;
     final service = await serviceFactory();
+    final owner = runningOwner;
+    if (owner != null) {
+      service.attachToRunningAgent(
+        input: _runningAgentInputFor(metadata, service.env),
+        owner: owner,
+      );
+    }
     final factoryMs = openWatch.elapsedMilliseconds - leaseMs;
     await debugOpenSessionGate?.call(metadata.id);
     try {
@@ -913,6 +1434,7 @@ final class FlutterSessionManager extends ChangeNotifier {
         'total=${openWatch.elapsedMilliseconds}ms',
       );
     } on Object catch (error) {
+      await _releaseDriveLeaseForId(metadata.id);
       if (!oversized) rethrow;
       debugPrint(
         '[fah][sessions] open ${metadata.id}: windowed open failed '
@@ -927,15 +1449,68 @@ final class FlutterSessionManager extends ChangeNotifier {
       createdAt: metadata.createdAt,
       lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
     );
-    _sessions[metadata.id] = managed;
+    if (!_leaseRetryDisposed && !_retiredSessions.contains(metadata.id)) {
+      _sessions[metadata.id] = managed;
+      _watchStreamingBoundary(managed);
+    }
     return managed;
   }
 
-  FlutterManagedSession _finishOpenSession(
-    FlutterManagedSession managed,
-    int selection,
+  Future<void> _attachLoadedSession(
+    AgentService service,
+    SessionMetadata metadata,
+    SessionLease owner,
+  ) async {
+    service.attachToRunningAgent(
+      input: _runningAgentInputFor(metadata, service.env),
+      owner: owner,
+    );
+    await service.loadSession(metadata);
+  }
+  SessionInputChannel _runningAgentInputFor(
+    SessionMetadata metadata,
+    ExecutionEnv inputEnv,
   ) {
-    if (selection == _selectionGeneration) {
+    final (root, slug) = sessionRootAndSlugForPath(
+      defaultRoot: sessionsRoot,
+      sessionPath: metadata.path,
+      fallbackCwd: metadata.cwd,
+    );
+    debugPrint(
+      '[fah][attach] ${metadata.id} input path=${metadata.path} '
+      'root=$root slug=$slug',
+    );
+    return FileSessionInputChannel(
+      repository: FileMessagingRepository(
+        env: inputEnv,
+        root: '$root/$slug/messages',
+      ),
+    );
+  }
+
+  Future<FlutterManagedSession> _finishOpenSession(
+    FlutterManagedSession managed,
+    int selection, {
+    bool reacquire = true,
+  }) async {
+    if (_leaseRetryDisposed) return managed;
+    var activate =
+        selection == _selectionGeneration &&
+        !_retiredSessions.contains(managed.id);
+    final metadata = _leaseMetadata[managed.id];
+    if (activate && reacquire && metadata != null && leaseStore != null) {
+      try {
+        activate = await _prepareSessionActivation(
+          managed,
+          metadata,
+          selection,
+        );
+      } on Object {
+        await _reconcileInactiveLeases();
+        rethrow;
+      }
+    }
+    if (activate && selection == _selectionGeneration) {
       _activeId = managed.id;
       _rememberActive(managed.id);
     } else {
@@ -944,8 +1519,234 @@ final class FlutterSessionManager extends ChangeNotifier {
         'newer selection owns the active session',
       );
     }
-    notifyListeners();
+    if (!_leaseRetryDisposed) notifyListeners();
+    await _reconcileInactiveLeases();
     return managed;
+  }
+
+  /// Resolves ownership BEFORE an already-loaded service becomes active.
+  /// A foreign owner keeps the service in forwarding mode. A successful
+  /// reacquisition of such a service performs a real reload, which rebuilds
+  /// the writer mailbox/inbox state instead of merely clearing a flag.
+  Future<bool> _prepareSessionActivation(
+    FlutterManagedSession managed,
+    SessionMetadata metadata,
+    int selection,
+  ) {
+    if (_isPerTurnDriveLease) {
+      return _preparePerTurnActivation(managed, metadata, selection);
+    }
+    return _prepareLeaseHandoffActivation(managed, metadata, selection);
+  }
+
+  bool _activationSuperseded(int selection) =>
+      selection != _selectionGeneration || _leaseRetryDisposed;
+
+  Future<bool> _preparePerTurnActivation(
+    FlutterManagedSession managed,
+    SessionMetadata metadata,
+    int selection,
+  ) async {
+    final service = managed.service;
+    final owner = await _liveForeignDriveLease(metadata);
+    if (_activationSuperseded(selection)) return false;
+    if (owner == null) {
+      return _activatePerTurnWriter(service, metadata, selection);
+    }
+    final sameForeignOwner =
+        service.isRunningAgentAttached &&
+        service.runningAgentOwner != null &&
+        service.runningAgentOwner!.bootId == owner.bootId;
+    if (sameForeignOwner) return true;
+    await _attachLoadedSession(service, metadata, owner);
+    return selection == _selectionGeneration;
+  }
+
+  Future<bool> _activatePerTurnWriter(
+    AgentService service,
+    SessionMetadata metadata,
+    int selection,
+  ) async {
+    if (service.isRunningAgentAttached) {
+      await service.reloadAsSessionWriter(metadata);
+    }
+    return selection == _selectionGeneration;
+  }
+
+  Future<bool> _prepareLeaseHandoffActivation(
+    FlutterManagedSession managed,
+    SessionMetadata metadata,
+    int selection,
+  ) async {
+    final id = managed.id;
+    final service = managed.service;
+    _leaseHandoffCounts[id] = (_leaseHandoffCounts[id] ?? 0) + 1;
+    try {
+      while (_leaseHandoffLoopActive(id, selection)) {
+        if (_heldLeasePaths.containsKey(id)) {
+          return _finishHeldLeaseActivation(service, metadata, selection);
+        }
+        final generation = _leaseGeneration(id);
+        final _LeaseDriveOutcome outcome;
+        try {
+          outcome = await _acquireDriveLease(metadata);
+        } on SessionDrivenElsewhereException catch (error) {
+          return await _handleForeignLeaseActivation(
+            error,
+            metadata,
+            service,
+            selection,
+          );
+        }
+        final result = await _applyLeaseOutcomeActivation(
+          outcome,
+          service,
+          metadata,
+          id,
+          generation,
+          selection,
+        );
+        if (result != null) return result;
+      }
+      return false;
+    } finally {
+      final remaining = (_leaseHandoffCounts[id] ?? 1) - 1;
+      if (remaining == 0) {
+        _leaseHandoffCounts.remove(id);
+      } else {
+        _leaseHandoffCounts[id] = remaining;
+      }
+    }
+  }
+
+  bool _leaseHandoffLoopActive(String id, int selection) =>
+      !_leaseRetryDisposed &&
+      selection == _selectionGeneration &&
+      !_retiredSessions.contains(id);
+
+  Future<bool> _finishHeldLeaseActivation(
+    AgentService service,
+    SessionMetadata metadata,
+    int selection,
+  ) async {
+    if (service.isRunningAgentAttached) {
+      await service.reloadAsSessionWriter(metadata);
+    }
+    return selection == _selectionGeneration;
+  }
+
+  Future<bool> _handleForeignLeaseActivation(
+    SessionDrivenElsewhereException error,
+    SessionMetadata metadata,
+    AgentService service,
+    int selection,
+  ) async {
+    if (_activationSuperseded(selection)) return false;
+    final previousOwner = service.runningAgentOwner;
+    final sameForeignOwner =
+        service.isRunningAgentAttached &&
+        previousOwner != null &&
+        previousOwner.host == error.lease.host &&
+        previousOwner.bootId == error.lease.bootId &&
+        previousOwner.pid == error.lease.pid;
+    if (sameForeignOwner) {
+      // Already a viewer attached to THIS owner: switching back to the
+      // row must be instant. Re-reading the whole transcript every
+      // activation made rapid session clicks take ~0.5s each.
+      service.attachToRunningAgent(
+        input: _runningAgentInputFor(metadata, service.env),
+        owner: error.lease,
+      );
+      return selection == _selectionGeneration;
+    }
+    // Ownership moved to a different foreign host (or this service was
+    // not attached yet): reload through the ordinary loader so the
+    // viewer follows the new writer.
+    await _attachLoadedSession(service, metadata, error.lease);
+    return selection == _selectionGeneration;
+  }
+
+  Future<bool?> _applyLeaseOutcomeActivation(
+    _LeaseDriveOutcome outcome,
+    AgentService service,
+    SessionMetadata metadata,
+    String id,
+    int generation,
+    int selection,
+  ) async {
+    switch (outcome) {
+      case _LeaseDriveOutcome.acquired:
+        if (_heldLeasePaths.containsKey(id)) {
+          return _finishHeldLeaseActivation(service, metadata, selection);
+        }
+        return null;
+      case _LeaseDriveOutcome.unenforced:
+        if (service.isRunningAgentAttached) {
+          await service.reloadAsSessionWriter(metadata);
+        }
+        return selection == _selectionGeneration;
+      case _LeaseDriveOutcome.invalidated:
+        // A close/reopen may have superseded the request we joined. Retry
+        // only when the lifecycle generation actually moved; otherwise a
+        // disposed/retired session falls out through the loop guard.
+        if (generation == _leaseGeneration(id)) return false;
+        return null;
+    }
+  }
+
+  /// Reconciles claims against the latest settled selection. Streaming work
+  /// is left alone here; its service listener waits for the final drain and
+  /// then calls the same guarded release path.
+  Future<void> _reconcileInactiveLeases() async {
+    if (_leaseRetryDisposed) return;
+    final ids = <String>{..._heldLeasePaths.keys, ..._leaseRetryAttempts.keys};
+    for (final id in ids) {
+      final managed = _sessions[id];
+      if (_leaseEligible(id) ||
+          _leaseHandoffCounts.containsKey(id) ||
+          (managed?.service.isStreaming ?? false)) {
+        continue;
+      }
+      await _releaseInactiveLeaseAfterIdle(id);
+    }
+  }
+
+  Future<void> _releaseInactiveLeaseAfterIdle(String sessionId) {
+    final pending = _leaseDrains[sessionId];
+    if (pending != null) return pending;
+    final drain = _drainInactiveLease(sessionId);
+    _leaseDrains[sessionId] = drain;
+    return drain.whenComplete(() {
+      if (identical(_leaseDrains[sessionId], drain)) {
+        _leaseDrains.remove(sessionId);
+      }
+      // A close/reopen may have replaced the claim while an older idle wait
+      // was away. Do not let that replacement strand without its own drain.
+      if (!_leaseRetryDisposed &&
+          !_leaseHandoffCounts.containsKey(sessionId) &&
+          !_leaseEligible(sessionId) &&
+          (_heldLeasePaths.containsKey(sessionId) ||
+              _leaseRetryAttempts.containsKey(sessionId))) {
+        unawaited(_releaseInactiveLeaseAfterIdle(sessionId));
+      }
+    });
+  }
+
+  Future<void> _drainInactiveLease(String sessionId) async {
+    final generation = _leaseGeneration(sessionId);
+    final managed = _sessions[sessionId];
+    if (managed != null) {
+      if (_activeId == sessionId || managed.service.isStreaming) return;
+      await managed.service.waitForIdle();
+    }
+    if (_leaseRetryDisposed ||
+        generation != _leaseGeneration(sessionId) ||
+        _leaseHandoffCounts.containsKey(sessionId) ||
+        _leaseEligible(sessionId) ||
+        (managed != null && managed.service.isStreaming)) {
+      return;
+    }
+    await _releaseDriveLeaseForId(sessionId);
   }
 
   /// Picks the persisted session to resume at boot, or null to mint a fresh
@@ -1039,12 +1840,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required Future<AgentService> Function() createFactory,
     required FutureOr<AgentService> Function() openFactory,
   }) async {
-    // The last ACTIVE session wins over the newest file: the user may have
-    // switched back to an older chat (or a fresh empty session may have been
-    // minted after it) — reopen the conversation they actually left.
     final lastActiveId = await _readLastActiveId();
-    // Cache the merged list once — findReusableSession also needs it,
-    // and a redundant list scans every app-owned and legacy directory.
     List<SessionMetadata>? cachedList;
     if (lastActiveId != null) {
       try {
@@ -1057,21 +1853,22 @@ final class FlutterSessionManager extends ChangeNotifier {
             '[fah][sessions] boot: resuming last active '
             '$lastActiveId (${cachedList.length} persisted)',
           );
-          return await openSession(
+          final opened = await _tryOpenBootCandidate(
             metadata,
             config: config,
-            serviceFactory: openFactory,
+            openFactory: openFactory,
+          );
+          if (opened != null) return opened;
+        } else {
+          debugPrint(
+            '[fah][sessions] boot: last active $lastActiveId is gone '
+            '(${cachedList.length} persisted) — picking reusable',
           );
         }
-        debugPrint(
-          '[fah][sessions] boot: last active $lastActiveId is gone '
-          '(${cachedList.length} persisted) — picking reusable',
-        );
       } on Object catch (error) {
-        // Unreadable list/load — fall through to the reusable pick.
         debugPrint(
           '[fah][sessions] boot: last active $lastActiveId failed to '
-          'list/load ($error) — picking reusable',
+          'list ($error) — picking reusable',
         );
       }
     } else {
@@ -1080,52 +1877,145 @@ final class FlutterSessionManager extends ChangeNotifier {
       );
     }
     final reusable = await findReusableSession(cachedSessionList: cachedList);
+    return _openReusableOrFresh(
+      reusable,
+      cachedList: cachedList,
+      config: config,
+      createFactory: createFactory,
+      openFactory: openFactory,
+    );
+  }
+
+  Future<FlutterManagedSession> _openReusableOrFresh(
+    SessionMetadata? reusable, {
+    required List<SessionMetadata>? cachedList,
+    required AgentConfig config,
+    required Future<AgentService> Function() createFactory,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
     if (reusable != null) {
-      if (_tooLarge(reusable)) {
+      if (!_tooLarge(reusable)) {
+        debugPrint(
+          '[fah][sessions] boot: reusable pick ${reusable.id} '
+          '(created ${reusable.createdAt.toLocal()})',
+        );
+        final opened = await _tryOpenBootCandidate(
+          reusable,
+          config: config,
+          openFactory: openFactory,
+        );
+        if (opened != null) return opened;
+      } else {
         debugPrint(
           '[fah][sessions] boot: reusable pick ${reusable.id} is '
           '${reusable.sizeBytes} bytes — over the load budget, creating '
           'a fresh session',
         );
-      } else {
-        debugPrint(
-          '[fah][sessions] boot: reusable pick ${reusable.id} '
-          '(created ${reusable.createdAt.toLocal()})',
-        );
-        try {
-          return await openSession(
-            reusable,
-            config: config,
-            serviceFactory: openFactory,
-          );
-        } on Object catch (error) {
-          // The session failed to load (corrupt file, storage error) — fall
-          // through to a fresh session rather than blocking the boot.
-          debugPrint(
-            '[fah][sessions] boot: reusable pick ${reusable.id} failed to '
-            'load ($error) — creating a fresh session',
-          );
-        }
       }
     } else {
-      debugPrint(
-        '[fah][sessions] boot: no reusable session '
-        '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
+      final late = await _openLateCloudSession(
+        config: config,
+        openFactory: openFactory,
       );
+      if (late != null) return late;
     }
+    debugPrint(
+      '[fah][sessions] boot: no reusable session '
+      '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
+    );
     return createSession(config: config, serviceFactory: createFactory);
   }
 
-  /// Switches the active session without aborting its run.
-  void switchTo(String sessionId) {
-    if (!_sessions.containsKey(sessionId)) return;
+  Future<FlutterManagedSession?> _openLateCloudSession({
+    required AgentConfig config,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
+    if (env is! HydratingEnv) return null;
+    final metadata = await _awaitLateSessions();
+    if (metadata == null) return null;
+    debugPrint(
+      '[fah][sessions] boot: cloud sessions arrived — resuming '
+      '${metadata.id} instead of creating fresh',
+    );
+    return _tryOpenBootCandidate(
+      metadata,
+      config: config,
+      openFactory: openFactory,
+    );
+  }
+
+  Future<FlutterManagedSession?> _tryOpenBootCandidate(
+    SessionMetadata metadata, {
+    required AgentConfig config,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
+    try {
+      return await openSession(
+        metadata,
+        config: config,
+        serviceFactory: openFactory,
+      );
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][sessions] boot: pick ${metadata.id} failed to load '
+        '($error) — creating a fresh session',
+      );
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  Future<SessionMetadata?> debugAwaitLateSessions({
+    Duration initialTimeout = const Duration(milliseconds: 6500),
+    Duration pollInterval = const Duration(milliseconds: 700),
+    Duration pollWindow = const Duration(seconds: 2),
+  }) => _awaitLateSessions(
+    initialTimeout: initialTimeout,
+    pollInterval: pollInterval,
+    pollWindow: pollWindow,
+  );
+
+  /// Waits for the first settled pull, then polls inside the remaining
+  /// two-second budget. The production cap is 8.5 seconds, below the 10s
+  /// boot watchdog; tests inject shorter durations without changing it.
+  Future<SessionMetadata?> _awaitLateSessions({
+    Duration initialTimeout = const Duration(milliseconds: 6500),
+    Duration pollInterval = const Duration(milliseconds: 700),
+    Duration pollWindow = const Duration(seconds: 2),
+  }) async {
+    try {
+      await (_driveSettled ?? _firstRemoteContent.future).timeout(
+        initialTimeout,
+      );
+    } on Object {
+      // A mount that never answers must not wedge the boot.
+    }
+    final deadline = DateTime.now().add(pollWindow);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(pollInterval);
+      List<SessionMetadata> list;
+      try {
+        list = await _listAcrossRoots();
+      } on Object {
+        continue;
+      }
+      if (list.isEmpty) continue;
+      final reusable = await findReusableSession(cachedSessionList: list);
+      if (reusable != null && !_tooLarge(reusable)) return reusable;
+    }
+    return null;
+  }
+
+  /// Switches the active session without aborting its run. The returned
+  /// future settles after ownership handoff and inactive idle-lease release;
+  /// background streaming sessions deliberately do not delay it.
+  Future<void> switchTo(String sessionId) async {
+    final managed = _sessions[sessionId];
+    if (managed == null) return;
     // Even selecting the already-active id is new intent: it must cancel the
     // activation rights of opens started before that click.
-    _selectionGeneration++;
-    if (_activeId == sessionId) return;
-    _activeId = sessionId;
-    _rememberActive(sessionId);
-    notifyListeners();
+    final selection = ++_selectionGeneration;
+    await _finishOpenSession(managed, selection);
   }
 
   /// Closes a session: aborts its run (if any), removes it from the manager,
@@ -1133,16 +2023,40 @@ final class FlutterSessionManager extends ChangeNotifier {
   ///
   /// When the active session is closed, the most recently created remaining
   /// Claims the ownership lease for a DRIVE-open of [metadata] (#428).
-  /// A live lease throws [SessionDrivenElsewhereException] — no takeover
-  /// exists; the caller opens the session as a viewer instead. Free or
+  /// A live lease throws [SessionDrivenElsewhereException] internally —
+  /// the loader opens the ordinary chat in input-forwarding mode. Free or
   /// expired: acquired (a dead owner is only noted in the sidecar
   /// history). Since #2138 every branch logs what fired (AC1), a
   /// publish/verify failure on an enforceable backend throws
   /// [LeaseRefusedException] (never a second writer), and a null store —
   /// possible only on web or a test-only construction now that every
   /// bootstrap wires [defaultLeaseStore] — proceeds but LOUDLY.
-  Future<void> _acquireDriveLease(SessionMetadata metadata) async {
+  bool get _isPerTurnDriveLease => leaseStore is DriveSessionLeaseStore;
+
+  /// Inspects the web drive lease without claiming it: a live foreign owner
+  /// (another tab/device currently running a turn) means this opener is a
+  /// viewer; an idle session has no claim at all under the per-turn model.
+  Future<SessionLease?> _liveForeignDriveLease(SessionMetadata metadata) async {
     final store = leaseStore;
+    if (store is! DriveSessionLeaseStore) return null;
+    final path = store.sidecarPath(metadata.path);
+    final found = await store.inspect(path);
+    final lease = found.lease;
+    debugPrint(
+      '[fah][lease] ${metadata.id}: inspect state=${found.state.name} '
+      'owner=${lease == null ? 'none' : '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt}'} '
+      'self=$_leaseBootId',
+    );
+    if (found.state != LeaseState.live || lease == null) return null;
+    if (lease.bootId == _leaseBootId) return null;
+    return lease;
+  }
+
+  Future<_LeaseDriveOutcome> _acquireDriveLease(
+    SessionMetadata metadata,
+  ) async {
+    final store = leaseStore;
+    _leaseMetadata[metadata.id] = metadata;
     if (store == null) {
       // #2138 (hole-1): enforcement is ABSENT here. Web = by design (E5);
       // anything else = a construction bug — never silent again.
@@ -1151,21 +2065,18 @@ final class FlutterSessionManager extends ChangeNotifier {
         'WITHOUT ownership enforcement'
         '${kIsWeb ? ' (web: no atomic publish, E5)' : ' (CONSTRUCTION BUG)'}',
       );
-      return;
+      return _LeaseDriveOutcome.unenforced;
     }
-    await _releasePreviousSingleProcessLease(store, metadata);
-    final result = await store.acquire(
-      sessionFilePath: metadata.path,
-      sessionId: metadata.id,
-      host: 'app',
-      bootId: _leaseBootId,
-      pid: appHostPid(),
-    );
+    if (_heldLeasePaths.containsKey(metadata.id)) {
+      return _LeaseDriveOutcome.acquired;
+    }
+    final result = await _requestDriveLease(metadata, store);
+    if (result == null) return _LeaseDriveOutcome.invalidated;
     switch (result) {
       case LeaseAcquired():
         debugPrint('[fah][lease] ${metadata.id}: acquired');
-        _heldLeasePath = store.sidecarPath(metadata.path);
-        _startLeaseHeartbeat();
+        _leaseRetryTimers.remove(metadata.id)?.cancel();
+        return _LeaseDriveOutcome.acquired;
       case LeaseBlocked(:final lease):
         debugPrint(
           '[fah][lease] ${metadata.id}: blocked — live owner '
@@ -1177,6 +2088,11 @@ final class FlutterSessionManager extends ChangeNotifier {
           '[fah][lease] ${metadata.id}: unenforced — no atomic publish '
           'backend (E5); driving without enforcement',
         );
+        // The drive registration lands AFTER boot, so a session resumed at
+        // start-up would never take its claim. Retry in the background
+        // until the claim is taken (or a foreign claim blocks it).
+        _scheduleDriveLeaseRetry(metadata);
+        return _LeaseDriveOutcome.unenforced;
       case LeaseRefused(:final reason):
         debugPrint(
           '[fah][lease] ${metadata.id}: REFUSED — lease store cannot '
@@ -1186,10 +2102,71 @@ final class FlutterSessionManager extends ChangeNotifier {
     }
   }
 
+  /// Single-flight network half of acquisition. A successful result is
+  /// installed exactly once, before any caller resumes; a close/dispose which
+  /// landed while the request was away instead awaits its release. This makes
+  /// a late retry harmless even when a new activation is already queued.
+  Future<LeaseAcquire?> _requestDriveLease(
+    SessionMetadata metadata,
+    SessionLeaseStore store,
+  ) {
+    final pending = _leaseAcquisitions[metadata.id];
+    if (pending != null) return pending;
+    final request = _performDriveLeaseRequest(metadata, store);
+    _leaseAcquisitions[metadata.id] = request;
+    return request.whenComplete(() {
+      if (identical(_leaseAcquisitions[metadata.id], request)) {
+        _leaseAcquisitions.remove(metadata.id);
+      }
+    });
+  }
+
+  Future<LeaseAcquire?> _performDriveLeaseRequest(
+    SessionMetadata metadata,
+    SessionLeaseStore store,
+  ) async {
+    final previousRelease = _leaseReleases[metadata.id];
+    if (previousRelease != null) {
+      try {
+        await previousRelease;
+      } on Object {
+        // Atomic acquire below remains the ownership authority.
+      }
+    }
+    if (_leaseRetryDisposed || _retiredSessions.contains(metadata.id)) {
+      return null;
+    }
+    final generation = _leaseGeneration(metadata.id);
+    await _releasePreviousSingleProcessLease(store, metadata);
+    if (_leaseRetryDisposed ||
+        _retiredSessions.contains(metadata.id) ||
+        generation != _leaseGeneration(metadata.id)) {
+      return null;
+    }
+    final result = await store.acquire(
+      sessionFilePath: metadata.path,
+      sessionId: metadata.id,
+      host: 'app',
+      bootId: _leaseBootId,
+      pid: appHostPid(),
+    );
+    if (result is! LeaseAcquired) return result;
+    final path = store.sidecarPath(metadata.path);
+    if (_leaseRetryDisposed ||
+        _retiredSessions.contains(metadata.id) ||
+        generation != _leaseGeneration(metadata.id)) {
+      await store.release(path, _leaseBootId);
+      return null;
+    }
+    _heldLeasePaths[metadata.id] = path;
+    _startLeaseHeartbeat();
+    return result;
+  }
+
   /// Releases only a previous single-process app's lease. Live CLI leases
   /// and other hosts remain strictly non-takeover ownership boundaries.
   Future<void> _releasePreviousSingleProcessLease(
-    FileSessionLeaseStore store,
+    SessionLeaseStore store,
     SessionMetadata metadata,
   ) async {
     if (!singleProcessAppHost()) return;
@@ -1212,27 +2189,259 @@ final class FlutterSessionManager extends ChangeNotifier {
     await store.release(path, previous.bootId);
   }
 
-  /// Keeps our lease live while the managed session is open (5s cadence,
-  /// inside the 15s staleness window).
-  void _startLeaseHeartbeat() {
-    _leaseTimer?.cancel();
-    _leaseTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      final path = _heldLeasePath;
-      final store = leaseStore;
-      if (path == null || store == null) return;
-      unawaited(store.heartbeat(path, _leaseBootId));
+  /// Background retries for a session whose claim could not be taken yet.
+  /// Each session has an independent retry timer and claim slot. A one-shot
+  /// timer is armed only after the previous acquire finishes, so slow network
+  /// calls cannot pile up every two seconds.
+  void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
+    if (leaseStore is! DriveSessionLeaseStore || _leaseRetryDisposed) return;
+    _stopDriveLeaseRetry(metadata.id);
+    _leaseRetryAttempts[metadata.id] = 0;
+    _scheduleNextDriveLeaseRetry(metadata, _leaseRetryInitialDelay);
+  }
+
+  @visibleForTesting
+  Future<SessionLease?> debugLiveForeignDriveLease(SessionMetadata metadata) =>
+      _liveForeignDriveLease(metadata);
+
+  @visibleForTesting
+  Future<void> debugOnDriveLeaseLost(String sessionId, SessionLease? lease) =>
+      _onDriveLeaseLost(sessionId, lease);
+
+  @visibleForTesting
+  void debugScheduleDriveLeaseRetry(SessionMetadata metadata) =>
+      _scheduleDriveLeaseRetry(metadata);
+
+  Duration _driveLeaseRetryDelayAfter(int attempts) {
+    final delay = _leaseRetryInitialDelay * (1 << attempts);
+    return delay >= _leaseRetryMaxDelay ? _leaseRetryMaxDelay : delay;
+  }
+
+  void _scheduleNextDriveLeaseRetry(SessionMetadata metadata, Duration delay) {
+    if (leaseStore is! DriveSessionLeaseStore ||
+        _leaseRetryDisposed ||
+        !_leaseRetryAttempts.containsKey(metadata.id) ||
+        _heldLeasePaths.containsKey(metadata.id)) {
+      return;
+    }
+    _leaseRetryTimers.remove(metadata.id)?.cancel();
+    _leaseRetryTimers[metadata.id] = Timer(delay, () {
+      _leaseRetryTimers.remove(metadata.id);
+      if (_leaseRetryInFlight.contains(metadata.id)) {
+        // A manual tick or a restarted schedule may still be running. Defer
+        // this timer rather than overlapping it or losing the retry chain.
+        _scheduleNextDriveLeaseRetry(metadata, delay);
+        return;
+      }
+      unawaited(debugDriveLeaseRetry(metadata));
     });
   }
 
-  /// Releases OUR lease (graceful close) and stops the heartbeat.
-  void _releaseDriveLease() {
+  /// One bounded retry tick, public only as a deterministic test seam.
+  @visibleForTesting
+  Future<void> debugDriveLeaseRetry(SessionMetadata metadata) async {
+    final store = leaseStore;
+    if (_leaseRetryDisposed || _leaseRetryInFlight.contains(metadata.id)) {
+      return;
+    }
+    final attempts = (_leaseRetryAttempts[metadata.id] ?? 0) + 1;
+    _leaseRetryAttempts[metadata.id] = attempts;
+    if (_driveLeaseRetryExhausted(metadata.id, attempts, store)) {
+      _stopDriveLeaseRetry(metadata.id);
+      return;
+    }
+    _leaseRetryInFlight.add(metadata.id);
+    try {
+      _leaseMetadata[metadata.id] = metadata;
+      final result = await _requestDriveLease(metadata, store!);
+      if (_driveLeaseRetryResultStale(result, metadata.id, attempts)) {
+        // The single-flight request has already discarded a late claim when
+        // close/dispose invalidated it. A merely restarted schedule may share
+        // its valid claim with activation and must not release that claim.
+        return;
+      }
+      await _applyDriveLeaseRetryResult(metadata, result!);
+      if (result is LeaseUnenforced) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
+    } on Object {
+      // Keep retrying until the budget runs out, unless stopped meanwhile.
+      if (!_leaseRetryDisposed &&
+          _leaseRetryAttempts[metadata.id] == attempts) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
+    } finally {
+      _leaseRetryInFlight.remove(metadata.id);
+    }
+  }
+
+  bool _driveLeaseRetryExhausted(
+    String sessionId,
+    int attempts,
+    SessionLeaseStore? store,
+  ) =>
+      attempts > _leaseRetryMaxAttempts ||
+      _heldLeasePaths.containsKey(sessionId) ||
+      store == null;
+
+  bool _driveLeaseRetryResultStale(
+    LeaseAcquire? result,
+    String sessionId,
+    int attempts,
+  ) =>
+      result == null ||
+      _leaseRetryDisposed ||
+      _leaseRetryAttempts[sessionId] != attempts;
+
+  Future<void> _applyDriveLeaseRetryResult(
+    SessionMetadata metadata,
+    LeaseAcquire result,
+  ) async {
+    switch (result) {
+      case LeaseAcquired():
+        await _applyAcquiredLeaseRetry(metadata);
+      case LeaseBlocked(:final lease):
+        await _applyBlockedLeaseRetry(metadata, lease);
+      case LeaseUnenforced():
+        break;
+      case LeaseRefused(:final reason):
+        debugPrint(
+          '[fah][lease] ${metadata.id}: retry refused (${reason.name})',
+        );
+        _stopDriveLeaseRetry(metadata.id);
+    }
+  }
+
+  Future<void> _applyAcquiredLeaseRetry(SessionMetadata metadata) async {
+    _stopDriveLeaseRetry(metadata.id);
+    final managed = _sessions[metadata.id];
+    if (managed != null && !_leaseEligible(metadata.id)) {
+      await _releaseDriveLeaseForId(metadata.id);
+      return;
+    }
+    if (managed != null && managed.service.isRunningAgentAttached) {
+      await managed.service.reloadAsSessionWriter(metadata);
+      if (!_leaseEligible(metadata.id)) {
+        await _releaseDriveLeaseForId(metadata.id);
+        return;
+      }
+    }
+    debugPrint(
+      '[fah][lease] ${metadata.id}: acquired on retry — viewer=${managed?.service.isRunningAgentAttached ?? false}',
+    );
+  }
+
+  Future<void> _applyBlockedLeaseRetry(
+    SessionMetadata metadata,
+    SessionLease lease,
+  ) async {
+    debugPrint(
+      '[fah][lease] ${metadata.id}: blocked on retry — owner '
+      '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt} '
+      'active=${_activeId == metadata.id} managed=${_sessions.containsKey(metadata.id)}',
+    );
+    final managed = _sessions[metadata.id];
+    final active = managed != null && _activeId == metadata.id;
+    if (active && !managed.service.isRunningAgentAttached) {
+      await _attachLoadedSession(managed.service, metadata, lease);
+    }
+    // A viewer must keep watching ownership: when the foreign owner
+    // dies (its heartbeat stops), the claim goes stale and THIS client
+    // can take over instead of staying a read-only viewer forever.
+    // Pending forwarded input from the viewer lane is then consumed
+    // by the inbox watcher after reloadAsSessionWriter.
+    if (active) {
+      _scheduleNextDriveLeaseRetry(metadata, const Duration(seconds: 15));
+    } else {
+      _stopDriveLeaseRetry(metadata.id);
+    }
+  }
+
+  void _stopDriveLeaseRetry(String sessionId) {
+    _leaseRetryTimers.remove(sessionId)?.cancel();
+    _leaseRetryAttempts.remove(sessionId);
+  }
+
+  void _startLeaseHeartbeat() {
+    if (_leaseTimer != null || _heldLeasePaths.isEmpty) return;
+    final store = leaseStore;
+    if (store == null) return;
+    _leaseTimer = Timer.periodic(sessionLeaseHeartbeatInterval(store), (_) {
+      final currentStore = leaseStore;
+      if (currentStore == null || _leaseRetryDisposed) return;
+      for (final entry in Map<String, String>.of(_heldLeasePaths).entries) {
+        // Loaded-but-inactive idle sessions and stale provisional opens no
+        // longer receive liveness. Only the active session and real
+        // background streams may keep ownership alive.
+        if (!_leaseEligible(entry.key)) continue;
+        unawaited(
+          currentStore.heartbeat(entry.value, _leaseBootId).then((beat) {
+            if (beat is LeaseBeatLost) {
+              unawaited(_onDriveLeaseLost(entry.key, beat.lease));
+            }
+          }, onError: (Object _) {}),
+        );
+      }
+    });
+  }
+
+  /// Demotes a tab whose claim was replaced (another tab/device took over
+  /// while this one was hidden/throttled): drop the local ownership and
+  /// become a viewer (or retry when the claim vanished).
+  Future<void> _onDriveLeaseLost(String sessionId, SessionLease? lease) async {
+    if (!_heldLeasePaths.containsKey(sessionId)) return;
+    final metadata = _leaseMetadata[sessionId];
+    await _releaseDriveLeaseForId(sessionId);
+    if (metadata == null || _leaseRetryDisposed) return;
+    if (lease != null) {
+      final managed = _sessions[sessionId];
+      if (managed != null) {
+        await _attachLoadedSession(managed.service, metadata, lease);
+      }
+    } else {
+      _scheduleDriveLeaseRetry(metadata);
+    }
+  }
+
+  /// Releases one run's lease without touching any other active session.
+  Future<void> _releaseDriveLeaseForId(String sessionId) async {
+    _leaseGenerations[sessionId] = _leaseGeneration(sessionId) + 1;
+    _stopDriveLeaseRetry(sessionId);
+    final path = _heldLeasePaths.remove(sessionId);
+    if (_heldLeasePaths.isEmpty) {
+      _leaseTimer?.cancel();
+      _leaseTimer = null;
+    }
+    final store = leaseStore;
+    if (path == null || store == null) return;
+    final release = store.release(path, _leaseBootId);
+    _leaseReleases[sessionId] = release;
+    try {
+      await release;
+    } finally {
+      if (identical(_leaseReleases[sessionId], release)) {
+        _leaseReleases.remove(sessionId);
+      }
+    }
+  }
+
+  void _releaseAllDriveLeases() {
+    for (final timer in _leaseRetryTimers.values) {
+      timer.cancel();
+    }
+    _leaseRetryTimers.clear();
+    _leaseRetryAttempts.clear();
     _leaseTimer?.cancel();
     _leaseTimer = null;
-    final path = _heldLeasePath;
-    _heldLeasePath = null;
-    final store = leaseStore;
-    if (path != null && store != null) {
-      unawaited(store.release(path, _leaseBootId));
+    final ids = <String>{..._heldLeasePaths.keys, ..._leaseAcquisitions.keys};
+    for (final id in ids) {
+      unawaited(_releaseDriveLeaseForId(id));
     }
   }
 
@@ -1242,25 +2451,63 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// teardown path, where no closeSession ever runs).
   @override
   void dispose() {
+    _leaseRetryDisposed = true;
+    for (final id in List<String>.of(_streamingBoundaryListeners.keys)) {
+      _unwatchStreamingBoundary(id);
+    }
     _externalContentSub?.cancel();
-    _releaseDriveLease();
+    _releaseAllDriveLeases();
+    _leaseMetadata.clear();
     super.dispose();
   }
 
-  /// session becomes active, or none if the manager is empty.
+  /// Closes a session: aborts its run (if any), removes it from the manager,
+  /// and optionally deletes the session file. When the active session
+  /// closes, its replacement is the first REMAINING LOADED session in fresh
+  /// persisted-listing order (never map insertion order), and the active
+  /// slot is claimed before the ownership handoff awaits the network.
   Future<void> closeSession(String sessionId, {bool deleteFile = false}) async {
+    final wasActive = _activeId == sessionId;
+    final selectionAtClose = _selectionGeneration;
+    _retiredSessions.add(sessionId);
+    _leaseMetadata.remove(sessionId);
+    _sawStreaming.remove(sessionId);
+    _unwatchStreamingBoundary(sessionId);
     final managed = _sessions.remove(sessionId);
-    if (managed == null) return;
-    if (_heldLeasePath != null) _releaseDriveLease();
+    if (managed == null) {
+      await _retireProvisionalClose(sessionId);
+      return;
+    }
     managed.service.abort();
+    // No other owner may acquire until our aborted run's final persist has
+    // drained; releasing first would reopen the two-writer window.
+    await managed.service.waitForIdle();
+    await _releaseDriveLeaseForId(sessionId);
+    final freshRows = await _closeSessionStorage(
+      sessionId,
+      managed,
+      deleteFile,
+    );
+    if (wasActive &&
+        _activeId == sessionId &&
+        selectionAtClose == _selectionGeneration) {
+      if (await _activateCloseFallback(freshRows)) return;
+    }
+    notifyListeners();
+    await _reconcileInactiveLeases();
+  }
+
+  Future<List<SessionMetadata>?> _closeSessionStorage(
+    String sessionId,
+    FlutterManagedSession managed,
+    bool deleteFile,
+  ) async {
+    List<SessionMetadata>? freshRows;
     if (deleteFile) {
       // Issue #2053 AC5: the listing cache is stale the moment the file
       // goes — the next load() must re-list, not share a pre-delete pass.
       invalidateListing();
       _sessionNameCache.remove(sessionId);
-      // E2 (issue #863): let the aborted run's final persist settle BEFORE
-      // the file disappears, or that persist recreates it as an orphan.
-      await managed.service.waitForIdle();
       // Resolve across ALL roots (issue #863 review): the session file may
       // live in a shared/App-Group root the single-root `_repo.list()`
       // misses — that miss read as "already gone" while the file survived.
@@ -1288,11 +2535,9 @@ final class FlutterSessionManager extends ChangeNotifier {
       // stale local listing must never read as success. Pinned to THIS
       // session's service: the slot is already removed, so `active` is
       // unreliable here.
-      final bool stillListed;
+      final List<SessionMetadata> survivingRows;
       try {
-        stillListed = (await _deleteAuthority(
-          managed.service,
-        )).any((m) => m.id == sessionId);
+        survivingRows = await _deleteAuthority(managed.service);
       } on Object catch (error) {
         // An unreachable listing can NEVER read as "gone" (review round
         // 2): fail the delete by name instead of assuming success.
@@ -1308,7 +2553,8 @@ final class FlutterSessionManager extends ChangeNotifier {
               'the delete',
         );
       }
-      if (stillListed) {
+      freshRows = survivingRows;
+      if (survivingRows.any((m) => m.id == sessionId)) {
         const failure = 'still in the session store after the delete';
         debugPrint(
           '[fah][sessions] delete: id=$sessionId outcome=failed ($failure)',
@@ -1327,11 +2573,31 @@ final class FlutterSessionManager extends ChangeNotifier {
       // A session nobody wrote to leaves no file behind.
       await managed.service.deleteSessionIfEmpty();
     }
-    if (_activeId == sessionId) {
-      _activeId = _sessions.isEmpty ? null : _sessions.keys.last;
-      _rememberActive(_activeId);
+    return freshRows;
+  }
+
+  Future<void> _retireProvisionalClose(String sessionId) async {
+    // Also retires a provisional disk open/retry which has not installed a
+    // slot yet. Its late acquisition observes the generation and releases.
+    await _releaseDriveLeaseForId(sessionId);
+  }
+
+  Future<bool> _activateCloseFallback(List<SessionMetadata>? freshRows) async {
+    final selection = ++_selectionGeneration;
+    final fallback = _pickLoadedFallback(freshRows);
+    if (fallback != null) {
+      // Claim the selection BEFORE the lease handoff await: the content
+      // area and sidebar highlight must both point at the replacement
+      // row, never at the deleted chat, while ownership settles.
+      _activeId = fallback.id;
+      _rememberActive(fallback.id);
+      notifyListeners();
+      await _finishOpenSession(fallback, selection);
+      return true;
     }
-    notifyListeners();
+    _activeId = null;
+    _rememberActive(null);
+    return false;
   }
 
   /// The listing authority a delete verifies against (issue #863 review):
@@ -1490,7 +2756,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required AgentConfig config,
     required Future<AgentService> Function() serviceFactory,
   }) async {
-    if (active != null) return;
+    if (active != null || _remoteFallbackSelecting) return;
     await createSession(config: config, serviceFactory: serviceFactory);
   }
 

@@ -50,6 +50,33 @@ void main() {
     });
 
     test(
+      'curl accepts combined boolean short flags from real shell commands',
+      () {
+        final plan = ParsedWebShellGet.curl([
+          '-sS',
+          '-o',
+          '/tmp/tool_probe.html',
+          'https://example.com/',
+        ], cwd: '/');
+        expect(plan.silent, isTrue);
+        expect(plan.outputFile, '/tmp/tool_probe.html');
+        expect(plan.url, Uri.parse('https://example.com/'));
+
+        final redirecting = ParsedWebShellGet.curl([
+          '-sSLf',
+          'https://example.com/',
+        ]);
+        expect(redirecting.silent, isTrue);
+        expect(redirecting.followRedirects, isTrue);
+        expect(redirecting.fail, isTrue);
+        expect(
+          () => ParsedWebShellGet.curl(['-sX', 'https://example.com']),
+          throwsA(isA<WebShellGetException>()),
+        );
+      },
+    );
+
+    test(
       'wget parses output, safe headers and timeout; redirects default on',
       () {
         final plan = ParsedWebShellGet.wget([

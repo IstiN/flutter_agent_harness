@@ -1245,4 +1245,67 @@ void main() {
       expect(minimaxVideoSizeRequest(' 1440x900 '), ('1080P', '8:5'));
     });
   });
+
+  group('speech container sniffing', () {
+    test('maps RIFF/OggS/fLaC magic to honest extensions', () {
+      expect(
+        MediaGateway.speechExtensionFor(
+          Uint8List.fromList('RIFF0000WAVE'.codeUnits),
+        ),
+        'wav',
+      );
+      expect(
+        MediaGateway.speechExtensionFor(
+          Uint8List.fromList('OggSxxxx'.codeUnits),
+        ),
+        'ogg',
+      );
+      expect(
+        MediaGateway.speechExtensionFor(
+          Uint8List.fromList('fLaCxxxx'.codeUnits),
+        ),
+        'flac',
+      );
+      expect(
+        MediaGateway.speechExtensionFor(Uint8List.fromList([0x49, 0x44, 0x33])),
+        'mp3',
+      );
+      expect(MediaGateway.speechExtensionFor(Uint8List(0)), 'mp3');
+      expect(
+        MediaGateway.speechExtensionFor(Uint8List.fromList('RIFF'.codeUnits)),
+        'mp3',
+      );
+      expect(
+        MediaGateway.speechExtensionFor(
+          Uint8List.fromList('RIFF00000001'.codeUnits),
+        ),
+        'wav',
+      );
+    });
+  });
+
+  test('managed speech alias saves the returned audio', () async {
+    final env = MemoryExecutionEnv();
+    final store = MediaModelsStore.inMemory();
+    await store.setOverride(
+      MediaSlot.audioTts,
+      const MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.test/v1',
+        modelId: 'aiin/aiin_speech',
+        apiKeyName: 'TTS_KEY',
+      ),
+    );
+    final client = http_testing.MockClient((request) async {
+      return http.Response.bytes([0x49, 0x44, 0x33, 1, 2, 3], 200);
+    });
+    final audio = await gateway(
+      env,
+      client,
+      store: store,
+    ).speak(text: 'hello', voice: 'Kore');
+    expect(audio.path, startsWith('generated/speech-'));
+    expect(audio.path, endsWith('.mp3'));
+    expect(audio.detail, contains('Kore'));
+  });
 }

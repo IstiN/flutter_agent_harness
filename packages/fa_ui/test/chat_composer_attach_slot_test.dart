@@ -171,6 +171,28 @@ void main() {
       expect(find.byIcon(Icons.mic_none), findsOneWidget);
     });
 
+    testWidgets('mid-run message is queued as steering without aborting the run', (
+      tester,
+    ) async {
+      final service = await pumpComposer(
+        tester,
+        hideMicWhenNotEmpty: true,
+        voiceInput: _AvailableVoiceInput(),
+      );
+      service.streaming = true;
+      // ignore: invalid_use_of_protected_member
+      service.notifyListeners();
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'follow up');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
+
+      expect(service.sentTexts, ['follow up']);
+      expect(service.abortCalls, 0);
+    });
+
     testWidgets('streaming with an empty field shows stop; tapping it '
         'aborts without sending', (tester) async {
       final service = await pumpComposer(

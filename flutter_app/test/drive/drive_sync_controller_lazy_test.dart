@@ -22,6 +22,7 @@ final class CountingProvider implements DriveSyncProvider {
   /// the unhandled-zone-error repro for the scheduled-arm review finding.
   Object? throwInList;
   Object? throwInUpload;
+  var failUploads = 0;
 
   final records = <String, Uint8List>{};
   final tombstones = <String>{};
@@ -95,6 +96,12 @@ final class CountingProvider implements DriveSyncProvider {
     uploadCalls++;
     final thrown = throwInUpload;
     if (thrown != null) throw thrown;
+    if (failUploads > 0) {
+      failUploads--;
+      return const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.transient, 'temporary outage'),
+      );
+    }
     records[r.path.absolute] = r.bytes;
     tombstones.remove(r.path.absolute);
     return DriveResult.ok(_item(r.path, r.bytes));
@@ -150,15 +157,19 @@ void main() {
   makeController({
     Duration flushDebounce = const Duration(milliseconds: 20),
     Duration pullInterval = const Duration(milliseconds: 30),
+    Duration retryDelay = const Duration(milliseconds: 20),
+    Future<DriveQuota> Function()? quotaReader,
+    double Function()? retryJitter,
   }) async {
     final provider = CountingProvider();
     final store = MemoryDriveSyncStore();
+    var operationIds = 0;
     final engine = DriveSyncEngine(
       provider: provider,
       store: store,
       env: MemoryExecutionEnv(),
       mode: DriveSyncMode.lazy,
-      operationId: () => 'op-ctrl-${store.hashCode}-${provider.uploadCalls}',
+      operationId: () => 'op-ctrl-${store.hashCode}-${++operationIds}',
     );
     final controller = DriveSyncController(
       engine: engine,
@@ -167,6 +178,9 @@ void main() {
       autoLoad: false,
       flushDebounce: flushDebounce,
       pullInterval: pullInterval,
+      retryDelay: retryDelay,
+      retryJitter: retryJitter,
+      quotaReader: quotaReader,
     );
     return (controller, engine, provider, store);
   }
@@ -225,6 +239,43 @@ void main() {
     },
   );
 
+  test(
+    'heartbeat and lease-only pulls never rebuild the session listing',
+    () async {
+      final (controller, _, provider, _) = await makeController();
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      var events = 0;
+      final sub = controller.contentPulled.listen((_) => events++);
+      addTearDown(sub.cancel);
+
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1);
+      final version = controller.contentVersion;
+
+      for (var i = 0; i < 6; i++) {
+        provider.records['/drive/sessions/chat.jsonl.lease.json'] = bytesOf(
+          'lease-$i',
+        );
+        provider.records['/drive/messages/chat_main/.heartbeat'] = bytesOf(
+          'heartbeat-$i',
+        );
+        await controller.pull();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'ephemeral sidecars must not rebuild chats');
+      expect(controller.contentVersion, version);
+
+      provider.records[testDrivePath.absolute] = bytesOf(
+        'real transcript edit',
+      );
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 2, reason: 'a real content edit still notifies');
+    },
+  );
+
   test('notifyFocus pulls once when signed in', () async {
     final (controller, _, provider, _) = await makeController();
     addTearDown(controller.dispose);
@@ -233,6 +284,214 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 5));
     expect(provider.listCalls, 1);
   });
+
+  test(
+    'unchanged periodic pulls do not reload Files or the open session',
+    () async {
+      final (controller, _, provider, store) = await makeController();
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      var events = 0;
+      final sub = controller.contentPulled.listen((_) => events++);
+      addTearDown(sub.cancel);
+
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'the first answer releases boot');
+      final version = controller.contentVersion;
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'same remote content is a no-op');
+      expect(controller.contentVersion, version);
+      expect(controller.lastPulledPaths, isEmpty);
+
+      final current = await store.load(testDriveScope.mountKey);
+      final timestampOnly = current.files[testDrivePath.absolute]!.copyWith(
+        lastSyncedAt: DateTime.utc(2030),
+      );
+      await store.save(
+        current.copyWith(
+          files: {...current.files, testDrivePath.absolute: timestampOnly},
+        ),
+        expectedStorageRevision: current.storageRevision,
+      );
+      await controller.refresh();
+      expect(
+        controller.contentVersion,
+        version,
+        reason: 'sync timestamps are metadata, not content changes',
+      );
+
+      provider.records['/drive/new-from-other-device.md'] = bytesOf('two');
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 2, reason: 'a real remote addition still notifies');
+      expect(controller.contentVersion, greaterThan(version));
+      expect(
+        controller.lastPulledPaths,
+        contains('/drive/new-from-other-device.md'),
+      );
+    },
+  );
+
+  test('unchanged periodic pulls and reloads do not refresh quota', () async {
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return const DriveQuota(used: 10, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+    provider.records[testDrivePath.absolute] = bytesOf('one');
+
+    await controller.refresh();
+    expect(quotaReads, 1, reason: 'the initial successful load reads once');
+    await controller.pull();
+    expect(quotaReads, 2, reason: 'the initial remote addition is real');
+    await controller.pull();
+    await controller.refresh();
+    expect(quotaReads, 2, reason: 'cursor/timestamp-only changes are no-ops');
+    expect(controller.quota!.used, 10);
+  });
+
+  test('local upload/delete captures do not refresh quota', () async {
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return const DriveQuota(used: 10, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+
+    await controller.refresh();
+    await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
+    await controller.enqueueDelete(testDrivePath);
+    expect(quotaReads, 1);
+    expect(provider.uploadCalls, 0);
+    expect(provider.deleteCalls, 0);
+  });
+
+  test(
+    'one real upload or delete refreshes quota once across flush+pull',
+    () async {
+      var used = 10;
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          return DriveQuota(used: used, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await controller.refresh();
+      await controller.enqueueUpload(testDrivePath, bytesOf('uploaded'));
+      used = 20;
+      await controller.synchronize();
+      expect(provider.uploadCalls, 1);
+      expect(quotaReads, 2);
+      expect(controller.quota!.used, 20);
+
+      await controller.enqueueDelete(testDrivePath);
+      expect(quotaReads, 2, reason: 'the delete is still only local');
+      used = 30;
+      await controller.synchronize();
+      expect(provider.deleteCalls, 1);
+      expect(quotaReads, 3);
+      expect(controller.quota!.used, 30);
+    },
+  );
+
+  test('a real remote content change refreshes quota once', () async {
+    var used = 10;
+    var quotaReads = 0;
+    final (controller, _, provider, _) = await makeController(
+      quotaReader: () async {
+        quotaReads++;
+        return DriveQuota(used: used, limit: 100);
+      },
+    );
+    addTearDown(controller.dispose);
+    provider.records[testDrivePath.absolute] = bytesOf('one');
+
+    await controller.pull();
+    expect(quotaReads, 1);
+    used = 20;
+    provider.records[testDrivePath.absolute] = bytesOf('remote edit');
+    await controller.pull();
+    expect(quotaReads, 2);
+    expect(controller.quota!.used, 20);
+    await controller.pull();
+    expect(quotaReads, 2);
+  });
+
+  test(
+    'a transient sync error reload keeps quota without another read',
+    () async {
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          return const DriveQuota(used: 10, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      await controller.pull();
+      expect(quotaReads, 1);
+
+      provider.throwInList = StateError('temporary listing failure');
+      await expectLater(controller.pull(), throwsA(isA<StateError>()));
+      expect(controller.lastError, isA<StateError>());
+      expect(quotaReads, 1);
+      expect(controller.quota!.used, 10);
+      provider.throwInList = null;
+      await controller.refresh();
+      expect(quotaReads, 1);
+    },
+  );
+
+  test(
+    'a quota read error keeps the last good value and does not retry a no-op',
+    () async {
+      var failQuota = false;
+      var quotaReads = 0;
+      final (controller, _, provider, _) = await makeController(
+        quotaReader: () async {
+          quotaReads++;
+          if (failQuota) throw StateError('quota unavailable');
+          return const DriveQuota(used: 10, limit: 100);
+        },
+      );
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      await controller.pull();
+      expect(controller.quota!.used, 10);
+
+      failQuota = true;
+      provider.records[testDrivePath.absolute] = bytesOf('remote edit');
+      await controller.pull();
+      expect(quotaReads, 2);
+      expect(controller.quota!.used, 10);
+      await controller.pull();
+      expect(quotaReads, 2, reason: 'an unchanged retry is still a no-op');
+    },
+  );
+
+  test(
+    'quota-less controller keeps quota null through every operation',
+    () async {
+      final (controller, _, _, _) = await makeController();
+      addTearDown(controller.dispose);
+      await controller.refresh();
+      await controller.pull();
+      await controller.enqueueUpload(testDrivePath, bytesOf('queued'));
+      await controller.flush();
+      expect(controller.quota, isNull);
+    },
+  );
 
   test(
     'IT-AUTH-1: signed out — zero network, writes queue, sign-in flushes (AC8)',
@@ -365,6 +624,60 @@ void main() {
     },
   );
 
+  test('a transient flush failure retries without another write', () async {
+    final (controller, engine, provider, _) = await makeController();
+    addTearDown(controller.dispose);
+    provider.failUploads = 1;
+
+    await controller.enqueueUpload(testDrivePath, bytesOf('one'));
+    controller.scheduleFlush();
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+
+    expect(provider.uploadCalls, 2, reason: 'first attempt failed, retry won');
+    final snapshot = await engine.store.load(testDriveScope.mountKey);
+    expect(snapshot.pending, isEmpty);
+    expect(
+      snapshot.files[testDrivePath.absolute]!.status,
+      DriveSyncStatus.synced,
+    );
+  });
+
+  test(
+    '37 transient FIFO operations drain to zero without starvation',
+    () async {
+      final (controller, engine, provider, _) = await makeController(
+        flushDebounce: const Duration(milliseconds: 1),
+        retryDelay: const Duration(milliseconds: 1),
+        retryJitter: () => 0,
+      );
+      addTearDown(controller.dispose);
+      provider.failUploads = 37;
+      final paths = [
+        for (var i = 0; i < 37; i++) DrivePath.parse('/drive/backlog/$i.txt'),
+      ];
+      for (var i = 0; i < paths.length; i++) {
+        await controller.enqueueUpload(paths[i], bytesOf('payload-$i'));
+      }
+      expect(controller.pendingCount, 37);
+      expect(controller.stateFor(paths.first).localRevision, '1');
+
+      controller.scheduleFlush();
+      var settled = await engine.store.load(testDriveScope.mountKey);
+      for (var i = 0; i < 150 && settled.pending.isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        settled = await engine.store.load(testDriveScope.mountKey);
+      }
+      expect(settled.pending, isEmpty);
+      expect(
+        provider.uploadCalls,
+        74,
+        reason: '37 transient failures + 37 commits',
+      );
+      expect(controller.pendingCount, 0);
+      expect(controller.lastError, isNull);
+    },
+  );
+
   test(
     'UT-TIMER-2: a failing initial pull keeps the periodic cadence alive',
     () async {
@@ -396,4 +709,56 @@ void main() {
       );
     },
   );
+
+  group('directory sync aggregation', () {
+    DriveFileState row(
+      DriveSyncStatus status, {
+      bool dirty = false,
+      DateTime? syncedAt,
+      String? details,
+    }) => DriveFileState(
+      collisionKey: 'collision',
+      localRevision: 3,
+      remoteRevision: 'remote-3',
+      status: status,
+      dirty: dirty,
+      providerDetails: details,
+      lastSyncedAt: syncedAt,
+    );
+
+    test('no tracked descendants and local-only rows stay local', () {
+      expect(
+        DriveSyncController.aggregateDriveDirectoryState(const []).status,
+        DriveSyncStatus.localOnly,
+      );
+      expect(
+        DriveSyncController.aggregateDriveDirectoryState([
+          row(DriveSyncStatus.localOnly),
+        ]).status,
+        DriveSyncStatus.localOnly,
+      );
+    });
+
+    test('synced folders are synced and expose the latest sync time', () {
+      final older = DateTime.utc(2026, 1, 1);
+      final newer = DateTime.utc(2026, 1, 2);
+      final state = DriveSyncController.aggregateDriveDirectoryState([
+        row(DriveSyncStatus.synced, syncedAt: older),
+        row(DriveSyncStatus.synced, syncedAt: newer),
+      ]);
+      expect(state.status, DriveSyncStatus.synced);
+      expect(state.lastSyncedAt, newer);
+      expect(state.remoteRevision, 'remote-3');
+    });
+
+    test('the dominant conflict carries dirty and provider details', () {
+      final state = DriveSyncController.aggregateDriveDirectoryState([
+        row(DriveSyncStatus.synced),
+        row(DriveSyncStatus.conflict, dirty: true, details: 'remote wins'),
+      ]);
+      expect(state.status, DriveSyncStatus.conflict);
+      expect(state.dirty, isTrue);
+      expect(state.providerDetails, 'remote wins');
+    });
+  });
 }

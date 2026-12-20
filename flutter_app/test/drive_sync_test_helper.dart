@@ -22,15 +22,20 @@ Future<DriveSyncController> makeDriveStatusController({
   required ExecutionEnv env,
   required DriveSyncStatus status,
   String details = 'provider detail',
+  DrivePath? path,
+  Future<DriveQuota> Function()? quotaReader,
+  bool autoResolve = false,
+  String? autoResolution,
 }) async {
   final store = MemoryDriveSyncStore();
   final scope = testDriveScope;
+  final drivePath = path ?? testDrivePath;
   final pending =
       status != DriveSyncStatus.synced && status != DriveSyncStatus.localOnly
       ? [
           DriveOperationRecord(
             operationId: 'op-golden-1',
-            path: testDrivePath,
+            path: drivePath,
             bytes: Uint8List.fromList('local'.codeUnits),
             sha256: cryptoSha256('local'.codeUnits),
             fingerprint: 'fingerprint',
@@ -43,8 +48,8 @@ Future<DriveSyncController> makeDriveStatusController({
       : const <DriveOperationRecord>[];
   final snapshot = DriveWorkspaceSnapshot.empty(scope.mountKey).copyWith(
     files: {
-      testDrivePath.absolute: DriveFileState(
-        collisionKey: testDrivePath.collisionKey,
+      drivePath.absolute: DriveFileState(
+        collisionKey: drivePath.collisionKey,
         localRevision: 2,
         localSha256: cryptoSha256('local'.codeUnits),
         remoteRevision: 'r1',
@@ -52,6 +57,7 @@ Future<DriveSyncController> makeDriveStatusController({
         status: status,
         dirty: status != DriveSyncStatus.synced,
         providerDetails: details,
+        autoResolution: autoResolution,
         lastSyncedAt: status == DriveSyncStatus.synced
             ? DateTime.utc(2026)
             : null,
@@ -65,11 +71,13 @@ Future<DriveSyncController> makeDriveStatusController({
       provider: NoopDriveProvider(),
       store: store,
       env: env,
+      autoResolve: autoResolve,
       now: () => DateTime.utc(2026),
     ),
     scope: scope,
     initialIdentity: testDriveIdentity,
     autoLoad: false,
+    quotaReader: quotaReader,
   );
   await controller.refresh();
   return controller;

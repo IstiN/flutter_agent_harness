@@ -350,7 +350,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(MediaSlotProviderPickerPage), findsOneWidget);
 
-    await tester.tap(find.text('AIN'));
+    // The single-provider picker shows the host name in both the page
+    // chrome and the provider row; the row is the later text node.
+    await tester.tap(find.text('AIN').last);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Model id'),

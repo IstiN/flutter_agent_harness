@@ -11,6 +11,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/clipboard_uploads.dart';
 import 'package:fa/services/upload.dart';
+import 'package:fa/services/web_camera_capture.dart';
 import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
@@ -31,6 +32,8 @@ class ChatComposer extends StatelessWidget {
     this.draftKey,
     this.draftStore,
     this.uploadPicker,
+    this.imagePickerFactory,
+    this.webCameraSessionFactory,
     this.asr,
     this.asrTranscriber,
     this.clipboardReader = readClipboardUploads,
@@ -57,6 +60,14 @@ class ChatComposer extends StatelessWidget {
   /// Defaults to the platform picker (`null` off the web → the entry is
   /// hidden); tests inject a fake.
   final UploadPicker? uploadPicker;
+
+  /// ImagePicker constructor for Gallery and native Camera. Web Camera never
+  /// calls this factory; tests inject a throwing fake to prove that boundary.
+  final ImagePicker Function()? imagePickerFactory;
+
+  /// Opens the package:web camera session. Null uses getUserMedia; tests
+  /// inject a fake stream/session with observable track cleanup.
+  final FaWebCameraSessionFactory? webCameraSessionFactory;
 
   /// Microphone backend for the voice-input button; `null` uses the
   /// platform service ([createAsrService]). Tests inject a fake.
@@ -122,10 +133,15 @@ class ChatComposer extends StatelessWidget {
                 ),
             ],
       galleryPicker: () => _pickImage(ImageSource.gallery),
-      // macOS has no camera through ImagePicker (it requires a
-      // cameraDelegate — only iOS/Android register one). Hide the
-      // camera entry on macOS so the picker doesn't throw.
-      cameraPicker: (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS)
+      // Web Camera is a real getUserMedia preview/capture flow. Gallery and
+      // File keep their existing pickers; native Camera keeps ImagePicker.
+      // macOS has no ImagePicker camera delegate, so its entry stays hidden.
+      cameraPicker: kIsWeb
+          ? () => showWebCameraCapture(
+              context,
+              sessionFactory: webCameraSessionFactory,
+            )
+          : defaultTargetPlatform == TargetPlatform.macOS
           ? null
           : () => _pickImage(ImageSource.camera),
       voiceInput: _AsrVoiceInput(
@@ -152,10 +168,9 @@ class ChatComposer extends StatelessWidget {
   /// The picker for gallery/camera images stays [ImagePicker] (existing
   /// REG surface — issue #1979 AC6); arbitrary files ride the native
   /// [UploadPicker] above.
-  static Future<List<fa_ui.FaChatUploadFile>> _pickImage(
-    ImageSource source,
-  ) async {
-    final picked = await ImagePicker().pickImage(source: source);
+  Future<List<fa_ui.FaChatUploadFile>> _pickImage(ImageSource source) async {
+    final picker = imagePickerFactory ?? ImagePicker.new;
+    final picked = await picker().pickImage(source: source);
     if (picked == null) return const [];
     final bytes = await picked.readAsBytes();
     return [
@@ -194,7 +209,10 @@ final class _AsrVoiceInput
   bool get isAvailable => _injectedAsr || asrPlatformSupported;
 
   @override
-  String? get unavailableReason => null;
+  String? get unavailableReason => kIsWeb
+      ? 'Microphone access is unavailable. Use HTTPS and allow microphone '
+            'access for this site in the browser, then try again.'
+      : null;
 
   @override
   Future<bool> get isConfigured async =>

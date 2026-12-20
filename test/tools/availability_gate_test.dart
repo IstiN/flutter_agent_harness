@@ -108,6 +108,7 @@ ToolAvailabilityResolution _resolution(Map<String, bool> tools) {
 }
 
 void main() {
+  _removeLateToolsContract();
   final toolsById = <String, List<AgentTool>>{
     'web_search': [_tool('web_search')],
     'bash': [_tool('bash')],
@@ -440,6 +441,23 @@ void main() {
       expect(toolResult.toolName, 'web_search');
       expect((toolResult.content.single as TextContent).text, 'web_search ok');
     });
+  });
+}
+
+void _removeLateToolsContract() {
+  test('removeLateTools drops empty families and unknown ids safely', () {
+    final gate = ToolAvailabilityGate(toolsById: <String, List<AgentTool>>{});
+    gate.adoptLateTools('acme', [
+      _tool('hostapi.acme.a'),
+      _tool('hostapi.acme.b'),
+    ]);
+    gate.removeLateTools('acme', ['hostapi.acme.a']);
+    expect(gate.hasFamily('acme'), isTrue);
+    gate.removeLateTools('acme', ['hostapi.acme.b']);
+    expect(gate.hasFamily('acme'), isFalse);
+    // Missing bucket/names maps: every lookup is null-safe.
+    gate.removeLateTools('missing', ['hostapi.missing.x']);
+    expect(gate.hasFamily('missing'), isFalse);
   });
 }
 

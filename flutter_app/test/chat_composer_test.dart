@@ -164,8 +164,8 @@ void main() {
     expect(service.isStreaming, isFalse);
   });
 
-  testWidgets('send while STREAMING interrupts the in-flight turn and the '
-      'follow-up gets its own run', (tester) async {
+  testWidgets('send while STREAMING rides the steering queue without aborting '
+      'the in-flight turn', (tester) async {
     final env = MemoryExecutionEnv();
     var call = 0;
     streams(Model model, dynamic context, {cancelToken}) {
@@ -199,16 +199,18 @@ void main() {
 
     await tester.runAsync(() async {
       await _typeAndSend(tester, 'actually, follow up');
-      for (var i = 0; i < 200 && (call < 2 || service.isStreaming); i++) {
+      for (var i = 0; i < 20; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
         await tester.pump();
       }
     });
     await tester.pump();
 
-    expect(call, 2);
-    expect(service.messages.last.role, 'assistant');
-    expect(service.messages.last.content, 'follow-up answer');
+    // Intentional steering contract (cda68500fc): no abort/dead-end; the
+    // follow-up sits in the steer queue until the current turn reaches a
+    // safe boundary.
+    expect(call, 1);
+    expect(service.pendingSteerTexts, contains('actually, follow up'));
   });
 
   group('multiline composer (Enter = newline, send = button / Ctrl+Enter)', () {

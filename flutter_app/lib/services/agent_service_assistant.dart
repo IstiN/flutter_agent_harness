@@ -12,11 +12,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
-
 import 'package:fa/l10n/l10n_ext.dart';
 import 'agent_service.dart';
-
 
 extension AgentServiceAssistant on AgentService {
   /// Internal: shared across the agent_service facade files.
@@ -161,7 +158,10 @@ extension AgentServiceAssistant on AgentService {
         ),
       );
     } else if (message.stopReason == StopReason.aborted) {
-      error = message.errorMessage ?? 'Run aborted';
+      final raw = message.errorMessage;
+      error = (raw == null || raw.toLowerCase().contains('abort'))
+          ? processL10n().errorRequestAborted
+          : raw;
     }
   }
 

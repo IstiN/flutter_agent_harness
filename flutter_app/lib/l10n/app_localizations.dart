@@ -1214,6 +1214,12 @@ abstract class AppLocalizations {
   /// **'{name} was the loaded model — it downloads again on next use.'**
   String cacheNoticeLoadedModel(Object name);
 
+  /// No description provided for @errorRequestAborted.
+  ///
+  /// In en, this message translates to:
+  /// **'Request was aborted'**
+  String get errorRequestAborted;
+
   /// No description provided for @chatAbortTooltip.
   ///
   /// In en, this message translates to:
@@ -1382,11 +1388,41 @@ abstract class AppLocalizations {
   /// **'Could not decode image'**
   String get filePreviewDecodeError;
 
+  /// No description provided for @filePreviewDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get filePreviewDownload;
+
+  /// No description provided for @filePreviewDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not download {name}'**
+  String filePreviewDownloadFailed(String name);
+
+  /// No description provided for @filePreviewDeleteConfirmation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {name}? This cannot be undone.'**
+  String filePreviewDeleteConfirmation(Object name);
+
+  /// No description provided for @filePreviewDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete {name}: {error}'**
+  String filePreviewDeleteFailed(Object name, Object error);
+
   /// No description provided for @filePreviewLoadError.
   ///
   /// In en, this message translates to:
   /// **'Could not load file'**
   String get filePreviewLoadError;
+
+  /// No description provided for @filePreviewNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is no longer available. Refresh the file list or close the preview.'**
+  String get filePreviewNotFound;
 
   /// No description provided for @filePreviewNoPreview.
   ///
@@ -3437,8 +3473,8 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSkillsTogglesHint.
   ///
   /// In en, this message translates to:
-  /// **'Enable or disable the skills that ship with Fa'**
-  String get settingsSkillsTogglesHint;
+  /// **'Enable or disable the skills that ship with {agentName}'**
+  String settingsSkillsTogglesHint(String agentName);
 
   /// No description provided for @skillsAccessAsk.
   ///
@@ -3511,6 +3547,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Decode chat image previews at full resolution. Off keeps the faster 600px downscale.'**
   String get settingsImagePreviewsHelper;
+
+  /// No description provided for @settingsTrajectoryLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Trajectory'**
+  String get settingsTrajectoryLabel;
+
+  /// No description provided for @settingsTrajectoryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture detailed model requests and tool activity for the trajectory viewer. Off stops new capture; existing data is kept.'**
+  String get settingsTrajectoryHint;
 
   /// No description provided for @settingsThemeLight.
   ///
@@ -4007,8 +4055,8 @@ abstract class AppLocalizations {
   /// No description provided for @toolsAvailabilityHint.
   ///
   /// In en, this message translates to:
-  /// **'Turn tools off or on for Fa — applies immediately, no restart.'**
-  String get toolsAvailabilityHint;
+  /// **'Turn tools off or on for {agentName} — applies immediately, no restart.'**
+  String toolsAvailabilityHint(String agentName);
 
   /// No description provided for @settingsRedaction.
   ///
@@ -4855,6 +4903,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Session expired — sign in again.'**
   String get networkSessionExpired;
+
+  /// Blocking host-session gate explanation shown after a terminal refresh rejection
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again to continue. You will return to this chat after authentication.'**
+  String get hostSessionExpiredBody;
+
+  /// Blocking host-session gate button that starts the host OAuth return flow
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again'**
+  String get hostSessionExpiredAction;
 
   /// Sign-in dialog login field label
   ///
@@ -6643,6 +6703,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Too large for drive'**
   String get driveStatusTooLarge;
+
+  /// No description provided for @settingsCategoryProvidersModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Providers & Models'**
+  String get settingsCategoryProvidersModels;
+
+  /// No description provided for @settingsCategoryUiTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'UI Theme'**
+  String get settingsCategoryUiTheme;
+
+  /// No description provided for @settingsCategoryAccountsSecrets.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts & Secrets'**
+  String get settingsCategoryAccountsSecrets;
+
+  /// No description provided for @settingsCategorySkillsTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Skills & Tools'**
+  String get settingsCategorySkillsTools;
+
+  /// No description provided for @settingsCategoryAgentConfig.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent Config'**
+  String get settingsCategoryAgentConfig;
+
+  /// No description provided for @settingsCategoryOthers.
+  ///
+  /// In en, this message translates to:
+  /// **'Others'**
+  String get settingsCategoryOthers;
 }
 
 class _AppLocalizationsDelegate

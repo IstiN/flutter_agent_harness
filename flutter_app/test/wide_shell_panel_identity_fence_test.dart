@@ -168,7 +168,7 @@ void main() {
     expect(embedded.unmounts, 0);
     // Unmount so the shell's timers dispose (teardown invariants).
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
   });
 
   testWidgets('the fence also fires on the sign-out/close path '
@@ -212,6 +212,6 @@ void main() {
     expect(state.panelMessages.registeredIds, isEmpty);
     // Unmount so the shell's timers dispose (teardown invariants).
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
   });
 }

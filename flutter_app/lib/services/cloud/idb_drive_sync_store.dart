@@ -5,6 +5,8 @@ import 'dart:js_interop_unsafe';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+import '../web_cpu/cpu_codec.dart';
+
 @JS('__fahDriveLoad')
 external JSPromise<JSObject?> _loadJs(String scopeKey);
 
@@ -19,6 +21,17 @@ external JSPromise<JSObject> _saveJs(
 /// remain injected; this class only persists account-scoped sync metadata and
 /// self-contained pending operations.
 final class IdbDriveSyncStore implements DriveSyncStore {
+  IdbDriveSyncStore({WebCpuCodec? cpuCodec})
+    : _cpuCodec = cpuCodec ?? WebCpuCodec();
+
+  final WebCpuCodec _cpuCodec;
+
+  // JSON offload is asynchronous. Chain saves so concurrent callers still
+  // reach the IndexedDB CAS in invocation order instead of allowing a small
+  // local encode to overtake a large worker encode. Errors do not poison the
+  // queue, and each individual CAS result keeps its original revision/error.
+  Future<void> _saveQueue = Future<void>.value();
+
   @override
   Future<DriveWorkspaceSnapshot> load(String scopeKey) async {
     final raw = (await _loadJs(scopeKey).toDart).dartify();
@@ -30,12 +43,35 @@ final class IdbDriveSyncStore implements DriveSyncStore {
   Future<DriveWorkspaceSnapshot> save(
     DriveWorkspaceSnapshot snapshot, {
     required int expectedStorageRevision,
+  }) {
+    final result = _saveQueue.then(
+      (_) => _saveSerialized(
+        snapshot,
+        expectedStorageRevision: expectedStorageRevision,
+      ),
+    );
+    _saveQueue = result.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {},
+    );
+    return result;
+  }
+
+  Future<DriveWorkspaceSnapshot> _saveSerialized(
+    DriveWorkspaceSnapshot snapshot, {
+    required int expectedStorageRevision,
   }) async {
     try {
+      // Leave pending-operation bytes typed until the codec: the worker
+      // Base64-encodes them too, while the default payloadJson() contract
+      // remains unchanged for the in-memory store and other callers.
+      final payloadJson = await _cpuCodec.encodeJson(
+        snapshot.payloadJson(base64EncodeBytes: false),
+      );
       final raw = (await _saveJs(
         snapshot.scopeKey,
         expectedStorageRevision,
-        jsonEncode(snapshot.payloadJson()),
+        payloadJson,
       ).toDart).dartify();
       return _decode(raw);
     } catch (error) {
@@ -44,6 +80,13 @@ final class IdbDriveSyncStore implements DriveSyncStore {
       }
       rethrow;
     }
+  }
+
+  /// Optional owner hook; idle cleanup also terminates a lazy worker when the
+  /// store has no lifecycle owner. Pending CAS writes finish before disposal.
+  Future<void> dispose() async {
+    await _saveQueue;
+    await _cpuCodec.dispose();
   }
 
   /// The `drive_store.js` CAS rejects with

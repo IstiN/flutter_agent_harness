@@ -11,6 +11,7 @@ import 'package:fa/services/skills_toggles_store.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa/ui/screens/skills_toggles_section.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/tools/builtin_tools.dart' as bt;
@@ -389,8 +390,10 @@ void main() {
 
   group('SkillsTogglesSection (settings)', () {
     Future<(AgentService, MemoryExecutionEnv)> pumpSection(
-      WidgetTester tester,
-    ) async {
+      WidgetTester tester, {
+      Locale? locale,
+      FaProductConfig productConfig = FaProductConfig.stock,
+    }) async {
       final env = MemoryExecutionEnv();
       // AgentService.create waits out a 5 s timeout around the bundled-skill
       // asset load, and that clock never advances inside the fake test zone
@@ -413,10 +416,14 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          locale: locale,
           theme: buildFahTheme(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(body: SkillsTogglesSection(service: service)),
+          home: ProductConfigScope(
+            productConfig: productConfig,
+            child: Scaffold(body: SkillsTogglesSection(service: service)),
+          ),
         ),
       );
       await pumpN();
@@ -435,6 +442,10 @@ void main() {
 
       final builtins = builtinSkills();
       expect(
+        find.text('Enable or disable the skills that ship with Fa'),
+        findsOneWidget,
+      );
+      expect(
         builtins.map((s) => s.name),
         containsAll(['create-goal', 'self-settings']),
       );
@@ -444,6 +455,27 @@ void main() {
         // One-line description under the name.
         expect(find.textContaining(skill.description), findsOneWidget);
       }
+    });
+
+    testWidgets('product agentName localizes the skills hint in Russian', (
+      tester,
+    ) async {
+      await pumpSection(
+        tester,
+        locale: const Locale('ru'),
+        productConfig: FaProductConfig.fromJson({
+          'productId': 'host',
+          'displayName': 'Host',
+          'agentName': 'Host Agent',
+          'featureFlags': <String>[],
+        }),
+      );
+
+      expect(
+        find.text('Включайте и отключайте навыки, встроенные в Host Agent'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('встроенные в Fa'), findsNothing);
     });
 
     testWidgets('flipping a row re-discovers live and persists', (

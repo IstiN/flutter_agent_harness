@@ -89,6 +89,7 @@ Future<TranscribeAudioConfig?> resolveTranscriptionSlotConfig(
     modelId: override.modelId,
     apiKey: key,
     baseUrl: override.baseUrl,
+    wire: override.wire,
   );
 }
 

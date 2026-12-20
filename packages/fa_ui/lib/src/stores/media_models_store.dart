@@ -70,6 +70,7 @@ final class MediaSlotOverride {
     this.useMainConnection = false,
     this.unsupported = false,
     this.keyless = false,
+    this.wire = TranscriptionWire.whisperMultipart,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -84,6 +85,7 @@ final class MediaSlotOverride {
         useMainConnection: json['useMainConnection'] == true,
         unsupported: json['unsupported'] == true,
         keyless: json['keyless'] == true,
+        wire: transcriptionWireFromName(json['wire']),
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -128,6 +130,10 @@ final class MediaSlotOverride {
   /// interpretation (a null [apiKeyName] inherits the main key).
   final bool keyless;
 
+  /// Transcription request dialect. Persisted only for the non-default
+  /// chat-completions transport so existing stores remain byte-stable.
+  final TranscriptionWire wire;
+
   /// JSON form persisted in the store file; absent fields stay absent.
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
@@ -139,6 +145,7 @@ final class MediaSlotOverride {
     if (useMainConnection) 'useMainConnection': true,
     if (unsupported) 'unsupported': true,
     if (keyless) 'keyless': true,
+    if (wire != TranscriptionWire.whisperMultipart) 'wire': wire.wireName,
   };
 
   @override
@@ -160,6 +167,7 @@ final class MediaEndpoint {
     required this.fromOverride,
     this.voice,
     this.keyless = false,
+    this.wire = TranscriptionWire.whisperMultipart,
   });
 
   /// Provider adapter kind (usable media endpoints are
@@ -191,6 +199,9 @@ final class MediaEndpoint {
   /// The slot override's default voice (TTS only); null when the override
   /// sets none or the endpoint came from the main connection.
   final String? voice;
+
+  /// Transcription request dialect; irrelevant to other media slots.
+  final TranscriptionWire wire;
 }
 
 /// The main connection's endpoint details, supplied by the caller (built
@@ -380,6 +391,7 @@ class MediaModelsStore extends ChangeNotifier {
         fromOverride: true,
         voice: override.voice,
         keyless: override.keyless,
+        wire: override.wire,
       ),
     );
   }
@@ -407,6 +419,7 @@ class MediaModelsStore extends ChangeNotifier {
       fromOverride: endpoint.fromOverride,
       voice: endpoint.voice,
       keyless: endpoint.keyless,
+      wire: endpoint.wire,
     );
   }
 

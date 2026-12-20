@@ -8,6 +8,7 @@ import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/agent_service_office_readiness.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_ui/fa_ui.dart' as faui;
 import 'package:flutter/material.dart';
 
@@ -70,7 +71,17 @@ class ToolsAvailabilitySection extends StatelessWidget {
       listenable: pulse == null ? service : Listenable.merge([service, pulse]),
       builder: (context, _) {
         final availability = service.toolAvailability;
-        final ids = availability.keys.toList()..sort();
+        final hideUnavailable = ProductConfigScope.of(
+          context,
+        ).settingsHideUnavailableTools;
+        final ids =
+            availability.keys
+                .where(
+                  (id) =>
+                      !hideUnavailable || availability[id]!.capabilityPresent,
+                )
+                .toList()
+              ..sort();
         return SettingsGroup(
           // One card per section: header row inside, tool rows on the
           // card's 16pt insets with interleaved hairlines.
@@ -89,9 +100,12 @@ class ToolsAvailabilitySection extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       Text(
-                        context.l10n.toolsAvailabilityHint,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: tokens.ink2),
+                        context.l10n.toolsAvailabilityHint(
+                          ProductConfigScope.of(context).agentName,
+                        ),
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: tokens.ink2),
                       ),
                     ],
                   ),

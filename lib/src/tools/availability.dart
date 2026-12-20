@@ -71,6 +71,7 @@ const knownToolIds = <String>{
   'rewind',
   'generate_image',
   'generate_video',
+  'model_docs',
   'inspect_image',
   'transcribe_audio',
   'dap',
@@ -176,6 +177,7 @@ const coreToolFamilies = <String, Set<String>>{
   'decide': {'decide'},
   'generate_image': {'generate_image'},
   'generate_video': {'generate_video'},
+  'model_docs': {'model_docs'},
   'transcribe_audio': {'transcribe_audio'},
   'inspect_image': {'inspect_image'},
   'browser': {
@@ -229,10 +231,22 @@ final _toolIdByName = <String, String>{
       name: name == id || coreToolFamilies.containsKey(name) ? name : id,
 };
 
+final _hostApiToolNamePattern = RegExp(
+  r'^hostapi\.([a-z][a-z0-9_]{0,31})\.[a-z0-9_]+$',
+);
+
 /// The availability id gating [toolName], or null when the name is
 /// outside every host-agnostic family (unknown names, host-specific
-/// tools, dynamic MCP tools).
-String? toolAvailabilityIdOf(String toolName) => _toolIdByName[toolName];
+/// tools, dynamic MCP tools). Swagger host tools use
+/// `hostapi.<namespace>.<operation>`: their namespace is the dynamic
+/// family id, so `others` groups them and one user toggle governs the
+/// whole generated surface without a hard-coded operation list.
+String? toolAvailabilityIdOf(String toolName) {
+  final direct = _toolIdByName[toolName];
+  if (direct != null) return direct;
+  final host = _hostApiToolNamePattern.firstMatch(toolName);
+  return host?.group(1);
+}
 
 /// Prefix of the flattened per-server MCP keys (`mcp:<server>`).
 const _mcpPrefix = 'mcp:';
@@ -331,34 +345,56 @@ final class ToolsConfig {
 Map<String, bool> _parseToolsEntries(Map<Object?, Object?> node) {
   final tools = <String, bool>{};
   for (final entry in node.entries) {
-    final key = entry.key;
-    if (key is! String) {
-      throw ConfigException(
-        '"tools" keys must be strings, got: ${key.runtimeType}',
-      );
-    }
-    final value = entry.value;
-    if (key == 'mcp' && value is Map) {
-      for (final serverEntry in value.entries) {
-        final server = serverEntry.key;
-        if (server is! String) {
-          throw ConfigException(
-            '"tools.mcp" keys must be strings, got: ${server.runtimeType}',
-          );
-        }
-        if (serverEntry.value is! bool) {
-          throw ConfigException('"tools.mcp.$server" must be a boolean');
-        }
-        tools['$_mcpPrefix$server'] = serverEntry.value as bool;
-      }
-      continue;
-    }
-    if (value is! bool) {
-      throw ConfigException('"tools.$key" must be a boolean');
-    }
-    tools[key] = value;
+    _parseToolEntry(entry, tools);
   }
   return tools;
+}
+
+void _parseToolEntry(
+  MapEntry<Object?, Object?> entry,
+  Map<String, bool> tools,
+) {
+  final key = entry.key;
+  if (key is! String) {
+    throw ConfigException(
+      '"tools" keys must be strings, got: ${key.runtimeType}',
+    );
+  }
+  final value = entry.value;
+  if ((key == 'webFetch' || key == 'webSearch') && value is Map) {
+    _validateWebToolEntry(key, value);
+    return;
+  }
+  if (key == 'mcp' && value is Map) {
+    _parseMcpEntries(value, tools);
+    return;
+  }
+  if (value is! bool) {
+    throw ConfigException('"tools.$key" must be a boolean');
+  }
+  tools[key] = value;
+}
+
+void _validateWebToolEntry(String key, Map<Object?, Object?> value) {
+  final url = value['url'];
+  if (url is! String || url.trim().isEmpty) {
+    throw ConfigException('"tools.$key.url" must be a non-empty string');
+  }
+}
+
+void _parseMcpEntries(Map<Object?, Object?> value, Map<String, bool> tools) {
+  for (final serverEntry in value.entries) {
+    final server = serverEntry.key;
+    if (server is! String) {
+      throw ConfigException(
+        '"tools.mcp" keys must be strings, got: ${server.runtimeType}',
+      );
+    }
+    if (serverEntry.value is! bool) {
+      throw ConfigException('"tools.mcp.$server" must be a boolean');
+    }
+    tools['$_mcpPrefix$server'] = serverEntry.value as bool;
+  }
 }
 
 /// A tool family's host-side capability: whether the current platform/wiring
@@ -410,11 +446,13 @@ final class ResolvedToolAvailability {
 
 /// The full resolution of every known tool id against a scope stack.
 final class ToolAvailabilityResolution {
-  /// Decision per known id — covers every id in [knownToolIds], including
-  /// ids the host does not wire (those are absent `not wired by this host`).
+  /// Decision per resolvable id — every id in [knownToolIds], plus dynamic
+  /// families supplied in the capability floor (such as a hostapi namespace),
+  /// including ids the host does not wire (absent `not wired by this host`).
   final Map<String, ResolvedToolAvailability> byId;
 
-  /// Config ids outside [knownToolIds] (non-fatal; the caller warns).
+  /// Config ids outside [knownToolIds] and the dynamic capability ids
+  /// (non-fatal; the caller warns).
   final Set<String> unknownIds;
 
   /// Per-server MCP availability (keyed without the `mcp:` prefix): the
@@ -489,12 +527,19 @@ ToolAvailabilityResolution resolveToolAvailability({
   Set<String> conditionalNames = const {},
   Iterable<String> mcpServerIds = const [],
 }) {
+  // Capability ids extend the static taxonomy with dynamic families (for
+  // example hostapi.<namespace>.* tools). Their ids must participate in
+  // intent collection and byId resolution together: otherwise a persisted
+  // namespace toggle stays "unknown" and the gate's default-on fallback
+  // makes the late family impossible to disable.
+  final resolvableIds = <String>{...knownToolIds, ...capabilities.keys};
   final (:intent, :intentScope, :unknownIds, :mcpServers) = _collectToolIntents(
     scopes,
+    resolvableIds,
   );
 
   final byId = <String, ResolvedToolAvailability>{
-    for (final id in knownToolIds)
+    for (final id in resolvableIds)
       id: _resolveKnownTool(id, capabilities[id], intent, intentScope),
   };
 
@@ -679,7 +724,10 @@ typedef _ToolIntents = ({
 
 /// Flattens the scope stack (shallow→deep; the deepest mention wins) into
 /// per-tool intents, separating MCP server overrides and unknown ids.
-_ToolIntents _collectToolIntents(List<ToolScopeToolsConfigPair> scopes) {
+_ToolIntents _collectToolIntents(
+  List<ToolScopeToolsConfigPair> scopes,
+  Set<String> resolvableIds,
+) {
   final intent = <String, bool>{};
   final intentScope = <String, ToolScope>{};
   final unknownIds = <String>{};
@@ -688,7 +736,7 @@ _ToolIntents _collectToolIntents(List<ToolScopeToolsConfigPair> scopes) {
     for (final MapEntry(key: id, value: enabled) in config.tools.entries) {
       if (id.startsWith(_mcpPrefix)) {
         mcpServers[id.substring(_mcpPrefix.length)] = enabled;
-      } else if (knownToolIds.contains(id)) {
+      } else if (resolvableIds.contains(id)) {
         intent[id] = enabled;
         intentScope[id] = scope;
       } else {

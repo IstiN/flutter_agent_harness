@@ -73,42 +73,6 @@ class CliSessionPresence extends ChangeNotifier {
   }
 }
 
-/// The app-side attach transport bundle: the event source (transcript
-/// tail) and the input channel (user input to the owning CLI). Built over
-/// the same env/root as the session repo; interfaces all the way so a
-/// network impl drops in later.
-class SessionAttachTransport {
-  SessionAttachTransport({required this.events, required this.input});
-
-  final SessionEventSource events;
-  final SessionInputChannel input;
-
-  /// Stops the transcript watch — the event source releases its pollers
-  /// (#2138: an attached view that detaches must not tail forever).
-  Future<void> dispose() => events.dispose();
-}
-
-/// Builds the file-backed attach transport: tails the session JSONL
-/// read-only and sends user input through the messaging fabric colocated
-/// with the sessions ([cwdSlug] is the encoded cwd both the CLI and the
-/// app derive from the session's cwd).
-SessionAttachTransport fileAttachTransport({
-  required ExecutionEnv env,
-  required String sessionsRoot,
-  required String cwdSlug,
-  required Future<String?> Function(String sessionId) resolvePath,
-}) {
-  return SessionAttachTransport(
-    events: FileSessionEventSource(env: env, resolvePath: resolvePath),
-    input: FileSessionInputChannel(
-      repository: FileMessagingRepository(
-        env: env,
-        root: '$sessionsRoot/$cwdSlug/messages',
-      ),
-    ),
-  );
-}
-
 /// The sessions root and cwd slug a session's fabric mailboxes live under,
 /// derived from the session JSONL path: `<root>/<slug>/<file>.jsonl`.
 ///
@@ -127,6 +91,13 @@ StringStringPair sessionRootAndSlugForPath({
   if (parsed == null) {
     return (defaultRoot, encodeSessionCwd(fallbackCwd));
   }
+  final (root, slug) = parsed;
+  String normalizeRoot(String value) => value.replaceAll(RegExp(r'/+'), '/');
+  if (normalizeRoot(root) == normalizeRoot(defaultRoot)) {
+    // Preserve the manager's exact root spelling (`//sessions` in the web
+    // sandbox): FileMessagingRepository.peek uses it verbatim.
+    return (defaultRoot, slug);
+  }
   return parsed;
 }
 
@@ -135,7 +106,14 @@ StringStringPair sessionRootAndSlugForPath({
 /// back to the default root plus the encoded cwd).
 StringStringPair? sessionRootAndSlugFromPath(String? path) {
   if (path == null || path.isEmpty) return null;
-  return _parseSessionRootSlug(path);
+  // HydratingEnv exposes the backing `/drive/sessions/...` path, while the
+  // running agent's messaging fabric always lives at `/sessions/...`.
+  final sandboxPath = path == '/drive'
+      ? '/'
+      : path.startsWith('/drive/')
+      ? path.substring('/drive'.length)
+      : path;
+  return _parseSessionRootSlug(sandboxPath);
 }
 
 StringStringPair? _parseSessionRootSlug(String path) {

@@ -325,7 +325,7 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: master
+      ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
       resolved-ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
       url: "https://github.com/GitJournal/dart-git.git"
     source: git
@@ -1102,10 +1102,10 @@ packages:
     dependency: "direct main"
     description:
       name: js_widget_runtime
-      sha256: "2e1555023a5d6b905d4c33bc48a461ed9dea1bf85434aa4cde9d76b3d7017d8b"
+      sha256: b508403158fd7d8afefb4acb377af99f6426521c486ae5e74f21d5979b77a621
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.208"
+    version: "0.4.213"
   json_annotation:
     dependency: transitive
     description:
@@ -1394,6 +1394,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.8"
+  pointer_interceptor:
+    dependency: "direct main"
+    description:
+      name: pointer_interceptor
+      sha256: adf7a637f97c077041d36801b43be08559fd4322d2127b3f20bb7be1b9eebc22
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.3+7"
   pointycastle:
     dependency: "direct main"
     description:

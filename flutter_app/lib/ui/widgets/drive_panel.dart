@@ -124,7 +124,7 @@ final class _DrivePanelView extends StatelessWidget {
             colors: colors,
           ),
         if (controller.quota != null)
-          _DriveQuotaBar(quota: controller.quota!, colors: colors),
+          DriveQuotaBar(quota: controller.quota!, colors: colors),
         if (controller.loading && entries.isEmpty)
           const Expanded(
             child: Center(
@@ -258,17 +258,24 @@ final class _DriveBanner extends StatelessWidget {
   }
 }
 
-final class _DriveQuotaBar extends StatelessWidget {
-  const _DriveQuotaBar({required this.quota, required this.colors});
+/// Shared Drive used-space meter for the Drive panel and Files sync band.
+final class DriveQuotaBar extends StatelessWidget {
+  const DriveQuotaBar({
+    required this.quota,
+    required this.colors,
+    this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    super.key,
+  });
 
   final DriveQuota quota;
   final FahColors colors;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: padding,
       child: Column(
         key: const ValueKey('driveQuotaBar'),
         crossAxisAlignment: CrossAxisAlignment.start,

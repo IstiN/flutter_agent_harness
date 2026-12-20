@@ -8,10 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/provider_registry.dart';
+import 'package:fa/ui/screens/dap_settings_page.dart';
 import 'package:fa/ui/screens/settings.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa/ui/screens/tools_availability_section.dart';
 import 'package:fa/ui/widgets/approval_ui.dart';
+import 'package:fa/ui/widgets/github_account_section.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaButton, FaSwitch, FahErrorCopyButton, ProviderEditorPage;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -52,18 +55,37 @@ void main() {
     AgentService? service,
     ProviderRegistry? registry,
     LauncherLayoutStore? layoutStore,
+    FaProductConfig productConfig = FaProductConfig.stock,
+    bool? isWeb,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: SettingsScreen(
-          service: service,
-          registry: registry,
-          layoutStore: layoutStore,
+        home: ProductConfigScope(
+          productConfig: productConfig,
+          child: SettingsScreen(
+            service: service,
+            registry: registry,
+            layoutStore: layoutStore,
+            isWeb: isWeb,
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  FaProductConfig hostOnlyConfig() => FaProductConfig.fromJson({
+    'productId': 'host',
+    'displayName': 'Host',
+    'featureFlags': <String>[],
+    'apiEndpoint': 'https://api.example.com/v1',
+    'channels': 'host-only',
+    'hostConnection': {
+      'baseUrl': 'https://api.example.com/v1',
+      'sessionBridge': {'storage': 'localStorage', 'key': 'host_session'},
+      'defaultModel': 'host/model',
+    },
+  });
 
   group('no-service add-provider CTA', () {
     testWidgets('shows when there is no service and no saved provider', (
@@ -190,6 +212,30 @@ void main() {
       // The provider-queue editor lives on the Models page (issue #693),
       // not at the top level anymore.
       expect(find.byType(ProviderQueueSection), findsNothing);
+    });
+
+    testWidgets('legacy host-only web hides network and CLI/welcome rows; '
+        'stock web retains them', (tester) async {
+      final service = fakeService();
+      await service.initialize();
+      await pumpScreen(
+        tester,
+        service: service,
+        productConfig: hostOnlyConfig(),
+        isWeb: true,
+      );
+
+      expect(find.byType(DapHubSection), findsNothing);
+      expect(find.byType(CliOnlySettingsSection), findsNothing);
+      expect(find.byType(OnboardingReplaySection), findsNothing);
+      expect(find.byType(GithubAccountSection), findsOneWidget);
+      expect(find.byType(ApprovalModeSelector), findsOneWidget);
+      expect(find.byType(DebugLogsSection), findsOneWidget);
+
+      await pumpScreen(tester, service: service, isWeb: true);
+      expect(find.byType(DapHubSection), findsOneWidget);
+      expect(find.byType(CliOnlySettingsSection), findsOneWidget);
+      expect(find.byType(OnboardingReplaySection), findsOneWidget);
     });
 
     testWidgets(

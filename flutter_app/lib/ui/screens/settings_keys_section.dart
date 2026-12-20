@@ -15,6 +15,7 @@ import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/session_keys_store.dart';
 import 'package:fa/ui/screens/settings_key_dialogs.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 
 import 'settings.dart';
 
@@ -44,33 +45,43 @@ class KeysSection extends StatelessWidget {
     final tokens = faui.FaDesignTokens.of(context);
     final store = this.store ?? SessionKeysScope.maybeOf(context);
     final registry = this.registry;
+    final product = ProductConfigScope.of(context);
     if (store == null && registry == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: Listenable.merge([?store, ?registry]),
       builder: (context, _) {
         final keyRows = <Widget>[
           if (store != null)
-            for (final name in _listedNames(store))
+            for (final name in _listedNames(
+              store,
+            ).where((name) => _isVisible(product, name)))
               _buildKeyRow(
                 context,
                 theme,
                 title: name,
                 source: _sourceFor(context, store, name),
-                onSet: () => _setStoredKey(context, store, name),
-                onDelete: store.has(name)
+                onSet: _isReadOnly(product, name)
+                    ? null
+                    : () => _setStoredKey(context, store, name),
+                onDelete: !_isReadOnly(product, name) && store.has(name)
                     ? () => _deleteStoredKey(context, store, name)
                     : null,
               ),
           if (registry != null)
             for (final provider in registry.providers)
-              if ((registry.keyFor(provider.id) ?? '').isNotEmpty)
+              if ((registry.keyFor(provider.id) ?? '').isNotEmpty &&
+                  _isProviderVisible(product, provider))
                 _buildKeyRow(
                   context,
                   theme,
                   title: provider.name,
                   source: context.l10n.keysSourceProviderSession,
-                  onSet: () => _setProviderKey(context, registry, provider),
-                  onDelete: () => registry.rememberKey(provider.id, ''),
+                  onSet: _isProviderReadOnly(product, provider)
+                      ? null
+                      : () => _setProviderKey(context, registry, provider),
+                  onDelete: _isProviderReadOnly(product, provider)
+                      ? null
+                      : () => registry.rememberKey(provider.id, ''),
                 ),
         ];
         return Column(
@@ -90,7 +101,7 @@ class KeysSection extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (store != null)
+                if (store != null && product.providerKeyAllowlist.isEmpty)
                   faui.FaButton(
                     label: context.l10n.keysAddButton,
                     icon: Icons.add,
@@ -126,6 +137,24 @@ class KeysSection extends StatelessWidget {
       },
     );
   }
+
+  static bool _isVisible(FaProductConfig product, String name) {
+    final allowed = product.providerKeyAllowlist;
+    return allowed.isEmpty || allowed.contains(name.toLowerCase());
+  }
+
+  static bool _isReadOnly(FaProductConfig product, String name) =>
+      product.providerKeyReadOnly.contains(name.toLowerCase());
+
+  static bool _isProviderVisible(
+    FaProductConfig product,
+    CustomProvider provider,
+  ) => _isVisible(product, provider.id) || _isVisible(product, provider.name);
+
+  static bool _isProviderReadOnly(
+    FaProductConfig product,
+    CustomProvider provider,
+  ) => _isReadOnly(product, provider.id) || _isReadOnly(product, provider.name);
 
   /// [knownKeyNames] first, then any extra saved names, sorted.
   static List<String> _listedNames(SessionKeysStore store) => [

@@ -4,14 +4,17 @@
 
 import 'dart:async';
 
-
 import 'package:fa/l10n/l10n_ext.dart';
 
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/ui/widgets/product_rail.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+
 /// Narrow overflow navigation presentation shared by the phone dock's More
 /// action and its responsive secondary destinations.
 extension WideLayoutShellNavigation on WideLayoutShellState {
@@ -70,6 +73,11 @@ extension WideLayoutShellNavigation on WideLayoutShellState {
                     ),
                   ),
                   const FaHairline(symmetry: 0),
+                  if (ProductConfigScope.of(sheetContext).railBalance
+                      case final balance?) ...[
+                    _narrowBalanceTile(sheetContext, balance),
+                    const FaHairline(symmetry: 0),
+                  ],
                   for (var index = 0; index < destinations.length; index++) ...[
                     _narrowMoreTile(sheetContext, destinations[index]),
                     if (index < destinations.length - 1)
@@ -80,6 +88,49 @@ extension WideLayoutShellNavigation on WideLayoutShellState {
             ),
           ),
         );
+      },
+    );
+  }
+
+  /// The narrow More sheet's live balance tile: amount under the title,
+  /// external-link affordance on the right — the tap is the top-up.
+  Widget _narrowBalanceTile(
+    BuildContext sheetContext,
+    FaProductRailBalance entry,
+  ) {
+    final tokens = FaDesignTokens.of(sheetContext);
+    final title = entry.title ?? 'Balance';
+    return FaSettingsTile(
+      key: const ValueKey('narrowShellMore-balance'),
+      leading: Icon(
+        productRailIcon(entry.icon ?? 'payments') ??
+            productRailIcon('payments')!,
+        size: 22,
+        color: tokens.ink2,
+      ),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: tokens.ink1),
+      ),
+      subtitle: ListenableBuilder(
+        listenable: hostBalance,
+        builder: (context, _) => Text(
+          hostBalance.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: tokens.ink2),
+        ),
+      ),
+      trailing: Icon(
+        FaIconThemeData.of(sheetContext).resolve(FaSemanticIcon.openInNew),
+        color: tokens.ink2,
+        size: 18,
+      ),
+      onTap: () {
+        Navigator.of(sheetContext).pop();
+        unawaited(openBalanceDestination(entry));
       },
     );
   }

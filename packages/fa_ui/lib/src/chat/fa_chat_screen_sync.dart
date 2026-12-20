@@ -15,12 +15,26 @@ extension _FaChatScreenSync on _FaChatScreenState {
     );
   }
 
+  bool _isCurrentBinding(_FaChatServiceBinding binding) =>
+      mounted &&
+      identical(_serviceBinding, binding) &&
+      binding.generation == _serviceGeneration &&
+      identical(widget.service, binding.service);
+
+  bool _ownsDeltaSync(
+    _FaChatServiceBinding binding,
+    FaChatTranscriptSynchronizer sync,
+  ) => _isCurrentBinding(binding) && identical(binding.deltaSync, sync);
+
   void _subscribeToService(FaChatService service) {
-    service.addListener(_onServiceChanged);
+    final binding = _FaChatServiceBinding(service, ++_serviceGeneration);
+    _serviceBinding = binding;
+    binding.listener = () => _onServiceChanged(binding);
+    service.addListener(binding.listener!);
     // gh-2668: a delta-capable host feeds the transcript incrementally;
     // the screen swaps the whole-list sync for the synchronizer.
     if (service is FaChatDeltaSource) {
-      _startDeltaSync(service);
+      _startDeltaSync(binding);
     }
     service.scrollToMessageHandler =
         _scrollToMessage; // This screen renders approval prompts as Material dialogs; clearing the
@@ -45,8 +59,17 @@ extension _FaChatScreenSync on _FaChatScreenState {
   }
 
   void _unsubscribeFromService(FaChatService service) {
-    service.removeListener(_onServiceChanged);
-    _stopDeltaSync();
+    final binding = _serviceBinding;
+    if (binding != null && identical(binding.service, service)) {
+      // Detach first: even a continuation already queued by the event
+      // loop fails every subsequent mutation guard.
+      _serviceBinding = null;
+      _syncDebounce?.cancel();
+      _syncDebounce = null;
+      binding.legacySyncing = false;
+      if (binding.listener != null) service.removeListener(binding.listener!);
+      _stopDeltaSync(binding);
+    }
     if (service.scrollToMessageHandler == _scrollToMessage) {
       service.scrollToMessageHandler = null;
     }
@@ -95,37 +118,53 @@ extension _FaChatScreenSync on _FaChatScreenState {
   /// drain the queue through the synchronizer's revision gate (events
   /// with revision <= baseline are discarded idempotently, R+1.. apply
   /// in order).
-  void _startDeltaSync(FaChatService service) {
+  void _startDeltaSync(_FaChatServiceBinding binding) {
     // `FaChatDeltaSource` is an interface (implementable outside this
     // library), so `is` checks don't type-promote — cast explicitly.
+    final service = binding.service;
     final source = service as FaChatDeltaSource;
-    _deltaSync = FaChatTranscriptSynchronizer(
+    late final FaChatTranscriptSynchronizer sync;
+    sync = FaChatTranscriptSynchronizer(
       controller: _chatController,
       loadSnapshot: () => (source.revision, service.messages),
       onDiagnostic: FaChatHost.onDeltaDiagnostic,
-      // History loads / batches land as one non-animated pass: rows are
-      // read from disk and must appear as one frame, not slide in.
-      replaceAll: (rows) => _chatController.setMessages(rows, animated: false),
-      // Single-row delta ops are non-animated too: a removal keeps its
-      // element (and the row's GlobalKey) mounted for the whole removal
-      // animation, so a remove + re-append of the SAME id within one
-      // frame (decrypted-history reload) would reserve that GlobalKey
-      // twice and crash the tree.
-      insertRow: (row) => _chatController.insertMessage(row, animated: false),
-      removeRow: (row) => _chatController.removeMessage(row, animated: false),
+      // Every callback belongs to THIS binding. The controller methods
+      // mutate synchronously before their Future completes, so checking
+      // before invocation is the execution-time fence.
+      replaceAll: (rows) async {
+        if (!_ownsDeltaSync(binding, sync)) return;
+        await _chatController.setMessages(rows, animated: false);
+      },
+      insertRow: (row) async {
+        if (!_ownsDeltaSync(binding, sync)) return;
+        await _chatController.insertMessage(row, animated: false);
+      },
+      updateRow: (oldRow, newRow) async {
+        if (!_ownsDeltaSync(binding, sync)) return;
+        await _chatController.updateMessage(oldRow, newRow);
+      },
+      removeRow: (row) async {
+        if (!_ownsDeltaSync(binding, sync)) return;
+        await _chatController.removeMessage(row, animated: false);
+      },
     );
-    _handshakeComplete = false;
-    _handshakeQueue.clear();
-    _deltaSub = source.deltas.listen(_onDelta);
-    unawaited(_completeDeltaHandshake(service));
+    binding.deltaSync = sync;
+    binding.deltaSub = source.deltas.listen(
+      (delta) => _onDelta(binding, delta),
+    );
+    unawaited(_completeDeltaHandshake(binding));
   }
 
-  Future<void> _completeDeltaHandshake(FaChatService service) async {
-    final sync = _deltaSync;
-    if (sync == null) return;
+  Future<void> _completeDeltaHandshake(_FaChatServiceBinding binding) async {
+    final sync = binding.deltaSync;
+    if (sync == null || !_ownsDeltaSync(binding, sync)) return;
+    final service = binding.service;
     final source = service as FaChatDeltaSource;
     final revision = source.revision;
     final snapshot = service.messages;
+    final gate = FaChatScreen.debugTranscriptSyncGate;
+    if (gate != null) await gate(service);
+    if (!_ownsDeltaSync(binding, sync)) return;
     _suppressInsertAnimations = true;
     try {
       await sync.initialize(snapshot, revision: revision);
@@ -146,11 +185,11 @@ extension _FaChatScreenSync on _FaChatScreenState {
         // instead of queueing forever.
       }
     }
-    if (!mounted || _deltaSync == null) return;
-    _finishDeltaSync(structural: true);
-    _handshakeComplete = true;
-    final queued = List<FaChatDelta>.of(_handshakeQueue);
-    _handshakeQueue.clear();
+    if (!_ownsDeltaSync(binding, sync)) return;
+    _finishDeltaSync(binding, structural: true);
+    binding.handshakeComplete = true;
+    final queued = List<FaChatDelta>.of(binding.handshakeQueue);
+    binding.handshakeQueue.clear();
     for (final delta in queued) {
       // The installed snapshot already covers (or supersedes) every
       // event emitted before it landed: a queued delta with
@@ -160,18 +199,19 @@ extension _FaChatScreenSync on _FaChatScreenState {
       // fresh transcript back; a LIVE reset (newer revision) still
       // applies at any revision.
       if (delta.revision <= revision) continue;
-      await _applyDelta(delta);
-      if (!mounted || _deltaSync == null) return;
+      await _applyDelta(binding, delta);
+      if (!_ownsDeltaSync(binding, sync)) return;
     }
   }
 
-  void _stopDeltaSync() {
-    _deltaSub?.cancel();
-    _deltaSub = null;
-    _handshakeQueue.clear();
-    _handshakeComplete = false;
-    _deltaSync?.dispose();
-    _deltaSync = null;
+  void _stopDeltaSync(_FaChatServiceBinding binding) {
+    final sync = binding.deltaSync;
+    binding.deltaSync = null;
+    binding.deltaSub?.cancel();
+    binding.deltaSub = null;
+    binding.handshakeQueue.clear();
+    binding.handshakeComplete = false;
+    sync?.dispose();
   }
 
   /// Broadcast delivery (AC10/E15): a delta reaching a disposed screen is
@@ -179,20 +219,26 @@ extension _FaChatScreenSync on _FaChatScreenState {
   /// Applies serialize inside the synchronizer (`_applyQueue` there):
   /// broadcast bursts deliver one event per callback while the previous
   /// apply may still be suspended at a controller `await`.
-  Future<void> _onDelta(FaChatDelta delta) async {
-    if (!mounted || _deltaSync == null) return;
-    if (!_handshakeComplete) {
-      _handshakeQueue.add(delta);
+  Future<void> _onDelta(
+    _FaChatServiceBinding binding,
+    FaChatDelta delta,
+  ) async {
+    if (!_isCurrentBinding(binding) || binding.deltaSync == null) return;
+    if (!binding.handshakeComplete) {
+      binding.handshakeQueue.add(delta);
       return;
     }
-    await _applyDelta(delta);
+    await _applyDelta(binding, delta);
   }
 
-  Future<void> _applyDelta(FaChatDelta delta) async {
-    final sync = _deltaSync;
-    if (sync == null) return;
+  Future<void> _applyDelta(
+    _FaChatServiceBinding binding,
+    FaChatDelta delta,
+  ) async {
+    final sync = binding.deltaSync;
+    if (sync == null || !_ownsDeltaSync(binding, sync)) return;
     try {
-      await _applyDeltaInner(sync, delta);
+      await _applyDeltaInner(binding, sync, delta);
     } on Object catch (error) {
       // A malformed structural delta (e.g. duplicate row ids rejected by
       // the controller) must never kill the subscription: recover
@@ -204,46 +250,53 @@ extension _FaChatScreenSync on _FaChatScreenState {
       } on Object {
         return; // bounded: the failed load re-arms on the next delta.
       }
-      if (!mounted || _deltaSync == null) return;
-      _finishDeltaSync(structural: true);
+      if (!_ownsDeltaSync(binding, sync)) return;
+      _finishDeltaSync(binding, structural: true);
     }
   }
 
   Future<void> _applyDeltaInner(
+    _FaChatServiceBinding binding,
     FaChatTranscriptSynchronizer sync,
     FaChatDelta delta,
   ) async {
+    if (!_ownsDeltaSync(binding, sync)) return;
     final emptinessBefore = sync.rowsView.isEmpty;
     final counted = delta is FaChatDeltaAppend && _follow.isHeld;
     final structural = delta is FaChatDeltaBatch || delta is FaChatDeltaReset;
     final applied = await sync.apply(delta);
-    if (!mounted || _deltaSync == null) return;
+    if (!_ownsDeltaSync(binding, sync)) return;
     if (!applied) {
       // A recovery was scheduled: the fresh snapshot lands on a later
       // microtask — resync the screen-side bookkeeping then.
-      unawaited(_resyncAfterRecovery());
+      unawaited(_resyncAfterRecovery(binding, sync));
       return;
     }
     _finishDeltaSync(
+      binding,
       counted: counted,
       emptinessFlipped: emptinessBefore != sync.rowsView.isEmpty,
       structural: structural,
     );
   }
 
-  Future<void> _resyncAfterRecovery() async {
+  Future<void> _resyncAfterRecovery(
+    _FaChatServiceBinding binding,
+    FaChatTranscriptSynchronizer sync,
+  ) async {
     await Future<void>.delayed(Duration.zero);
-    if (!mounted || _deltaSync == null) return;
-    _finishDeltaSync(structural: true);
+    if (!_ownsDeltaSync(binding, sync)) return;
+    _finishDeltaSync(binding, structural: true);
   }
 
   /// Re-syncs the transcript soon: the 50ms debounce coalesces a burst of
   /// service notifications (and a sync racing a new notification) into
   /// one sync pass.
-  void _scheduleDeferredSync() {
+  void _scheduleDeferredSync(_FaChatServiceBinding binding) {
+    if (!_isCurrentBinding(binding)) return;
     _syncDebounce?.cancel();
     _syncDebounce = Timer(const Duration(milliseconds: 50), () {
-      if (mounted) _syncMessages();
+      _syncMessages(binding);
     });
   }
 
@@ -302,7 +355,11 @@ extension _FaChatScreenSync on _FaChatScreenState {
 
   /// Applies one transcript diff to the chat controller. Returns whether
   /// a held follow counted arrivals (the pill's rebuild trigger).
-  Future<bool> _applyDiff(List<Message> newList) async {
+  Future<bool> _applyDiff(
+    List<Message> newList,
+    _FaChatServiceBinding binding,
+  ) async {
+    if (!_isCurrentBinding(binding)) return false;
     if (_lastSynced.isEmpty || newList.isEmpty) {
       // History load: instant, no set animation (messages are read from
       // disk; they must appear as one frame, not slide in).
@@ -320,9 +377,9 @@ extension _FaChatScreenSync on _FaChatScreenState {
     // ONE setMessages pass: per-message inserts rebuild the list per
     // row and stream in bottom-up, visibly slow on long transcripts.
     if (changes > 12) {
-      await _replaceWholeList(newList);
+      await _replaceWholeList(newList, binding);
     } else {
-      await _applyIncrementalDiff(newList, commonPrefix);
+      await _applyIncrementalDiff(newList, commonPrefix, binding);
     }
     return followCounted;
   }
@@ -377,7 +434,11 @@ extension _FaChatScreenSync on _FaChatScreenState {
     return countedPrefix;
   }
 
-  Future<void> _replaceWholeList(List<Message> newList) async {
+  Future<void> _replaceWholeList(
+    List<Message> newList,
+    _FaChatServiceBinding binding,
+  ) async {
+    if (!_isCurrentBinding(binding)) return;
     // (re-review) The replacement re-anchors the scrollable: its
     // corrections glide for several frames and are programmatic —
     // invalidate any in-flight gesture so the settle cannot flush
@@ -390,25 +451,32 @@ extension _FaChatScreenSync on _FaChatScreenState {
   Future<void> _applyIncrementalDiff(
     List<Message> newList,
     int commonPrefix,
+    _FaChatServiceBinding binding,
   ) async {
-    await _updateEditedPrefix(newList, commonPrefix);
-    await _removeShrunkenTail(commonPrefix);
-    await _insertAppendedRows(newList, commonPrefix);
+    await _updateEditedPrefix(newList, commonPrefix, binding);
+    await _removeShrunkenTail(commonPrefix, binding);
+    await _insertAppendedRows(newList, commonPrefix, binding);
   }
 
   Future<void> _updateEditedPrefix(
     List<Message> newList,
     int commonPrefix,
+    _FaChatServiceBinding binding,
   ) async {
     for (var i = 0; i < commonPrefix; i++) {
+      if (!_isCurrentBinding(binding)) return;
       if (_messageChanged(_lastSynced[i], newList[i])) {
         await _chatController.updateMessage(_lastSynced[i], newList[i]);
       }
     }
   }
 
-  Future<void> _removeShrunkenTail(int commonPrefix) async {
+  Future<void> _removeShrunkenTail(
+    int commonPrefix,
+    _FaChatServiceBinding binding,
+  ) async {
     for (var i = _lastSynced.length - 1; i >= commonPrefix; i--) {
+      if (!_isCurrentBinding(binding)) return;
       await _chatController.removeMessage(_lastSynced[i]);
     }
   }
@@ -416,7 +484,9 @@ extension _FaChatScreenSync on _FaChatScreenState {
   Future<void> _insertAppendedRows(
     List<Message> newList,
     int commonPrefix,
+    _FaChatServiceBinding binding,
   ) async {
+    if (!_isCurrentBinding(binding)) return;
     // A big append (an external-history reload pulled many rows at
     // once) skips the per-row insert animations the same way.
     final appended = newList.length - commonPrefix;
@@ -425,9 +495,12 @@ extension _FaChatScreenSync on _FaChatScreenState {
       _suppressInsertAnimations = true;
     }
     for (var i = commonPrefix; i < newList.length; i++) {
+      if (!_isCurrentBinding(binding)) return;
       await _chatController.insertMessage(newList[i], index: i);
     }
-    _suppressInsertAnimations = oldSuppress;
+    if (_isCurrentBinding(binding)) {
+      _suppressInsertAnimations = oldSuppress;
+    }
   }
 
   /// E3 (issue #379): a widget id entering the current turn afresh —

@@ -23,7 +23,7 @@ enum SettingsCategory {
 
 /// Presentation metadata shared by the wide sidebar and narrow drill-down.
 extension SettingsCategoryPresentation on SettingsCategory {
-  /// The owner-specified category names intentionally stay in English.
+  /// Stable English keys for tests/analytics; the UI uses [localizedLabel].
   String get label => switch (this) {
     SettingsCategory.providersModels => 'Providers & Models', // l10n:ignore
     SettingsCategory.uiTheme => 'UI Theme', // l10n:ignore
@@ -31,6 +31,17 @@ extension SettingsCategoryPresentation on SettingsCategory {
     SettingsCategory.skillsTools => 'Skills & Tools', // l10n:ignore
     SettingsCategory.agentConfig => 'Agent Config', // l10n:ignore
     SettingsCategory.others => 'Others', // l10n:ignore
+  };
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    SettingsCategory.providersModels =>
+      context.l10n.settingsCategoryProvidersModels,
+    SettingsCategory.uiTheme => context.l10n.settingsCategoryUiTheme,
+    SettingsCategory.accountsSecrets =>
+      context.l10n.settingsCategoryAccountsSecrets,
+    SettingsCategory.skillsTools => context.l10n.settingsCategorySkillsTools,
+    SettingsCategory.agentConfig => context.l10n.settingsCategoryAgentConfig,
+    SettingsCategory.others => context.l10n.settingsCategoryOthers,
   };
 
   IconData get icon => switch (this) {
@@ -84,18 +95,13 @@ class SettingsCategoryPanel extends StatelessWidget {
         ? MessengerFloatingDockInsets.bottomOf(context)
         : bottomReserve;
     final list = ListView(
-      padding: EdgeInsets.fromLTRB(
-        8,
-        topPadding + 4,
-        8,
-        16 + dockReserve,
-      ),
+      padding: EdgeInsets.fromLTRB(8, topPadding + 4, 8, 16 + dockReserve),
       children: [
         for (final category in SettingsCategory.values)
           SidebarNavItem(
             key: ValueKey('settingsCategory-${category.name}'),
             icon: category.icon,
-            label: category.label,
+            label: category.localizedLabel(context),
             selected: selected == category,
             collapsed: collapsed,
             onTap: () {

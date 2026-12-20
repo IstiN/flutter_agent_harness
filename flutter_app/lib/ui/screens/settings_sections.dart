@@ -21,6 +21,7 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
 import 'package:fa/services/theme_packs.dart';
 import 'package:fa/services/upload_picker_stub.dart'
@@ -146,6 +147,32 @@ class ImagePreviewsSection extends StatelessWidget {
   }
 }
 
+/// App-wide trajectory capture preference. The same store gates the chat
+/// action and every attached service's feed/request persistence. Turning it
+/// off retains all existing session and trajectory data.
+class TrajectorySettingsSection extends StatelessWidget {
+  const TrajectorySettingsSection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = TrajectorySettingsScope.maybeOf(context);
+    if (store == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => SettingsGroup(
+        children: [
+          SettingsSwitchRow(
+            value: store.enabled,
+            onChanged: (enabled) => unawaited(store.setEnabled(enabled)),
+            title: Text(context.l10n.settingsTrajectoryLabel),
+            subtitle: Text(context.l10n.settingsTrajectoryHint),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Selects one of the four canonical Fa 2.0 visual directions. Each preview
 /// is built by the real shared theme builder, so it cannot drift from the
 /// palette the user gets after tapping it.
@@ -171,8 +198,9 @@ class VisualDirectionSection extends StatelessWidget {
     // next to the locked profile pack — the pack row is the page's single
     // theme identity, so the stock direction furniture hides like the
     // stock pack list does. Stock keeps every preview.
-    if (ProductConfigScope.of(context).themePickerLocked) {
-      return const SizedBox.shrink();
+    final product = ProductConfigScope.of(context);
+    if (product.themePickerLocked || product.themePickerBrightnessOnly) {
+      return ThemeModeSection(controller: controller);
     }
     return ListenableBuilder(
       listenable: controller,
@@ -429,8 +457,10 @@ class ThemePacksSection extends StatelessWidget {
     // The profile-locked picker (gh-2391 addendum 5): a branded build
     // locks the Theme page to the profile's own pack — no stock pack
     // list, no default row, no import, no delete.
-    final lockedId = ProductConfigScope.of(context).themePickerLocked
-        ? ProductConfigScope.of(context).themePackId
+    final product = ProductConfigScope.of(context);
+    final lockedId =
+        product.themePickerLocked || product.themePickerBrightnessOnly
+        ? product.themePackId
         : null;
     return SettingsGroup(
       label: context.l10n.themePacksTitle,

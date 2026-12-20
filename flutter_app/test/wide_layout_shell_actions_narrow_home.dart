@@ -1082,6 +1082,53 @@ void wideShellNarrowHomeTests() {
       );
     });
 
+    testWidgets('sharedWorkspace new chat keeps the same files and cwd', (
+      tester,
+    ) async {
+      final env = MemoryExecutionEnv(cwd: '/sandbox');
+      (await env.createDir('/sandbox/home/.fah/memory/note')).getOrThrow();
+      (await env.writeBinaryFile(
+        '/sandbox/home/.fah/memory/note/n_0001_shared.md',
+        Uint8List.fromList('shared memory'.codeUnits),
+      )).getOrThrow();
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('design-session', _fakeService(env));
+      final product = FaProductConfig.fromJson({
+        'productId': 'aiin',
+        'displayName': 'AIIN',
+        'description': 'AIIN workspace',
+        'brandAssets': const <String, String>{},
+        'featureFlags': const ['sharedWorkspace'],
+      });
+      await pumpShell(
+        tester,
+        manager: manager,
+        productConfig: product,
+        size: const Size(390, 844),
+      );
+      await tester.tap(find.byKey(const ValueKey('narrowShellNewChat')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('newSessionSandboxFolder')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('newSessionSandboxName')),
+        'second-conversation',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('newSessionCreateSandboxFolder')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(manager.sessions, hasLength(2));
+      expect(manager.active!.service.env, same(env));
+      expect(manager.active!.service.env.cwd, '/sandbox');
+      final note = await manager.active!.service.env.readBinaryFile(
+        '/sandbox/home/.fah/memory/note/n_0001_shared.md',
+      );
+      expect(note.isOk, isTrue);
+      expect(String.fromCharCodes(note.getOrThrow()), 'shared memory');
+    });
+
     testWidgets('New chat keeps the session-folder flow', (tester) async {
       final env = MemoryExecutionEnv();
       final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')

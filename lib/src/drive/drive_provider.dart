@@ -198,6 +198,33 @@ final class DriveListResult {
   final int? total;
 }
 
+typedef DrivePageLoader =
+    Future<DriveListResult> Function(int offset, int pageSize);
+
+/// Walks offset-paged drive listings with a hard 200-page stop. A short page
+/// always ends the walk; [requireHasMore] also honours an explicit backend
+/// flag (useful for lease lookups, where a full page may still be the last).
+Future<List<DriveItemMeta>> listDrivePages(
+  DrivePageLoader loadPage, {
+  int pageSize = 100,
+  int maxPages = 200,
+  bool requireHasMore = false,
+}) async {
+  final items = <DriveItemMeta>[];
+  var offset = 0;
+  for (var page = 0; page < maxPages; page++) {
+    final result = await loadPage(offset, pageSize);
+    items.addAll(result.items);
+    if (result.items.length < pageSize ||
+        (requireHasMore && !result.hasMore) ||
+        result.items.isEmpty) {
+      break;
+    }
+    offset += result.items.length;
+  }
+  return items;
+}
+
 /// Storage quota as the backend reports it (`402`-style payload).
 final class DriveQuota {
   const DriveQuota({required this.used, required this.limit});

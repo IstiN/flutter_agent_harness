@@ -98,12 +98,14 @@ import '../tools/bash_auto_background.dart';
 import '../tools/builtin_tools.dart';
 import '../tools/generate_image.dart';
 import '../tools/generate_video.dart';
+import '../tools/model_docs.dart';
 import '../tools/inspect_image.dart';
 import '../tools/media_slot_configs.dart';
 import '../tools/obligation_tool.dart';
 import '../tools/working_set_tool.dart';
 import '../tools/password_prompt.dart';
 import '../tools/request_secret_tool.dart';
+import '../tools/session_search_tool.dart';
 import '../tools/shell_jobs.dart';
 import '../tools/sqlite/sqlite_reader.dart';
 import '../tools/transcribe_audio.dart';
@@ -395,6 +397,14 @@ final class AgentCoreServices {
   /// children never use it: the executor binds each child's own session
   /// through `Agent.workingSetStore` (the zone-scoped store wins).
   final WorkingSetStore? workingSet;
+
+  /// Full-archive search over the host's CURRENT session. The callback is
+  /// resolved per call so session switches never leave a stale archive
+  /// bound. Null keeps `session_search` absent on hosts without a session
+  /// repository; a host with a repository but no open session should return
+  /// its graceful unavailable outcome from the callback.
+  final SessionSearchCallback? sessionSearch;
+
   final InspectImageConfig? vision;
   final TranscribeAudioConfig? transcribe;
 
@@ -557,6 +567,7 @@ final class AgentCoreServices {
     this.isUnattended,
     this.obligationsClose,
     this.workingSet,
+    this.sessionSearch,
     this.vision,
     this.transcribe,
     this.visionResolver,
@@ -934,6 +945,12 @@ List<AgentTool> _buildCoreTools({
     // `recite_goal`): same contract — the tool is pure SDK and needs no
     // host capability; the store is the main agent's session.
     workingSetTool(store: services.workingSet),
+    // Hosts with a real session repository register archive search BEFORE
+    // their availability gate. The callback resolves the live session per
+    // call; hosts without one keep the capability absent.
+    ...?services.sessionSearch == null
+        ? null
+        : [sessionSearchTool(search: services.sessionSearch!)],
     // Deliberate env-chain change vs the pre-conversion CLI (review,
     // #1230): vision/transcribe/media used to ride the RAW base env and
     // bypassed the sandbox; they now take the decorated chain
@@ -963,46 +980,7 @@ List<AgentTool> _buildCoreTools({
               sessionId: services.transcribeSessionId,
             ),
           ],
-    ...?media == null
-        ? null
-        : [
-            // GOAL #28 (issue #2416): capability-conditional birth — a
-            // media tool whose slot is unset or marked unsupported is
-            // ABSENT (unregistered; the host's /tools names the reason),
-            // never present-and-erroring (#1079 rule). Pure
-            // configuration checks: no key is resolved here (the async
-            // endpoint resolvers keep that at call time).
-            ...?mediaGenerationSlotCapability(
-                  media.modelsConfig,
-                  'imageGeneration',
-                ).present
-                ? [
-                    generateImageTool(
-                      env: env,
-                      modelsConfig: media.modelsConfig,
-                      mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
-                      mainModelId: () => currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey,
-                      resolveKey: media.resolveKey,
-                    ),
-                  ]
-                : null,
-            ...?mediaGenerationSlotCapability(
-                  media.modelsConfig,
-                  'videoGeneration',
-                ).present
-                ? [
-                    generateVideoTool(
-                      env: env,
-                      modelsConfig: media.modelsConfig,
-                      mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
-                      mainModelId: () => currentAgent()!.state.model.id,
-                      mainApiKey: media.mainApiKey,
-                      resolveKey: media.resolveKey,
-                    ),
-                  ]
-                : null,
-          ],
+    ...?_hostMediaTools(media, env, currentAgent),
     // gh-1844: structured decisions via OpenRouter's Decisions API —
     // rides the main connection when (and only when) the main provider
     // is OpenRouter (the tool gates with an actionable error otherwise,
@@ -1025,6 +1003,104 @@ List<AgentTool> _buildCoreTools({
           ],
     ...?browser,
   ];
+}
+
+List<AgentTool>? _hostMediaTools(
+  MediaToolServices? media,
+  ExecutionEnv env,
+  Agent? Function() currentAgent,
+) {
+  if (media == null) return null;
+  final tools = <AgentTool>[];
+  if (mediaGenerationSlotCapability(
+    media.modelsConfig,
+    'imageGeneration',
+  ).present) {
+    tools.add(
+      generateImageTool(
+        env: env,
+        modelsConfig: media.modelsConfig,
+        mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
+        mainModelId: () => currentAgent()!.state.model.id,
+        mainApiKey: media.mainApiKey,
+        resolveKey: media.resolveKey,
+      ),
+    );
+  }
+  if (mediaGenerationSlotCapability(
+    media.modelsConfig,
+    'videoGeneration',
+  ).present) {
+    tools.add(
+      generateVideoTool(
+        env: env,
+        modelsConfig: media.modelsConfig,
+        mainBaseUrl: () => currentAgent()!.state.model.baseUrl,
+        mainModelId: () => currentAgent()!.state.model.id,
+        mainApiKey: media.mainApiKey,
+        resolveKey: media.resolveKey,
+      ),
+    );
+  }
+  tools.add(
+    modelDocsTool(
+      resolve: (category, override) {
+        final model = currentAgent()!.state.model;
+        return resolveHostModelDocsTarget(
+          media: media,
+          category: category,
+          override: override,
+          mainBaseUrl: model.baseUrl,
+          mainModelId: model.id,
+        );
+      },
+    ),
+  );
+  return tools;
+}
+
+/// Resolves the llms.txt target for a host-wired media slot.
+Future<ModelDocsTarget?> resolveHostModelDocsTarget({
+  required MediaToolServices media,
+  required ModelDocsCategory category,
+  required String? override,
+  required String mainBaseUrl,
+  required String mainModelId,
+}) async {
+  final model = (override ?? '').trim();
+  switch (category) {
+    case ModelDocsCategory.video:
+      final endpoint = await resolveVideoGenerationEndpoint(
+        media.modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: media.mainApiKey(),
+        resolveKey: media.resolveKey,
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.image:
+      final endpoint = await resolveImageGenerationEndpoint(
+        media.modelsConfig,
+        mainBaseUrl: mainBaseUrl,
+        mainModelId: mainModelId,
+        mainApiKey: media.mainApiKey(),
+        resolveKey: media.resolveKey,
+      );
+      if (endpoint == null) return null;
+      return ModelDocsTarget(
+        baseUrl: endpoint.baseUrl,
+        modelId: model.isNotEmpty ? model : endpoint.modelId,
+        apiKey: endpoint.apiKey,
+      );
+    case ModelDocsCategory.speech:
+    case ModelDocsCategory.music:
+      return null;
+  }
 }
 
 /// The registry + agent a host shell drives after wiring.

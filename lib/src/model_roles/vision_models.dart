@@ -29,6 +29,10 @@ const _visionMarkers = <String>[
   'claude-sonnet',
   'claude-opus',
   'claude-haiku',
+  // AIIN branded aliases: the live /models catalog declares text+image
+  // input for both (Flash routes to glm-5.3-flash, Pro to glm-5.4).
+  'aiin_flash',
+  'aiin_pro',
   // Google — all Gemini chat models are multimodal.
   'gemini-',
   // Moonshot — the Kimi lines declare `supports_image_in` on /models

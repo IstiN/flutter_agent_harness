@@ -841,8 +841,6 @@ class _JsAppViewState extends State<JsAppView> {
     // On a phone the band becomes the compact single-row narrow bar: full
     // status-bar clearance + FaFloatingHeaderBar (see _panelBarMetrics).
     final (:phoneBar, :titlebarTop, :toolbarHeight) = _panelBarMetrics();
-    final glass =
-        FaDesignTokens.of(context).direction == FaVisualDirection.glass;
     final colors = FahColors.of(context);
     final onBack = chrome.onBack;
     final duoRailWidth = FaDuoControlRail.widthOf(context);
@@ -860,12 +858,7 @@ class _JsAppViewState extends State<JsAppView> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (glass)
-            const Positioned.fill(
-              child: MessengerGlassUnderlay(
-                underlayKey: ValueKey('appChromeGlassUnderlay'),
-              ),
-            ),
+          Positioned.fill(child: ColoredBox(color: colors.bg)),
           Positioned(
             top: titlebarTop,
             left: 0,
@@ -888,7 +881,7 @@ class _JsAppViewState extends State<JsAppView> {
                     // 56pt child again and clip the whole title to
                     // 56 - 59 = 0 on folded Duo.
                     primary: false,
-                    backgroundColor: glass ? Colors.transparent : null,
+                    backgroundColor: colors.bg,
                     surfaceTintColor: Colors.transparent,
                     elevation: 0,
                     scrolledUnderElevation: 0,

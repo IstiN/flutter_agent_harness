@@ -110,6 +110,7 @@ final class ChatListEntry {
     this.parentId,
     this.isSubagent = false,
     this.localMessageCount,
+    this.localVisibleMessageIndexes,
     this.lastEnvelope,
     this.dmChannelId,
     this.deviceId,
@@ -142,8 +143,14 @@ final class ChatListEntry {
   final String? parentId;
   final bool isSubagent;
 
-  /// Monotonic local read cursor unit (the live transcript message count).
+  /// Monotonic local read cursor unit (the live transcript raw message count).
   final int? localMessageCount;
+
+  /// Raw message indexes of user/assistant chat bubbles in the live
+  /// transcript. Unread counts only these rows: internal tool/system records
+  /// after the cursor are not visible chat messages and never inflate the
+  /// badge (owner report: badge 42 on a fully read session).
+  final List<int>? localVisibleMessageIndexes;
   final NetworkEnvelopeRef? lastEnvelope;
 
   /// Agent DM thread id from the inbox row (`PATCH .../read` target); null
@@ -176,6 +183,7 @@ final class ChatListEntry {
     parentId: parentId,
     isSubagent: isSubagent,
     localMessageCount: localMessageCount,
+    localVisibleMessageIndexes: localVisibleMessageIndexes,
     lastEnvelope: lastEnvelope,
     dmChannelId: dmChannelId,
     deviceId: deviceId,

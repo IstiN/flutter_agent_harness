@@ -4,18 +4,19 @@
 
 /// Web build of the web-worker extension engine (compiled only where
 /// `dart.library.html` holds; see `web_worker_ext_runtime.dart`): one
-/// `Worker` per extension, fed the post-message bootstrap + the extension
+/// `package:web` `Worker` per extension, fed the post-message bootstrap + the extension
 /// source as a single blob script, talking the `{'__ext__': msg}` envelope
 /// protocol from `kExtTransportPostMessageJs`.
 library;
 
 import 'dart:async';
+import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/src/js_ext/ext_bootstrap_js.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_protocol.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
-// ignore: deprecated_member_use
-import 'dart:html' as html;
+import 'package:web/web.dart' as web;
 
 /// Per-extension worker engine for web builds. The worker script is
 /// `bootstrapJs` (post-message transport + shared core) followed by the
@@ -33,7 +34,7 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
   @override
   String get extBootstrapJs => kExtBootstrapWebWorkerJs;
 
-  html.Worker? _worker;
+  web.Worker? _worker;
   String? _objectUrl;
   ExtBridgeHandler? _bridges;
   final Map<int, Completer<Object?>> _pending = {};
@@ -58,11 +59,14 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
     final script =
         '$bootstrapJs\n;(function(){try{\n$mainJs\n}catch(e){'
         'postMessage({__ext__:{fatal:String(e && e.message || e)}});}})();\n';
-    final html.Worker worker;
+    final web.Worker worker;
     try {
-      final blob = html.Blob([script], 'text/javascript');
-      final url = html.Url.createObjectUrl(blob);
-      worker = html.Worker(url);
+      final blob = web.Blob(
+        [script.toJS].toJS,
+        web.BlobPropertyBag(type: 'text/javascript'),
+      );
+      final url = web.URL.createObjectURL(blob);
+      worker = web.Worker(url.toJS);
       _objectUrl = url; // revoke on dispose — the fetch may race a revoke
     } catch (error) {
       throw ExtEngineUnavailableException(
@@ -70,12 +74,12 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
       );
     }
     _worker = worker;
-    worker.onMessage.listen(_onWorkerEvent);
-    worker.onError.listen((error) {
-      // dart:html types this as Event; the payload carries `message`.
-      final detail = (error as dynamic).message ?? error;
-      _failAll('worker error: $detail');
-    });
+    worker.onmessage = ((web.MessageEvent event) {
+      _onWorkerEvent(event.data.dartify());
+    }).toJS;
+    worker.onerror = ((web.Event error) {
+      _failAll('worker error');
+    }).toJS;
     // Contract section 4: start resolves only after __extCommit returned the
     // registration payload. Worker message events queue until the initial
     // script finishes evaluating, so posting before "ready" is safe.
@@ -122,6 +126,8 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
     }
     _pending.clear();
     try {
+      _worker?.onmessage = null;
+      _worker?.onerror = null;
       _worker?.terminate();
     } catch (_) {}
     _worker = null;
@@ -129,16 +135,15 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
     _objectUrl = null;
     if (url != null) {
       try {
-        html.Url.revokeObjectUrl(url);
+        web.URL.revokeObjectURL(url);
       } catch (_) {}
     }
   }
 
-  /// Routes one worker message (dart:html hands plain Dart structures over
-  /// for JSON-able payloads): `{fatal}`, `{invoke}` reply, or `{seq}` bridge
+  /// Routes one structured-cloned worker message after `dartify` converts
+  /// its plain JS maps/lists: `{fatal}`, `{invoke}` reply, or `{seq}` bridge
   /// request.
-  void _onWorkerEvent(html.MessageEvent event) {
-    final data = event.data;
+  void _onWorkerEvent(Object? data) {
     if (data is! Map) return;
     final message = data['__ext__'];
     if (message is! Map) return;
@@ -194,7 +199,9 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
 
   void _post(Map<String, dynamic> message) {
     try {
-      _worker?.postMessage({'__ext__': message});
+      // No transfer list: typed arrays in generic invokes are structured
+      // cloned, never detached from their caller-owned Dart buffers.
+      _worker?.postMessage(_workerJsValue({'__ext__': message}));
     } catch (_) {}
   }
 
@@ -206,4 +213,20 @@ final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
     }
     _pending.clear();
   }
+}
+
+/// DDC's recursive `jsify()` treats a nested Uint8List as an Iterable and
+/// emits a JS Array. Externalize bytes explicitly so the worker receives a
+/// real Uint8Array; postMessage then structured-clones it WITHOUT transfer.
+JSAny? _workerJsValue(Object? value) {
+  if (value is Uint8List) return value.toJS;
+  if (value is Map) {
+    return {
+      for (final entry in value.entries) entry.key: _workerJsValue(entry.value),
+    }.jsify();
+  }
+  if (value is Iterable) {
+    return [for (final item in value) _workerJsValue(item)].jsify();
+  }
+  return value.jsify();
 }

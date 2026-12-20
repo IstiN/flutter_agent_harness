@@ -10,6 +10,17 @@ import '../session/session_storage.dart';
 import 'drive_contract.dart';
 import 'session_sync_contract.dart';
 
+typedef _LocalMergeResult = ({
+  bool localNeedsBackup,
+  Set<String> divergent,
+});
+
+typedef _RemoteMergeResult = ({
+  bool localNeedsBackup,
+  bool remoteNeedsBackup,
+  Set<String> divergent,
+});
+
 /// Append-only JSONL tree synchronizer. Local files/outbox are authoritative
 /// while offline; remote revisions are conditional and record ids, never
 /// mtimes, drive the three-way merge.
@@ -433,9 +444,49 @@ void _validateDocument(Uint8List bytes, {required String expectedId}) {
 
 SessionHeader sessionDocumentHeader(Uint8List bytes) => _parse(bytes).header;
 
+/// Detailed record merge used by Drive auto-resolution. A divergent payload
+/// for an id already present on both sides is never silently discarded: the
+/// caller durably backs up every side that lost the deterministic comparison.
+final class SessionJsonlMergeResult {
+  const SessionJsonlMergeResult({
+    required this.bytes,
+    required this.localNeedsBackup,
+    required this.remoteNeedsBackup,
+    required this.remoteExtendsLocal,
+    required this.localExtendsRemote,
+    required this.divergentRecordIds,
+  });
+
+  final Uint8List bytes;
+  final bool localNeedsBackup;
+  final bool remoteNeedsBackup;
+
+  /// True when one document is an identical record-prefix of the other.
+  /// These are fast paths: a remote extension needs no new Drive revision.
+  final bool remoteExtendsLocal;
+  final bool localExtendsRemote;
+  final Set<String> divergentRecordIds;
+
+  bool get hasDivergentRecords => divergentRecordIds.isNotEmpty;
+}
+
 /// Merges the record-id union and optionally moves the active pointer to the
-/// remote leaf with an explicit sync marker. No timestamps are compared.
+/// remote leaf with an explicit sync marker. No wall-clock comparison picks a
+/// winner. Parent records precede children and sibling order is deterministic,
+/// so opposite devices converge even when their append orders differ.
 Uint8List mergeSessionJsonl(
+  Uint8List localBytes,
+  Uint8List remoteBytes, {
+  String? parentSessionPath,
+  bool preferRemoteLeaf = false,
+}) => mergeSessionJsonlDetailed(
+  localBytes,
+  remoteBytes,
+  parentSessionPath: parentSessionPath,
+  preferRemoteLeaf: preferRemoteLeaf,
+).bytes;
+
+SessionJsonlMergeResult mergeSessionJsonlDetailed(
   Uint8List localBytes,
   Uint8List remoteBytes, {
   String? parentSessionPath,
@@ -453,13 +504,17 @@ Uint8List mergeSessionJsonl(
     parentSessionPath: parentSessionPath ?? local.header.parentSessionPath,
     metadata: local.header.metadata,
   );
-  final ids = local.records.map((record) => record.id).toSet();
-  final lines = [...local.lines];
-  for (var i = 0; i < remote.records.length; i++) {
-    if (ids.add(remote.records[i].id)) lines.add(remote.lines[i]);
-  }
-  if (preferRemoteLeaf &&
-      _activeLeaf(local.records) != _activeLeaf(remote.records)) {
+  final chosen = <String, _SessionMergeLine>{};
+  final localResult = _mergeLocalSessionRecords(local, chosen);
+  final remoteResult = _mergeRemoteSessionRecords(remote, chosen);
+  final localNeedsBackup =
+      localResult.localNeedsBackup || remoteResult.localNeedsBackup;
+  final remoteNeedsBackup = remoteResult.remoteNeedsBackup;
+  final divergent = {...localResult.divergent, ...remoteResult.divergent};
+  final ordered = _orderSessionMergeLines(chosen);
+  final records = [for (final entry in ordered) entry.record];
+  final lines = [for (final entry in ordered) entry.line];
+  if (preferRemoteLeaf && _activeLeaf(records) != _activeLeaf(remote.records)) {
     final target = _activeLeaf(remote.records);
     final marker = LeafRecord(
       id: 'cloud-sync-${cryptoSha256(remoteBytes).substring(0, 16)}',
@@ -467,11 +522,163 @@ Uint8List mergeSessionJsonl(
       timestamp: DateTime.utc(2026, 1, 1),
       targetId: target,
     );
-    if (ids.add(marker.id)) lines.add(jsonEncode(marker.toJson()));
+    if (!chosen.containsKey(marker.id)) lines.add(jsonEncode(marker.toJson()));
   }
-  return Uint8List.fromList(
-    utf8.encode('${jsonEncode(header.toJson())}\n${lines.join('\n')}\n'),
+  return SessionJsonlMergeResult(
+    bytes: Uint8List.fromList(
+      utf8.encode('${jsonEncode(header.toJson())}\n${lines.join('\n')}\n'),
+    ),
+    localNeedsBackup: localNeedsBackup,
+    remoteNeedsBackup: remoteNeedsBackup,
+    remoteExtendsLocal: _sessionRecordPrefix(local, remote),
+    localExtendsRemote: _sessionRecordPrefix(remote, local),
+    divergentRecordIds: Set.unmodifiable(divergent),
   );
+}
+
+_LocalMergeResult _mergeLocalSessionRecords(
+  _ParsedDocument local,
+  Map<String, _SessionMergeLine> chosen,
+) {
+  var localNeedsBackup = false;
+  final divergent = <String>{};
+  for (var i = 0; i < local.records.length; i++) {
+    final candidate = _SessionMergeLine(
+      local.records[i],
+      local.lines[i],
+      local: true,
+    );
+    final previous = chosen[candidate.record.id];
+    if (previous == null) {
+      chosen[candidate.record.id] = candidate;
+      continue;
+    }
+    final previousCanonical = _canonicalSessionJson(previous.line);
+    final candidateCanonical = _canonicalSessionJson(candidate.line);
+    if (previousCanonical == candidateCanonical) continue;
+    divergent.add(candidate.record.id);
+    localNeedsBackup = true;
+    if (candidateCanonical.compareTo(previousCanonical) < 0) {
+      chosen[candidate.record.id] = candidate;
+    }
+  }
+  return (localNeedsBackup: localNeedsBackup, divergent: divergent);
+}
+
+_RemoteMergeResult _mergeRemoteSessionRecords(
+  _ParsedDocument remote,
+  Map<String, _SessionMergeLine> chosen,
+) {
+  var localNeedsBackup = false;
+  var remoteNeedsBackup = false;
+  final divergent = <String>{};
+  for (var i = 0; i < remote.records.length; i++) {
+    final record = remote.records[i];
+    final line = remote.lines[i];
+    final candidate = _SessionMergeLine(record, line, local: false);
+    final previous = chosen[record.id];
+    if (previous == null) {
+      chosen[record.id] = candidate;
+      continue;
+    }
+    final previousCanonical = _canonicalSessionJson(previous.line);
+    final remoteCanonical = _canonicalSessionJson(line);
+    if (previousCanonical == remoteCanonical) continue;
+    divergent.add(record.id);
+    // Canonical payload order, never deviceId/mtime/revision, picks the
+    // surviving representation. Every source containing a losing duplicate
+    // is backed up, including duplicates within one source document.
+    if (previous.local) {
+      if (remoteCanonical.compareTo(previousCanonical) < 0) {
+        chosen[record.id] = candidate;
+        localNeedsBackup = true;
+      } else {
+        remoteNeedsBackup = true;
+      }
+    } else {
+      remoteNeedsBackup = true;
+      if (remoteCanonical.compareTo(previousCanonical) < 0) {
+        chosen[record.id] = candidate;
+      }
+    }
+  }
+  return (
+    localNeedsBackup: localNeedsBackup,
+    remoteNeedsBackup: remoteNeedsBackup,
+    divergent: divergent,
+  );
+}
+
+bool _isMergeLineReady(
+  _SessionMergeLine line,
+  Map<String, _SessionMergeLine> chosen,
+  Set<String> emitted,
+) =>
+    line.record.parentId == null ||
+    emitted.contains(line.record.parentId) ||
+    !chosen.containsKey(line.record.parentId);
+
+List<_SessionMergeLine> _orderSessionMergeLines(
+  Map<String, _SessionMergeLine> chosen,
+) {
+  final remaining = chosen.values.toList();
+  final ordered = <_SessionMergeLine>[];
+  final emitted = <String>{};
+  while (remaining.isNotEmpty) {
+    remaining.sort((a, b) {
+      final aReady = _isMergeLineReady(a, chosen, emitted);
+      final bReady = _isMergeLineReady(b, chosen, emitted);
+      if (aReady != bReady) return aReady ? -1 : 1;
+      final byTime = a.record.timestamp.compareTo(b.record.timestamp);
+      return byTime != 0 ? byTime : a.record.id.compareTo(b.record.id);
+    });
+    final next = remaining.removeAt(0);
+    // Malformed cycles have no ready member. The timestamp/id order above is
+    // still total and deterministic, so the walk terminates without dropping
+    // or duplicating a record.
+    ordered.add(next);
+    emitted.add(next.record.id);
+  }
+  return ordered;
+}
+
+final class _SessionMergeLine {
+  const _SessionMergeLine(this.record, this.line, {required this.local});
+  final SessionRecord record;
+  final String line;
+  final bool local;
+}
+
+bool _sessionRecordPrefix(_ParsedDocument prefix, _ParsedDocument whole) {
+  if (jsonEncode(_canonicalSessionValue(prefix.header.toJson())) !=
+      jsonEncode(_canonicalSessionValue(whole.header.toJson()))) {
+    return false;
+  }
+  if (prefix.records.length > whole.records.length) return false;
+  for (var i = 0; i < prefix.records.length; i++) {
+    if (prefix.records[i].id != whole.records[i].id ||
+        _canonicalSessionJson(prefix.lines[i]) !=
+            _canonicalSessionJson(whole.lines[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+String _canonicalSessionJson(String line) =>
+    jsonEncode(_canonicalSessionValue(jsonDecode(line)));
+
+Object? _canonicalSessionValue(Object? value) {
+  if (value is Map) {
+    final keys = value.keys.map((key) => '$key').toList()..sort();
+    return <String, Object?>{
+      for (final key in keys) key: _canonicalSessionValue(value[key]),
+    };
+  }
+  if (value is List) {
+    return [for (final item in value) _canonicalSessionValue(item)];
+  }
+  return value;
 }
 
 Uint8List _rewriteParent(Uint8List bytes, String? parentPath) {

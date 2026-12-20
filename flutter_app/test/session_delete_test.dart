@@ -214,14 +214,12 @@ void main() {
         throwsA(isA<SessionDeleteException>()),
       );
 
-      expect(
-        logs,
-        everyElement(
-          allOf(contains('[fah][sessions] delete'), contains('ghost0001-dead')),
-        ),
-      );
-      expect(logs.join('\n'), contains('outcome=attempt'));
-      expect(logs.join('\n'), contains('outcome=not-found'));
+      final deleteLogs = logs
+          .where((line) => line.contains('[fah][sessions] delete'))
+          .toList();
+      expect(deleteLogs, everyElement(contains('ghost0001-dead')));
+      expect(deleteLogs.join('\n'), contains('outcome=attempt'));
+      expect(deleteLogs.join('\n'), contains('outcome=not-found'));
     });
 
     test(
@@ -250,14 +248,12 @@ void main() {
 
       await manager.deleteSession(metadata.id);
 
-      expect(
-        logs,
-        everyElement(
-          allOf(contains('[fah][sessions] delete'), contains(metadata.id)),
-        ),
-      );
-      expect(logs.join('\n'), contains('outcome=attempt'));
-      expect(logs.join('\n'), contains('outcome=ok'));
+      final deleteLogs = logs
+          .where((line) => line.contains('[fah][sessions] delete'))
+          .toList();
+      expect(deleteLogs, everyElement(contains(metadata.id)));
+      expect(deleteLogs.join('\n'), contains('outcome=attempt'));
+      expect(deleteLogs.join('\n'), contains('outcome=ok'));
     });
 
     test('the live (closed) path logs attempt and ok', () async {
@@ -542,10 +538,7 @@ void main() {
         '${metadata.id}.jsonl',
         'relinked-${metadata.id}.jsonl',
       );
-      expect(
-        (await env.renamePath(metadata.path, movedPath)).isOk,
-        isTrue,
-      );
+      expect((await env.renamePath(metadata.path, movedPath)).isOk, isTrue);
       final logs = captureLogs();
 
       // Pre-fix this threw 'still in the session store': the stale path
