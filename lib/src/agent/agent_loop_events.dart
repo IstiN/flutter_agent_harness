@@ -443,3 +443,12 @@ final class ImagePayloadRecoveryEvent extends AgentEvent {
   /// The raw provider error behind a [failed] event.
   final String? providerError;
 }
+/// Emitted right before the [MessageEndEvent] of an assistant attempt the
+/// LOOP ITSELF aborted to deliver pending steering (issue #1923): the
+/// provider request was unproductive (zero bytes or silent past the
+/// steering stall window) and the run is about to resubmit with the
+/// steering injected. This is NOT a failure — hosts suppress the
+/// aborted-run error for the turn that follows.
+final class SteeringInterruptAbortEvent extends AgentEvent {
+  const SteeringInterruptAbortEvent();
+}

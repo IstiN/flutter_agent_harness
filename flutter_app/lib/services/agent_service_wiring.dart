@@ -306,6 +306,26 @@ extension AgentServiceWiring on AgentService {
     return out;
   }
 
+  /// The role-resolver stream factory: a role pinned to the HOST-SESSION
+  /// endpoint rides the MAIN agent's live stream — the same decorated host
+  /// connection the chat uses (bridge key re-resolution, quota notice and
+  /// the product's own wire) instead of a parallel provider stream whose
+  /// browser fetch fails under the host-only shell. Any other endpoint (a
+  /// role with its own provider/key) keeps the stock per-kind stream.
+  StreamFunction roleStreamFactoryFor(String kind, String apiKey) {
+    return (model, context, {cancelToken}) {
+      final host = HostSessionHandle.instance.state;
+      if (host != null && HostSessionHandle.instance.serves(model.baseUrl)) {
+        return agent.streamFunction(model, context, cancelToken: cancelToken);
+      }
+      return providerStreamFunction(
+        kind,
+        apiKey,
+        sessionId: () => session?.cachedId,
+      )(model, context, cancelToken: cancelToken);
+    };
+  }
+
   void reconcileSessionKeySecrets() {
     final env = secretsEnv;
     final store = sessionKeys;

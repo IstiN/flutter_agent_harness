@@ -329,7 +329,7 @@ class AgentService extends ChangeNotifier
         config: ModelRolesConfig(roles: StoreBackedRolesMap(taskModelsStore)),
         secrets: roleSecretsSnapshot(bootSecrets),
         customProviders: customProviders,
-        streamFactory: rolesStreamFactory,
+        streamFactory: rolesStreamFactory ?? roleStreamFactoryFor,
       );
     }
     // gh-1077 AC4: the loop's over-window guard relief — one synchronous
@@ -923,6 +923,7 @@ class AgentService extends ChangeNotifier
               modelId: provider.modelId,
             ),
         ],
+        streamFactory: roleStreamFactoryFor,
       );
       // 429 rotation notices surface in the log (CLI parity).
       taskRolesResolver!.onNotice = (notice) =>
@@ -1807,6 +1808,10 @@ class AgentService extends ChangeNotifier
   /// them above the composer as "pending" until the run picks them up.
   @override
   final List<String> pendingSteerTexts = [];
+  /// Set when the loop aborted an unproductive provider attempt to deliver
+  /// pending steering (issue #1923): the aborted stop that follows is the
+  /// loop's own resubmit trigger, not a failure — no aborted error tile.
+  bool steeringAbortPending = false;
   /// Tracks [TurnStartEvent]s within the current run so pending steering
   /// messages can be cleared right when a continuation turn begins.
   int turnStartCount = 0;

@@ -1746,6 +1746,12 @@ class AgentCli {
   @internal
   DateTime? lastAgentEventAt;
 
+  /// Set when the loop aborted an unproductive provider attempt to deliver
+  /// pending steering (issue #1923): the aborted stop that follows is the
+  /// loop's own resubmit trigger, not a failure — no `aborted:` line.
+  @internal
+  bool steeringAbortPending = false;
+
   /// Recovered steering from the previous session (persisted-but-
   /// unconsumed records), awaiting the idle wake; null once delivered.
   @internal
