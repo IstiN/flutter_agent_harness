@@ -180,6 +180,7 @@ final class KbMemoryReplica implements MemoryReplica {
       answersQuestions: const [],
       links: const [],
     );
-    return KbMarkdownRenderer().renderNote(note, 'fa-sync');
+    final markdown = KbMarkdownRenderer().renderNote(note, 'fa-sync');
+    return event.sensitive ? withSensitiveFlag(markdown, true) : markdown;
   }
 }

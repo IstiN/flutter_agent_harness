@@ -517,9 +517,11 @@ void main() {
       ],
       'memory': [
         _tool('memory_add', 'add a memory\nlonger doc'),
+        _tool('memory_preview', 'preview a memory\nlonger doc'),
         _tool('memory_search', 'search memories\nlonger doc'),
         _tool('memory_list', 'list memories\nlonger doc'),
         _tool('memory_update', 'update a memory\nlonger doc'),
+        _tool('memory_merge', 'merge memories\nlonger doc'),
         _tool('memory_delete', 'delete a memory\nlonger doc'),
       ],
       'task': [
@@ -549,7 +551,13 @@ void main() {
       final r = partitionResolution();
       expect(
         r.discoverableNames,
-        containsAll(['memory_list', 'memory_update', 'memory_delete']),
+        containsAll([
+          'memory_preview',
+          'memory_list',
+          'memory_update',
+          'memory_merge',
+          'memory_delete',
+        ]),
       );
       expect(r.discoverableNames, isNot(contains('memory_add')));
       expect(r.discoverableNames, isNot(contains('memory_search')));
@@ -581,8 +589,10 @@ void main() {
 
     test('a standing mount keeps the family loaded', () {
       final r = partitionResolution(tools: {'memory': true});
+      expect(r.discoverableNames, isNot(contains('memory_preview')));
       expect(r.discoverableNames, isNot(contains('memory_list')));
       expect(r.discoverableNames, isNot(contains('memory_update')));
+      expect(r.discoverableNames, isNot(contains('memory_merge')));
       expect(r.discoverableNames, isNot(contains('memory_delete')));
     });
 
