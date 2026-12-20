@@ -2360,6 +2360,22 @@ jsr.render({type: 'text', data: 'full-app'});
       expect(js, isNot(contains('unused: files win')));
     });
 
+    test('assembly resolves an absolute /drive session widget dir', () async {
+      final env = MemoryExecutionEnv();
+      const dir =
+          '/drive/sessions/---/.widgets/01a256c5-33fd-77c1-808f-5540720b680a/dm-hp98snj9kw';
+      await env.writeFile(
+        '$dir/widget.js',
+        "jsr.render({type: 'text', data: 'drive-widget'});",
+      );
+      final js = await JsAppEngine.assembleEntryJsForTest(
+        env: env,
+        dir: dir,
+        entryFile: 'widget.js',
+      );
+      expect(js, contains('drive-widget'));
+    });
+
     test(
       'a missing entry file fails assembly with a clear StateError',
       () async {
