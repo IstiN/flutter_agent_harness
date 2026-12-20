@@ -22,11 +22,16 @@ final class AppAnalytics {
   /// The global instance; replaced by [install] at boot / in tests.
   static AppAnalytics instance = AppAnalytics.noop();
 
-  /// Installs the Firebase-backed instance (null [analytics] → noop).
-  static void installFirebase(FirebaseAnalytics? analytics) {
+  /// Installs the Firebase-backed instance. When Firebase is unavailable,
+  /// [fallback] may route the same privacy-safe facade into a host product's
+  /// consent-gated analytics (AIN Web); without one it remains a noop.
+  static void installFirebase(
+    FirebaseAnalytics? analytics, {
+    void Function(String name, Map<String, Object> params)? fallback,
+  }) {
     instance = AppAnalytics._(
       analytics == null
-          ? null
+          ? fallback
           : (name, params) => analytics.logEvent(
               name: name,
               // Firebase accepts only String/num parameter values — a bool

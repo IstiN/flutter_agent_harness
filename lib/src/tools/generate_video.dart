@@ -1013,7 +1013,9 @@ AgentTool generateVideoTool({
         '(optional, e.g. "1920x1080"), quality (optional), images '
         '(optional, list of reference images: sandbox paths, http(s) URLs, '
         'or base64 — supported by OpenRouter video endpoints that accept '
-        'image input).',
+        'image input). Call model_docs(category: "video", model: ...) to read '
+        'the model llms.txt for supported request fields/enums before custom '
+        'parameters.',
     parameters: const {
       'type': 'object',
       'properties': {

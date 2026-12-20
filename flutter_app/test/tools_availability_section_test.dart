@@ -8,6 +8,7 @@ import 'package:fa/services/tools_availability_store.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa/ui/screens/tools_availability_section.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_office_agent/fa_office_agent.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -271,6 +272,12 @@ void main() {
         find.byType(SettingsSwitchRow),
         findsNWidgets(knownToolIds.length),
       );
+      expect(
+        find.text(
+          'Turn tools off or on for Fa — applies immediately, no restart.',
+        ),
+        findsOneWidget,
+      );
 
       // A wired tool: switch on and interactive.
       final bashRow = tester.widget<SettingsSwitchRow>(_row('bash'));
@@ -288,6 +295,72 @@ void main() {
       expect(outlookRow.onChanged, isNull);
       expect(find.textContaining('Outlook add-in host'), findsOneWidget);
     });
+
+    testWidgets(
+      'product opt-in hides only absent rows and localizes the hint',
+      (tester) async {
+        late final AgentService service;
+        await tester.runAsync(() async {
+          service = await _createService();
+          await service.setToolEnabled('bash', false);
+        });
+        addTearDown(service.dispose);
+        // The default load partition defers this member, but the capability-
+        // present memory family must remain visible in Settings.
+        expect(
+          service.toolsForTest.map((tool) => tool.name),
+          isNot(contains('memory_list')),
+        );
+        final presentIds = service.toolAvailability.entries
+            .where((entry) => entry.value.capabilityPresent)
+            .map((entry) => entry.key)
+            .toSet();
+        final config = FaProductConfig.fromJson({
+          'productId': 'host',
+          'displayName': 'Host',
+          'agentName': 'Host Agent',
+          'featureFlags': ['settingsHideUnavailableTools'],
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('ru'),
+            theme: buildFahTheme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: ProductConfigScope(
+              productConfig: config,
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: ToolsAvailabilitySection(service: service),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(
+          find.byType(SettingsSwitchRow),
+          findsNWidgets(presentIds.length),
+        );
+        expect(_row('sqlite'), findsNothing);
+        expect(_row('outlook'), findsNothing);
+        final disabledBash = tester.widget<SettingsSwitchRow>(_row('bash'));
+        expect(disabledBash.value, isFalse);
+        expect(disabledBash.onChanged, isNotNull);
+        expect(_row('memory'), findsOneWidget);
+        expect(
+          find.text(
+            'Включайте и отключайте инструменты Host Agent — применяется '
+            'сразу, без перезапуска.',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets('office host: the outlook row is on and mutable '
         '(gh-2639 AC3)', (tester) async {

@@ -100,6 +100,9 @@ void main() {
       'audio/x-aac': 'aac',
       'audio/flac': 'flac',
       'audio/ogg': 'ogg',
+      'audio/webm': 'webm',
+      'audio/webm;codecs=opus': 'webm',
+      'AUDIO/OGG; codecs=opus': 'ogg',
       // Unknown mime types fall back to the OpenAI-documented mp3 tag.
       'audio/x-hidden': 'mp3',
       'application/octet-stream': 'mp3',

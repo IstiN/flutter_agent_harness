@@ -9,6 +9,7 @@ import 'package:archive/archive.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
 import 'package:fa/ui/widgets/fah_wallpaper.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,14 +70,18 @@ Future<ThemePackStore> _storeWithPacks(MemoryExecutionEnv env) async {
 Future<void> _pump(
   WidgetTester tester,
   ThemeController controller,
-  ThemePackStore store,
-) async {
+  ThemePackStore store, {
+  FaProductConfig productConfig = FaProductConfig.stock,
+}) async {
   await tester.pumpWidget(
-    FahThemeScope(
-      controller: controller,
-      child: ThemePackScope(
-        store: store,
-        child: const MaterialApp(home: Scaffold(body: FahWallpaper())),
+    ProductConfigScope(
+      productConfig: productConfig,
+      child: FahThemeScope(
+        controller: controller,
+        child: ThemePackScope(
+          store: store,
+          child: const MaterialApp(home: Scaffold(body: FahWallpaper())),
+        ),
       ),
     ),
   );
@@ -109,8 +114,7 @@ void main() {
     expect(opacity.opacity, 0.5);
   });
 
-  testWidgets(
-    'a colors-only active pack keeps the last wallpapered pack (E4)', (
+  testWidgets('an opaque product suppresses the wallpaper layer', (
     tester,
   ) async {
     final env = MemoryExecutionEnv();
@@ -118,11 +122,33 @@ void main() {
     final controller = ThemeController.inMemory();
     addTearDown(controller.dispose);
     await controller.setPack('wallpapered', hasWallpaper: true);
-    await controller.setPack('plain', hasWallpaper: false);
-    await _pump(tester, controller, store);
+    final product = FaProductConfig.fromJson({
+      'productId': 'aiin',
+      'displayName': 'AIIN',
+      'description': 'AIIN workspace',
+      'brandAssets': const <String, String>{},
+      'wallpaperEnabled': false,
+    });
+    await _pump(tester, controller, store, productConfig: product);
 
-    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
   });
+
+  testWidgets(
+    'a colors-only active pack keeps the last wallpapered pack (E4)',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      final store = await _storeWithPacks(env);
+      final controller = ThemeController.inMemory();
+      addTearDown(controller.dispose);
+      await controller.setPack('wallpapered', hasWallpaper: true);
+      await controller.setPack('plain', hasWallpaper: false);
+      await _pump(tester, controller, store);
+
+      expect(find.byType(Image), findsOneWidget);
+    },
+  );
 
   testWidgets('no active pack paints nothing', (tester) async {
     final env = MemoryExecutionEnv();

@@ -156,6 +156,16 @@ class AgentToolAvailability {
   /// registry to re-read from).
   final List<AgentTool> _wiredTools;
 
+  /// Late originals retained independently of the live registry. Deferred or
+  /// user-disabled dynamic families are unregistered by the gate, so deriving
+  /// their capability from the registry alone would make them disappear from
+  /// the availability projection on the next refresh.
+  final _lateTools = <String, AgentTool>{};
+
+  /// Explicit availability ids for product custom tools whose names are not
+  /// part of a host-agnostic prefix family (for example `aiin_tools`).
+  final _lateAvailabilityIds = <String, String>{};
+
   /// gh-2653: dynamic absent reasons for registration-driven readiness —
   /// a family whose capability follows a runtime transition (the Office
   /// bridge) publishes its pending/unavailable note here instead of the
@@ -182,7 +192,7 @@ class AgentToolAvailability {
   /// construction-time wiring), then re-derives the capability floor and
   /// re-applies — availability, prompt and the agent tool snapshot all
   /// move in one apply (a persisted `outlook: false` stays off, E7).
-  void registerLateTools(Iterable<AgentTool> tools) {
+  void registerLateTools(Iterable<AgentTool> tools, {String? availabilityId}) {
     final target = registry;
     if (target == null) return;
     final adopted = <String, List<AgentTool>>{};
@@ -190,13 +200,34 @@ class AgentToolAvailability {
       if (!target.contains(tool.name)) {
         target.register(tool);
       }
-      final id = toolAvailabilityIdOf(tool.name);
-      if (id != null) adopted.putIfAbsent(id, () => []).add(tool);
+      final id = availabilityId ?? toolAvailabilityIdOf(tool.name);
+      if (id != null) {
+        adopted.putIfAbsent(id, () => []).add(tool);
+        _lateTools[tool.name] = tool;
+        if (availabilityId != null) {
+          _lateAvailabilityIds[tool.name] = availabilityId;
+        }
+      }
     }
     for (final MapEntry(key: id, value: family) in adopted.entries) {
       _gate.adoptLateTools(id, family);
     }
     _refreshCapabilities();
+  }
+
+  /// Removes one late tool after its live capability disappeared. The gate
+  /// forgets the adopted original as well as the live registry entry, so a
+  /// later availability apply cannot resurrect a stale endpoint. Returns
+  /// whether a tracked late tool was removed.
+  bool unregisterLateTool(String name) {
+    final tool = _lateTools.remove(name);
+    if (tool == null) return false;
+    final id =
+        _lateAvailabilityIds.remove(name) ?? toolAvailabilityIdOf(tool.name);
+    registry?.unregister(name);
+    if (id != null) _gate.removeLateTools(id, [name]);
+    _refreshCapabilities();
+    return true;
   }
 
   /// Whether a late-gated family [id] has been adopted into the gate
@@ -209,12 +240,25 @@ class AgentToolAvailability {
   /// construction-time wiring on the pre-constructed-agent path) and
   /// re-applies.
   void _refreshCapabilities() {
-    final current =
-        registry?.tools.whereType<AgentTool>().toList() ?? _wiredTools;
+    // The live registry is already filtered by the gate: deferred/disabled
+    // construction-time tools are absent from it. Keep BOTH original sets as
+    // the capability floor, otherwise the first late Host API registration
+    // makes those tools permanently impossible to mount or re-enable.
+    // Registry entries win same-name replacement stubs; late originals win
+    // their own mounted copies without duplicating the capability input.
+    final byName = <String, AgentTool>{
+      for (final tool in _wiredTools) tool.name: tool,
+      for (final tool
+          in registry?.tools.whereType<AgentTool>() ?? const <AgentTool>[])
+        tool.name: tool,
+      for (final tool in _lateTools.values) tool.name: tool,
+    };
+    final current = byName.values.toList(growable: false);
     _capabilities = _capabilitiesFor(
       current,
       onDevice: _onDevice,
       absentReasonOverrides: _absentReasonOverrides,
+      availabilityIds: _lateAvailabilityIds,
     );
     _apply();
   }
@@ -307,6 +351,7 @@ class AgentToolAvailability {
 /// (JS) engine.
 const _onDeviceAbsentTools = {
   'web_search',
+  'inspect_image',
   'transcribe_audio',
   'generate_image',
   'generate_video',
@@ -343,14 +388,17 @@ Map<String, ToolCapability> _capabilitiesFor(
   Iterable<AgentTool> tools, {
   required bool onDevice,
   Map<String, String> absentReasonOverrides = const {},
+  Map<String, String> availabilityIds = const {},
 }) {
   String reason(String id) =>
       absentReasonOverrides[id] ?? _absentToolReason(id, onDevice: onDevice);
   final wired = <String>{
-    for (final tool in tools) ?toolAvailabilityIdOf(tool.name),
+    for (final tool in tools)
+      ?(availabilityIds[tool.name] ?? toolAvailabilityIdOf(tool.name)),
   };
+  final ids = <String>{...knownToolIds, ...wired};
   return {
-    for (final id in knownToolIds)
+    for (final id in ids)
       id: wired.contains(id)
           ? const ToolCapability.available()
           : ToolCapability.absent(reason(id)),

@@ -24,6 +24,7 @@ import 'system_notice_tile.dart';
 import 'fa_glyphs.dart';
 import 'upload_utils.dart';
 import '../widgets/snackbars.dart';
+import 'asr_transcript.dart';
 import 'chat_composer_draft.dart';
 
 /// The chat composer: attachment chips + staging into the sandbox `uploads/`
@@ -483,8 +484,13 @@ class ChatComposerState extends State<ChatComposer>
       _micTranscribing = true;
     });
     try {
-      final transcript = await voiceInput.stopAndTranscribe();
-      if (!mounted || transcript == null || transcript.isEmpty) return;
+      final rawTranscript = await voiceInput.stopAndTranscribe();
+      if (!mounted || rawTranscript == null || rawTranscript.isEmpty) return;
+      final transcript = formatAsrTranscript(
+        rawTranscript,
+        speakerLabel: FaChatStrings.of(context).chatAsrSpeaker,
+      );
+      if (transcript.isEmpty) return;
       final current = _textController.text;
       final spacer = current.isNotEmpty && !current.endsWith(' ') ? ' ' : '';
       _textController.text = '$current$spacer$transcript';
@@ -917,19 +923,12 @@ class ChatComposerState extends State<ChatComposer>
     required ChatComposerDraftStore draftStore,
     required Object draftKey,
   }) async {
-    // Capture the pre-send streaming state: sendText STARTS a run when
-    // idle, which flips the flag synchronously — aborting on the flipped
-    // flag would kill the run we just started (that's the "empty session
-    // after every send" bug). The interrupt is only for a run that was
-    // ALREADY in flight when the user hit send.
-    final wasStreaming = _isStreaming;
+    // Mid-run sends ride the agent's steering queue. The core interrupts at
+    // the safe provider/tool boundary and injects the message; an explicit
+    // service.abort() here cancelled the current run/tool and could leave the
+    // follow-up unprocessed ("Operation aborted" dead-end).
     try {
       await _submitComposed(trimmed, pending, service);
-      // Steer-interrupt (pi semantics): a message sent mid-run interrupts
-      // the current turn — the queued message gets its own run right after
-      // the lifecycle ends (AgentEndEvent → continueRun), instead of
-      // waiting out a long turn.
-      if (wasStreaming) service.abort();
       widget.onSent?.call();
     } on Object catch (e) {
       // The send itself failed before the run started: hand the chips and

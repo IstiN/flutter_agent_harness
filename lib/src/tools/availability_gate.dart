@@ -71,6 +71,25 @@ final class ToolAvailabilityGate {
     }
   }
 
+  /// Removes late tools whose live capability disappeared (for example a
+  /// withdrawn vision slot). Without this, the next [apply] would restore
+  /// the stale original from the adoption bucket even after the host had
+  /// unregistered it. Construction-time families must not use this path.
+  void removeLateTools(String id, Iterable<String> names) {
+    final removed = names.toSet();
+    final bucket = _toolsById[id];
+    bucket?.removeWhere((tool) => removed.contains(tool.name));
+    if (bucket != null && bucket.isEmpty) _toolsById.remove(id);
+    final knownNames = _namesById[id];
+    knownNames?.removeAll(removed);
+    if (knownNames != null && knownNames.isEmpty) _namesById.remove(id);
+    for (final name in removed) {
+      if (_idByName[name] == id) _idByName.remove(name);
+    }
+    _mountedNames.removeAll(removed);
+    if (!hasFamily(id)) _mounted.remove(id);
+  }
+
   /// Whether the gate has ADOPTED the family [id] (gh-2680 diagnostics):
   /// true once a late install ran, independent of the current resolution —
   /// a user-disabled family (unregistered from the live schema) still

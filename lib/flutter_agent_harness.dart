@@ -348,6 +348,7 @@ export 'src/tools/inspect_image.dart';
 export 'src/tools/inspect_image_stitch.dart';
 export 'src/tools/job_id_resolution.dart';
 export 'src/tools/media_slot_configs.dart';
+export 'src/tools/model_docs.dart';
 export 'src/tools/mobile/mobile_tools.dart';
 export 'src/tools/misuse_policy.dart';
 export 'src/tools/password_prompt.dart';

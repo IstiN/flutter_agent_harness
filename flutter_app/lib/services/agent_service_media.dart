@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/media_tools.dart';
 import 'package:fa/services/video_tool.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -32,6 +33,60 @@ extension AgentServiceMedia on AgentService {
   /// `null` for services constructed around a pre-constructed [Agent]
   /// (tests).
   MediaGateway? get mediaGateway => mediaGatewayValue;
+
+  /// Resolves the CURRENT vision slot into the harness's vision config.
+  /// `MediaModelsStore` already rejects unusable credentials and unsupported
+  /// providers; the explicit OpenAI-compatible check also excludes media-
+  /// only kinds (for example MiniMax) that have no inspect_image adapter.
+  /// The returned config is short-lived: the live tool calls this again for
+  /// every execution, so a rotated host-session key is never frozen.
+  Future<InspectImageConfig?> resolveInspectImageConfig() async {
+    final gateway = mediaGatewayValue;
+    if (gateway == null || AgentService.isOnDeviceKind(providerKindValue)) {
+      return null;
+    }
+    final endpoint = await gateway.endpointFor(MediaSlot.vision);
+    if (endpoint == null || endpoint.providerKind != 'openai-completions') {
+      return null;
+    }
+    return InspectImageConfig(
+      modelId: endpoint.modelId,
+      apiKey: endpoint.apiKey,
+      baseUrl: endpoint.baseUrl,
+      providerKind: endpoint.providerKind,
+      httpClient: gateway.httpClient,
+    );
+  }
+
+  /// Aligns inspect_image's late registration with the live vision slot.
+  /// The availability gate owns user toggles/deferred loading; this method
+  /// only changes the capability floor. A generation guard prevents a slow
+  /// stale slot read from resurrecting a tool after a newer removal.
+  Future<void> syncInspectImageTool() async {
+    final generation = ++inspectImageToolGeneration;
+    InspectImageConfig? config;
+    try {
+      config = await resolveInspectImageConfig();
+    } on Object {
+      // A broken slot read is not a usable capability. The next store/key/
+      // provider notification retries; direct read auto-inspection keeps its
+      // own existing degradation behavior.
+      config = null;
+    }
+    if (disposed || generation != inspectImageToolGeneration) return;
+    final present = toolsAvailability.hasLateFamily('inspect_image');
+    if (config == null) {
+      if (toolsAvailability.unregisterLateTool('inspect_image')) notify();
+      return;
+    }
+    if (present) return;
+    final tool = inspectImageToolValue ??= inspectImageToolWithResolver(
+      coreToolEnvValue ?? env,
+      resolveInspectImageConfig,
+    );
+    toolsAvailability.registerLateTools([tool]);
+    notify();
+  }
 
   /// Video reader behind the `read_video` tool, exposed for the
   /// `jsr.fa.media.readVideo` bridge. `null` for services constructed

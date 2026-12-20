@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -67,6 +68,26 @@ final class GeneratedMediaFile {
 /// edits to `media_models.json` take effect without a reconnect. All
 /// failures surface as [StateError] with an actionable, user-readable
 /// message (never a bare exception).
+typedef _SpeechAudio = ({Uint8List bytes, String extension});
+
+final class _SpeechCachePlan {
+  const _SpeechCachePlan({
+    required this.usedVoice,
+    required this.key,
+    required this.possibleExtensions,
+    required this.google,
+    required this.managed,
+    required this.trimmed,
+  });
+
+  final String? usedVoice;
+  final String key;
+  final List<String> possibleExtensions;
+  final bool google;
+  final bool managed;
+  final String trimmed;
+}
+
 final class MediaGateway {
   /// Creates a gateway over [env]. [_fallback] supplies the main
   /// connection's endpoint details (called per request, so provider
@@ -89,6 +110,10 @@ final class MediaGateway {
   final MediaKeyResolver? _resolveKey;
   final http.Client? _httpClient;
 
+  /// Shared HTTP override for another media consumer (notably the live
+  /// inspect_image resolver). Null retains the standard per-call client.
+  http.Client? get httpClient => _httpClient;
+
   /// How often [generateVideo] polls the job status (injectable for tests).
   final Duration _videoPollInterval;
 
@@ -110,6 +135,11 @@ final class MediaGateway {
   Future<GeneratedMediaFile> generateImage({
     required String prompt,
     String? size,
+    String? aspectRatio,
+    String? resolution,
+    String? quality,
+    String? model,
+    Map<String, Object?>? parameters,
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) throw StateError('prompt is required');
@@ -120,12 +150,19 @@ final class MediaGateway {
         'point the imageGeneration slot at an OpenAI-compatible endpoint.',
       );
     }
+    final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
     final body = <String, Object?>{
-      'model': endpoint.modelId,
+      ...?parameters,
+      'model': usedModel,
       'prompt': trimmed,
-      'n': 1,
-      'response_format': 'b64_json',
-      if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
+      'n': parameters?['n'] ?? 1,
+      'response_format': parameters?['response_format'] ?? 'b64_json',
+      ..._imageOptionalFields(
+        size: size,
+        aspectRatio: aspectRatio,
+        resolution: resolution,
+        quality: quality,
+      ),
     };
     final decoded = await _postJson(
       endpoint,
@@ -151,12 +188,15 @@ final class MediaGateway {
   Future<GeneratedMediaFile> speak({
     required String text,
     String? voice,
+    String? model,
+    Map<String, Object?>? parameters,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw StateError('text is required');
     final endpoint = await _requireEndpoint(MediaSlot.audioTts);
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
+    final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
     if (_isGoogleEndpoint(endpoint)) {
       return _speakGoogle(
         endpoint,
@@ -164,14 +204,283 @@ final class MediaGateway {
         _resolveVoice(argument, configured, 'Kore'),
       );
     }
-    final usedVoice = _resolveVoice(argument, configured, 'alloy');
-    final response = await _postSpeech(endpoint, trimmed, usedVoice);
+    if (_isManagedSpeechAlias(endpoint) || _isManagedSpeechModelId(usedModel)) {
+      return _speakManaged(endpoint, trimmed, argument, usedModel, parameters);
+    }
+    return _speakOpenAi(
+      endpoint,
+      trimmed,
+      _resolveVoice(argument, configured, 'alloy'),
+      usedModel,
+      parameters,
+    );
+  }
+
+  Future<GeneratedMediaFile> _speakManaged(
+    MediaEndpoint endpoint,
+    String text,
+    String? argument,
+    String usedModel,
+    Map<String, Object?>? parameters,
+  ) async {
+    final explicit = argument != null && argument.isNotEmpty ? argument : '';
+    final response = await _postSpeech(
+      endpoint,
+      text,
+      explicit,
+      managed: true,
+      model: usedModel,
+      parameters: parameters,
+    );
+    final audio = _managedSpeechAudio(response);
+    return _save(
+      'speech',
+      audio.extension,
+      audio.bytes,
+      detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
+    );
+  }
+
+  Future<GeneratedMediaFile> _speakOpenAi(
+    MediaEndpoint endpoint,
+    String text,
+    String usedVoice,
+    String usedModel,
+    Map<String, Object?>? parameters,
+  ) async {
+    final response = await _postSpeech(
+      endpoint,
+      text,
+      usedVoice,
+      model: usedModel,
+      parameters: parameters,
+    );
     return _save(
       'speech',
       'mp3',
       response.bodyBytes,
       detail: 'voice "$usedVoice"',
     );
+  }
+
+  static String _overrideOrEndpointModel(String? model, String fallback) =>
+      (model != null && model.trim().isNotEmpty) ? model.trim() : fallback;
+
+  static bool _isManagedSpeechModelId(String model) =>
+      model.trim().toLowerCase() == 'aiin/aiin_speech' ||
+      model.trim().toLowerCase() == 'ain/aiin_speech';
+
+  static Map<String, Object?> _imageOptionalFields({
+    String? size,
+    String? aspectRatio,
+    String? resolution,
+    String? quality,
+  }) => <String, Object?>{
+    if (size != null && size.trim().isNotEmpty) 'size': size.trim(),
+    if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
+      'aspect_ratio': aspectRatio.trim(),
+    if (resolution != null && resolution.trim().isNotEmpty)
+      'resolution': resolution.trim(),
+    if (quality != null && quality.trim().isNotEmpty) 'quality': quality.trim(),
+  };
+
+  /// Synthesizes speech and caches the audio under `generated/tts/`.
+  ///
+  /// The cache key covers the endpoint, model, voice and text, so speaking
+  /// the same chat message or text file twice reuses the stored audio file
+  /// instead of calling the TTS endpoint again. Used by the UI «speak»
+  /// affordances (chat messages, Files previews).
+  Future<GeneratedMediaFile> speakCached({
+    required String text,
+    String? voice,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw StateError('text is required');
+    final endpoint = await _requireEndpoint(MediaSlot.audioTts);
+    final plan = _speechCachePlan(endpoint, trimmed, voice);
+    final dir = '$generatedMediaDir/tts';
+    final cached = await _readCachedSpeech(
+      dir,
+      plan.key,
+      plan.possibleExtensions,
+      plan.usedVoice,
+    );
+    if (cached != null) return cached;
+    final audio = await _synthesizeSpeech(endpoint, trimmed, plan);
+    final path = '$dir/${plan.key}.${audio.extension}';
+    await _ensureGeneratedDir(dir);
+    final result = await env.writeBinaryFile(path, audio.bytes);
+    if (result.isErr) {
+      throw StateError(
+        'Could not store the generated file: ${result.errorOrNull!.message}',
+      );
+    }
+    AppAnalytics.instance.mediaGenerated('speak');
+    return GeneratedMediaFile(
+      path: path,
+      bytes: audio.bytes,
+      detail: 'voice "${plan.usedVoice ?? 'auto'}"',
+    );
+  }
+
+  _SpeechCachePlan _speechCachePlan(
+    MediaEndpoint endpoint,
+    String trimmed,
+    String? voice,
+  ) {
+    final argument = voice?.trim();
+    final configured = endpoint.voice?.trim();
+    final google = _isGoogleEndpoint(endpoint);
+    final managed = _isManagedSpeechAlias(endpoint);
+    // Ignore a saved OpenAI-style voice on the managed alias: the server
+    // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
+    // stale `alloy` is exactly what made the Gemini leg answer 400.
+    final configuredUsable =
+        configured != null &&
+            configured.isNotEmpty &&
+            configured.toLowerCase() != 'alloy'
+        ? configured
+        : null;
+    final usedVoice = _speechCacheVoice(
+      argument,
+      configured,
+      configuredUsable,
+      google,
+      managed,
+    );
+    final key = sha256
+        .convert(
+          utf8.encode(
+            '${endpoint.baseUrl}|${endpoint.modelId}|${usedVoice ?? ''}|'
+            '${google
+                ? 'google'
+                : managed
+                ? 'managed'
+                : 'openai'}|$trimmed',
+          ),
+        )
+        .toString();
+    final possibleExtensions = managed
+        ? const ['wav', 'mp3', 'ogg', 'flac']
+        : [google ? 'wav' : 'mp3'];
+    return _SpeechCachePlan(
+      usedVoice: usedVoice,
+      key: key,
+      possibleExtensions: possibleExtensions,
+      google: google,
+      managed: managed,
+      trimmed: trimmed,
+    );
+  }
+
+  String? _speechCacheVoice(
+    String? argument,
+    String? configured,
+    String? configuredUsable,
+    bool google,
+    bool managed,
+  ) => managed
+      ? (argument != null && argument.isNotEmpty ? argument : configuredUsable)
+      : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
+
+  Future<GeneratedMediaFile?> _readCachedSpeech(
+    String dir,
+    String key,
+    List<String> possibleExtensions,
+    String? usedVoice,
+  ) async {
+    for (final extension in possibleExtensions) {
+      final path = '$dir/$key.$extension';
+      final existing = await env.readBinaryFile(path);
+      final cached = existing.valueOrNull;
+      if (cached != null) {
+        return GeneratedMediaFile(
+          path: path,
+          bytes: cached,
+          detail: 'voice "${usedVoice ?? 'auto'}" (cached)',
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<_SpeechAudio> _synthesizeSpeech(
+    MediaEndpoint endpoint,
+    String text,
+    _SpeechCachePlan plan,
+  ) async {
+    if (plan.google) {
+      return (
+        bytes: await _speakGoogleBytes(
+          endpoint,
+          plan.trimmed,
+          plan.usedVoice ?? 'Kore',
+        ),
+        extension: 'wav',
+      );
+    }
+    final response = await _postSpeech(
+      endpoint,
+      text,
+      plan.usedVoice ?? '',
+      managed: plan.managed,
+    );
+    if (plan.managed) return _managedSpeechAudio(response);
+    return (bytes: response.bodyBytes, extension: 'mp3');
+  }
+
+  Future<void> _ensureGeneratedDir(String dir) async {
+    final dirResult = await env.createDir(dir);
+    if (dirResult.isErr) {
+      throw StateError(
+        'Could not create $dir: ${dirResult.errorOrNull!.message}',
+      );
+    }
+  }
+
+  /// Whether [endpoint] is AIIN's managed speech alias, whose server-side
+  /// router chooses per-upstream default voice/format when the request
+  /// leaves them unset.
+  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) {
+    final model = endpoint.modelId.trim().toLowerCase();
+    return model == 'aiin/aiin_speech' || model == 'ain/aiin_speech';
+  }
+
+  /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
+  /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
+  /// is wrapped into a playable WAV; otherwise the container is sniffed.
+  static _SpeechAudio _managedSpeechAudio(
+    http.Response response,
+  ) {
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    final raw = response.bodyBytes;
+    if (contentType.startsWith('audio/pcm') ||
+        contentType.contains('audio/l16') ||
+        contentType.contains('linear16')) {
+      return (bytes: _wrapPcmInWav(raw), extension: 'wav');
+    }
+    return (bytes: raw, extension: _speechExtensionFor(raw));
+  }
+
+  /// Sniffs the audio container from the first bytes so managed alias
+  /// responses (Gemini wav vs Qwen mp3) land with the honest extension.
+  @visibleForTesting
+  static String speechExtensionFor(Uint8List bytes) =>
+      _speechExtensionFor(bytes);
+
+  static String _speechExtensionFor(Uint8List bytes) {
+    if (bytes.length >= 12 && _startsWithAscii(bytes, 'RIFF')) return 'wav';
+    if (_startsWithAscii(bytes, 'OggS')) return 'ogg';
+    if (_startsWithAscii(bytes, 'fLaC')) return 'flac';
+    return 'mp3';
+  }
+
+  static bool _startsWithAscii(Uint8List bytes, String prefix) {
+    if (bytes.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[i] != prefix.codeUnitAt(i)) return false;
+    }
+    return true;
   }
 
   /// Resolves the TTS voice: an explicit [argument], else the slot's
@@ -192,9 +501,23 @@ final class MediaGateway {
   Future<http.Response> _postSpeech(
     MediaEndpoint endpoint,
     String text,
-    String voice,
-  ) async {
+    String voice, {
+    bool managed = false,
+    String? model,
+    Map<String, Object?>? parameters,
+  }) async {
     final client = _httpClient ?? http.Client();
+    final payload = <String, Object?>{
+      ...?parameters,
+      'model': model ?? endpoint.modelId,
+      'input': text,
+    };
+    if (managed) {
+      if (voice.isNotEmpty) payload['voice'] = voice;
+    } else {
+      payload['voice'] = voice;
+      payload['response_format'] = parameters?['response_format'] ?? 'mp3';
+    }
     final http.Response response;
     try {
       response = await client.post(
@@ -203,12 +526,7 @@ final class MediaGateway {
           ..._authHeaders(endpoint),
           'content-type': 'application/json',
         },
-        body: jsonEncode({
-          'model': endpoint.modelId,
-          'input': text,
-          'voice': voice,
-          'response_format': 'mp3',
-        }),
+        body: jsonEncode(payload),
       );
     } finally {
       if (_httpClient == null) client.close();
@@ -225,6 +543,18 @@ final class MediaGateway {
   /// The Google-native speech path (see [speak]): Gemini TTS over
   /// `generateContent`, PCM wrapped as WAV.
   Future<GeneratedMediaFile> _speakGoogle(
+    MediaEndpoint endpoint,
+    String text,
+    String voice,
+  ) async {
+    final bytes = await _speakGoogleBytes(endpoint, text, voice);
+    return _save('speech', 'wav', bytes, detail: 'voice "$voice"');
+  }
+
+  /// Raw Gemini TTS synthesis: `generateContent` answering base64 LINEAR16
+  /// PCM that is wrapped in a WAV header. Shared by [speak] and
+  /// [speakCached].
+  Future<Uint8List> _speakGoogleBytes(
     MediaEndpoint endpoint,
     String text,
     String voice,
@@ -253,7 +583,7 @@ final class MediaGateway {
       googleApiKey: true,
     );
     final pcm = _googleInlineAudioBytes(decoded, what: 'Speech synthesis');
-    return _save('speech', 'wav', _wrapPcmInWav(pcm), detail: 'voice "$voice"');
+    return _wrapPcmInWav(pcm);
   }
 
   /// Generates music on the [MediaSlot.musicGeneration] endpoint and saves
@@ -301,7 +631,17 @@ final class MediaGateway {
     }, what: 'Music generation');
     final first = _firstDataEntry(decoded, what: 'Music generation');
     final bytes = await _payloadBytes(first, endpoint, what: 'Music');
-    return _save('music', 'mp3', bytes, detail: '$duration s requested');
+    // Some providers return WAV/PCM (Lyria) while others return MP3 — keep
+    // the saved extension in sync with the actual bytes so playback works.
+    final ext =
+        bytes.length >= 4 &&
+            bytes[0] == 0x52 &&
+            bytes[1] == 0x49 &&
+            bytes[2] == 0x46 &&
+            bytes[3] == 0x46
+        ? 'wav'
+        : 'mp3';
+    return _save('music', ext, bytes, detail: '$duration s requested');
   }
 
   /// Generates a video clip on the [MediaSlot.videoGeneration] endpoint and
@@ -322,6 +662,10 @@ final class MediaGateway {
     required String prompt,
     int? seconds,
     String? size,
+    String? resolution,
+    String? aspectRatio,
+    String? model,
+    Map<String, Object?>? parameters,
     CancelToken? cancelToken,
   }) async {
     final trimmed = prompt.trim();
@@ -349,14 +693,22 @@ final class MediaGateway {
       );
     }
     final (usedSeconds, usedSize) = _normalizedVideoOptions(seconds, size);
+    final usedModel = (model != null && model.trim().isNotEmpty)
+        ? model.trim()
+        : endpoint.modelId;
     final created = await _postJson(
       endpoint,
       '/videos',
       {
-        'model': endpoint.modelId,
+        ...?parameters,
+        'model': usedModel,
         'prompt': trimmed,
         'duration': ?usedSeconds,
         'size': ?usedSize,
+        if (resolution != null && resolution.trim().isNotEmpty)
+          'resolution': resolution.trim(),
+        if (aspectRatio != null && aspectRatio.trim().isNotEmpty)
+          'aspect_ratio': aspectRatio.trim(),
       },
       what: 'Video generation',
       okStatuses: const {200, 202},
@@ -800,6 +1152,11 @@ final class MediaGateway {
     if (data is List && data.isNotEmpty && data.first is Map) {
       return (data.first as Map).cast<String, dynamic>();
     }
+    // AIIN's /v1/images/generations normalizes to `{images:[{url}]}`.
+    final images = decoded['images'];
+    if (images is List && images.isNotEmpty && images.first is Map) {
+      return (images.first as Map).cast<String, dynamic>();
+    }
     throw StateError('$what returned no media payload.');
   }
 
@@ -811,26 +1168,49 @@ final class MediaGateway {
     required String what,
   }) async {
     final b64 = (entry['b64_json'] ?? entry['b64_audio'])?.toString();
-    if (b64 != null && b64.isNotEmpty) {
-      return base64Decode(b64);
-    }
+    if (b64 != null && b64.isNotEmpty) return base64Decode(b64);
     final url = entry['url']?.toString();
     if (url != null && url.isNotEmpty) {
-      final client = _httpClient ?? http.Client();
-      final http.Response response;
-      try {
-        response = await client.get(Uri.parse(url));
-      } finally {
-        if (_httpClient == null) client.close();
-      }
-      if (response.statusCode != 200) {
-        throw StateError(
-          '$what download failed (HTTP ${response.statusCode}) for $url',
-        );
-      }
-      return response.bodyBytes;
+      return _downloadPayloadUrl(url, endpoint, what: what);
     }
     throw StateError('$what returned neither b64_json nor a URL.');
+  }
+
+  Future<Uint8List> _downloadPayloadUrl(
+    String url,
+    MediaEndpoint endpoint, {
+    required String what,
+  }) async {
+    final uri = _resolvePayloadUri(url, endpoint.baseUrl);
+    if (uri == null) {
+      throw StateError('$what returned an invalid URL: $url');
+    }
+    final sameOrigin = uri.host == Uri.tryParse(endpoint.baseUrl)?.host;
+    final client = _httpClient ?? http.Client();
+    final http.Response response;
+    try {
+      response = await client.get(
+        uri,
+        headers: sameOrigin && endpoint.apiKey.isNotEmpty
+            ? {'authorization': 'Bearer ${endpoint.apiKey}'}
+            : null,
+      );
+    } finally {
+      if (_httpClient == null) client.close();
+    }
+    if (response.statusCode != 200) {
+      throw StateError(
+        '$what download failed (HTTP ${response.statusCode}) for $url',
+      );
+    }
+    return response.bodyBytes;
+  }
+
+  Uri? _resolvePayloadUri(String url, String baseUrl) {
+    final parsed = Uri.tryParse(url);
+    if (parsed == null) return null;
+    if (parsed.hasScheme) return parsed;
+    return Uri.tryParse(baseUrl)?.resolve(url);
   }
 
   /// True when [endpoint] points at Google's Generative Language API — the
@@ -983,6 +1363,13 @@ final class MediaGateway {
   }
 }
 
+Map<String, Object?>? _asParameters(Object? raw) {
+  if (raw is Map) {
+    return raw.map((key, value) => MapEntry(key.toString(), value));
+  }
+  return null;
+}
+
 /// Name of the agent tool that generates a video clip.
 const generateVideoToolName = 'generate_video';
 
@@ -1002,7 +1389,8 @@ AgentTool generateImageTool(MediaGateway gateway) {
         'provider explicitly). Saves a PNG into '
         'the sandbox generated/ folder and returns its path — reference it '
         'in your reply as ![alt](<path>) to display it inline in the chat, '
-        'or from a JS app.',
+        'or from a JS app. Call model_docs for the model\'s llms.txt before '
+        'passing provider-specific parameters.',
     parameters: const {
       'type': 'object',
       'properties': {
@@ -1016,6 +1404,38 @@ AgentTool generateImageTool(MediaGateway gateway) {
               'Image size, e.g. "1024x1024", "1024x1792", "1792x1024" '
               '(provider-dependent; default: provider default)',
         },
+        'aspect_ratio': {
+          'type': 'string',
+          'description':
+              'Aspect ratio, e.g. "1:1", "16:9", "9:16", "4:3" '
+              '(provider-dependent; alternative to size)',
+        },
+        'resolution': {
+          'type': 'string',
+          'description':
+              'Resolution tier, e.g. "1K", "2K", "4K" '
+              '(provider-dependent; default: provider default)',
+        },
+        'quality': {
+          'type': 'string',
+          'description':
+              'Quality hint, e.g. "low", "medium", "high" '
+              '(provider-dependent; ignored by providers without it)',
+        },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional model/alias override for this call (e.g. an AIIN '
+              'alias from its llms.txt); default: the configured slot model',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim into the '
+              'request body, e.g. input_references (reference images), '
+              'seed, output_format, background. See the model llms.txt.',
+          'additionalProperties': true,
+        },
       },
       'required': ['prompt'],
     },
@@ -1024,6 +1444,11 @@ AgentTool generateImageTool(MediaGateway gateway) {
         final file = await gateway.generateImage(
           prompt: (arguments['prompt'] ?? '').toString(),
           size: arguments['size']?.toString(),
+          aspectRatio: arguments['aspect_ratio']?.toString(),
+          resolution: arguments['resolution']?.toString(),
+          quality: arguments['quality']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
         );
         return ToolExecutionResult.text(
           'Generated image saved to ${file.path} '
@@ -1066,6 +1491,20 @@ AgentTool speakTool(MediaGateway gateway) {
               'Voice name (provider-dependent, e.g. "alloy", "nova"; '
               'default: the audioTts slot\'s configured voice, else "alloy")',
         },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional TTS model/alias override for this call; default: the '
+              'configured audioTts slot model',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim, e.g. '
+              'response_format, speed, instructions (see the model '
+              'llms.txt).',
+          'additionalProperties': true,
+        },
       },
       'required': ['text'],
     },
@@ -1074,6 +1513,8 @@ AgentTool speakTool(MediaGateway gateway) {
         final file = await gateway.speak(
           text: (arguments['text'] ?? '').toString(),
           voice: arguments['voice']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
         );
         // Rough duration hint: mp3 at ~128 kbps ≈ 16 KB/s; the Google TTS
         // wav (LINEAR16 PCM, 24 kHz mono) is 48 KB/s.
@@ -1187,6 +1628,34 @@ AgentTool generateVideoTool(MediaGateway gateway) {
               '(landscape) or "720x1280" (portrait; provider-dependent, '
               'default: provider default)',
         },
+        'resolution': {
+          'type': 'string',
+          'description':
+              'Resolution tier/short side, e.g. "360p", "720p", "1080p" '
+              '(provider-dependent; alternative to size)',
+        },
+        'aspect_ratio': {
+          'type': 'string',
+          'description':
+              'Aspect ratio, e.g. "16:9", "9:16" '
+              '(provider-dependent; alternative to size)',
+        },
+        'model': {
+          'type': 'string',
+          'description':
+              'Optional model/alias override for this call (e.g. '
+              '"bytedance/seedance-2.0-mini" from its llms.txt); default: the '
+              'configured videoGeneration slot model. Call model_docs(category: "video", model: ...) for the model\'s llms.txt to see supported request fields/enums.',
+        },
+        'parameters': {
+          'type': 'object',
+          'description':
+              'Provider-specific request fields merged verbatim, e.g. '
+              'generate_audio, frame_images, input_references (image/video/'
+              'audio references), seed, callback_url, quality. See the model '
+              'llms.txt for the supported set.',
+          'additionalProperties': true,
+        },
       },
       'required': ['prompt'],
     },
@@ -1197,6 +1666,10 @@ AgentTool generateVideoTool(MediaGateway gateway) {
           prompt: (arguments['prompt'] ?? '').toString(),
           seconds: seconds?.toInt(),
           size: arguments['size']?.toString(),
+          resolution: arguments['resolution']?.toString(),
+          aspectRatio: arguments['aspect_ratio']?.toString(),
+          model: arguments['model']?.toString(),
+          parameters: _asParameters(arguments['parameters']),
           cancelToken: cancelToken,
         );
         return ToolExecutionResult.text(

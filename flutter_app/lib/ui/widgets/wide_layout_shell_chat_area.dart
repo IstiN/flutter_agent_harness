@@ -9,7 +9,6 @@
 
 import 'dart:async';
 
-
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 
@@ -24,6 +23,7 @@ import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_session_info.dart';
 import 'wide_layout_shell_presentation_surface.dart';
+
 /// The chat area family: header/opening chrome around the selected
 /// transcript plus the no-session placeholder.
 extension WideLayoutShellChatArea on WideLayoutShellState {
@@ -40,10 +40,15 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
     final active = widget.manager.active;
     final networkEntry = activeNetworkEntry;
     final pendingOpen = pendingOpenId;
+    // selectedSessionId already ignores a pending id whose row no longer
+    // exists — an absent pending id must not keep masking the active chat.
     if (pendingOpen != null &&
+        selectedSessionId == pendingOpen &&
         pendingOpen != active?.id &&
-        networkEntry == null &&
-        (active?.service.messages.isEmpty ?? true)) {
+        networkEntry == null) {
+      // The pending rail row already names the target. Never pair that
+      // selection with the previous session's non-empty transcript: show a
+      // target-only loading pane until the manager commits the same id.
       return _sessionOpeningIndicator(colors);
     }
     if (active == null && networkEntry == null) {
@@ -72,7 +77,8 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
       // [chatMedia] (the route's own context) registers the dependency
       // on the route, so keyboard-inset changes rebuild it.
       data: MediaQuery.of(chatMedia).copyWith(
-        padding: MediaQuery.paddingOf(chatMedia) + _chatAreaTopInset(narrowRoute),
+        padding:
+            MediaQuery.paddingOf(chatMedia) + _chatAreaTopInset(narrowRoute),
       ),
       child: networkEntry != null
           ? buildNetworkChatArea(networkEntry)
@@ -80,9 +86,8 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
     );
   }
 
-  /// With no current transcript an indicator communicates the open. When
-  /// real content is already visible, keep it stable until the new loaded
-  /// session activates — replacing it with a spinner reads as a flicker.
+  /// While the rail names a pending target, the center shows only this
+  /// loading state — never the previously active session's messages.
   Widget _sessionOpeningIndicator(FahColors colors) {
     return Center(
       child: SizedBox.square(
@@ -97,13 +102,20 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
   /// chat route insets the header by the same top padding the session row
   /// used.
   EdgeInsets _chatAreaTopInset(bool narrowRoute) {
-    return EdgeInsets.only(top: WideLayoutShellState.isMacOS && narrowRoute ? 28 : 0);
+    return EdgeInsets.only(
+      top: WideLayoutShellState.isMacOS && narrowRoute ? 28 : 0,
+    );
   }
 
   /// The active local session's chat screen with the wide shell's project
   /// identity, model chip and quick-apps toggle.
   Widget _buildChatScreen(FahColors colors, FlutterManagedSession active) {
     return ChatScreen(
+      // A session switch must replace the transcript view state, not reuse
+      // the previous session's synced rows/scroll while the new service
+      // loads (delete fallback showed the deleted transcript under the new
+      // highlighted row).
+      key: ValueKey('chat-screen-${active.id}'),
       manager: widget.manager,
       sessionTitle: sessionDisplayTitle(),
       inputHeader: SubagentChatBadge(

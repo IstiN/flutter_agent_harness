@@ -5,17 +5,43 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
+import 'package:fa/services/drive/drive_file_saver.dart';
+import 'package:fa/services/file_speech.dart';
+import 'package:fa/services/markdown_frontmatter.dart';
+import 'package:fa/services/speech_service.dart' show FileSpeechAction;
 import 'package:fa/ui/widgets/code_viewer.dart';
 import 'package:fa/ui/widgets/html_preview_stub.dart'
     if (dart.library.html) 'package:fa/ui/widgets/html_preview_web.dart';
 import 'package:fa/ui/markdown_style.dart';
 import 'package:fa/ui/widgets/media_player.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
-import 'package:fa_ui/fa_ui.dart' show FaButton, FaButtonVariant;
+import 'package:fa_ui/fa_ui.dart'
+    show
+        FaButton,
+        FaButtonVariant,
+        FaChatHost,
+        FaChatStrings,
+        FaSpeechPlayback,
+        showFahErrorSnack;
 
 /// Files larger than this are never loaded for preview (4 MB).
 const int kPreviewReadCapBytes = 4 * 1024 * 1024;
+
+/// Image/video previews are read whole (Image.memory / the video player
+/// take bytes): generated PNGs and short clips exceed the 4 MB text cap.
+const int kPreviewMediaReadCapBytes = 50 * 1024 * 1024;
+
+int previewReadCapFor(String name) {
+  final ext = fileExtension(name);
+  if (_kImageExtensions.contains(ext) ||
+      _kVideoExtensions.contains(ext) ||
+      _kAudioExtensions.contains(ext)) {
+    return kPreviewMediaReadCapBytes;
+  }
+  return kPreviewReadCapBytes;
+}
 
 /// Displayed text is truncated to this many characters (~512 KB).
 const int kTextPreviewCapChars = 512 * 1024;
@@ -100,7 +126,7 @@ bool _looksBinary(Uint8List bytes) {
   return false;
 }
 
-enum _PreviewState { loading, text, image, audio, video, info, error }
+enum _PreviewState { loading, text, image, audio, video, info, error, missing }
 
 /// Rich rendering available for a text file beyond the raw source view.
 enum _RichKind {
@@ -137,6 +163,8 @@ class FilePreviewView extends StatefulWidget {
     this.htmlPreviewBuilder,
     this.audioControllerFactory,
     this.videoControllerFactory,
+    this.onClose,
+    this.onStale,
   });
 
   /// The environment to read the file from.
@@ -156,6 +184,13 @@ class FilePreviewView extends StatefulWidget {
   /// fakes (the real defaults use audioplayers / video_player).
   final SandboxAudioControllerFactory? audioControllerFactory;
   final SandboxVideoControllerFactory? videoControllerFactory;
+
+  /// Closes this preview after a stale-file message. Both Files surfaces
+  /// supply it; standalone embedders may omit the close action.
+  final VoidCallback? onClose;
+
+  /// Invalidates/reloads the owning Files listing when the path is stale.
+  final Future<void> Function()? onStale;
 
   @override
   State<FilePreviewView> createState() => _FilePreviewViewState();
@@ -186,6 +221,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   }
 
   Future<void> _load() async {
+    if (_state != _PreviewState.loading) {
+      setState(() => _state = _PreviewState.loading);
+    }
     try {
       final bytes = await _readPreviewBytes();
       if (bytes == null) return;
@@ -202,7 +240,7 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   Future<Uint8List?> _readPreviewBytes() async {
     final info = await _statPreviewFile();
     if (info == null) return null;
-    if (info.size > kPreviewReadCapBytes) {
+    if (info.size > previewReadCapFor(widget.name)) {
       if (!mounted) return null;
       _showInfo(context.l10n.filePreviewTooLarge);
       return null;
@@ -215,8 +253,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     if (!mounted) return null;
     final info = infoResult.valueOrNull;
     if (info == null) {
-      _showError(
-        infoResult.errorOrNull?.message ?? context.l10n.filePreviewCannotStat,
+      await _showReadError(
+        infoResult.errorOrNull,
+        context.l10n.filePreviewCannotStat,
       );
       return null;
     }
@@ -229,8 +268,9 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     if (!mounted) return null;
     final bytes = bytesResult.valueOrNull;
     if (bytes == null) {
-      _showError(
-        bytesResult.errorOrNull?.message ?? context.l10n.filePreviewCannotRead,
+      await _showReadError(
+        bytesResult.errorOrNull,
+        context.l10n.filePreviewCannotRead,
       );
       return null;
     }
@@ -295,6 +335,19 @@ class _FilePreviewViewState extends State<FilePreviewView> {
     });
   }
 
+  Future<void> _showReadError(FileError? error, String fallback) async {
+    final hydrationFailure =
+        error?.cause is FileError || error?.cause is DriveProviderException;
+    if (error?.code == FileErrorCode.notFound && !hydrationFailure) {
+      setState(() => _state = _PreviewState.missing);
+      await widget.onStale?.call();
+      return;
+    }
+    // Genuine hydration/backend failures stay visible with their typed
+    // message; only an ordinary missing path becomes the stale-file UI.
+    _showError(error?.message ?? fallback);
+  }
+
   void _showError(String message) {
     setState(() {
       _message = message;
@@ -319,6 +372,10 @@ class _FilePreviewViewState extends State<FilePreviewView> {
         iconColor: theme.colorScheme.error,
         title: context.l10n.filePreviewLoadError,
         detail: _message,
+      ),
+      _PreviewState.missing => _MissingFileMessage(
+        onRetry: _load,
+        onClose: widget.onClose,
       ),
       _PreviewState.info => _CenteredMessage(
         icon: Icons.insert_drive_file_outlined,
@@ -413,19 +470,36 @@ class _FilePreviewViewState extends State<FilePreviewView> {
   /// The rendered pane for Markdown/HTML files.
   Widget _buildRichPreview(ThemeData theme) {
     return switch (_richKind) {
-      _RichKind.markdown => SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
-        child: MarkdownBody(
-          data: _text!,
-          selectable: true,
-          styleSheet: fahMarkdownStyleSheet(theme),
-        ),
-      ),
+      _RichKind.markdown => _buildMarkdownPreview(theme),
       _RichKind.html => _buildHtmlPreview(context),
       _RichKind.none => _buildSourceView(
         theme,
       ), // unreachable, keeps switch total
     };
+  }
+
+  /// Markdown body plus a clean YAML-frontmatter metadata card (notes from
+  /// the agent carry `---` metadata blocks that used to render as one mashed
+  /// paragraph above the body).
+  Widget _buildMarkdownPreview(ThemeData theme) {
+    final doc = parseMarkdownFrontmatter(_text!);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (doc.present && doc.fields.isNotEmpty) ...[
+            _FrontmatterCard(fields: doc.fields),
+            const SizedBox(height: 12),
+          ],
+          MarkdownBody(
+            data: doc.body,
+            selectable: true,
+            styleSheet: fahMarkdownStyleSheet(theme),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildHtmlPreview(BuildContext context) {
@@ -468,6 +542,61 @@ class _FilePreviewViewState extends State<FilePreviewView> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _MissingFileMessage extends StatelessWidget {
+  const _MissingFileMessage({required this.onRetry, this.onClose});
+
+  final Future<void> Function() onRetry;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.find_in_page_outlined,
+              size: 40,
+              color: theme.disabledColor,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.l10n.filePreviewNotFound,
+              style: theme.textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FaButton(
+                  key: const ValueKey('filePreviewMissingRetry'),
+                  variant: FaButtonVariant.secondary,
+                  icon: Icons.refresh,
+                  label: context.l10n.filesRetryButton,
+                  onPressed: onRetry,
+                ),
+                if (onClose != null)
+                  FaButton(
+                    key: const ValueKey('filePreviewMissingClose'),
+                    variant: FaButtonVariant.ghost,
+                    icon: Icons.arrow_back,
+                    label: context.l10n.filesBackTooltip,
+                    onPressed: onClose,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -516,13 +645,268 @@ class _CenteredMessage extends StatelessWidget {
   }
 }
 
+/// Speak action shared by the inline Files chrome and routed preview app
+/// bar (next to Delete). Reads the text file, strips Markdown frontmatter /
+/// syntax, and narrates it through the host's TTS callback; hidden for
+/// non-text files and when no TTS backend is wired.
+final class FilePreviewSpeakAction extends StatefulWidget {
+  const FilePreviewSpeakAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+    required this.speak,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+  final FileSpeechAction? speak;
+
+  @override
+  State<FilePreviewSpeakAction> createState() => _FilePreviewSpeakActionState();
+}
+
+final class _FilePreviewSpeakActionState extends State<FilePreviewSpeakAction> {
+  bool _busy = false;
+
+  Future<void> _speak() async {
+    final speak = widget.speak;
+    if (speak == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final read = await widget.env.readTextFile(widget.path);
+      final content = read.valueOrNull;
+      if (content == null) {
+        throw StateError(read.errorOrNull?.message ?? 'unreadable file');
+      }
+      final text = speakableFileText(widget.name, content);
+      if (text.isEmpty) return;
+      await speak(text, owner: this);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        final message = error is StateError ? error.message : error.toString();
+        showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await FaChatHost.stopSpeech();
+    } on Object {
+      // Stopping is best-effort; the playback layer resets its owner.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.speak == null || !isSpeakableTextFile(widget.name)) {
+      return const SizedBox.shrink();
+    }
+    final strings = FaChatStrings.of(context);
+    return ValueListenableBuilder<Object?>(
+      valueListenable: FaSpeechPlayback.activeOwner,
+      builder: (context, activeOwner, _) {
+        final speaking = identical(activeOwner, this);
+        return IconButton(
+          key: const ValueKey('filePreviewSpeak'),
+          tooltip: _busy
+              ? strings.chatSpeakGenerating
+              : speaking
+              ? strings.chatStopSpeakingTooltip
+              : strings.chatSpeakMessageTooltip,
+          onPressed: _busy
+              ? null
+              : speaking
+              ? _stopSpeech
+              : _speak,
+          icon: _busy
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(speaking ? Icons.pause_rounded : Icons.volume_up_outlined),
+        );
+      },
+    );
+  }
+}
+
+/// Download action shared by the inline Files chrome and routed preview app
+/// bar: works for every file (including media above the preview size cap).
+final class FilePreviewDownloadAction extends StatefulWidget {
+  const FilePreviewDownloadAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+
+  @override
+  State<FilePreviewDownloadAction> createState() =>
+      _FilePreviewDownloadActionState();
+}
+
+final class _FilePreviewDownloadActionState
+    extends State<FilePreviewDownloadAction> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final cannotRead = context.l10n.filePreviewCannotRead;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.env.readBinaryFile(widget.path);
+      final bytes = result.valueOrNull;
+      if (bytes == null) {
+        throw StateError(result.errorOrNull?.message ?? cannotRead);
+      }
+      final saved = await saveDriveFile(widget.name, bytes);
+      if (!saved && mounted) {
+        showFahErrorSnack(
+          context,
+          context.l10n.filePreviewDownloadFailed(widget.name),
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        showFahErrorSnack(context, error.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('filePreviewDownload'),
+      tooltip: context.l10n.filePreviewDownload,
+      onPressed: _busy ? null : _download,
+      icon: _busy
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.download_rounded),
+    );
+  }
+}
+
+/// Delete action shared by the inline Files chrome and routed preview app
+/// bar. It deliberately removes through the preview's decorated [env], so a
+/// Drive-backed delete enters the same outbox as every other env mutation.
+final class FilePreviewDeleteAction extends StatefulWidget {
+  const FilePreviewDeleteAction({
+    super.key,
+    required this.env,
+    required this.path,
+    required this.name,
+    required this.onDeleted,
+    required this.onStale,
+  });
+
+  final ExecutionEnv env;
+  final String path;
+  final String name;
+
+  /// Closes the preview and reloads its owning Files listing.
+  final Future<void> Function() onDeleted;
+
+  /// Rebuilds the preview after a missing delete; its stat then renders the
+  /// stale-file retry/close UI and invalidates the listing.
+  final Future<void> Function() onStale;
+
+  @override
+  State<FilePreviewDeleteAction> createState() =>
+      _FilePreviewDeleteActionState();
+}
+
+final class _FilePreviewDeleteActionState
+    extends State<FilePreviewDeleteAction> {
+  bool _deleting = false;
+
+  Future<void> _confirmAndDelete() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => PointerInterceptor(
+        child: AlertDialog(
+          title: Text(
+            context.l10n.filePreviewDeleteConfirmation(widget.name),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('filePreviewDeleteCancel'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(context.l10n.commonCancel),
+            ),
+            FilledButton(
+              key: const ValueKey('filePreviewDeleteConfirm'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(context.l10n.commonDelete),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final result = await widget.env.remove(widget.path);
+      if (!mounted) return;
+      final error = result.errorOrNull;
+      if (result.isOk) {
+        await widget.onDeleted();
+      } else if (error?.code == FileErrorCode.notFound) {
+        await widget.onStale();
+      } else if (mounted) {
+        _showDeleteError(error?.message ?? context.l10n.filePreviewLoadError);
+      }
+    } on Object catch (error) {
+      if (mounted) _showDeleteError(error.toString());
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  void _showDeleteError(String error) {
+    showFahErrorSnack(
+      context,
+      context.l10n.filePreviewDeleteFailed(widget.name, error),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('filePreviewDelete'),
+      tooltip: context.l10n.commonDelete,
+      onPressed: _deleting ? null : _confirmAndDelete,
+      icon: _deleting
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.delete_outline),
+    );
+  }
+}
+
 /// Full-screen wrapper around [FilePreviewView], pushed as a route on narrow
 /// layouts.
 ///
 /// When [fsRevision] is provided, the preview reloads itself whenever the
 /// revision changes (the agent may have mutated the viewed file) — the new
 /// [ValueKey] forces a fresh [FilePreviewView] that re-reads the file.
-class FilePreviewScreen extends StatelessWidget {
+class FilePreviewScreen extends StatefulWidget {
   const FilePreviewScreen({
     super.key,
     required this.env,
@@ -532,6 +916,8 @@ class FilePreviewScreen extends StatelessWidget {
     this.fsRevision,
     this.audioControllerFactory,
     this.videoControllerFactory,
+    this.onChanged,
+    this.speak,
   });
 
   /// The environment to read the file from.
@@ -556,18 +942,64 @@ class FilePreviewScreen extends StatelessWidget {
   final SandboxAudioControllerFactory? audioControllerFactory;
   final SandboxVideoControllerFactory? videoControllerFactory;
 
+  /// Reloads the Files listing behind this route after deletion/staleness.
+  final Future<void> Function()? onChanged;
+
+  /// Optional TTS narrator for text files (see [FilePreviewSpeakAction]).
+  final FileSpeechAction? speak;
+
+  @override
+  State<FilePreviewScreen> createState() => _FilePreviewScreenState();
+}
+
+final class _FilePreviewScreenState extends State<FilePreviewScreen> {
+  int _previewRevision = 0;
+
+  Future<void> _handleDeleted() async {
+    Navigator.of(context).pop();
+    await widget.onChanged?.call();
+  }
+
+  Future<void> _handleStaleDelete() async {
+    setState(() => _previewRevision++);
+  }
+
+  void _close() {
+    Navigator.of(context).maybePop();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: faAppBar(
         context: context,
-        title: Text(name, overflow: TextOverflow.ellipsis),
+        title: Text(widget.name, overflow: TextOverflow.ellipsis),
+        actions: [
+          FilePreviewDownloadAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+          ),
+          FilePreviewSpeakAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+            speak: widget.speak,
+          ),
+          FilePreviewDeleteAction(
+            env: widget.env,
+            path: widget.path,
+            name: widget.name,
+            onDeleted: _handleDeleted,
+            onStale: _handleStaleDelete,
+          ),
+        ],
       ),
       body: SafeArea(
-        child: fsRevision == null
+        child: widget.fsRevision == null
             ? _preview(0)
             : ValueListenableBuilder<int>(
-                valueListenable: fsRevision!,
+                valueListenable: widget.fsRevision!,
                 builder: (context, revision, _) => _preview(revision),
               ),
       ),
@@ -576,13 +1008,140 @@ class FilePreviewScreen extends StatelessWidget {
 
   Widget _preview(int revision) {
     return FilePreviewView(
-      key: ValueKey('$path#$revision'),
-      env: env,
-      path: path,
-      name: name,
-      htmlPreviewBuilder: htmlPreviewBuilder,
-      audioControllerFactory: audioControllerFactory,
-      videoControllerFactory: videoControllerFactory,
+      key: ValueKey('${widget.path}#$revision#$_previewRevision'),
+      env: widget.env,
+      path: widget.path,
+      name: widget.name,
+      htmlPreviewBuilder: widget.htmlPreviewBuilder,
+      audioControllerFactory: widget.audioControllerFactory,
+      videoControllerFactory: widget.videoControllerFactory,
+      onClose: _close,
+      onStale: widget.onChanged,
+    );
+  }
+}
+
+/// Compact metadata card for a Markdown file's YAML frontmatter.
+class _FrontmatterCard extends StatelessWidget {
+  const _FrontmatterCard({required this.fields});
+
+  final Map<String, Object?> fields;
+
+  static const _preferredKeys = ['type', 'area', 'author', 'date'];
+  static const _hiddenKeys = {
+    'title',
+    'tags',
+    'topics',
+    'rev',
+    'id',
+    'source',
+    'accessCount',
+    'importance',
+  };
+
+  static String _text(Object? value) {
+    if (value is List) return value.join(', ');
+    return value?.toString() ?? '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final title = fields['title'];
+    final tags = fields['tags'];
+    final tagList = <String>[
+      if (tags is List)
+        for (final tag in tags)
+          if (tag.toString().trim().isNotEmpty) tag.toString().trim(),
+    ];
+    final meta = <(String, String)>[
+      for (final key in _preferredKeys)
+        if (fields[key] != null && _text(fields[key]).trim().isNotEmpty)
+          (key, _text(fields[key]).trim()),
+      for (final entry in fields.entries)
+        if (!_hiddenKeys.contains(entry.key) &&
+            entry.value != null &&
+            _text(entry.value).trim().isNotEmpty)
+          (entry.key, _text(entry.value).trim()),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title is String && title.trim().isNotEmpty) ...[
+            Text(
+              title.trim(),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
+            if (meta.isNotEmpty || tagList.isNotEmpty)
+              const SizedBox(height: 8),
+          ],
+          if (meta.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (key, value) in meta)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withValues(
+                        alpha: 0.7,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$key: $value',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          if (tagList.isNotEmpty) ...[
+            if (meta.isNotEmpty) const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in tagList)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      tag.startsWith('#') ? tag : '#$tag',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

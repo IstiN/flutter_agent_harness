@@ -24,6 +24,8 @@ import 'media_tool_names.dart';
 import 'system_notice_tile.dart';
 import 'fa_chat_host.dart';
 import 'fa_kaomoji.dart';
+import 'speech_playback.dart';
+import 'speech_text.dart';
 import 'upload_utils.dart' show isInlineImageMimeType, mimeTypeForUploadName;
 
 /// Builds the leading avatar for a transcript message [role] (`user` /
@@ -226,6 +228,7 @@ class ChatMessageTile extends StatelessWidget {
       context,
       _bubbleContainer(context, isUser),
       alwaysVisible: false,
+      alignEnd: isUser,
     );
     // Chat gives the message tile the full row even though the bubble itself
     // shrink-wraps. Anchor the user's bubble to the right edge of THAT row;
@@ -680,6 +683,11 @@ class ChatMessageTile extends StatelessWidget {
               content,
               isError,
               isLight,
+              downloadPath: generatedImagePath ??
+                  (toolMedia?.kind == SandboxMediaKind.audio ||
+                          toolMedia?.kind == SandboxMediaKind.video
+                      ? toolMedia!.path
+                      : null),
             ),
           _toolTileBody(context, palette, toolName, content, isError),
           ..._toolTileMedia(
@@ -774,8 +782,9 @@ class ChatMessageTile extends StatelessWidget {
     String toolName,
     String content,
     bool isError,
-    bool isLight,
-  ) {
+    bool isLight, {
+    String? downloadPath,
+  }) {
     return [
       Row(
         children: [
@@ -801,6 +810,13 @@ class ChatMessageTile extends StatelessWidget {
             color: palette.dim.withValues(alpha: 0.5),
           ),
           const SizedBox(width: 8),
+          if (downloadPath != null &&
+              FaChatHost.mediaDownloader != null)
+            _ToolMediaDownloadButton(
+              path: downloadPath,
+              images: images,
+              color: palette.dim.withValues(alpha: 0.7),
+            ),
           // Copy the RAW tool output (the whole body, not a
           // selection) — tool output is the thing users most often
           // need verbatim.
@@ -945,66 +961,285 @@ class ChatMessageTile extends StatelessWidget {
     BuildContext context,
     Widget child, {
     required bool alwaysVisible,
+    required bool alignEnd,
   }) {
     if (message.content.trim().isEmpty) return child;
-    return _HoverCopyWrap(
+    return _HoverMessageActions(
       copy: message.content,
+      speakText: plainSpeechText(message.content),
+      mediaAssetPath: _messageMediaAssetPath(message.content),
+      images: images,
+      alignEnd: alignEnd,
       alwaysVisible: alwaysVisible,
       child: child,
     );
   }
 }
 
-/// Hover-reveal copy affordance for a message: the button sits at the
-/// bubble's top-right, invisible until the pointer enters the area
-/// (desktop pattern; [alwaysVisible] shows it permanently).
-class _HoverCopyWrap extends StatefulWidget {
-  const _HoverCopyWrap({
+/// Hover-reveal message actions BELOW the bubble: copy + speak (TTS), hidden
+/// until the pointer enters the area (desktop pattern; [alwaysVisible] shows
+/// them permanently). The bubble itself stays clean — the old top-right
+/// overlay clipped the rounded corner and covered the text.
+class _HoverMessageActions extends StatefulWidget {
+  const _HoverMessageActions({
     required this.copy,
+    required this.speakText,
+    this.mediaAssetPath,
+    required this.images,
     required this.alwaysVisible,
+    required this.alignEnd,
     required this.child,
   });
 
   final String copy;
+  final String speakText;
+  final String? mediaAssetPath;
+  final SandboxImageResolver images;
   final bool alwaysVisible;
+  final bool alignEnd;
   final Widget child;
 
   @override
-  State<_HoverCopyWrap> createState() => _HoverCopyWrapState();
+  State<_HoverMessageActions> createState() => _HoverMessageActionsState();
 }
 
-class _HoverCopyWrapState extends State<_HoverCopyWrap> {
+class _HoverMessageActionsState extends State<_HoverMessageActions> {
   bool _hovering = false;
+  bool _busy = false;
+  bool _downloading = false;
+
+  Future<void> _speak() async {
+    final speech = FaChatHost.speech;
+    if (speech == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await speech.synthesize(widget.speakText);
+      if (!mounted) return;
+      await FaChatHost.playSpeech(bytes, owner: this);
+    } on Object catch (error) {
+      if (!mounted) return;
+      final strings = FaChatStrings.of(context);
+      final message = error is StateError ? error.message : error.toString();
+      showFahErrorSnack(context, strings.chatSpeakMessageFailed(message));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadMedia() async {
+    final saver = FaChatHost.mediaDownloader;
+    final path = widget.mediaAssetPath;
+    if (saver == null || path == null || _downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final bytes = await widget.images.load(path);
+      if (bytes == null) {
+        throw StateError('asset not found: $path');
+      }
+      final name = path.split('/').last;
+      await saver(name, bytes);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await FaChatHost.stopSpeech();
+    } on Object {
+      // The playback layer clears its owner even when the platform player
+      // is already gone; stopping must never surface a UI error.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final show = widget.alwaysVisible || _hovering;
+    final color = FahColors.of(context).dim.withValues(alpha: 0.7);
+    final hasSpeech =
+        FaChatHost.speech != null && widget.speakText.trim().isNotEmpty;
+    final strings = FaChatStrings.of(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),
       onExit: (_) => setState(() => _hovering = false),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          widget.child,
-          if (show)
-            Positioned(
-              // Keep the whole 28px hit target inside the bubble's clip
-              // bounds; the previous negative offset cropped the glyph at
-              // rounded corners and at the transcript viewport edge.
-              top: 0,
-              right: 0,
-              child: _CopyIconButton(
-                text: widget.copy,
-                color: FahColors.of(context).dim.withValues(alpha: 0.7),
+      child: ValueListenableBuilder<Object?>(
+        valueListenable: FaSpeechPlayback.activeOwner,
+        builder: (context, activeOwner, _) {
+          final speaking = identical(activeOwner, this);
+          final show = widget.alwaysVisible || _hovering || _busy || speaking;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: widget.alignEnd
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              widget.child,
+              // Reserve the action-strip height ALWAYS: showing the hover
+              // actions must not reflow the transcript (owner: messages jump).
+              SizedBox(
+                height: 30,
+                child: show
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_busy)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: SizedBox(
+                                  width: 28,
+                                  child: LinearProgressIndicator(
+                                    minHeight: 2,
+                                    borderRadius: BorderRadius.circular(1),
+                                  ),
+                                ),
+                              ),
+                            if (hasSpeech)
+                              Tooltip(
+                                message: _busy
+                                    ? strings.chatSpeakGenerating
+                                    : speaking
+                                    ? strings.chatStopSpeakingTooltip
+                                    : strings.chatSpeakMessageTooltip,
+                                child: IconButton(
+                                  key: const ValueKey('chatSpeakMessage'),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size.square(28),
+                                    maximumSize: const Size.square(28),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  iconSize: 14,
+                                  color: color,
+                                  onPressed: _busy
+                                      ? null
+                                      : speaking
+                                      ? _stopSpeech
+                                      : _speak,
+                                  icon: _busy
+                                      ? const SizedBox.square(
+                                          dimension: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : Icon(
+                                          speaking
+                                              ? Icons.pause_rounded
+                                              : Icons.volume_up_outlined,
+                                        ),
+                                ),
+                              ),
+                            if (widget.mediaAssetPath != null &&
+                                FaChatHost.mediaDownloader != null)
+                              Tooltip(
+                                message: strings.chatDownloadMediaTooltip,
+                                child: IconButton(
+                                  key: const ValueKey('chatDownloadMedia'),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size.square(28),
+                                    maximumSize: const Size.square(28),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  iconSize: 14,
+                                  color: color,
+                                  onPressed: _downloading
+                                      ? null
+                                      : _downloadMedia,
+                                  icon: _downloading
+                                      ? const SizedBox.square(
+                                          dimension: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.download_rounded),
+                                ),
+                              ),
+                            _CopyIconButton(text: widget.copy, color: color),
+                          ],
+                        ),
+                      )
+                    : SizedBox(width: hasSpeech ? 56 : 28),
               ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
 }
 
 /// The copy icon itself: Clipboard.setData + a transient "copied" tick.
+class _ToolMediaDownloadButton extends StatefulWidget {
+  const _ToolMediaDownloadButton({
+    required this.path,
+    required this.images,
+    required this.color,
+  });
+
+  final String path;
+  final SandboxImageResolver images;
+  final Color color;
+
+  @override
+  State<_ToolMediaDownloadButton> createState() =>
+      _ToolMediaDownloadButtonState();
+}
+
+class _ToolMediaDownloadButtonState extends State<_ToolMediaDownloadButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    final saver = FaChatHost.mediaDownloader;
+    if (saver == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await widget.images.load(widget.path);
+      if (bytes == null) throw StateError('asset not found: ${widget.path}');
+      await saver(widget.path.split('/').last, bytes);
+    } on Object catch (error) {
+      if (mounted) {
+        final strings = FaChatStrings.of(context);
+        showFahErrorSnack(context, strings.chatDownloadMediaFailed(error.toString()));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('toolMediaDownload'),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(28),
+        maximumSize: const Size.square(28),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      iconSize: 14,
+      color: widget.color,
+      tooltip: FaChatStrings.of(context).chatDownloadMediaTooltip,
+      onPressed: _busy ? null : _download,
+      icon: _busy
+          ? const SizedBox.square(
+              dimension: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.download_rounded),
+    );
+  }
+}
+
 class _CopyIconButton extends StatefulWidget {
   const _CopyIconButton({required this.text, required this.color});
 
@@ -1034,9 +1269,12 @@ class _CopyIconButtonState extends State<_CopyIconButton> {
           ? strings.chatMessageCopiedToClipboard
           : strings.chatCopyMessageTooltip,
       child: IconButton(
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        padding: const EdgeInsets.all(5),
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(28),
+          maximumSize: const Size.square(28),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         iconSize: 14,
         color: widget.color,
         onPressed: _copy,
@@ -1044,6 +1282,29 @@ class _CopyIconButtonState extends State<_CopyIconButton> {
       ),
     );
   }
+}
+
+const _imageAssetExtensions = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+
+/// First local image/video asset referenced by the message: a markdown
+/// image/link target (`![car](generated/image-….png)`, `[clip](….mp4)`) or
+/// a bare sandbox path token with an image/video extension.
+String? _messageMediaAssetPath(String content) {
+  final link = RegExp(r'!?\[[^\]]*\]\(([^)\s]+)');
+  for (final match in link.allMatches(content)) {
+    final target = match.group(1);
+    if (target == null) continue;
+    final clean = target.startsWith('/') ? target.substring(1) : target;
+    if (sandboxMediaKind(clean) != null ||
+        _imageAssetExtensions.any(
+          (ext) => clean.toLowerCase().endsWith('.$ext'),
+        )) {
+      return clean;
+    }
+  }
+  final video = mediaPathInText(content, videoFileExtensions);
+  if (video != null) return video;
+  return mediaPathInText(content, _imageAssetExtensions);
 }
 
 /// Extracts the saved sandbox path from a `generate_image` tool result

@@ -202,6 +202,15 @@ abstract class FaUiStrings {
   /// offline catalog because the live fetch failed (the Codex catalog).
   String get modelPickerBundledCatalogNote;
 
+  /// Price subtitle for a free model.
+  String get modelPickerPriceFree;
+
+  /// Price subtitle for a paid model whose unit price is not estimated.
+  String get modelPickerPriceUsageBased;
+
+  /// Prefixes a unit-price subtitle for the cheapest variant/tier.
+  String modelPickerPriceFrom(String label);
+
   /// The "Same as main connection" media slot row.
   String get mediaModelsMainConnection;
 
@@ -486,6 +495,12 @@ class FaUiStringsEn extends FaUiStrings {
   String get modelPickerBundledCatalogNote =>
       'Live list unavailable — showing the bundled catalog';
   @override
+  String get modelPickerPriceFree => 'Free';
+  @override
+  String get modelPickerPriceUsageBased => 'Usage-based';
+  @override
+  String modelPickerPriceFrom(String label) => 'from $label';
+  @override
   String get mediaModelsMainConnection => 'Main connection';
   @override
   String get mediaModelsUnsupported => 'Unsupported';
@@ -737,6 +752,12 @@ class FaUiStringsRu extends FaUiStrings {
   @override
   String get modelPickerBundledCatalogNote =>
       'Живой список недоступен — показан встроенный каталог';
+  @override
+  String get modelPickerPriceFree => 'Бесплатно';
+  @override
+  String get modelPickerPriceUsageBased => 'Оплата по использованию';
+  @override
+  String modelPickerPriceFrom(String label) => 'от $label';
   @override
   String get mediaModelsMainConnection => 'Основное подключение';
   @override

@@ -46,12 +46,14 @@ void main() {
     FaProductConfig config = FaProductConfig.stock,
     double width = 720,
     bool compact = false,
+    Locale? locale,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 240);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
         theme: buildFaTheme(
           direction: FaVisualDirection.graphite,
           brightness: Brightness.dark,
@@ -86,10 +88,15 @@ void main() {
     'headerLinks': [
       {
         'label': 'Pricing',
+        'labelI18n': {'en': 'Pricing', 'ru': 'Тарифы'},
         'url': ' https://example.com/models?plan=pro ',
         'icon': 'open_in_new',
       },
-      {'label': 'Docs', 'url': 'http://localhost:8080/docs'},
+      {
+        'label': 'Docs',
+        'labelI18n': {'en': 'Docs', 'ru': 'Документация'},
+        'url': 'http://localhost:8080/docs',
+      },
     ],
   });
 
@@ -117,6 +124,24 @@ void main() {
     expect(url, 'https://example.com/models?plan=pro');
     expect(options.mode, PreferredLaunchMode.externalApplication);
     expect(options.webOnlyWindowName, '_blank');
+  });
+
+  testWidgets('product header links resolve RU labels and retain EN defaults', (
+    tester,
+  ) async {
+    await pumpHeader(
+      tester,
+      config: configWithLinks(),
+      locale: const Locale('ru'),
+    );
+    expect(find.text('Тарифы'), findsOneWidget);
+    expect(find.text('Документация'), findsOneWidget);
+    expect(find.text('Pricing'), findsNothing);
+    expect(find.text('Docs'), findsNothing);
+
+    await pumpHeader(tester, config: configWithLinks());
+    expect(find.text('Pricing'), findsOneWidget);
+    expect(find.text('Docs'), findsOneWidget);
   });
 
   testWidgets('AC4: rejected schemes never render or launch', (tester) async {

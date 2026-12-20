@@ -14,6 +14,8 @@ void main() {
         'claude-3.5-haiku',
         'google/gemini-2.0-flash-001',
         'gemini-2.5-pro',
+        'ain/aiin_flash',
+        'ain/aiin_pro',
         'qwen/qwen2.5-vl-72b-instruct',
         'qwen2-vl-7b',
         'mistralai/pixtral-12b',

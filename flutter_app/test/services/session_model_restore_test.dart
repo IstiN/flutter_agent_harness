@@ -291,6 +291,47 @@ void main() {
     },
   );
 
+  test(
+    'watch priming catches an early repair and a same-size rewrite',
+    () async {
+      final seed = service('default-model');
+      await seed.initialize();
+      await seed.sendText('hello');
+      await seed.waitForIdle();
+      final meta = (await seed.listSessions()).single;
+      final opener = service('default-model');
+      addTearDown(opener.dispose);
+      await opener.initialize();
+      await opener.loadSession(meta);
+      // The immediate baseline is already armed, but the first periodic
+      // two-second tick has NOT fired yet.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final cliRepo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final cliSession = await cliRepo.open(meta);
+      await cliSession.appendMessage(UserMessage.text('early'));
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(
+        opener.messages.any((m) => m.content.contains('early')),
+        isTrue,
+        reason: 'a Drive repair before the first periodic tick must reload',
+      );
+
+      final raw = (await env.readTextFile(meta.path)).valueOrNull!;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      (await env.writeFile(
+        meta.path,
+        raw.replaceAll('early', 'EARLY'),
+      )).getOrThrow();
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(
+        opener.messages.any((m) => m.content.contains('EARLY')),
+        isTrue,
+        reason: 'same size does not mean unchanged when mtime moved',
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 15)),
+  );
+
   test('a watcher tick that resumes after dispose never bumps the '
       'revision (no dead-notifier write)', () async {
     // Seed a session file with the plain env, then reopen it under the

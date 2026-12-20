@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 /// A `/models` fetch reporting image and vision models.
 Future<ModelsEndpointInfo> _someModels(
@@ -42,6 +47,52 @@ Future<void> _pumpWithOpener(
 
 Future<void> _open(WidgetTester tester) async {
   await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+/// Pumps the model page with a canned AIN `/models` price catalog so the
+/// assertions cover normalization, localization, and subtitle wiring.
+Future<void> _pumpPriceCatalog(
+  WidgetTester tester,
+  List<Map<String, dynamic>> models, {
+  Locale? locale,
+}) async {
+  final ids = <String>[
+    for (final model in models) (model['alias'] ?? model['id']) as String,
+  ];
+  final priceClient = MockClient(
+    (request) async => http.Response(
+      jsonEncode({'models': models}),
+      200,
+      headers: {'content-type': 'application/json'},
+    ),
+  );
+  addTearDown(priceClient.close);
+  const provider = CustomProvider(
+    id: 'prices',
+    name: 'Prices',
+    baseUrl: 'https://prices.example/v1',
+    modelId: '',
+    requiresKey: false,
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: locale,
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('en'), Locale('ru')],
+      home: MediaSlotModelPage(
+        slot: null,
+        provider: provider,
+        priceClient: priceClient,
+        modelsFetcher: (baseUrl, {required apiKey}) async => (
+          ids,
+          const <String, int>{},
+          const <String, int>{},
+          const <String, List<String>>{},
+        ),
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -368,6 +419,155 @@ void main() {
   });
 
   group('MediaSlotModelPage', () {
+    testWidgets('video_second uses its unit price, not zero token prices', (
+      tester,
+    ) async {
+      await _pumpPriceCatalog(tester, [
+        {
+          'alias': 'video-second',
+          'priced': true,
+          'free': false,
+          'price': {
+            'prompt_byn_1m': 0,
+            'completion_byn_1m': 0,
+            'unit': 'video_second',
+            'unit_price_byn': 0.35,
+          },
+        },
+      ]);
+
+      expect(find.text('0.35 BYN/video/s'), findsOneWidget);
+      expect(find.text('0.00/0.00 BYN'), findsNothing);
+    });
+
+    testWidgets('image, song, and character units use their media rates', (
+      tester,
+    ) async {
+      await _pumpPriceCatalog(tester, [
+        {
+          'alias': 'image-model',
+          'free': false,
+          'price': {'unit': 'image', 'unit_price_byn': 0.04},
+        },
+        {
+          'alias': 'song-model',
+          'free': false,
+          'price': {'unit': 'song', 'unit_price_byn': 1.5},
+        },
+        {
+          'alias': 'character-model',
+          'free': false,
+          'price': {'unit': 'character', 'unit_price_byn': 0.000001},
+        },
+      ]);
+
+      expect(find.text('0.04 BYN/img'), findsOneWidget);
+      expect(find.text('1.5 BYN/song'), findsOneWidget);
+      expect(find.text('1.0 BYN/1M characters'), findsOneWidget);
+    });
+
+    testWidgets('Seedance starts from its cheapest positive 480p variant', (
+      tester,
+    ) async {
+      await _pumpPriceCatalog(tester, [
+        {
+          'alias': 'bytedance/seedance-1-5-pro',
+          'free': false,
+          'price': {
+            'unit': 'video_second',
+            'unit_price_byn': 0.9,
+            'variants': [
+              {'name': '720p', 'unit_price_byn': 0.6},
+              {'name': '480p', 'unit_price_byn': 0.2},
+              {'name': 'draft', 'unit_price_byn': 0},
+            ],
+            'tiers': [
+              {'name': 'priority', 'unit_price_byn': 0.5},
+            ],
+          },
+        },
+      ]);
+
+      expect(find.text('from 0.20 BYN/video/s'), findsOneWidget);
+      expect(find.textContaining('0.00'), findsNothing);
+    });
+
+    testWidgets('paid zero estimates are usage-based; unpriced has no '
+        'subtitle', (tester) async {
+      await _pumpPriceCatalog(tester, [
+        {
+          'alias': 'openrouter/paid-video',
+          'free': false,
+          'price': {
+            'unit': 'video',
+            'unit_price_byn': 0,
+            'variants': [
+              {'name': 'default', 'unit_price_byn': 0},
+            ],
+          },
+        },
+        {
+          'alias': 'unpriced-image',
+          'priced': false,
+          'free': false,
+          'price': {'unit': 'image', 'unit_price_byn': 0.05},
+        },
+      ]);
+
+      expect(find.text('Usage-based'), findsOneWidget);
+      expect(find.text('0.05 BYN/img'), findsNothing);
+      final unpricedTile = tester.widget<ListTile>(
+        find.ancestor(
+          of: find.text('unpriced-image'),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(unpricedTile.subtitle, isNull);
+    });
+
+    testWidgets('free and token price formatting remain intact', (
+      tester,
+    ) async {
+      await _pumpPriceCatalog(tester, [
+        {'alias': 'free-model', 'priced': true, 'free': true},
+        {
+          'alias': 'token-model',
+          'priced': true,
+          'free': false,
+          'price': {'prompt_byn_1m': 0.15, 'completion_byn_1m': 0.6},
+        },
+      ]);
+
+      expect(find.text('Free'), findsOneWidget);
+      expect(find.text('0.15/0.60 BYN'), findsOneWidget);
+    });
+
+    testWidgets('unit-price labels localize to Russian', (tester) async {
+      await _pumpPriceCatalog(tester, locale: const Locale('ru'), [
+        {
+          'alias': 'seedance',
+          'free': false,
+          'price': {
+            'unit': 'video_second',
+            'unit_price_byn': 0.8,
+            'variants': [
+              {'name': '480p', 'unit_price_byn': 0.2},
+            ],
+          },
+        },
+        {
+          'alias': 'paid-zero',
+          'free': false,
+          'price': {'unit': 'video', 'unit_price_byn': 0},
+        },
+        {'alias': 'free-model', 'free': true},
+      ]);
+
+      expect(find.text('от 0.20 BYN/video/s'), findsOneWidget);
+      expect(find.text('Оплата по использованию'), findsOneWidget);
+      expect(find.text('Бесплатно'), findsOneWidget);
+    });
+
     testWidgets('the fetched list renders immediately and narrows as you '
         'type', (tester) async {
       await _pumpWithOpener(
@@ -889,6 +1089,42 @@ void main() {
       // No third-party preset tiles and no add-provider entry.
       expect(find.text('OpenRouter'), findsNothing);
       expect(find.textContaining('Add provider'), findsNothing);
+    });
+
+    testWidgets('gh-2749: a single restricted provider with '
+        'skipSingleProviderStep lands straight on the model page', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final registry = ProviderRegistry.inMemory();
+      await registry.upsert(
+        const CustomProvider(
+          id: 'host',
+          name: 'AIIN',
+          baseUrl: 'https://api.aiin.example/v1',
+          modelId: 'aiin/aiin_flash',
+          provenance: 'host',
+          kind: 'host-session',
+        ),
+      );
+      await _pumpWithOpener(
+        tester,
+        MediaSlotProviderPickerPage(
+          slot: null,
+          title: 'Default chat model',
+          mainBaseUrl: 'https://api.aiin.example/v1',
+          registry: registry,
+          connectedOnly: true,
+          allowMainConnection: false,
+          restrictToProviderId: 'host',
+          skipSingleProviderStep: true,
+        ),
+        (_) {},
+      );
+      await _open(tester);
+      expect(find.byType(MediaSlotModelPage), findsOneWidget);
     });
   });
 

@@ -8,10 +8,12 @@
 library;
 
 import 'package:fa/analytics/product_analytics_bridge.dart';
+import 'package:fa/services/analytics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   tearDown(() {
+    AppAnalytics.install(null);
     ProductAnalyticsBridge.instance.restorePlatformSinkResolver();
   });
 
@@ -56,6 +58,34 @@ void main() {
         ],
       ]);
     });
+
+    test(
+      'the whole AppAnalytics facade uses the host when Firebase is off',
+      () {
+        final recorded = <List<Object?>>[];
+        ProductAnalyticsBridge.instance.useSinkForTest((event, params) {
+          recorded.add([event, params]);
+        });
+        AppAnalytics.installFirebase(
+          null,
+          fallback: ProductAnalyticsBridge.instance.track,
+        );
+
+        AppAnalytics.instance.appStart(analyticsAvailable: false);
+        AppAnalytics.instance.screenOpened('settings');
+
+        expect(recorded, [
+          [
+            'app_start',
+            {'analytics_available': false},
+          ],
+          [
+            'screen_opened',
+            {'screen_name': 'settings'},
+          ],
+        ]);
+      },
+    );
 
     test('a throwing host hook never breaks the caller', () {
       ProductAnalyticsBridge.instance.useSinkForTest((event, params) {

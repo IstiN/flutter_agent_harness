@@ -19,7 +19,6 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
-import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -101,11 +100,14 @@ final class _FixedClockPanel extends StatelessWidget {
 Future<void> _pumpShell(
   WidgetTester tester, {
   required FaProductConfig productConfig,
+  Future<void> Function(ExecutionEnv env)? arrange,
+  Size size = const Size(1280, 800),
 }) async {
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   final env = MemoryExecutionEnv();
+  await arrange?.call(env);
   final registry = ProviderRegistry.inMemory();
   final service = _fakeService(env);
   final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
@@ -185,6 +187,89 @@ void main() {
     expect(state.panelRegistry.singlePanel, isTrue);
     expect(find.byKey(const ValueKey('panelDock-left')), findsOneWidget);
     expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+  });
+
+  testWidgets('present: true opens the standard JSR app presentation', (
+    tester,
+  ) async {
+    await _pumpShell(
+      tester,
+      productConfig: const FaProductConfig(
+        productId: 'present',
+        displayName: 'Present',
+        rail: [FaProductRailApp(appId: 'pricing', present: true)],
+      ),
+      arrange: (env) async {
+        await env.createDir('apps/pricing');
+        await env.writeFile(
+          'apps/pricing/manifest.json',
+          '{"id":"pricing","name":"Pricing","version":"1.0.0","icon":"📦"}',
+        );
+        await env.writeFile(
+          'apps/pricing/widget.js',
+          "jsr.render({type:'text',data:'ok'});",
+        );
+      },
+    );
+    final state = tester.state<WideLayoutShellState>(
+      find.byType(WideLayoutShell),
+    );
+    await tester.tap(find.byKey(const ValueKey('productRailApp-pricing')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(state.appPresentation?.app.id, 'pricing');
+    expect(state.panelRegistry.placements, isEmpty);
+    expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+    expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+    final closing = state.dismissPresentedSurface();
+    await tester.pumpAndSettle();
+    await closing;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('product apps ride the narrow bottom navigation', (tester) async {
+    await _pumpShell(
+      tester,
+      size: const Size(390, 844),
+      productConfig: const FaProductConfig(
+        productId: 'present-narrow',
+        displayName: 'Present',
+        rail: [FaProductRailApp(appId: 'pricing', present: true)],
+      ),
+      arrange: (env) async {
+        await env.createDir('apps/pricing');
+        await env.writeFile(
+          'apps/pricing/manifest.json',
+          '{"id":"pricing","name":"Pricing","version":"1.0.0","icon":"📦"}',
+        );
+        await env.writeFile(
+          'apps/pricing/widget.js',
+          "jsr.render({type:'text',data:'ok'});",
+        );
+      },
+    );
+    final state = tester.state<WideLayoutShellState>(
+      find.byType(WideLayoutShell),
+    );
+    expect(find.byKey(const ValueKey('narrowShellNavigation')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('productRailApp-pricing')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('productRailApp-pricing')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(state.appPresentation?.app.id, 'pricing');
+    expect(state.panelRegistry.placements, isEmpty);
+    final closing = state.dismissPresentedSurface();
+    await tester.pumpAndSettle();
+    await closing;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('stock shell renders no rail app rows and no dock slots '

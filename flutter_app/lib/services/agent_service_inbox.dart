@@ -14,12 +14,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
 import 'agent_service.dart';
-
 
 extension AgentServiceInbox on AgentService {
   /// Re-addresses the instance's mailboxes and re-arms scheduled-message
@@ -35,15 +33,30 @@ extension AgentServiceInbox on AgentService {
     // instead of being written with `parent: ""`.
     subagentManagerValue?.parentSessionId = id;
     // Lightweight test services (pre-constructed agent) have no fabric.
-    if (subagentManagerValue == null) return;
+    // Attached clients must not re-address or schedule owner mail delivery.
+    if (subagentManagerValue == null || runningAgentInput != null) return;
     unawaited(scheduledMessages.start());
   }
+
+  @visibleForTesting
+  bool get inboxWatcherActiveForTest => inboxWatchTimer != null;
 
   /// Internal: shared across the agent_service facade files.
   void startInboxWatcher() {
     // Statics need the class qualifier from an extension (bare names
     // don't resolve to the extended type's statics).
-    if (!AgentService.enableInboxWatcher) return;
+    if (!AgentService.enableInboxWatcher || runningAgentInput != null) return;
+    final manager = subagentManagerValue;
+    if (manager != null) {
+      final fabric = manager.messaging;
+      final root = fabric is FileMessagingRepository
+          ? fabric.rootForDiagnostics
+          : 'unknown';
+      debugPrint(
+        '[fah][inbox] watcher armed for ${manager.mailboxOf(manager.selfId)} '
+        'root=$root',
+      );
+    }
     inboxWatchTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
       // Every other tick (≈6s): refresh the messaging-fabric heartbeat so
       // agent_directory reports this instance as live between mails.
@@ -167,6 +180,13 @@ extension AgentServiceInbox on AgentService {
     final pending = await manager.pendingInbox(manager.selfId);
     if (pending.isEmpty) return;
     final decision = inboxWakePolicy.wakeDecisionFor(pending);
+    if (pending.isNotEmpty) {
+      debugPrint(
+        '[fah][inbox] ${manager.mailboxOf(manager.selfId)} '
+        'pending=${pending.length} wake=${decision.wake} '
+        'reason=${decision.refusalReason}',
+      );
+    }
     if (!decision.wake) {
       await _onRefusedWake(decision, pending);
       return;
@@ -251,7 +271,7 @@ extension AgentServiceInbox on AgentService {
   /// Internal: shared across the agent_service facade files.
   Future<List<Message>> mainInboxMessages() async {
     final manager = subagentManagerValue;
-    if (manager == null) return const [];
+    if (manager == null || runningAgentInput != null) return const [];
     final queued = await manager.drainMessages(manager.selfId);
     // gh-1180 review T8 (CLI parity): a drained `user`-kind message IS
     // the user talking — it resets the streak AND ends the refusal

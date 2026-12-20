@@ -9,6 +9,7 @@ import 'package:fa/apps/app_storage.dart';
 import 'package:fa/apps/catalog_service.dart';
 import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/services/app_log.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -631,9 +632,10 @@ class AppsStore {
   AppsStore(
     this._env, {
     Future<String> Function(String path)? readAsset,
-    this.seedDemoIds = demoAppIds,
+    List<String>? seedDemoIds,
     String? platform,
-  }) : platform = platform ?? currentFaPlatform,
+  }) : seedDemoIds = seedDemoIds ?? loadInjectedProductConfig().bundledApps,
+       platform = platform ?? currentFaPlatform,
        _readAsset = readAsset ?? rootBundle.loadString;
 
   /// Asset root that USED TO hold the bundled demo apps (see pubspec.yaml).
@@ -646,7 +648,8 @@ class AppsStore {
   /// `isDemo` checks and the demo-restore flow simply never match.
   static const List<String> demoAppIds = [];
 
-  /// The demo apps this store seeds (see [seedBundledApps]).
+  /// The apps this store seeds (see [seedBundledApps]). Null constructor
+  /// input resolves the product profile's `bundledApps`; stock stays empty.
   final List<String> seedDemoIds;
 
   final ExecutionEnv _env;
@@ -981,6 +984,19 @@ class AppsStore {
     if (hashesChanged) {
       await _env.writeFile(demoSeedsFile, jsonEncode(hashes));
     }
+  }
+
+  /// Looks up ONE installed app by id, seeding the product-bundled apps
+  /// first (gh-2620: a product rail tap may be the FIRST Apps surface — a
+  /// valid rail entry looked uninstalled until the user opened the launcher
+  /// grid once). Null when no such app is installed; a broken bundled app
+  /// does not throw here, it lands in [failedSeeds].
+  Future<JsAppInfo?> findInstalledApp(String appId) async {
+    await seedBundledApps();
+    for (final app in await listApps()) {
+      if (app.id == appId) return app;
+    }
+    return null;
   }
 
   /// Demo app ids whose last seed attempt failed, mapped to the error text

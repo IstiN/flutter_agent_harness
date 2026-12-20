@@ -125,6 +125,155 @@ void main() {
     expect((await base.readTextFile('/tmp/revoked.html')).valueOrNull, isNull);
     expect(directCalls, 0);
   });
+
+  test('session clone preserves the host shell relay', () async {
+    final shell = MemoryShell(browserWebShell: true);
+    final base = MemoryExecutionEnv(cwd: '/', shell: shell);
+    shell.attach(base);
+    var hostCalls = 0;
+    final service = await AgentService.create(
+      config: AgentConfig(
+        providerKind: 'openai-completions',
+        modelId: 'test-model',
+        baseUrl: 'https://example.test',
+        apiKey: 'test',
+      ),
+      env: base,
+      streamFunction: _unusedModel(),
+      watchExternalSessions: false,
+      sessionsRoot: '/sessions',
+      configHomeDir: '/test-home',
+      webSearchConfigOverride: WebSearchConfig(
+        httpClient: MockClient((request) async {
+          hostCalls++;
+          return http.Response(
+            jsonEncode({
+              'v': 1,
+              'status': 200,
+              'final_url': 'https://example.com/',
+              'redirects': 0,
+              'content_type': 'text/plain',
+              'headers': {'content-type': 'text/plain'},
+              'body': 'clone-body',
+              'truncated': false,
+              'body_bytes': 10,
+            }),
+            200,
+          );
+        }),
+        hostFetchUrl: Uri.parse('https://api.aiin.by/v1/web/fetch'),
+      ),
+    );
+    addTearDown(service.dispose);
+    final clone = service.clone();
+    addTearDown(clone.dispose);
+
+    final result = (await clone.env.exec(
+      'curl -sS https://example.com/',
+    )).valueOrNull!;
+    expect(result.exitCode, 0, reason: result.stderr);
+    expect(result.stdout, 'clone-body');
+    expect(hostCalls, 1);
+  });
+
+  test('production clones rebuild session-affine stream functions', () async {
+    final service = await AgentService.create(
+      config: AgentConfig(
+        providerKind: 'openai-completions',
+        modelId: 'test-model',
+        baseUrl: 'https://example.test',
+        apiKey: 'test',
+      ),
+      env: MemoryExecutionEnv(cwd: '/'),
+      watchExternalSessions: false,
+      sessionsRoot: '/sessions',
+      configHomeDir: '/test-home',
+    );
+    addTearDown(service.dispose);
+    final clone = service.clone();
+    addTearDown(clone.dispose);
+    final grandchild = clone.clone();
+    addTearDown(grandchild.dispose);
+
+    expect(
+      identical(service.agent.streamFunction, clone.agent.streamFunction),
+      isFalse,
+    );
+    expect(
+      identical(clone.agent.streamFunction, grandchild.agent.streamFunction),
+      isFalse,
+    );
+  });
+
+  test(
+    'parallel cloned sessions keep tool results in their own transcripts',
+    () async {
+      final shell = MemoryShell(browserWebShell: true);
+      final base = MemoryExecutionEnv(cwd: '/', shell: shell);
+      shell.attach(base);
+      final service = await AgentService.create(
+        config: AgentConfig(
+          providerKind: 'openai-completions',
+          modelId: 'test-model',
+          baseUrl: 'https://example.test',
+          apiKey: 'test',
+        ),
+        env: base,
+        streamFunction: _parallelToolRouter,
+        watchExternalSessions: false,
+        sessionsRoot: '/sessions',
+        configHomeDir: '/test-home',
+        webSearchConfigOverride: WebSearchConfig(
+          httpClient: MockClient(
+            (request) async => http.Response(
+              jsonEncode({
+                'v': 1,
+                'status': 200,
+                'final_url': 'https://example.com/',
+                'redirects': 0,
+                'content_type': 'text/plain',
+                'headers': {'content-type': 'text/plain'},
+                'body': '',
+                'truncated': false,
+                'body_bytes': 0,
+              }),
+              200,
+            ),
+          ),
+          hostFetchUrl: Uri.parse('https://api.aiin.by/v1/web/fetch'),
+        ),
+      );
+      addTearDown(service.dispose);
+      final clone = service.clone();
+      addTearDown(clone.dispose);
+      await clone.initialize();
+      expect(
+        identical(service.agent.streamFunction, clone.agent.streamFunction),
+        isTrue,
+      );
+      service.approval.mode = ApprovalMode.yolo;
+      clone.approval.mode = ApprovalMode.yolo;
+
+      await Future.wait([
+        service.sendText('PARALLEL_A'),
+        clone.sendText('PARALLEL_B'),
+      ]);
+      await Future.wait([service.waitForIdle(), clone.waitForIdle()]);
+
+      final aResults = service.agent.state.messages
+          .whereType<ToolResultMessage>()
+          .map((m) => m.toolCallId)
+          .toList();
+      final bResults = clone.agent.state.messages
+          .whereType<ToolResultMessage>()
+          .map((m) => m.toolCallId)
+          .toList();
+      expect(aResults, ['call-a']);
+      expect(bResults, ['call-b']);
+      expect(service.agent.state.messages.whereType<UserMessage>().length, 1);
+      expect(clone.agent.state.messages.whereType<UserMessage>().length, 1);
+    },
+  );
 }
 
 CubeSpec _cubeSpec(String name, {String? allowHost}) => CubeSpec(
@@ -138,6 +287,83 @@ CubeSpec _cubeSpec(String name, {String? allowHost}) => CubeSpec(
 
 StreamFunction _unusedModel() => (model, context, {cancelToken}) {
   final stream = AssistantMessageEventStream();
+  stream.end();
+  return stream;
+};
+
+const _parallelModel = Model(
+  id: 'test-model',
+  api: 'test-api',
+  provider: 'test-provider',
+  baseUrl: 'https://example.test',
+  contextWindow: 100000,
+  maxTokens: 4096,
+);
+
+AssistantMessage _parallelAssistant(String text, StopReason reason) =>
+    AssistantMessage(
+      content: [TextContent(text: text)],
+      api: _parallelModel.api,
+      provider: _parallelModel.provider,
+      model: _parallelModel.id,
+      usage: Usage.zero,
+      stopReason: reason,
+      timestamp: DateTime.now(),
+    );
+
+List<AssistantMessageEvent> _parallelTextEvents(String text) {
+  final partial = _parallelAssistant(text, StopReason.stop);
+  return [
+    StartEvent(partial: _parallelAssistant('', StopReason.stop)),
+    TextDeltaEvent(contentIndex: 0, delta: text, partial: partial),
+    DoneEvent(reason: StopReason.stop, message: partial),
+  ];
+}
+
+StreamFunction _parallelToolRouter = (model, context, {cancelToken}) {
+  final stream = AssistantMessageEventStream();
+  final last = context.messages.last;
+  if (last is ToolResultMessage) {
+    for (final event in _parallelTextEvents(
+      last.toolCallId == 'call-a' ? 'A_OK' : 'B_OK',
+    )) {
+      stream.push(event);
+    }
+    stream.end();
+    return stream;
+  }
+  final userText = context.messages
+      .whereType<UserMessage>()
+      .expand(
+        (m) => m.content is List<ContentBlock>
+            ? m.content as List<ContentBlock>
+            : [TextContent(text: '${m.content}')],
+      )
+      .whereType<TextContent>()
+      .map((b) => b.text)
+      .join('\n');
+  final isA = userText.contains('PARALLEL_A');
+  final call = ToolCall(
+    id: isA ? 'call-a' : 'call-b',
+    name: 'bash',
+    arguments: {'command': 'curl -s https://example.com/${isA ? 'a' : 'b'}'},
+  );
+  final empty = _parallelAssistant('', StopReason.stop);
+  final partial = AssistantMessage(
+    content: [call],
+    api: _parallelModel.api,
+    provider: _parallelModel.provider,
+    model: _parallelModel.id,
+    usage: Usage.zero,
+    stopReason: StopReason.toolUse,
+    timestamp: DateTime.now(),
+  );
+  stream.push(StartEvent(partial: empty));
+  stream.push(ToolCallStartEvent(contentIndex: 0, partial: empty));
+  stream.push(
+    ToolCallEndEvent(contentIndex: 0, toolCall: call, partial: partial),
+  );
+  stream.push(DoneEvent(reason: StopReason.toolUse, message: partial));
   stream.end();
   return stream;
 };

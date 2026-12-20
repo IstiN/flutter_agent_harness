@@ -89,6 +89,73 @@ void main() {
   });
 
   test(
+    'host web-tool URL repairs a legacy scalar and preserves siblings',
+    () async {
+      await env.writeFile(
+        _projectConfig,
+        'tools:\n'
+        '  web_search: false\n'
+        '  webFetch: true\n'
+        '  webSearch:\n'
+        '    url: https://api.aiin.by/v1/search/perplexity\n',
+      );
+      final text = await run({
+        'op': 'set',
+        'key': 'tools.webFetch.url',
+        'value': 'https://api.aiin.by/v1/web/fetch',
+      });
+      expect(
+        text,
+        contains('tools.webFetch.url = https://api.aiin.by/v1/web/fetch'),
+      );
+      final read = await env.readTextFile(_projectConfig);
+      expect(read.valueOrNull, contains('web_search: false'));
+      expect(
+        read.valueOrNull,
+        contains('webFetch:\n    url: https://api.aiin.by/v1/web/fetch'),
+      );
+      expect(
+        read.valueOrNull,
+        contains(
+          'webSearch:\n    url: https://api.aiin.by/v1/search/perplexity',
+        ),
+      );
+      expect(read.valueOrNull, isNot(contains('webFetch: true')));
+    },
+  );
+
+  test(
+    'host web-tool section rejects a scalar without changing the file',
+    () async {
+      await env.writeFile(_projectConfig, 'tools:\n  webFetch: true\n');
+      final text = await run({
+        'op': 'set',
+        'key': 'tools.webFetch',
+        'value': 'true',
+      });
+      expect(text, startsWith('error: '));
+      expect(text, contains('expects a JSON object with an HTTPS url'));
+      final read = await env.readTextFile(_projectConfig);
+      expect(read.valueOrNull, 'tools:\n  webFetch: true\n');
+    },
+  );
+
+  test('host web-tool section accepts a JSON object', () async {
+    await env.writeFile(_projectConfig, 'tools:\n  webFetch: true\n');
+    final text = await run({
+      'op': 'set',
+      'key': 'tools.webFetch',
+      'value': '{"url":"https://api.aiin.by/v1/web/fetch"}',
+    });
+    expect(text, isNot(startsWith('error: ')));
+    final read = await env.readTextFile(_projectConfig);
+    expect(
+      read.valueOrNull,
+      contains('webFetch:\n    url: https://api.aiin.by/v1/web/fetch'),
+    );
+  });
+
+  test(
     'set honors an explicit global scope for a project-capable key',
     () async {
       final text = await run({

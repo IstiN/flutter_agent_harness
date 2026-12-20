@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/services/host_balance.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
@@ -27,6 +28,7 @@ import 'package:fa/services/upload.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/launcher_layout_store.dart';
@@ -41,6 +43,7 @@ import 'package:fa/ui/apps/app_launcher_controller.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
 import 'package:fa/ui/apps/messenger_app_panel.dart';
 import 'package:fa/ui/widgets/folder_avatar.dart';
+import 'package:fa/ui/widgets/host_session_expired_gate.dart';
 import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
@@ -65,6 +68,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         FaProductConfig,
         LocalDriveStore,
         FaProductLogoClickKind,
+        FaProductRailBalance,
         FaProductRailBrand,
         FaProductRailApp,
         FaProductRailLink,
@@ -352,14 +356,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// never an instant pop.
   static const _presentationRevealDuration = Duration(milliseconds: 200);
 
-  /// The desktop's untouched docked-presentation width; doubles as the
-  /// sentinel distinguishing a never-resized slot from a user-sized one.
+  /// Fallback width for a floating presentation, which overlays the chat
+  /// instead of sharing the wide row's available space.
   static const _defaultPresentationWidth = 340.0;
 
-  /// The docked presentation slot's current width. Apps can resize it with
-  /// the shared leading-edge [FaPaneResizeHandle]; Files keeps its own panel
-  /// behavior and the reveal still uses a fixed inner canvas per frame.
+  /// The user-sized presentation slot. Until [presentationWidthManuallyResized]
+  /// is set, a docked presentation instead takes half of the actual row space
+  /// left by the rail, sidebar and panel docks.
   double presentationWidth = _defaultPresentationWidth;
+  bool presentationWidthManuallyResized = false;
 
   /// Lets panel part-extensions update this [State] without calling the
   /// protected [setState] member outside the concrete state subclass.
@@ -394,6 +399,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// reloaded whenever the manager changes (create/open/close).
   List<SessionMetadata> persistedSessions = const [];
 
+  /// A settled drive pull: the open chat re-reads its file so another
+  /// device's messages appear without a page reload (owner: «в другом окне
+  /// ничего не появилось» — the pull ran, the open chat kept its own copy).
+  StreamSubscription<void>? _remoteContentSub;
+
+  /// Session ids whose «no metadata» skip was already logged.
+  final Set<String> _noMetadataLogged = {};
+
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -411,6 +424,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppLauncherController appLauncherController;
+
+  /// Live host balance behind the rail `balance` entry (see
+  /// [ProductRailBalanceRow]); the refresh no-ops when the profile declares
+  /// no host connection, and stock profiles declare no entry at all.
+  final HostBalanceController hostBalance = HostBalanceController();
   final TextEditingController activitySearchController =
       TextEditingController();
 
@@ -687,11 +705,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The ONE selected id every row compares against: the click's pending
   /// id wins while in flight, then the SW's live id (hosted), then the
   /// manager's active slot (local). Pending is REPLACEMENT, not additive —
-  /// exactly one row can ever be highlighted.
+  /// exactly one row can ever be highlighted. A pending id whose row is no
+  /// longer loaded or persisted never masks the manager's active session
+  /// (remote/local deletion can remove the row while an open is pending).
   String? get selectedSessionId {
     final pending = pendingOpenId;
-    if (pending != null) return pending;
+    if (pending != null &&
+        (widget.manager.hostedLiveId.value == pending ||
+            _selectionRowExists(pending))) {
+      return pending;
+    }
     return widget.manager.hostedLiveId.value ?? widget.manager.active?.id;
+  }
+
+  bool _selectionRowExists(String id) {
+    if (widget.manager.sessions.any((session) => session.id == id)) {
+      return true;
+    }
+    return persistedSessions.any((metadata) => metadata.id == id);
   }
 
   Map<String, String> _networkNames() {
@@ -739,7 +770,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void _onNetworkSessionsChanged() {
     chatController.updateNetworkNames(_networkNames());
     final manager = widget.networkSessions;
-    final enabled = manager?.hasAccount == true;
+    final enabled = networksVisible && manager?.hasAccount == true;
     if (enabled && !_networkInboxEnabled) {
       // Sign-in after boot: bring the device online without waiting for
       // the Devices page to be opened.
@@ -790,9 +821,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
     chatController.replaceStores(pinStore: pins, readCursorStore: reads);
   }
 
+  bool _persistedReloadScheduled = false;
+  bool _persistedReloadRunning = false;
+  bool _persistedReloadQueued = false;
+  Completer<void>? _persistedReloadCompleter;
+
   void _onManagerChanged() {
     _subscribeToActiveService();
-    unawaited(reloadPersistedSessions());
+    // A single open/switch emits several manager notifications in a row.
+    // Coalesce the expensive listing/projection refresh into one microtask
+    // instead of running the whole pipeline per notification.
+    if (!_persistedReloadScheduled) {
+      _persistedReloadScheduled = true;
+      scheduleMicrotask(() {
+        _persistedReloadScheduled = false;
+        if (!mounted) return;
+        unawaited(reloadPersistedSessions());
+      });
+    }
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
@@ -817,15 +863,104 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// names after the first frame and repaints through the manager
   /// listener; this method then runs again and picks them up. The visible
   /// ListView rows — not this whole-corpus reload — request the lazy fill.
-  Future<void> reloadPersistedSessions() async {
+  Future<void> reloadPersistedSessions() {
+    if (_persistedReloadRunning) {
+      // Coalesce callers onto the in-flight runner; the runner performs one
+      // follow-up pass when a caller landed mid-pass (post-delete freshness).
+      _persistedReloadQueued = true;
+      return _persistedReloadCompleter!.future;
+    }
+    _persistedReloadRunning = true;
+    final completer = Completer<void>();
+    _persistedReloadCompleter = completer;
+    () async {
+      try {
+        do {
+          _persistedReloadQueued = false;
+          await _reloadPersistedSessionsPass();
+        } while (_persistedReloadQueued);
+        completer.complete();
+      } on Object catch (error, stack) {
+        completer.completeError(error, stack);
+      } finally {
+        _persistedReloadRunning = false;
+        _persistedReloadCompleter = null;
+      }
+    }();
+    return completer.future;
+  }
+
+  Future<void> _reloadPersistedSessionsPass() async {
     final all = await widget.manager.listPersistedSessions();
     final names = widget.manager.knownSessionNames;
     if (!mounted) return;
+    final pending = pendingOpenId;
+    if (pending != null &&
+        !widget.manager.sessions.any((session) => session.id == pending) &&
+        !all.any((metadata) => metadata.id == pending)) {
+      // The row vanished while its open was pending (delete/remote eviction):
+      // stop pinning the selection to an absent id.
+      pendingOpenId = null;
+    }
+    final changed =
+        !_samePersistedSessions(persistedSessions, all) ||
+        !_sameNames(_jsonlNames, names);
+    if (!changed) return;
     setState(() {
       persistedSessions = all;
       _jsonlNames = names;
     });
-    unawaited(_refreshChatProjection());
+    // The row list and the active transcript must settle from the SAME
+    // fresh snapshot: refreshing the projection in the background left
+    // the deleted row/preview visible while the center already switched
+    // to the fallback session.
+    await _refreshChatProjection();
+  }
+
+  static bool _samePersistedSessions(
+    List<SessionMetadata> previous,
+    List<SessionMetadata> next,
+  ) {
+    if (identical(previous, next)) return true;
+    if (previous.length != next.length) return false;
+    for (var i = 0; i < previous.length; i++) {
+      if (!_sameSessionMetadata(previous[i], next[i])) return false;
+    }
+    return true;
+  }
+
+  static bool _sameSessionMetadata(SessionMetadata a, SessionMetadata b) =>
+      a.id == b.id &&
+      a.path == b.path &&
+      a.cwd == b.cwd &&
+      a.createdAt == b.createdAt &&
+      a.lastUpdatedAt == b.lastUpdatedAt &&
+      a.lastMessageAt == b.lastMessageAt &&
+      a.sizeBytes == b.sizeBytes &&
+      a.parentSessionPath == b.parentSessionPath &&
+      _sameStringDynamicMap(a.metadata, b.metadata);
+
+  static bool _sameStringDynamicMap(
+    Map<String, dynamic>? a,
+    Map<String, dynamic>? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameNames(Map<String, String> a, Map<String, String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   /// The host path of the current project mount (null = Personal / no mount).
@@ -933,19 +1068,80 @@ class WideLayoutShellState extends State<WideLayoutShell>
     });
   }
 
-  /// Rebuilds on run boundaries and non-streaming configuration changes.
+  String? _lastReadSessionId;
+  int _lastReadMarkCount = -1;
+
+  void _scheduleActiveSessionRead() {
+    // Microtask coalescing: initState subscribes before chatController exists
+    // and one open/switch emits several notifications in a row.
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      _markActiveSessionReadNow();
+    });
+  }
+
+  void _markActiveSessionReadNow() {
+    if (!mounted) return;
+    final active = widget.manager.active;
+    if (active == null) return;
+    final count = active.service.messages.length;
+    if (active.id == _lastReadSessionId && count == _lastReadMarkCount) {
+      return;
+    }
+    _lastReadSessionId = active.id;
+    _lastReadMarkCount = count;
+    unawaited(chatController.markLocalSessionRead(active.id, count));
+  }
+
+  static String? _serviceModelKey(AgentService? service) =>
+      service == null ? null : '${service.providerKind}/${service.modelId}';
+
+  /// True when the newest transcript row is a user/assistant bubble. Tool
+  /// records and system notices advance the raw cursor space but add no
+  /// visible unread row, so they need no read-cursor write of their own.
+  static bool _hasVisibleTailMessage(AgentService? service) {
+    final messages = service?.messages;
+    if (messages == null || messages.isEmpty) return false;
+    final last = messages.last;
+    if (last.role != 'user' && last.role != 'assistant') return false;
+    return last.content.trim().isNotEmpty;
+  }
+
+  /// Rebuilds on run boundaries and real message/model changes.
   /// ChatScreen owns partial-token rendering; rebuilding the whole shell and
   /// reloading every persisted preview for each token only multiplies disk
-  /// and JSON work without improving the visible transcript.
+  /// and JSON work without improving the visible transcript. Tool-availability
+  /// and configuration notifications with identical messages/model must not
+  /// trigger a full sidebar listing + projection rebuild.
   void _onServiceChanged() {
-    final streaming = widget.manager.active?.service.isStreaming ?? false;
+    final active = widget.manager.active;
+    final service = active?.service;
+    final streaming = service?.isStreaming ?? false;
     final runBoundary = _lastServiceStreaming != streaming;
     _lastServiceStreaming = streaming;
+    final count = service?.messages.length ?? 0;
+    final modelKey = _serviceModelKey(service);
+    final messagesChanged = count != _lastServiceMessageCount;
+    final modelChanged = modelKey != _lastServiceModelKey;
+    final activeChanged = active?.id != _lastReadSessionId;
+    _lastServiceMessageCount = count;
+    _lastServiceModelKey = modelKey;
+    // The open chat is being read as it streams: keep its read cursor moving
+    // (throttled) so the sidebar never shows a phantom unread badge for the
+    // transcript on screen.
+    if (activeChanged || (messagesChanged && _hasVisibleTailMessage(service))) {
+      _scheduleActiveSessionRead();
+    }
     if (streaming && !runBoundary) return;
-    // Activity/config changes can update persisted stamps and ordering;
-    // decoration-only manager notifications deliberately reuse the short
-    // listing result cache instead.
-    widget.manager.invalidateListing();
+    if (!messagesChanged && !modelChanged && !runBoundary) return;
+    if (!streaming && runBoundary) {
+      // Leaving a run persisted new records: drop the one-second listing
+      // cache once and advance the active read mark. Opening/config
+      // notifications must not invalidate the cache (the previous code ran
+      // a full 500-file scan for every non-streaming service notify).
+      widget.manager.invalidateListing();
+      _scheduleActiveSessionRead();
+    }
     unawaited(_refreshChatProjection());
     if (mounted) setState(() {});
   }
@@ -953,6 +1149,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The service we're currently listening to (for model-change rebuilds).
   AgentService? _listenedService;
   bool? _lastServiceStreaming;
+  int _lastServiceMessageCount = 0;
+  String? _lastServiceModelKey;
 
   void _subscribeToActiveService() {
     final active = widget.manager.active?.service;
@@ -960,7 +1158,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
     _listenedService?.removeListener(_onServiceChanged);
     _listenedService = active;
     _lastServiceStreaming = active?.isStreaming ?? false;
+    _lastServiceMessageCount = active?.messages.length ?? 0;
+    _lastServiceModelKey = _serviceModelKey(active);
     active?.addListener(_onServiceChanged);
+    if (active != null) _scheduleActiveSessionRead();
   }
 
   @override
@@ -975,13 +1176,23 @@ class WideLayoutShellState extends State<WideLayoutShell>
     kProductExtensions.addListener(_onProductExtensionsLoaded);
     _subscribeToActiveService();
     _subscribeToNamesStore();
-    _networkInboxEnabled = widget.networkSessions?.hasAccount == true;
+    // The network chat projection starts in `didChangeDependencies`: a
+    // host-only product (`channels: host-only`) hides every Networks surface
+    // by contract (gh-2391 addendum 5), and an account alone used to start the
+    // projection anyway — the chat list opened on «Network chats are
+    // unavailable» with a dead retry. The product config lives in an
+    // InheritedWidget, so it is unreadable during `initState`.
+    _networkInboxEnabled = false;
     activityController = ActivityController(
       manager: widget.manager,
       namesStore: widget.sessionNamesStore ?? namesStore,
     );
     appLauncherController = AppLauncherController();
     appsStore = widget.appsStore ?? AppsStore(widget.manager.env);
+    if (loadInjectedProductConfig().railBalance != null) {
+      unawaited(hostBalance.refresh());
+      hostBalance.startAutoRefresh();
+    }
     chatController = ChatListController(
       localAdapter: _makeLocalChatAdapter(),
       pinStore:
@@ -1033,6 +1244,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     // any viewport (gh-2620 AC5 config path — I3 in the first review).
     final mode = ProductConfigScope.of(context).panelMode;
     if (panelRegistry.mode != mode) panelRegistry.mode = mode;
+    _syncNetworkInboxEnabled();
+    _watchRemoteContent();
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
@@ -1041,6 +1254,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
         _foldNarrowChatIntoWide();
       });
     }
+  }
+
+  /// Starts or stops the network chat projection to match BOTH the product's
+  /// channels contract and the signed-in account (host-only products never
+  /// run it — see `_networkInboxEnabled`).
+  void _syncNetworkInboxEnabled() {
+    // A caller-injected projection (tests, embedded hosts) owns the adapter:
+    // never swap it for the HTTP one.
+    if (widget.networkInboxAdapter != null) return;
+    final manager = widget.networkSessions;
+    final enabled = networksVisible && manager?.hasAccount == true;
+    if (enabled == _networkInboxEnabled) return;
+    _networkInboxEnabled = enabled;
+    unawaited(
+      chatController.replaceNetworkAdapter(
+        enabled ? NetworkInboxHttpAdapter(sessionManager: manager!) : null,
+      ),
+    );
   }
 
   /// A phone chat is a route above the shell. Once the same window becomes
@@ -1058,8 +1289,108 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (route.isActive && route.isCurrent) navigator.pop();
   }
 
+  /// Subscribes once to the drive's settled pulls (idempotent).
+  void _watchRemoteContent() {
+    if (_remoteContentSub != null) return;
+    final controller = DriveSyncScope.maybeOf(context)?.controller;
+    if (controller == null) return;
+    _remoteContentSub = controller.contentPulled.listen((_) {
+      unawaited(
+        _reloadActiveAfterRemoteChange(
+          changedPaths: controller.lastPulledPaths,
+        ),
+      );
+    });
+  }
+
+  @visibleForTesting
+  Future<void> debugReloadActiveAfterRemoteChange() =>
+      _reloadActiveAfterRemoteChange();
+
+  @visibleForTesting
+  String? debugSessionDrivePath(SessionMetadata metadata) {
+    final scoped = DriveSyncScope.drivePathOf(context, metadata.path)?.absolute;
+    if (scoped != null) return scoped;
+    final path = metadata.path.trim();
+    if (path.isEmpty) return null;
+    if (path == '/drive' || path.startsWith('/drive/')) return path;
+    // Bare/test shells have no DriveSyncScope. Production's whole-sandbox
+    // mapping is the safe fallback; a scoped shell always returns above.
+    return path.startsWith('/') ? '/drive$path' : '/drive/$path';
+  }
+
+  @visibleForTesting
+  bool shouldReloadAfterRemotePaths(
+    SessionMetadata metadata,
+    Set<String> changedPaths,
+  ) {
+    final activePath = debugSessionDrivePath(metadata);
+    return activePath != null && changedPaths.contains(activePath);
+  }
+
+  /// Re-reads the ACTIVE chat only when ITS transcript changed. Lease,
+  /// heartbeat and other sessions' writes still refresh the listing, but
+  /// must not rebuild this chat. A session that is streaming owns its file.
+  Future<void> _reloadActiveAfterRemoteChange({
+    Set<String>? changedPaths,
+  }) async {
+    // A remote pull can also DELETE session files. Reconcile loaded
+    // sessions against the fresh disk listing first so a deleted chat is
+    // evicted and replaced before this chat reload decides anything.
+    await widget.manager.reconcileRemoteDeletions();
+    if (!mounted) return;
+    await reloadPersistedSessions();
+    if (!mounted) return;
+    final managed = widget.manager.active;
+    if (managed == null) return;
+    if (managed.service.isStreaming) {
+      debugPrint(
+        '[fah][drive] remote change: active ${managed.id} is streaming — '
+        'left alone',
+      );
+      return;
+    }
+    final metadata = persistedSessions
+        .where((m) => m.id == managed.id)
+        .firstOrNull;
+    if (metadata == null) {
+      // A young, empty chat can still be an explicit user new-chat intent.
+      // Remote listing arrival is never permission to replace that selection.
+      if (_noMetadataLogged.add(managed.id)) {
+        debugPrint(
+          '[fah][drive] remote change: active ${managed.id} has no metadata — '
+          'skipped',
+        );
+      }
+      return;
+    }
+    if (changedPaths != null &&
+        !shouldReloadAfterRemotePaths(metadata, changedPaths)) {
+      return;
+    }
+    debugPrint(
+      '[fah][drive] remote change: reloading open session ${managed.id}',
+    );
+    // Refresh the captured service only. Routing through openSession would
+    // create a newer user-selection generation (and pending row) for a
+    // background Drive event, potentially cancelling the user's real open.
+    final service = managed.service;
+    try {
+      await service.loadSession(
+        metadata,
+        allowFullOpenFallback:
+            (metadata.sizeBytes ?? 0) <= widget.manager.maxSessionLoadBytes,
+      );
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][drive] remote change: reload ${managed.id} failed: $error',
+      );
+    }
+  }
+
   @override
   void dispose() {
+    _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);
     widget.manager.removeListener(_onManagerChanged);
@@ -1071,6 +1402,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     activityController.dispose();
     chatController.dispose();
     appLauncherController.dispose();
+    hostBalance.dispose();
     activitySearchController.dispose();
     presentationReveal.dispose();
     panelRegistry.removeListener(_onPanelsChanged);
@@ -1097,6 +1429,29 @@ class WideLayoutShellState extends State<WideLayoutShell>
       faWindowClassForWidth(MediaQuery.sizeOf(context).width) ==
       FaWindowClass.small;
 
+  Widget _withHostSessionGate(Widget scaffold) {
+    final product = ProductConfigScope.of(context);
+    if (!product.hostOnlyChannels ||
+        widget.networkSessions?.sessionTerminallyRejected != true) {
+      return scaffold;
+    }
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: AbsorbPointer(
+            child: FocusScope(canRequestFocus: false, child: scaffold),
+          ),
+        ),
+        Positioned.fill(
+          child: HostSessionExpiredGate(
+            product: product,
+            onSignIn: () => unawaited(openHostSessionSignIn(product)),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = FahColors.of(context);
@@ -1112,8 +1467,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
       duoNewChat: duoNewChat,
       duoRailWidth: duoRailWidth,
     );
-    if (tokens.direction != FaVisualDirection.glass) return scaffold;
-    return BackdropGroup(child: scaffold);
+    final gated = _withHostSessionGate(scaffold);
+    if (tokens.direction != FaVisualDirection.glass) return gated;
+    return BackdropGroup(child: gated);
   }
 
   /// Internal: shared across the wide_layout_shell facade files.
@@ -1285,23 +1641,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
     });
     presentSurface();
     return true;
-  }
-
-  /// First Duo presentation sizes the dock to the window (the desktop
-  /// default of [_defaultPresentationWidth] reads cramped beside the
-  /// expanded chat). A user drag overwrites [presentationWidth], so the
-  /// untouched-default sentinel never re-fires.
-  void bumpPresentationWidthForDuo() {
-    if (presentationWidth != _defaultPresentationWidth ||
-        isNarrow ||
-        !FaDuoControlRail.isActive(context)) {
-      return;
-    }
-    final windowWidth = MediaQuery.sizeOf(context).width;
-    presentationWidth = (windowWidth * .42).clamp(
-      _defaultPresentationWidth,
-      math.min(720.0, windowWidth * .65),
-    );
   }
 
   /// The chat's docked files panel toggled (the [FaChatHost]
@@ -1487,7 +1826,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// stays a filter, the chats toolbar keeps it). The wide rail consumes
   /// Settings through its pinned bottom slot; the phone dock consumes the
   /// same descriptor as a direct destination.
-  List<MessengerRailDestination> railDestinations() {
+  List<MessengerRailDestination> railDestinations({
+    bool includeProductApps = false,
+  }) {
     final filter = chatController.filter;
     final chatsSelected = section == WideShellSection.chats;
     var unreadChats = 0;
@@ -1546,15 +1887,18 @@ class WideLayoutShellState extends State<WideLayoutShell>
         context.l10n.chatFilterUnread,
         badge: unreadChats,
       ),
-      MessengerRailDestination(
-        rowKey: const ValueKey('messengerPrimaryNav-local'),
-        icon: Icons.folder_outlined,
-        label: context.l10n.wideNavLocal,
-        selected: section == WideShellSection.local,
-        badge: runningSessions,
-        badgeMuted: true,
-        onTap: (_) => selectSection(WideShellSection.local),
-      ),
+      if (!ProductConfigScope.of(
+        context,
+      ).featureFlags.contains('hideLocalSection'))
+        MessengerRailDestination(
+          rowKey: const ValueKey('messengerPrimaryNav-local'),
+          icon: Icons.folder_outlined,
+          label: context.l10n.wideNavLocal,
+          selected: section == WideShellSection.local,
+          badge: runningSessions,
+          badgeMuted: true,
+          onTap: (_) => selectSection(WideShellSection.local),
+        ),
       if (networksVisible)
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-network'),
@@ -1572,7 +1916,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
       // The DEVICES section (issue #2062 chunk 16): signed-in accounts
       // only — guests have no machines to show. Same rail semantics as
       // Local/Activity (a root section destination).
-      if (widget.networkSessions?.hasAccount ?? false)
+      // A host-only profile has no network service at all (the owner's
+      // AIN build: `/api/networks/mine` answers 404), so a signed-in
+      // account still saw a «Устройства» section that could only open an
+      // empty page. The policy flag hides it with the Networks surface.
+      if (networksVisible && (widget.networkSessions?.hasAccount ?? false))
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-devices'),
           icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.devices),
@@ -1598,6 +1946,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
         Icons.grid_view_rounded,
         context.l10n.appsGridTitle,
       ),
+      if (includeProductApps)
+        for (final entry in ProductConfigScope.of(context).rail ?? const [])
+          if (entry case FaProductRailApp appEntry)
+            MessengerRailDestination(
+              rowKey: ValueKey('productRailApp-${appEntry.appId}'),
+              icon:
+                  productRailIconData(appEntry.icon) ??
+                  FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
+              iconWidget: productRailIconWidget(appEntry.icon),
+              label: panelRailLabel(appEntry),
+              selected:
+                  (appEntry.present &&
+                      appPresentation?.app.id == appEntry.appId) ||
+                  panelRegistry.isOpen(appEntry.appId),
+              onTap: (_) => unawaited(togglePanelApp(appEntry)),
+            ),
       MessengerRailDestination(
         rowKey: const ValueKey('messengerPrimaryNav-settings'),
         icon: Icons.settings_outlined,
@@ -1664,10 +2028,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
               destination: MessengerRailDestination(
                 rowKey: ValueKey('productRailLink-${linkIndex++}'),
                 icon: productRailIcon(link.icon) ?? Icons.link,
-                label: link.label,
+                label: link.labelFor(
+                  Localizations.localeOf(context).toLanguageTag(),
+                ),
                 selected: false,
                 onTap: (_) => unawaited(launchExternal(link.url, 'rail link')),
               ),
+            ),
+          );
+        // A live host balance (the amount is fetched at runtime); the row
+        // IS the top-up action — one rail tap opens the purchase page.
+        case FaProductRailBalance balance:
+          rows.add(
+            ProductRailBalanceRow(
+              entry: balance,
+              controller: hostBalance,
+              onTopUp: () => unawaited(openBalanceDestination(balance)),
             ),
           );
         case FaProductRailSessionFilters():
@@ -1681,7 +2057,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
             MessengerNavRailItem(
               destination: MessengerRailDestination(
                 rowKey: ValueKey('productRailApp-${appEntry.appId}'),
-                icon: Icons.extension_outlined,
+                icon:
+                    productRailIconData(appEntry.icon) ??
+                    FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
                 iconWidget: productRailIconWidget(appEntry.icon),
                 label: panelRailLabel(appEntry),
                 // gh-2620 review T8: the row reflects the open panel —
@@ -1694,6 +2072,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
       }
     }
     return rows;
+  }
+
+  /// The balance row's tap: a declared bundled balance app opens in the
+  /// standard app presentation (packages + top-up history in-product);
+  /// otherwise the host's purchase page opens externally.
+  Future<void> openBalanceDestination(FaProductRailBalance entry) async {
+    if (entry.appId case final appId?) {
+      await togglePanelApp(FaProductRailApp(appId: appId, present: true));
+      return;
+    }
+    await launchExternal(entry.topUpUrl, 'rail balance top-up');
   }
 
   /// The rail brand tile's tap for the profile's `brand.logoClick`: the
@@ -1809,7 +2198,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
       await relayOpen(sessionId);
       return;
     }
-    widget.manager.switchTo(sessionId);
+    if (widget.manager.active?.id == sessionId) return;
+    await widget.manager.switchTo(sessionId);
   }
 
   /// Opens a persisted session row from the sidebar. On a hosted
@@ -1846,6 +2236,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     AgentService service,
     SessionMetadata metadata,
   ) async {
+    // Rapid taps on a slow-to-load row must not queue another full disk open
+    // (each tap bumped the selection generation and reacquired the lease).
+    if (pendingOpenId == metadata.id) return;
     if (pendingOpenId != metadata.id) {
       setState(() => pendingOpenId = metadata.id);
     }
@@ -1857,11 +2250,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
       );
     } on SessionTooLargeException {
       showSessionTooLarge(metadata);
-    } on SessionDrivenElsewhereException catch (error) {
-      // Live lease (#428): never a second writer. #2138: the wide shell
-      // now HAS the attach surface — open the attached view (transcript
-      // follow + composer → owner mailbox) instead of a dead-end snack.
-      await openAttachedSession(metadata, error);
     } on LeaseRefusedException catch (error) {
       // #2138: the lease store could not prove the session free on an
       // enforceable backend — refuse the open loudly, never drive.
@@ -1920,13 +2308,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
   );
 
   /// Saves the session title from the info dialog (empty clears → the
-  /// derived title), writing through the shared names store.
+  /// derived title) to BOTH the canonical JSONL record and the fast overlay.
   Future<void> saveSessionName(
     SessionNamesStore names,
     String sessionId,
     String value,
   ) async {
-    await names.rename(sessionId, value.trim().isEmpty ? null : value.trim());
+    final service = widget.manager.active?.service;
+    if (service?.currentSessionId == sessionId) {
+      await service!.materialiseSessionIfNeeded();
+    }
+    await persistSessionTitle(
+      session: service?.currentSessionId == sessionId ? service?.session : null,
+      names: names,
+      sessionId: sessionId,
+      title: value,
+    );
     if (mounted) setState(() {});
   }
 
@@ -1983,6 +2380,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
                 Navigator.of(context).maybePop();
                 unawaited(openFiles(recentFolder: path));
               },
+              speak: fileSpeechFor(service),
             ),
           ),
         ),
@@ -2006,6 +2404,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
         onProjectMountChanged: service?.refreshProjectMountPrompt,
         recentFolders: recentChatFolders(),
         onOpenRecentFolder: (path) => unawaited(openFiles(recentFolder: path)),
+        speak: fileSpeechFor(service),
       );
     });
     presentSurface();

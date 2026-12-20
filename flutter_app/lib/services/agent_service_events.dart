@@ -18,14 +18,12 @@ import 'dart:collection';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 
 import 'package:fa/apps/dynamic_messages.dart';
 
 import 'agent_service.dart';
 import 'agent_service_transcript.dart';
-
 
 /// Internal marker in `pendingRequestRecords`: the flush turns it into
 /// a real `ModelChangeRecord` (issue #440) — the System row the request
@@ -71,7 +69,7 @@ extension AgentServiceEvents on AgentService {
   Future<void> onAgentEvent(AgentEvent event, CancelToken cancelToken) async {
     // Any event proves the run is alive — rearm the idle watchdog.
     if (event is! AgentEndEvent) armIdleWatchdog();
-    trajectoryFeed.applyEvent(event);
+    if (trajectoryEnabled) trajectoryFeed.applyEvent(event);
     // Event-kind dispatch (issue #486): one handler per kind; the sealed
     // AgentEvent family keeps the table exact (no subclasses), unknown
     // kinds stay no-ops.
@@ -182,9 +180,7 @@ extension AgentServiceEvents on AgentService {
     armIdleWatchdog();
     // The activity tile landed (its result tile follows); stop tracking
     // it as in-flight. First match = call order per tool name.
-    final inFlight = inFlightToolRows.indexWhere(
-      (e) => e.toolName == toolName,
-    );
+    final inFlight = inFlightToolRows.indexWhere((e) => e.toolName == toolName);
     if (inFlight >= 0) inFlightToolRows.removeAt(inFlight);
     if (AgentService.kMutatingToolNames.contains(toolName)) {
       // "Hook" for file-watching UI: the agent may have changed files.
@@ -316,6 +312,7 @@ extension AgentServiceEvents on AgentService {
   /// metadata plus the spill pointer. A failed (or killed-switch) spill
   /// falls back to the legacy inline persistence.
   Future<void> _persistModelRequest(ModelRequestEvent event) async {
+    if (!trajectoryEnabled) return;
     final persister = trajectoryBlobPersisterFor();
     // Issue #440: a new request-context version lands a `model_change`
     // ahead of its blob/summary records (content-addressed, once per

@@ -235,7 +235,17 @@ void wideShellAppsActivityTests() {
       declaredPermissions: AppPermissions(),
     );
 
-    await pumpShell(tester, manager: manager);
+    const packBackground = Color(0xff182321);
+    await pumpShell(
+      tester,
+      manager: manager,
+      uiTheme: FaUiTheme(
+        darkPalette: FahColors.dark.override(bg: packBackground),
+      ),
+    );
+    final initialDockWidth =
+        tester.getRect(find.byKey(const ValueKey('glassCenterPanel'))).width /
+        2;
     await pushJsApp(
       tester.element(find.byType(ChatScreen)),
       manager: manager,
@@ -247,7 +257,27 @@ void wideShellAppsActivityTests() {
     expect(find.byType(MessengerAppPanel), findsOneWidget);
     expect(find.byType(ChatScreen), findsOneWidget);
     expect(find.byType(AppLauncherScreen), findsNothing);
-    expect(tester.getRect(find.byType(MessengerAppPanel)).width, 340);
+    expect(
+      tester.getRect(find.byType(MessengerAppPanel)).width,
+      initialDockWidth,
+    );
+    final cardFinder = find.byKey(const ValueKey('messengerAppPanelCard'));
+    final card = tester.widget<FaSurface>(cardFinder);
+    final cardContext = tester.element(cardFinder);
+    expect(card.color, packBackground);
+    expect(FahColors.of(cardContext).bg, packBackground);
+    expect(
+      tester
+          .widget<ColoredBox>(
+            find
+                .ancestor(of: cardFinder, matching: find.byType(ColoredBox))
+                .first,
+          )
+          .color,
+      packBackground,
+    );
+    expect(card.borderRadius, BorderRadius.circular(18));
+    expect(card.borderSide?.color, FaDesignTokens.of(cardContext).hairline);
 
     await tester.tap(find.byKey(const ValueKey('appFull')));
     await tester.pumpAndSettle();
@@ -257,7 +287,10 @@ void wideShellAppsActivityTests() {
 
     await tester.tap(find.byKey(const ValueKey('appFull')));
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(MessengerAppPanel)).width, 340);
+    expect(
+      tester.getRect(find.byType(MessengerAppPanel)).width,
+      initialDockWidth,
+    );
 
     await tester.tap(find.byKey(const ValueKey('appPin')));
     await tester.pumpAndSettle();
@@ -273,6 +306,62 @@ void wideShellAppsActivityTests() {
     await tester.tap(find.byKey(const ValueKey('chatFilter-all')));
     await tester.pumpAndSettle();
     expect(find.byType(MessengerAppPanel), findsNothing);
+  });
+
+  testWidgets('untouched app and chat split the available row at wide widths '
+      'and a manual size survives window changes', (tester) async {
+    const app = JsAppInfo(
+      id: 'demo',
+      name: 'Demo app',
+      description: 'Demo',
+      icon: 'D',
+      declaredPermissions: AppPermissions(),
+    );
+    for (final size in [const Size(1280, 800), const Size(1440, 900)]) {
+      final env = MemoryExecutionEnv();
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('design-session', _fakeService(env));
+      await pumpShell(tester, manager: manager, size: size);
+      final center = find.byKey(const ValueKey('glassCenterPanel'));
+      final availableRowWidth = tester.getRect(center).width;
+
+      await pushJsApp(
+        tester.element(find.byType(ChatScreen)),
+        manager: manager,
+        app: app,
+        source: 'test',
+      );
+      await tester.pumpAndSettle();
+      final slot = find.byKey(const ValueKey('wideShellPresentationSlot'));
+      expect(
+        tester.getRect(slot).width,
+        closeTo(availableRowWidth / 2, .001),
+        reason: '$size presentation receives half of the actual row',
+      );
+      expect(
+        tester.getRect(center).width,
+        closeTo(availableRowWidth / 2, .001),
+        reason: '$size chat receives the other half',
+      );
+
+      await tester.drag(
+        find.byKey(const ValueKey('wideShellPresentationResizeHandle')),
+        const Offset(-64, 0),
+      );
+      await tester.pumpAndSettle();
+      final manualWidth = tester.getRect(slot).width;
+      expect(manualWidth, closeTo(availableRowWidth / 2 + 64, .001));
+
+      tester.view.physicalSize = Size(size.width + 120, size.height);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(slot).width,
+        closeTo(manualWidth, .001),
+        reason: '$size explicit resize must not return to the default split',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    }
   });
 
   testWidgets('Duo docks the app right, collapses the chats list, and '
@@ -310,9 +399,15 @@ void wideShellAppsActivityTests() {
     expect(slot, findsOneWidget);
     final slotRect = tester.getRect(slot);
     expect(slotRect.right, closeTo(1230, .5));
-    // First Duo presentation sizes the dock to the window, not the
-    // 340pt desktop default.
-    expect(slotRect.width, greaterThan(340));
+    // Duo uses the same untouched 50/50 row split as the desktop, not a
+    // separate percentage of the window.
+    expect(
+      slotRect.width,
+      closeTo(
+        tester.getRect(find.byKey(const ValueKey('glassCenterPanel'))).width,
+        .001,
+      ),
+    );
     final cardRect = tester.getRect(
       find.byKey(const ValueKey('messengerAppPanelCard')),
     );

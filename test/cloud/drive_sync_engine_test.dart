@@ -55,6 +55,94 @@ void main() {
     },
   );
 
+  test(
+    'upload capture can skip duplicate local IO without changing outbox',
+    () async {
+      final fixedNow = DateTime.utc(2026, 1, 2);
+
+      Future<({DriveWorkspaceSnapshot snapshot, _CountingExecutionEnv env})>
+      capture(bool writeLocal) async {
+        final delegate = MemoryExecutionEnv();
+        // HydratingEnv's delegate write has already succeeded before capture.
+        await delegate.writeFile(path.absolute, 'payload');
+        final env = _CountingExecutionEnv(delegate);
+        final engine = DriveSyncEngine(
+          provider: FakeRemoteDriveProvider(),
+          store: MemoryDriveSyncStore(),
+          env: env,
+          now: () => fixedNow,
+          operationId: () => 'op-capture-upload',
+        );
+        final snapshot = await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('payload'),
+          writeLocal: writeLocal,
+        );
+        return (snapshot: snapshot, env: env);
+      }
+
+      final defaultCapture = await capture(true);
+      final optedOut = await capture(false);
+
+      expect(defaultCapture.env.createDirCalls, 1);
+      expect(defaultCapture.env.writeCalls, 1);
+      expect(optedOut.env.createDirCalls, 0);
+      expect(optedOut.env.writeCalls, 0);
+      expect(
+        jsonEncode(optedOut.snapshot.payloadJson()),
+        jsonEncode(defaultCapture.snapshot.payloadJson()),
+      );
+      expect(
+        optedOut.snapshot.pending.single.sha256,
+        cryptoSha256(_bytes('payload')),
+      );
+    },
+  );
+
+  test(
+    'delete capture can skip duplicate local IO without changing outbox',
+    () async {
+      final fixedNow = DateTime.utc(2026, 1, 2);
+
+      Future<({DriveWorkspaceSnapshot snapshot, _CountingExecutionEnv env})>
+      capture(bool removeLocal) async {
+        final delegate = MemoryExecutionEnv();
+        await delegate.writeFile(path.absolute, 'payload');
+        final env = _CountingExecutionEnv(delegate);
+        final engine = DriveSyncEngine(
+          provider: FakeRemoteDriveProvider(),
+          store: MemoryDriveSyncStore(),
+          env: env,
+          now: () => fixedNow,
+          operationId: () => 'op-capture-delete',
+        );
+        final snapshot = await engine.enqueueDelete(
+          scope,
+          identity,
+          path,
+          removeLocal: removeLocal,
+        );
+        return (snapshot: snapshot, env: env);
+      }
+
+      final defaultCapture = await capture(true);
+      final optedOut = await capture(false);
+
+      expect(defaultCapture.env.removeCalls, 1);
+      expect(optedOut.env.removeCalls, 0);
+      expect(
+        jsonEncode(optedOut.snapshot.payloadJson()),
+        jsonEncode(defaultCapture.snapshot.payloadJson()),
+      );
+      expect(
+        optedOut.snapshot.pending.single.sha256,
+        cryptoSha256(Uint8List(0)),
+      );
+    },
+  );
+
   test('UT-TOOLARGE-1: an upload the platform rejects as over-cap fences the '
       'entry tooLargeForDrive and never retries (owner major 4b)', () async {
     final remote = FakeRemoteDriveProvider();
@@ -159,6 +247,187 @@ void main() {
       expect(remote.textAt(scope, path), 'durable');
     },
   );
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: stale remote bytes never replace a pending local edit',
+      () async {
+        final remote = _FullListingRemoteDriveProvider()
+          ..seed(scope, path, _bytes('base'));
+        final store = MemoryDriveSyncStore();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: store,
+          env: env,
+          mode: mode,
+          operationId: () => 'op-pending-pull-1',
+        );
+        await engine.pull(scope, identity);
+        if (mode == DriveSyncMode.lazy) {
+          await engine.hydrate(scope, identity, path);
+        }
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('local-newer'),
+        );
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+          reason:
+              'the unchanged remote revision is the local edit\'s base, '
+              'not newer content that may replace its pending bytes',
+        );
+        expect(pulled.pending, hasLength(1));
+        expect(utf8.decode(pulled.pending.single.bytes), 'local-newer');
+        expect(pulled.files[path.absolute]!.dirty, isTrue);
+        expect(remote.textAt(scope, path), 'base');
+
+        // A build affected by the old rollback could already have stale
+        // sandbox bytes while the durable outbox still carries the full
+        // local edit. The next pull must HEAL that copy, not leave it stale
+        // forever after the remote upload catches up.
+        (await env.writeFile(path.absolute, 'local')).getOrThrow();
+        await engine.pull(scope, identity);
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+      },
+    );
+  }
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: a new pending file absent from the listing is healed',
+      () async {
+        final remote = _FullListingRemoteDriveProvider();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-new-pending-pull-1',
+        );
+        await engine.enqueueUpload(scope, identity, path, _bytes('new-local'));
+        (await env.writeFile(path.absolute, 'new')).getOrThrow();
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'new-local',
+        );
+        expect(pulled.pending, hasLength(1));
+        expect(pulled.files[path.absolute]!.dirty, isTrue);
+      },
+    );
+  }
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: a same-base remote deletion conflicts with local work',
+      () async {
+        final remote = _FullListingRemoteDriveProvider()
+          ..seed(scope, path, _bytes('base'));
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-delete-pending-pull-1',
+        );
+        await engine.pull(scope, identity);
+        if (mode == DriveSyncMode.lazy) {
+          await engine.hydrate(scope, identity, path);
+        }
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('local-newer'),
+        );
+        // A full listing has no tombstone dialect: a vanished live row is
+        // synthesized at the SAME revision the local edit is based on.
+        remote.accounts[scope.mountKey]!.remove(path.absolute);
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(pulled.files[path.absolute]!.status, DriveSyncStatus.conflict);
+        expect(pulled.pending, hasLength(1));
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+      },
+    );
+  }
+
+  test('pending repair never truncates a newer local append', () async {
+    final remote = _FullListingRemoteDriveProvider()
+      ..seed(scope, path, _bytes('base'));
+    final env = MemoryExecutionEnv();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: env,
+      operationId: () => 'op-repair-race-1',
+    );
+    await engine.enqueueUpload(scope, identity, path, _bytes('local-newer'));
+    (await env.writeFile(path.absolute, 'local-newer-plus')).getOrThrow();
+
+    await engine.pull(scope, identity);
+
+    expect(
+      utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+      'local-newer-plus',
+    );
+  });
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: flush heals stale sandbox bytes before upload',
+      () async {
+        final remote = _FullListingRemoteDriveProvider();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-flush-repair-1',
+        );
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('pending-full'),
+        );
+        (await env.writeFile(path.absolute, 'pending')).getOrThrow();
+
+        // No preceding pull: production wiring starts flush first.
+        final flushed = await engine.flush(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'pending-full',
+        );
+        expect(remote.textAt(scope, path), 'pending-full');
+        expect(flushed.pending, isEmpty);
+      },
+    );
+  }
 
   test(
     'two devices never overwrite silently: conflict is durable and retry is parked',
@@ -327,6 +596,64 @@ void main() {
     },
   );
 
+  test('parallel local writes serialize store revisions', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: MemoryExecutionEnv(),
+    );
+    final pathA = DrivePath.parse('/drive/notes/a.txt');
+    final pathB = DrivePath.parse('/drive/notes/b.txt');
+
+    await Future.wait([
+      engine.enqueueUpload(scope, identity, pathA, _bytes('a')),
+      engine.enqueueUpload(scope, identity, pathB, _bytes('b')),
+    ]);
+
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(2));
+    expect(
+      snapshot.files[pathA.absolute]!.localRevision,
+      isNot(snapshot.files[pathB.absolute]!.localRevision),
+    );
+  });
+
+  test(
+    'parallel hydration errors merge into the latest store revision',
+    () async {
+      final remote = DownloadFailProvider();
+      final store = MemoryDriveSyncStore();
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: store,
+        env: MemoryExecutionEnv(),
+        mode: DriveSyncMode.lazy,
+      );
+      final missingA = DrivePath.parse('/drive/missing/a.txt');
+      final missingB = DrivePath.parse('/drive/missing/b.txt');
+      remote.seed(scope, missingA, _bytes('a'));
+      remote.seed(scope, missingB, _bytes('b'));
+      await engine.pull(scope, identity);
+
+      await Future.wait([
+        expectLater(
+          engine.hydrate(scope, identity, missingA),
+          throwsA(isA<DriveProviderException>()),
+        ),
+        expectLater(
+          engine.hydrate(scope, identity, missingB),
+          throwsA(isA<DriveProviderException>()),
+        ),
+      ]);
+
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.files[missingA.absolute]!.providerDetails, 'not found');
+      expect(snapshot.files[missingB.absolute]!.providerDetails, 'not found');
+    },
+  );
+
   test(
     'CAS prevents two tabs from silently losing each other pending edits',
     () async {
@@ -456,6 +783,217 @@ void main() {
     expect((await engine.env.exists(path.absolute)).getOrThrow(), isFalse);
   });
 
+  test(
+    'auto: equal SHA and already-absent delete create no revision',
+    () async {
+      final remote = FakeRemoteDriveProvider()
+        ..seed(scope, path, _bytes('same'));
+      final engine = _autoEngine(remote, MemoryDriveSyncStore(), 'fast');
+      await engine.pull(scope, identity);
+      await engine.enqueueUpload(scope, identity, path, _bytes('same'));
+      final revisions = remote.revisions[scope.mountKey];
+      final synced = await engine.flush(scope, identity);
+      expect(synced.pending, isEmpty);
+      expect(remote.revisions[scope.mountKey], revisions);
+
+      await engine.enqueueDelete(scope, identity, path);
+      remote.accounts[scope.mountKey]!.remove(path.absolute);
+      final deleted = await engine.flush(scope, identity);
+      expect(deleted.pending, isEmpty);
+      expect(remote.revisions[scope.mountKey], revisions);
+    },
+  );
+
+  test(
+    'auto: edit/delete keeps content and local edit survives remote delete',
+    () async {
+      final remote = FakeRemoteDriveProvider()
+        ..seed(scope, path, _bytes('base'));
+      final a = _autoEngine(remote, MemoryDriveSyncStore(), 'edit-a');
+      final b = _autoEngine(remote, MemoryDriveSyncStore(), 'edit-b');
+      await a.pull(scope, identity);
+      await b.pull(scope, identity);
+      await a.enqueueUpload(scope, identity, path, _bytes('remote-edit'));
+      await a.flush(scope, identity);
+      await b.enqueueDelete(scope, identity, path);
+      final kept = await b.flush(scope, identity);
+      expect(kept.pending, isEmpty);
+      expect(remote.textAt(scope, path), 'remote-edit');
+      expect(
+        utf8.decode((await b.env.readBinaryFile(path.absolute)).getOrThrow()),
+        'remote-edit',
+      );
+
+      final c = _autoEngine(remote, MemoryDriveSyncStore(), 'edit-c');
+      await c.pull(scope, identity);
+      await c.enqueueUpload(scope, identity, path, _bytes('local-kept'));
+      remote.accounts[scope.mountKey]!.remove(path.absolute);
+      final recreated = await c.flush(scope, identity);
+      expect(recreated.pending, isEmpty);
+      expect(remote.textAt(scope, path), 'local-kept');
+    },
+  );
+
+  test(
+    'auto: two-device session appends converge without duplicate ids',
+    () async {
+      final sessionPath = DrivePath.parse(
+        '/drive/sessions/----/2026-01-01_00_s1.jsonl',
+      );
+      final base = _session('s1', [(id: 'root', parent: null, text: 'base')]);
+      final remote = FakeRemoteDriveProvider()..seed(scope, sessionPath, base);
+      final a = _autoEngine(remote, MemoryDriveSyncStore(), 'jsonl-a');
+      final b = _autoEngine(remote, MemoryDriveSyncStore(), 'jsonl-b');
+      await a.pull(scope, identity);
+      await b.pull(scope, identity);
+      await a.enqueueUpload(
+        scope,
+        identity,
+        sessionPath,
+        _session('s1', [
+          (id: 'root', parent: null, text: 'base'),
+          (id: 'a', parent: 'root', text: 'from-a'),
+        ]),
+      );
+      await a.flush(scope, identity);
+      await b.enqueueUpload(
+        scope,
+        identity,
+        sessionPath,
+        _session('s1', [
+          (id: 'root', parent: null, text: 'base'),
+          (id: 'b', parent: 'root', text: 'from-b'),
+        ]),
+      );
+      final merged = await b.flush(scope, identity);
+      expect(merged.pending, isEmpty);
+      final text = remote.textAt(scope, sessionPath);
+      expect(text, contains('from-a'));
+      expect(text, contains('from-b'));
+      expect(RegExp('"id":"root"').allMatches(text), hasLength(1));
+      expect(text.indexOf('"id":"root"'), lessThan(text.indexOf('"id":"a"')));
+
+      await a.pull(scope, identity);
+      expect(
+        utf8.decode(
+          (await a.env.readBinaryFile(sessionPath.absolute)).getOrThrow(),
+        ),
+        text,
+      );
+    },
+  );
+
+  test('auto: divergent same-id session payloads are backed up', () async {
+    final sessionPath = DrivePath.parse(
+      '/drive/sessions/----/2026-01-01_00_s2.jsonl',
+    );
+    final remote = FakeRemoteDriveProvider()
+      ..seed(
+        scope,
+        sessionPath,
+        _session('s2', [(id: 'root', parent: null, text: 'base')]),
+      );
+    final a = _autoEngine(remote, MemoryDriveSyncStore(), 'dup-a');
+    final b = _autoEngine(remote, MemoryDriveSyncStore(), 'dup-b');
+    await a.pull(scope, identity);
+    await b.pull(scope, identity);
+    await a.enqueueUpload(
+      scope,
+      identity,
+      sessionPath,
+      _session('s2', [(id: 'root', parent: null, text: 'payload-a')]),
+    );
+    await a.flush(scope, identity);
+    await b.enqueueUpload(
+      scope,
+      identity,
+      sessionPath,
+      _session('s2', [(id: 'root', parent: null, text: 'payload-b')]),
+    );
+    final resolved = await b.flush(scope, identity);
+    expect(resolved.pending, isEmpty);
+    final active = remote.textAt(scope, sessionPath);
+    expect(RegExp('"id":"root"').allMatches(active), hasLength(1));
+    final backups = remote.accounts[scope.mountKey]!.entries
+        .where((entry) => entry.key.contains('/.fah/conflict-backups/'))
+        .toList();
+    expect(backups, hasLength(1));
+    final backupText = utf8.decode(backups.single.value.bytes);
+    expect(
+      backupText,
+      contains(active.contains('payload-a') ? 'payload-b' : 'payload-a'),
+    );
+    expect(
+      (await b.env.readBinaryFile(backups.single.key)).getOrThrow(),
+      backups.single.value.bytes,
+    );
+  });
+
+  test(
+    'auto: binary winner is deterministic and loser is durable locally and remotely',
+    () async {
+      final remote = FakeRemoteDriveProvider()
+        ..seed(scope, path, _bytes('base'));
+      final a = _autoEngine(remote, MemoryDriveSyncStore(), 'bin-a');
+      final b = _autoEngine(remote, MemoryDriveSyncStore(), 'bin-b');
+      await a.pull(scope, identity);
+      await b.pull(scope, identity);
+      await a.enqueueUpload(scope, identity, path, _bytes('from-a'));
+      await a.flush(scope, identity);
+      await b.enqueueUpload(scope, identity, path, _bytes('from-b'));
+      final resolved = await b.flush(scope, identity);
+      expect(resolved.pending, isEmpty);
+      final localSha = cryptoSha256(_bytes('from-b'));
+      final remoteSha = cryptoSha256(_bytes('from-a'));
+      final winner = localSha.compareTo(remoteSha) < 0 ? 'from-b' : 'from-a';
+      final loser = winner == 'from-b' ? 'from-a' : 'from-b';
+      expect(remote.textAt(scope, path), winner);
+      final backups = remote.accounts[scope.mountKey]!.entries
+          .where((entry) => entry.key.contains('/.fah/conflict-backups/'))
+          .toList();
+      expect(backups, hasLength(1));
+      expect(utf8.decode(backups.single.value.bytes), loser);
+      expect(
+        utf8.decode(
+          (await b.env.readBinaryFile(backups.single.key)).getOrThrow(),
+        ),
+        loser,
+      );
+    },
+  );
+
+  test(
+    'auto: backup failure leaves pending bytes and retries non-modally',
+    () async {
+      final remote = FakeRemoteDriveProvider()
+        ..seed(scope, path, _bytes('base'));
+      final a = _autoEngine(remote, MemoryDriveSyncStore(), 'retry-a');
+      final b = _autoEngine(remote, MemoryDriveSyncStore(), 'retry-b');
+      await a.pull(scope, identity);
+      await b.pull(scope, identity);
+      await a.enqueueUpload(scope, identity, path, _bytes('from-a'));
+      await a.flush(scope, identity);
+      await b.enqueueUpload(scope, identity, path, _bytes('from-b'));
+      remote.failConflictBackups = true;
+      final pending = await b.flush(scope, identity);
+      expect(pending.pending.single.bytes, _bytes('from-b'));
+      expect(pending.files[path.absolute]!.status, DriveSyncStatus.syncing);
+      expect(remote.textAt(scope, path), 'from-a');
+      expect(
+        utf8.decode((await b.env.readBinaryFile(path.absolute)).getOrThrow()),
+        'from-b',
+      );
+
+      remote.failConflictBackups = false;
+      final recovered = await b.flush(scope, identity);
+      expect(recovered.pending, isEmpty);
+      expect(
+        recovered.files[path.absolute]!.autoResolution,
+        contains('backed up'),
+      );
+    },
+  );
+
   test('reusable external-provider contract passes a complete fake', () async {
     final remote = FakeRemoteDriveProvider();
     final checks = await runRemoteDriveProviderContract(
@@ -480,6 +1018,92 @@ void main() {
       throwsStateError,
     );
   });
+  test('append-only session upload sends only the new suffix', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-append-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/s.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
+    var snapshot = await engine.flush(scope, identity);
+    expect(remote.uploadCalls, 1);
+    expect(remote.appendCalls, 0);
+    snapshot = await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('{"a":1}\n{"b":2}\n'),
+    );
+    snapshot = await engine.flush(scope, identity);
+    expect(remote.uploadCalls, 1);
+    expect(remote.appendCalls, 1);
+    expect(remote.appendOrder, ['{"b":2}\n']);
+    expect(remote.textAt(scope, session), '{"a":1}\n{"b":2}\n');
+    expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+  });
+
+  test(
+    'append falls back to full upload when the local prefix changed',
+    () async {
+      final remote = FakeRemoteDriveProvider();
+      var ids = 0;
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: MemoryDriveSyncStore(),
+        env: MemoryExecutionEnv(),
+        operationId: () => 'op-fallback-${++ids}',
+      );
+      final session = DrivePath.parse('/drive/sessions/f.jsonl');
+      await engine.enqueueUpload(scope, identity, session, _bytes('old-a\n'));
+      await engine.flush(scope, identity);
+      // New local content does not start with the remote bytes → full upload.
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        session,
+        _bytes('other\nnew\n'),
+      );
+      final snapshot = await engine.flush(scope, identity);
+      expect(remote.appendCalls, 0);
+      expect(remote.uploadCalls, 2);
+      expect(remote.textAt(scope, session), 'other\nnew\n');
+      expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+    },
+  );
+
+  test('failed append falls back to full upload instead of looping', () async {
+    final remote = FakeRemoteDriveProvider();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-append-fail-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/fail.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('base\n'));
+    await engine.flush(scope, identity);
+    remote.appendError = const DriveProviderException(
+      DriveErrorKind.transient,
+      'append unsupported',
+    );
+    await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('base\nextra\n'),
+    );
+    final snapshot = await engine.flush(scope, identity);
+    expect(remote.appendCalls, 1);
+    expect(remote.uploadCalls, 2);
+    expect(remote.textAt(scope, session), 'base\nextra\n');
+    expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+  });
 }
 
 DriveSyncEngine _engine(
@@ -496,7 +1120,84 @@ DriveSyncEngine _engine(
   );
 }
 
+DriveSyncEngine _autoEngine(
+  FakeRemoteDriveProvider remote,
+  DriveSyncStore store,
+  String prefix,
+) {
+  var ids = 0;
+  return DriveSyncEngine(
+    provider: remote,
+    store: store,
+    env: MemoryExecutionEnv(),
+    autoResolve: true,
+    operationId: () => 'op-auto-$prefix-${++ids}',
+  );
+}
+
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
+
+Uint8List _session(
+  String id,
+  List<({String id, String? parent, String text})> rows,
+) {
+  final header = <String, Object?>{
+    'type': 'session',
+    'version': 3,
+    'id': id,
+    'timestamp': '2026-01-01T00:00:00.000Z',
+    'cwd': '/work',
+  };
+  final lines = <String>[
+    jsonEncode(header),
+    for (final row in rows)
+      jsonEncode(<String, Object?>{
+        'type': 'custom',
+        'id': row.id,
+        'parentId': row.parent,
+        'timestamp': '2026-01-01T00:00:0${rows.indexOf(row)}.000Z',
+        'customType': 'test',
+        'data': <String, Object?>{'text': row.text},
+      }),
+  ];
+  return _bytes('${lines.join('\n')}\n');
+}
+
+final class _CountingExecutionEnv extends ForwardingFs {
+  _CountingExecutionEnv(super.delegate);
+
+  int createDirCalls = 0;
+  int writeCalls = 0;
+  int removeCalls = 0;
+
+  @override
+  Future<Result<void, FileError>> createDir(
+    String path, {
+    bool recursive = true,
+  }) {
+    createDirCalls++;
+    return super.createDir(path, recursive: recursive);
+  }
+
+  @override
+  Future<Result<void, FileError>> writeBinaryFile(
+    String path,
+    Uint8List content,
+  ) {
+    writeCalls++;
+    return super.writeBinaryFile(path, content);
+  }
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) {
+    removeCalls++;
+    return super.remove(path, recursive: recursive, force: force);
+  }
+}
 
 final class CrashAfterRemoteStore implements DriveSyncStore {
   CrashAfterRemoteStore(this.inner);
@@ -528,13 +1229,42 @@ final class _RemoteRecord {
   final Uint8List bytes;
 }
 
+/// The no-`changes` provider dialect used by the JSR drive extension: every
+/// poll is a COMPLETE live listing, so unchanged remote rows are re-evaluated.
+final class _FullListingRemoteDriveProvider extends FakeRemoteDriveProvider {
+  @override
+  Future<DriveResult<DriveChangesPage>> changes(
+    DriveChangesRequest request,
+  ) async {
+    final files = accounts[request.scope.mountKey] ?? {};
+    return DriveResult.ok(
+      DriveChangesPage(
+        items: files.values.map((record) => record.item).toList(),
+        nextCursor: 'full',
+        fullListing: true,
+      ),
+    );
+  }
+}
+
 final class _OperationRecord {
   const _OperationRecord(this.fingerprint, this.item);
   final String fingerprint;
   final RemoteDriveItem item;
 }
 
-final class FakeRemoteDriveProvider implements DriveSyncProvider {
+final class DownloadFailProvider extends FakeRemoteDriveProvider {
+  @override
+  Future<DriveResult<RemoteDriveDownload>> download(
+    DriveMountScope scope,
+    DrivePath path,
+  ) async => const DriveResult.failure(
+    DriveProviderException(DriveErrorKind.notFound, 'not found'),
+  );
+}
+
+final class FakeRemoteDriveProvider
+    implements DriveSyncProvider, DriveAppendProvider {
   @override
   String get providerId => 'fake-drive';
 
@@ -556,8 +1286,12 @@ final class FakeRemoteDriveProvider implements DriveSyncProvider {
   final dedup = <String, _OperationRecord>{};
   final uploadOrder = <String>[];
   int uploadCalls = 0;
+  int appendCalls = 0;
+  final appendOrder = <String>[];
   int successfulUploads = 0;
   DriveProviderException? forcedError;
+  bool failConflictBackups = false;
+  DriveProviderException? appendError;
 
   Map<String, _RemoteRecord> _files(DriveMountScope scope) =>
       accounts.putIfAbsent(scope.mountKey, () => {});
@@ -588,6 +1322,12 @@ final class FakeRemoteDriveProvider implements DriveSyncProvider {
     DriveUploadRequest request,
   ) async {
     uploadCalls++;
+    if (failConflictBackups &&
+        request.path.absolute.contains('/.fah/conflict-backups/')) {
+      return const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.transient, 'backup offline'),
+      );
+    }
     final key = '${request.scope.mountKey}:${request.operationId}';
     final fingerprint = driveOperationFingerprint(request);
     final previous = dedup[key];
@@ -626,6 +1366,30 @@ final class FakeRemoteDriveProvider implements DriveSyncProvider {
     uploadOrder.add(utf8.decode(request.bytes));
     successfulUploads++;
     return DriveResult.ok(item);
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> append(
+    DriveAppendRequest request,
+  ) async {
+    appendCalls++;
+    if (appendError != null) return DriveResult.failure(appendError!);
+    final current = _files(request.scope)[request.path.absolute];
+    final currentRevision = int.tryParse(
+      (current?.item.revision ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+    );
+    if (currentRevision != request.baseRevision) {
+      return const DriveResult.failure(
+        DriveProviderException(
+          DriveErrorKind.preconditionFailed,
+          'base mismatch',
+        ),
+      );
+    }
+    final merged = Uint8List.fromList([...current!.bytes, ...request.bytes]);
+    seed(request.scope, request.path, merged);
+    appendOrder.add(utf8.decode(request.bytes));
+    return DriveResult.ok(itemAt(request.scope, request.path));
   }
 
   @override

@@ -79,6 +79,30 @@ void main() {
     expect(bootstrap.contains(kExtBootstrapCoreJs.trim()), isTrue);
   });
 
+  test(
+    'request IDs route concurrent out-of-order responses correctly',
+    () async {
+      final runtime = WebWorkerExtRuntime();
+      addTearDown(runtime.dispose);
+      await runtime.start(
+        bootstrapJs: kExtBootstrapWebWorkerJs,
+        mainJs: '''
+globalThis.delayValue = function (value, delay) {
+  return new Promise(function (resolve) {
+    setTimeout(function () { resolve(value); }, delay);
+  });
+};
+''',
+        bridges: (method, args) async => null,
+      );
+
+      final slow = runtime.invoke('delayValue', ['slow', 40]);
+      final fast = runtime.invoke('delayValue', ['fast', 0]);
+      expect(await fast, 'fast');
+      expect(await slow, 'slow');
+    },
+  );
+
   test('production wiring: a real WebWorkerExtRuntime commits and registers '
       'the example-drive provider (gh-2615)', () async {
     final (store, env) = await _seedDriveExtension();

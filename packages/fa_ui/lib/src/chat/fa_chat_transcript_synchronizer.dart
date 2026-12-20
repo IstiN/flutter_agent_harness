@@ -76,8 +76,8 @@ class FaChatTranscriptSynchronizer {
   /// content-free instrumentation events. [replaceAll] overrides how full
   /// snapshots land in the controller (the screen passes a non-animated
   /// variant so history loads appear as one frame); the default calls
-  /// [ChatController.setMessages]. [insertRow] / [removeRow] override the
-  /// single-row controller ops the same way: the screen passes the
+  /// [ChatController.setMessages]. [insertRow] / [updateRow] / [removeRow]
+  /// override the single-row controller ops the same way: the screen passes the
   /// `animated: false` variants because a removed row keeps its element
   /// (and its GlobalKey) mounted for the whole removal animation — a
   /// remove+re-append of the SAME id inside one frame (decrypted-history
@@ -88,19 +88,22 @@ class FaChatTranscriptSynchronizer {
     void Function(FaChatDeltaDiagnostic event)? onDiagnostic,
     Future<void> Function(List<Message> rows)? replaceAll,
     Future<void> Function(Message row)? insertRow,
+    Future<void> Function(Message oldRow, Message newRow)? updateRow,
     Future<void> Function(Message row)? removeRow,
-  }) : _controller = controller,
-       _loadSnapshot = loadSnapshot,
+  }) : _loadSnapshot = loadSnapshot,
        _onDiagnostic = onDiagnostic,
        _replaceAll = replaceAll ?? ((rows) => controller.setMessages(rows)),
        _insertRow = insertRow ?? ((row) => controller.insertMessage(row)),
+       _updateRow =
+           updateRow ??
+           ((oldRow, newRow) => controller.updateMessage(oldRow, newRow)),
        _removeRow = removeRow ?? ((row) => controller.removeMessage(row));
 
-  final ChatController _controller;
   final FaChatSnapshotLoader? _loadSnapshot;
   final void Function(FaChatDeltaDiagnostic event)? _onDiagnostic;
   final Future<void> Function(List<Message> rows) _replaceAll;
   final Future<void> Function(Message row) _insertRow;
+  final Future<void> Function(Message oldRow, Message newRow) _updateRow;
   final Future<void> Function(Message row) _removeRow;
 
   /// The projected flutter_chat rows — 1:1 with [messages], oldest first.
@@ -397,7 +400,7 @@ class FaChatTranscriptSynchronizer {
       final oldRow = _rows[index];
       final newRow = _projectRow(index);
       _rows[index] = newRow;
-      await _controller.updateMessage(oldRow, newRow);
+      await _updateRow(oldRow, newRow);
     } else {
       await _replaceRange(start, end, watch: watch);
     }
@@ -426,7 +429,7 @@ class FaChatTranscriptSynchronizer {
       final newRow = _projectRow(i);
       if (!_rowEquals(oldRow, newRow)) {
         _rows[i] = newRow;
-        await _controller.updateMessage(oldRow, newRow);
+        await _updateRow(oldRow, newRow);
       }
     }
     // A removal can merge/shift notice runs around the gap — recompute
@@ -526,7 +529,7 @@ class FaChatTranscriptSynchronizer {
         continue;
       }
       _rows[i] = newRow;
-      await _controller.updateMessage(oldRow, newRow);
+      await _updateRow(oldRow, newRow);
     }
   }
 

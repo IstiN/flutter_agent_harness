@@ -10,6 +10,7 @@ Usage: merge_lcov.py -o coverage/lcov.info coverage-shards/*/lcov.info
 Pure stdlib.
 """
 import argparse
+import os
 import sys
 
 
@@ -26,6 +27,12 @@ def merge(paths):
                 line = raw.strip()
                 if line.startswith("SF:"):
                     name = line[3:]
+                    # `dart test --coverage` on the CI runners emits absolute
+                    # SF paths rooted at the checkout; CRAP/coverage gates
+                    # match repo-relative paths, so strip the workspace cwd.
+                    cwd = os.getcwd() + os.sep
+                    if name.startswith(cwd):
+                        name = name[len(cwd):]
                     if name not in files:
                         files[name] = {"DA": {}, "BRDA": {}, "FN": {},
                                        "FNDA": {}, "other": []}

@@ -7,7 +7,8 @@ import 'package:fa/apps/catalog_service.dart';
 import 'package:fa/apps/widgets_catalog_sheet.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
-import 'package:fa_ui/fa_ui.dart' show FaDesignTokens, FahColors;
+import 'package:fa_ui/fa_ui.dart'
+    show FaUiTheme, FaUiThemeProvider, FahColors, buildFahTheme;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -145,18 +146,23 @@ Future<void> pumpSheet(
   http.Client? client,
   FlutterSessionManager? manager,
   Future<void> Function(BuildContext, JsAppInfo)? onOpenApp,
+  FaUiTheme? uiTheme,
 }) async {
   await tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        body: SizedBox(
-          width: 420,
-          height: 700,
-          child: WidgetsCatalogSheet(
-            env: env,
-            manager: manager,
-            httpClient: client,
-            onOpenApp: onOpenApp,
+    FaUiThemeProvider(
+      data: uiTheme ?? const FaUiTheme(),
+      child: MaterialApp(
+        theme: uiTheme == null ? null : buildFahTheme(uiTheme: uiTheme),
+        home: Scaffold(
+          body: SizedBox(
+            width: 420,
+            height: 700,
+            child: WidgetsCatalogSheet(
+              env: env,
+              manager: manager,
+              httpClient: client,
+              onOpenApp: onOpenApp,
+            ),
           ),
         ),
       ),
@@ -176,20 +182,48 @@ void main() {
     expect(find.textContaining('v1.0.0'), findsOneWidget);
   });
 
-  testWidgets('catalog tiles use the messenger surface and hairline tokens', (
+  testWidgets('catalog and created-by-me tiles stay transparent on a pack', (
     tester,
   ) async {
     final env = MemoryExecutionEnv();
-    await pumpSheet(tester, env: env, client: okServer());
-    final tile = find.byKey(const ValueKey('catalogTile-focus-timer'));
-    final context = tester.element(tile);
-    final decoration =
-        tester.widget<Container>(tile).decoration! as BoxDecoration;
-    expect(decoration.color, FahColors.of(context).panelAlt);
-    expect(
-      (decoration.border! as Border).top.color,
-      FaDesignTokens.of(context).hairline,
+    await env.writeFile(
+      'apps/my-tool/manifest.json',
+      '{"id":"my-tool","name":"My Tool","version":"1.0.0"}',
     );
+    await env.writeFile('apps/my-tool/widget.js', '// mine');
+    const packBackground = Color(0xff182321);
+    final pack = FahColors.dark.override(
+      bg: packBackground,
+      panelAlt: const Color(0xff59615f),
+    );
+    await pumpSheet(
+      tester,
+      env: env,
+      client: okServer(),
+      uiTheme: FaUiTheme(darkPalette: pack),
+    );
+
+    for (final key in [
+      const ValueKey('catalogTile-focus-timer'),
+      const ValueKey('catalogCreatedByMeTile-my-tool'),
+    ]) {
+      final tile = find.byKey(key);
+      final context = tester.element(tile);
+      final decoration =
+          tester.widget<Container>(tile).decoration! as BoxDecoration;
+      expect(FahColors.of(context).bg, packBackground);
+      expect(Theme.of(context).scaffoldBackgroundColor, packBackground);
+      expect(decoration.color, Colors.transparent);
+      expect(decoration.border, isNull);
+      expect(decoration.boxShadow, isNull);
+      final inkWell = tester.widget<InkWell>(
+        find.ancestor(of: tile, matching: find.byType(InkWell)).first,
+      );
+      expect(
+        inkWell.hoverColor,
+        FahColors.of(context).indigo.withValues(alpha: .06),
+      );
+    }
   });
 
   testWidgets('platform chips render next to the tag chips', (tester) async {

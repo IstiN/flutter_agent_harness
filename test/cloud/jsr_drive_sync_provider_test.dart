@@ -76,6 +76,83 @@ Map<String, Object?> itemJson({
 };
 
 void main() {
+  test('sync provider walks every listing page', () async {
+    var calls = 0;
+    final all = [
+      for (var i = 0; i < 150; i++)
+        itemJson(id: 'f$i', path: '/sessions/f$i.jsonl'),
+    ];
+    final provider = JsrDriveSyncProvider(
+      registration: fakeReg((method, args) async {
+        expect(method, 'list');
+        calls++;
+        final map = args as Map;
+        final offset = map['offset'] as int? ?? 0;
+        final limit = map['limit'] as int? ?? 100;
+        final page = all.skip(offset).take(limit).toList();
+        return {'items': page, 'hasMore': offset + page.length < all.length};
+      }),
+      credentials: () async => 'jwt',
+    );
+    final result = await provider.list(
+      DriveListRequest(scope: scopeValue, path: DrivePath.parse('/drive')),
+    );
+    expect(result.value, hasLength(150));
+    expect(calls, 2);
+  });
+
+  test('one parent walk caches two page-two sessions', () async {
+    var listCalls = 0;
+    const pathsById = {
+      'target-session': '/sessions/a/report.md',
+      'other-session': '/sessions/a/other.md',
+    };
+    final all = [
+      for (var i = 0; i < 100; i++)
+        itemJson(id: 'f$i', path: '/sessions/a/filler-$i.jsonl'),
+      for (final entry in pathsById.entries)
+        itemJson(id: entry.key, path: entry.value),
+    ];
+    final provider = JsrDriveSyncProvider(
+      registration: fakeReg((method, args) async {
+        final map = args as Map;
+        if (method == 'list') {
+          listCalls++;
+          expect(map['path'], '/sessions/a');
+          expect(map['recursive'], isFalse);
+          final offset = map['offset'] as int? ?? 0;
+          final limit = map['limit'] as int? ?? 100;
+          final page = all.skip(offset).take(limit).toList();
+          return {'items': page, 'hasMore': offset + page.length < all.length};
+        }
+        final id = map['id'] as String;
+        final path = pathsById[id];
+        expect(path, isNotNull);
+        if (method == 'meta') {
+          return itemJson(id: id, path: path!);
+        }
+        expect(method, 'download');
+        return {'base64': base64Encode(utf8.encode(id))};
+      }),
+    );
+
+    Future<void> hydrate(String id) async {
+      final result = await provider.download(
+        scopeValue,
+        DrivePath.parse('/drive${pathsById[id]!}'),
+      );
+      expect(result.isOk, isTrue);
+      expect(utf8.decode(result.valueOrNull!.bytes), id);
+    }
+
+    await hydrate('target-session');
+    await hydrate('other-session');
+    expect(listCalls, 2, reason: 'both siblings share one two-page walk');
+    await hydrate('target-session');
+    await hydrate('other-session');
+    expect(listCalls, 2, reason: 'cached paths need no parent listing');
+  });
+
   test('BR4: sync provider forwards fresh credentials on every call', () async {
     var token = 'jwt-one';
     final seen = <Object?>[];

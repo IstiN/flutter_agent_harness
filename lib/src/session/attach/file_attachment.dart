@@ -655,7 +655,7 @@ final class FileSessionInputChannel implements SessionInputChannel {
   @override
   Future<void> send(String sessionId, String text) async {
     // Absolute cross-instance address: `<sessionId>/main`.
-    await _repository.send(
+    await _repository.sendAtRoot(
       AgentMessage(
         id: newMessageId(),
         fromId: fromId,

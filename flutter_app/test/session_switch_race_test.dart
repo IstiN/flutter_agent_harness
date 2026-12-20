@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:io' as io;
 
 import 'package:fa/services/agent_service.dart';
@@ -193,6 +194,119 @@ void main() {
 
       expect(manager.activeId, 'current');
       expect(manager.active?.service.messages.single.content, 'current');
+    },
+  );
+
+  test(
+    'a slow create cannot override a newer open, but stays loaded',
+    () async {
+      final tmp = await io.Directory.systemTemp.createTemp(
+        'fa_create_open_race',
+      );
+      addTearDown(() => _deleteTmpDir(tmp));
+      await io.File('${tmp.path}/b.jsonl').writeAsString(
+        '{"type":"session","version":3,"id":"b",'
+        '"timestamp":"2026-01-01T00:00:00.000Z","cwd":"${tmp.path}"}\n'
+        '{"type":"message","id":"m1","parentId":null,'
+        '"timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user",'
+        '"content":[{"type":"text","text":"persisted B"}]}}\n',
+      );
+      final manager = FlutterSessionManager(
+        env: LocalExecutionEnv(cwd: tmp.path),
+        sessionsRoot: tmp.path,
+        includeSharedSessionRoots: false,
+      );
+      final services = <AgentService>[];
+      AgentService buildService() {
+        final service = _service(tmp.path, LocalFileSystem(cwd: tmp.path));
+        services.add(service);
+        return service;
+      }
+
+      addTearDown(() {
+        for (final service in services) {
+          service.dispose();
+        }
+        manager.dispose();
+      });
+      final createFactory = Completer<AgentService>();
+      final creating = manager.createSession(
+        config: _config,
+        serviceFactory: () => createFactory.future,
+      );
+      final opening = manager.openSession(
+        _metadata(tmp.path, 'b'),
+        config: _config,
+        serviceFactory: buildService,
+      );
+      await opening;
+      expect(manager.activeId, 'b');
+
+      createFactory.complete(buildService());
+      final created = await creating;
+      expect(manager.activeId, 'b');
+      expect(
+        manager.sessions.map((session) => session.id),
+        contains(created.id),
+      );
+      expect(manager.sessions.map((session) => session.id), contains('b'));
+    },
+  );
+
+  test(
+    'a slow open cannot override a newer create, but stays loaded',
+    () async {
+      final tmp = await io.Directory.systemTemp.createTemp(
+        'fa_open_create_race',
+      );
+      addTearDown(() => _deleteTmpDir(tmp));
+      await io.File('${tmp.path}/a.jsonl').writeAsString(
+        '{"type":"session","version":3,"id":"a",'
+        '"timestamp":"2026-01-01T00:00:00.000Z","cwd":"${tmp.path}"}\n'
+        '{"type":"message","id":"m1","parentId":null,'
+        '"timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user",'
+        '"content":[{"type":"text","text":"persisted A"}]}}\n',
+      );
+      final manager = FlutterSessionManager(
+        env: LocalExecutionEnv(cwd: tmp.path),
+        sessionsRoot: tmp.path,
+        includeSharedSessionRoots: false,
+      );
+      final openGate = Completer<void>();
+      FlutterSessionManager.debugOpenSessionGate = (_) => openGate.future;
+      addTearDown(() => FlutterSessionManager.debugOpenSessionGate = null);
+      final services = <AgentService>[];
+      AgentService buildService() {
+        final service = _service(tmp.path, LocalFileSystem(cwd: tmp.path));
+        services.add(service);
+        return service;
+      }
+
+      addTearDown(() {
+        for (final service in services) {
+          service.dispose();
+        }
+        manager.dispose();
+      });
+      final opening = manager.openSession(
+        _metadata(tmp.path, 'a'),
+        config: _config,
+        serviceFactory: buildService,
+      );
+      final created = await manager.createSession(
+        config: _config,
+        serviceFactory: () async => buildService(),
+      );
+      expect(manager.activeId, created.id);
+
+      openGate.complete();
+      await opening;
+      expect(manager.activeId, created.id);
+      expect(manager.sessions.map((session) => session.id), contains('a'));
+      expect(
+        manager.sessions.map((session) => session.id),
+        contains(created.id),
+      );
     },
   );
 }

@@ -24,6 +24,8 @@ dependencies:
     path: ../packages/fa_ui
   # ProgressiveBlur (graduated backdrop blur) for the sidebar chrome melt.
   liquid_glass_widgets: ^1.16.1
+  # Keeps Flutter dialogs over HtmlElementView (HTML preview iframe) clickable on web.
+  pointer_interceptor: ^0.9.3+7
   # The extension panel's worker-relay transports + protocol (issue #34).
   # Path dep: fa_browser_agent ships inside the repo's browser_ext/ and is
   # compiled into the SW separately; the app only shares the wire types.
@@ -96,7 +98,7 @@ dependencies:
   # R1 and Flutter GPU presentation, and the current QuickJS isolate fixes.
   # It requires quickjs_runtime ^0.4.9; the vendored 0.4.9 below supplies
   # that API with the Android libpthread linker fix applied.
-  js_widget_runtime: 0.4.208
+  js_widget_runtime: 0.4.213
 
   # The fa_widgets catalog validator — the SAME rule engine the catalog CI
   # runs (issue #1045): publish pre-flight imports it so a manifest that
@@ -147,7 +149,7 @@ dependencies:
   dart_git:
     git:
       url: https://github.com/GitJournal/dart-git.git
-      ref: master
+      ref: 7e1b0547145a64ed424667674a4634fe5c4c3782
 
   path: ^1.9.0
 
@@ -327,6 +329,9 @@ flutter:
 
   assets:
     - .env
+    # Also copied to the build root from web/: the browser test asset bundle
+    # and the production Worker fetch read this SAME trusted source file.
+    - web/fah_cpu_worker.js
     - assets/wasm/add.wasm
     - assets/wasm/coreutils.wasm
     - assets/wasm/rg.wasm

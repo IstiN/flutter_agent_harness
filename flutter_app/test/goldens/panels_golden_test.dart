@@ -14,6 +14,7 @@ import 'package:fa_ui/fa_ui.dart' show debugFaGlassAlwaysFake;
 import 'package:fa/panels/panel_app.dart';
 import 'package:fa/panels/panel_host.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'golden_test_helper.dart';
@@ -137,6 +138,36 @@ void main() {
       ),
     );
     await expectGolden(tester, 'panel_host_open');
+  });
+
+  testWidgets('an app icon and full-present action use the app chrome', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      PanelHost(
+        dock: PanelDockSide.left,
+        app: FlutterPanelApp(
+          id: 'pricing',
+          title: 'Pricing',
+          entry: const FaProductFlutterApp(
+            id: 'pricing',
+            entry: 'buildPricing',
+            title: 'Pricing',
+            icon: FaProductMaterialIcon('sell'),
+          ),
+          widgetBuilder: (context) => const Center(child: Text('JSR app')),
+        ),
+        width: 360,
+        collapsed: false,
+        onPresent: () {},
+        onSwap: () {},
+        onToggleCollapse: () {},
+        onClose: () {},
+        onResize: (_) {},
+      ),
+    );
+    await expectGolden(tester, 'panel_host_app_chrome');
   });
 
   testWidgets('a collapsed panel renders the slim header state', (

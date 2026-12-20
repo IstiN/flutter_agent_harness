@@ -88,6 +88,17 @@ Future<SessionMetadata> makeSession(
   final header = jsonDecode(lines.first) as Map<String, dynamic>;
   header['timestamp'] = at.toIso8601String();
   lines[0] = jsonEncode(header);
+  for (var i = 1; i < lines.length; i++) {
+    if (lines[i].isEmpty) continue;
+    final record = jsonDecode(lines[i]) as Map<String, dynamic>;
+    if (record['type'] != 'message') continue;
+    record['timestamp'] = at.toIso8601String();
+    final message = record['message'];
+    if (message is Map<String, dynamic>) {
+      message['timestamp'] = at.toIso8601String();
+    }
+    lines[i] = jsonEncode(record);
+  }
   (await env.writeFile(meta.path, lines.join('\n'))).getOrThrow();
   env.setMtime(meta.path, at.millisecondsSinceEpoch);
   return (await repo.list()).firstWhere((m) => m.id == meta.id);

@@ -32,6 +32,22 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AppsStore', () {
+    test('findInstalledApp seeds the bundled apps before resolving', () async {
+      final env = MemoryExecutionEnv();
+      final store = AppsStore(
+        env,
+        readAsset: _fakeAssets,
+        seedDemoIds: ['demo'],
+      );
+
+      // The rail tap is the FIRST Apps surface: no explicit seeding call —
+      // the lookup itself must seed the bundled app and then find it.
+      final found = await store.findInstalledApp('demo');
+      expect(found, isNotNull);
+      expect(found!.id, 'demo');
+      expect(await store.findInstalledApp('missing'), isNull);
+    });
+
     test(
       'a demo id without assets does not kill the rest — it is flagged',
       () async {

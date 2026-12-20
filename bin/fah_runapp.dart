@@ -2283,30 +2283,40 @@ Future<void> runApp(List<String> args) async {
   // resume hint, exit 130. The exit code is guaranteed: teardown steps
   // may not throw the caller into an unhandled-error death, so the whole
   // body runs under finally (the old single-press path's safety net).
+  var interactiveExitStarted = false;
   Future<void> exitInteractive130() async {
+    // A further Ctrl+C while graceful teardown is already running must
+    // never wait behind the same stuck provider/hub again.
+    if (interactiveExitStarted) exit(130);
+    interactiveExitStarted = true;
     try {
-      terminalIo.resetRawMode();
-      stdout.writeln();
-      // Restore terminal modes (mouse tracking off, alt-screen exit,
-      // cursor show) BEFORE exit(130) — otherwise the shell prompt
-      // inherits mouse reporting and wheel scrolls print escapes.
-      await resetTerminalForShell();
-      if (cli.isBusy) {
-        terminalIo.fireInterrupt();
-        await cli.waitForIdle();
-      }
-      await cli.deleteSessionIfEmpty();
-      // Real stdout, not io: the TUI is being torn down by this very
-      // exit — an io-routed line would land in a dead transcript. A
-      // session with nothing persisted prints the honest no-op line —
-      // "resume this session with ..." would point at a deleted file.
-      final hint = await cli.sessionResumeHint();
-      stdout.writeln(hint ?? kNothingToResumeHint);
-      // gh-1455: drain through the shared chain — a bare flush here races
-      // the in-flight per-line flushes and crashes the exit path.
-      await drainStdoutLines();
+      await awaitInteractiveExitBounded(() async {
+        try {
+          terminalIo.resetRawMode();
+          stdout.writeln();
+          // Restore terminal modes (mouse tracking off, alt-screen exit,
+          // cursor show) BEFORE exit(130) — otherwise the shell prompt
+          // inherits mouse reporting and wheel scrolls print escapes.
+          await resetTerminalForShell();
+          if (cli.isBusy) {
+            terminalIo.fireInterrupt();
+            await cli.waitForIdle();
+          }
+          await cli.deleteSessionIfEmpty();
+          // Real stdout, not io: the TUI is being torn down by this very
+          // exit — an io-routed line would land in a dead transcript. A
+          // session with nothing persisted prints the honest no-op line —
+          // "resume this session with ..." would point at a deleted file.
+          final hint = await cli.sessionResumeHint();
+          stdout.writeln(hint ?? kNothingToResumeHint);
+          // gh-1455: drain through the shared chain — a bare flush here races
+          // the in-flight per-line flushes and crashes the exit path.
+          await drainStdoutLines();
+        } finally {
+          await teardownPlugins();
+        }
+      });
     } finally {
-      await teardownPlugins();
       exit(130);
     }
   }
