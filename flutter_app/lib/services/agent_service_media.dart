@@ -98,6 +98,64 @@ extension AgentServiceMedia on AgentService {
   /// no ASR-capable (OpenAI-compatible) endpoint is configured — the bridge
   /// then answers with an actionable error. Shared by the app view and the
   /// dynamic-message widgets (issue #102 AC6).
+  /// Whether the `transcription` media slot is explicitly opted into the
+  /// main connection ("Same as main connection" in settings). In that mode
+  /// voice input bypasses local STT and sends the recorded audio directly
+  /// to the main audio-capable chat model.
+  bool get transcriptionUsesMainConnection =>
+      mediaModelsStore
+          ?.overrideFor(MediaSlot.transcription)
+          ?.useMainConnection ==
+      true;
+
+  /// Sends a recorded voice turn as an audio message to the active chat
+  /// session (no separate transcription call). The audio block rides the
+  /// OpenAI-compatible `input_audio` wire (OpenRouter/AIIN Gemini route) and
+  /// is ignored defensively by providers without audio input.
+  Future<void> sendVoiceAudio({
+    required Uint8List bytes,
+    required String filename,
+    String text = '',
+  }) async {
+    if (bytes.isEmpty) return;
+    clearError();
+    final rowProblem = liveConnectionRowProblem();
+    if (rowProblem != null) {
+      error = rowProblem;
+      notify();
+      return;
+    }
+    final caption = text.trim().isEmpty ? '[voice message]' : text.trim();
+    final message = UserMessage(
+      content: [
+        TextContent(text: caption),
+        AudioContent(
+          data: base64Encode(bytes),
+          mimeType: _audioMimeTypeForFilename(filename),
+        ),
+      ],
+      timestamp: DateTime.now(),
+    );
+    if (agent.state.isStreaming) {
+      agent.steer(message);
+      pendingSteerTexts.add(caption);
+      notify();
+      return;
+    }
+    runWithTimeout(() => agent.promptMessage(message));
+  }
+
+  static String _audioMimeTypeForFilename(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    if (lower.endsWith('.ogg')) return 'audio/ogg';
+    if (lower.endsWith('.aac')) return 'audio/aac';
+    if (lower.endsWith('.flac')) return 'audio/flac';
+    return 'audio/mp4';
+  }
+
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
     final gateway = mediaGatewayValue;
     if (gateway != null) return whisperTranscriberForGateway(gateway);

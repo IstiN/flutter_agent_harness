@@ -85,8 +85,10 @@ final class FakeTts implements VoiceTtsClient {
   }
 }
 
-final class FakeChat implements VoiceChatBridge, VoiceChatInterrupt {
+final class FakeChat
+    implements VoiceChatBridge, VoiceChatInterrupt, VoiceAudioChatBridge {
   final steered = <String>[];
+  final audio = <(Uint8List, String, String)>[];
   final controller = StreamController<String>();
   final completes = StreamController<void>.broadcast(sync: true);
   var aborted = 0;
@@ -102,6 +104,15 @@ final class FakeChat implements VoiceChatBridge, VoiceChatInterrupt {
 
   @override
   void interruptAssistant() => aborted++;
+
+  @override
+  Future<void> steerUserAudio(
+    Uint8List audioBytes, {
+    required String filename,
+    required String mimeType,
+  }) async {
+    audio.add((audioBytes, filename, mimeType));
+  }
 }
 
 void main() {
@@ -406,4 +417,27 @@ void main() {
       await session.dispose();
     },
   );
+  test('submitAudioUtterance sends audio directly, bypassing STT', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    await session.submitAudioUtterance(
+      Uint8List.fromList([1, 2, 3]),
+      filename: 'voice.m4a',
+      mimeType: 'audio/mp4',
+    );
+    await _flush();
+    expect(stt.calls, isEmpty);
+    expect(chat.steered, isEmpty);
+    expect(chat.audio, hasLength(1));
+    expect(chat.audio.single.$1, [1, 2, 3]);
+    expect(chat.audio.single.$2, 'voice.m4a');
+    expect(chat.audio.single.$3, 'audio/mp4');
+    expect(events.whereType<VoiceLiveTranscriptEvent>(), isEmpty);
+    chat.controller.add('Слышу тебя.');
+    await _flush();
+    expect(tts.calls, ['Слышу тебя.']);
+    await session.stop();
+  });
 }

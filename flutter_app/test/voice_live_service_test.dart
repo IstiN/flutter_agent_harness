@@ -76,8 +76,9 @@ final class _FakeSink implements VoiceAudioSink {
   Future<void> clear() async => cleared++;
 }
 
-final class _FakeChat implements VoiceChatBridge {
+final class _FakeChat implements VoiceChatBridge, VoiceAudioChatBridge {
   final steered = <String>[];
+  final audio = <(Uint8List, String, String)>[];
   final deltas = StreamController<String>.broadcast();
 
   @override
@@ -88,6 +89,15 @@ final class _FakeChat implements VoiceChatBridge {
 
   @override
   void steerUserText(String text) => steered.add(text);
+
+  @override
+  Future<void> steerUserAudio(
+    Uint8List audioBytes, {
+    required String filename,
+    required String mimeType,
+  }) async {
+    audio.add((audioBytes, filename, mimeType));
+  }
 }
 
 void main() {
@@ -263,6 +273,35 @@ void main() {
     expect(asr.stops, 1);
     expect(stt.calls, 1);
     expect(chat.steered, ['hello']);
+    await service.stop();
+    service.dispose();
+  });
+  test('transcription same as main sends recorded audio directly', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt();
+    final tts = _FakeTts();
+    final sink = _FakeSink();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+      directAudioInput: true,
+    );
+    await service.start();
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    expect(stt.calls, 0);
+    expect(chat.steered, isEmpty);
+    expect(chat.audio, hasLength(1));
+    expect(chat.audio.single.$2, 'u.wav');
+    expect(chat.audio.single.$3, 'audio/wav');
+    chat.deltas.add('Принял.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(tts.chunks, ['Принял.']);
     await service.stop();
     service.dispose();
   });

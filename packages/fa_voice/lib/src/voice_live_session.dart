@@ -64,6 +64,17 @@ abstract interface class VoiceChatInterrupt {
   void interruptAssistant();
 }
 
+/// Optional host capability: send recorded audio straight to the active chat
+/// session as an audio message, skipping separate STT.
+abstract interface class VoiceAudioChatBridge {
+  /// Sends recorded [audioBytes] to the active session without local ASR.
+  Future<void> steerUserAudio(
+    Uint8List audioBytes, {
+    required String filename,
+    required String mimeType,
+  });
+}
+
 /// Bridge into the ONE active chat agent session.
 abstract interface class VoiceChatBridge {
   /// Steers a finished user utterance into the active session.
@@ -243,6 +254,49 @@ final class VoiceLiveSession {
     if (!_started || audioBytes.isEmpty) return;
     turn.markThinking();
     await _transcribeAndSteer(audioBytes, _generation, filename: filename);
+  }
+
+  /// Submits an already-recorded utterance as an AUDIO message, bypassing
+  /// STT: the chat bridge must implement [VoiceAudioChatBridge]. Used when
+  /// the transcription slot is configured "same as main connection" and the
+  /// main chat model understands audio input directly.
+  Future<void> submitAudioUtterance(
+    Uint8List audioBytes, {
+    required String filename,
+    required String mimeType,
+  }) async {
+    if (!_started || audioBytes.isEmpty) return;
+    final bridge = chat;
+    if (bridge is! VoiceAudioChatBridge) {
+      _emit(
+        const VoiceLiveErrorEvent(
+          'Direct audio input is not supported by this chat bridge.',
+        ),
+      );
+      turn.startListening();
+      return;
+    }
+    final audioBridge = bridge as VoiceAudioChatBridge;
+    turn.markThinking();
+    _turnWatch
+      ..reset()
+      ..start();
+    _sawDelta = false;
+    _muteAssistantDeltas = false;
+    _log(
+      'audio steer bytes=${audioBytes.length} file=$filename mime=$mimeType',
+    );
+    try {
+      await audioBridge.steerUserAudio(
+        audioBytes,
+        filename: filename,
+        mimeType: mimeType,
+      );
+    } on Object catch (error) {
+      if (!_started) return;
+      _emit(VoiceLiveErrorEvent('Audio send failed: $error'));
+      turn.startListening();
+    }
   }
 
   /// Stops any active TTS/queued speech and returns the turn to listening

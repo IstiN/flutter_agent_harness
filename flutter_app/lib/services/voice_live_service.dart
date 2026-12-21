@@ -34,6 +34,7 @@ class VoiceLiveService extends ChangeNotifier {
     VoiceTtsClient? tts,
     VoiceChatBridge? chat,
     VoicePauseDetector? pauseDetector,
+    this.directAudioInput,
     this.levelPollInterval = const Duration(milliseconds: 80),
   }) : _asr = asr ?? createAsrService(),
        _sinkOverride = sink,
@@ -52,8 +53,15 @@ class VoiceLiveService extends ChangeNotifier {
   final VoiceChatBridge? _chatOverride;
   final VoicePauseDetector _pauseDetector;
 
+  /// Test override for the "transcription = same as main connection"
+  /// direct-audio mode; null reads the live transcription slot.
+  final bool? directAudioInput;
+
   /// Interval between microphone-level samples for pause detection.
   final Duration levelPollInterval;
+
+  bool get _sendsAudioDirectly =>
+      directAudioInput ?? (service?.transcriptionUsesMainConnection ?? false);
 
   VoiceLiveSession? _session;
   AgentVoiceChatBridge? _ownedBridge;
@@ -148,7 +156,7 @@ class VoiceLiveService extends ChangeNotifier {
     _needsTtsModel = false;
     final chatService = service;
     if (chatService != null) {
-      if (_sttOverride == null) {
+      if (_sttOverride == null && !_sendsAudioDirectly) {
         _needsAsrModel = await chatService.resolveAsrTranscriber() == null;
       }
       if (_ttsOverride == null) {
@@ -194,6 +202,8 @@ class VoiceLiveService extends ChangeNotifier {
     final bridge = AgentVoiceChatBridge(
       agent: chatService.agent,
       steer: (text) => chatService.sendText(text),
+      steerAudio: (bytes, {required filename, required mimeType}) =>
+          chatService.sendVoiceAudio(bytes: bytes, filename: filename),
     );
     _ownedBridge = bridge;
     return bridge;
@@ -247,7 +257,15 @@ class VoiceLiveService extends ChangeNotifier {
       if (session == null || !_active) return;
       _state = VoiceTurnState.thinking;
       notifyListeners();
-      await session.submitUtterance(bytes, filename: filename);
+      if (_sendsAudioDirectly) {
+        await session.submitAudioUtterance(
+          bytes,
+          filename: filename,
+          mimeType: _audioMimeTypeForFilename(filename),
+        );
+      } else {
+        await session.submitUtterance(bytes, filename: filename);
+      }
     } on Object catch (error) {
       _error = 'Voice input failed: $error';
       notifyListeners();
@@ -426,6 +444,17 @@ class VoiceLiveService extends ChangeNotifier {
     await events?.cancel();
     await session?.dispose();
     if (bridge != null) await bridge.dispose();
+  }
+
+  static String _audioMimeTypeForFilename(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    if (lower.endsWith('.ogg')) return 'audio/ogg';
+    if (lower.endsWith('.aac')) return 'audio/aac';
+    if (lower.endsWith('.flac')) return 'audio/flac';
+    return 'audio/mp4';
   }
 
   @override

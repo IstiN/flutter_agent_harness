@@ -66,3 +66,10 @@ issue: 2813
   so a 220+ char first sentence no longer blocks TTS on its full synthesis
   (log: 3.88 s first audio for a 220-char first chunk); short sentences keep
   one WAV, long ones get natural comma pauses between clause WAVs.
+- feat(voice): when the `transcription` media slot is set to "Same as main
+  connection" (`useMainConnection`), live voice skips separate STT and sends
+  the recorded audio straight to the active chat session as an audio content
+  block (`AudioContent` → OpenAI-compatible `input_audio`); the chat bubble
+  carries a `[voice message]` caption. Requires an audio-capable main model
+  (current `aiin/aiin_flash` route rejects `input_audio` with 404; use an
+  audio-capable provider/model).

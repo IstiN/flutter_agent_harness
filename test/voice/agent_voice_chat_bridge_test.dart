@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
@@ -97,6 +98,26 @@ void main() {
     expect(completes, greaterThanOrEqualTo(1));
     await sub.cancel();
     await doneSub.cancel();
+    await bridge.dispose();
+  });
+  test('steerUserAudio forwards bytes to the host audio callback', () async {
+    final calls = <(List<int>, String, String)>[];
+    final bridge = AgentVoiceChatBridge(
+      agent: _agent(_textStream('ok')),
+      steer: (_) {},
+      steerAudio: (bytes, {required filename, required mimeType}) {
+        calls.add((bytes.toList(), filename, mimeType));
+      },
+    );
+    await bridge.steerUserAudio(
+      Uint8List.fromList([7, 8]),
+      filename: 'v.m4a',
+      mimeType: 'audio/mp4',
+    );
+    expect(calls, hasLength(1));
+    expect(calls.single.$1, [7, 8]);
+    expect(calls.single.$2, 'v.m4a');
+    expect(calls.single.$3, 'audio/mp4');
     await bridge.dispose();
   });
 }

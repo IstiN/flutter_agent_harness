@@ -4,6 +4,7 @@ library;
 // ignore_for_file: prefer_initializing_formals
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:fa_voice/fa_voice.dart';
 
@@ -15,7 +16,7 @@ import '../types.dart';
 /// Forwards voice transcripts into the host's steering path and exposes the
 /// active agent's streamed text deltas to the voice session.
 final class AgentVoiceChatBridge
-    implements VoiceChatBridge, VoiceChatInterrupt {
+    implements VoiceChatBridge, VoiceChatInterrupt, VoiceAudioChatBridge {
   /// Creates a bridge over [agent].
   ///
   /// [steer] is the host's single active-session steering entry point (the
@@ -24,8 +25,15 @@ final class AgentVoiceChatBridge
   AgentVoiceChatBridge({
     required this.agent,
     required FutureOr<void> Function(String text) steer,
+    FutureOr<void> Function(
+      Uint8List bytes, {
+      required String filename,
+      required String mimeType,
+    })?
+    steerAudio,
     this.attributionPrefix = '[voice from user] ',
-  }) : _steer = steer {
+  }) : _steer = steer,
+       _sterAudio = steerAudio {
     _unsubscribe = agent.subscribe(_onEvent);
   }
 
@@ -36,6 +44,12 @@ final class AgentVoiceChatBridge
   final String attributionPrefix;
 
   final FutureOr<void> Function(String text) _steer;
+  final FutureOr<void> Function(
+    Uint8List bytes, {
+    required String filename,
+    required String mimeType,
+  })?
+  _sterAudio;
   final StreamController<String> _deltas = StreamController<String>.broadcast(
     sync: true,
   );
@@ -67,6 +81,22 @@ final class AgentVoiceChatBridge
         // The host's steering path reports its own errors; a failed steer
         // must not become an unhandled zone error from the audio callback.
       }),
+    );
+  }
+
+  @override
+  Future<void> steerUserAudio(
+    Uint8List audioBytes, {
+    required String filename,
+    required String mimeType,
+  }) async {
+    if (_disposed) return;
+    final handler = _sterAudio;
+    if (handler == null) {
+      throw StateError('Direct audio messages are not wired for this bridge.');
+    }
+    await Future<void>.sync(
+      () => handler(audioBytes, filename: filename, mimeType: mimeType),
     );
   }
 
