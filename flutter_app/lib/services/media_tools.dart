@@ -255,10 +255,11 @@ final class MediaGateway {
       model: usedModel,
       parameters: parameters,
     );
+    final audio = _speechAudioFromResponse(response);
     return _save(
       'speech',
-      'mp3',
-      response.bodyBytes,
+      audio.extension,
+      audio.bytes,
       detail: 'voice "$usedVoice"',
     );
   }
@@ -267,8 +268,17 @@ final class MediaGateway {
       (model != null && model.trim().isNotEmpty) ? model.trim() : fallback;
 
   static bool _isManagedSpeechModelId(String model) =>
-      model.trim().toLowerCase() == 'aiin/aiin_speech' ||
-      model.trim().toLowerCase() == 'ain/aiin_speech';
+      _isManagedSpeechAliasId(model);
+
+  static bool _isManagedSpeechAliasId(String model) {
+    final normalized = model.trim().toLowerCase();
+    return normalized == 'aiin/aiin_speech' ||
+        normalized == 'ain/aiin_speech' ||
+        normalized == 'aiin/ain_speech' ||
+        normalized == 'ain/ain_speech' ||
+        normalized == 'aiin_speech' ||
+        normalized == 'ain_speech';
+  }
 
   static Map<String, Object?> _imageOptionalFields({
     String? size,
@@ -315,40 +325,42 @@ final class MediaGateway {
       yield file.bytes;
       return;
     }
-    final client = _httpClient ?? http.Client();
-    try {
-      var response = await _openSpeechStream(
-        client,
+    if (plan.managed) {
+      final response = await _postSpeech(
         endpoint,
         trimmed,
-        plan.usedVoice,
-        managed: plan.managed,
-        pcm: true,
+        plan.usedVoice ?? '',
+        managed: true,
       );
-      if (response.statusCode != 200) {
-        final firstError = await response.stream.bytesToString();
-        if (response.statusCode == 400) {
-          // A provider without PCM support falls back to a complete mp3 file.
-          response = await _openSpeechStream(
-            client,
-            endpoint,
-            trimmed,
-            plan.usedVoice,
-            managed: plan.managed,
-            pcm: false,
-          );
-          if (response.statusCode != 200) {
-            final error = await response.stream.bytesToString();
-            throw StateError(
-              'Speech synthesis failed (HTTP ${response.statusCode}): $error',
-            );
-          }
-        } else {
+      final audio = _managedSpeechAudio(response);
+      await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+      yield audio.bytes;
+      return;
+    }
+    final client = _httpClient ?? http.Client();
+    try {
+      http.StreamedResponse? response;
+      String? lastError;
+      for (final format in const ['pcm', 'wav', 'mp3']) {
+        response = await _openSpeechStream(
+          client,
+          endpoint,
+          trimmed,
+          plan.usedVoice,
+          managed: false,
+          format: format,
+        );
+        if (response.statusCode == 200) break;
+        lastError = await response.stream.bytesToString();
+        if (response.statusCode != 400) {
           throw StateError(
             'Speech synthesis failed (HTTP ${response.statusCode}): '
-            '$firstError',
+            '$lastError',
           );
         }
+      }
+      if (response == null || response.statusCode != 200) {
+        throw StateError('Speech synthesis failed: ${lastError ?? 'unknown'}');
       }
       final contentType = (response.headers['content-type'] ?? '')
           .toLowerCase();
@@ -358,11 +370,7 @@ final class MediaGateway {
           contentType.contains('linear16');
       if (!isPcm) {
         final bytes = await _readResponseBytes(response);
-        final audio = plan.managed
-            ? _managedSpeechAudio(
-                http.Response.bytes(bytes, 200, headers: response.headers),
-              )
-            : (bytes: bytes, extension: _speechExtensionFor(bytes));
+        final audio = (bytes: bytes, extension: _speechExtensionFor(bytes));
         await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
         yield audio.bytes;
         return;
@@ -400,12 +408,12 @@ final class MediaGateway {
     String text,
     String? voice, {
     required bool managed,
-    required bool pcm,
+    required String format,
   }) async {
     final payload = <String, Object?>{
       'model': endpoint.modelId,
       'input': text,
-      'response_format': pcm ? 'pcm' : 'mp3',
+      'response_format': format,
     };
     if (managed) {
       if (voice != null && voice.isNotEmpty) payload['voice'] = voice;
@@ -587,7 +595,23 @@ final class MediaGateway {
       managed: plan.managed,
     );
     if (plan.managed) return _managedSpeechAudio(response);
-    return (bytes: response.bodyBytes, extension: 'mp3');
+    return _speechAudioFromResponse(response);
+  }
+
+  /// Sniffs the response container (wrapping raw PCM in WAV); shared by the
+  /// OpenAI-compatible speech paths so wav/pcm-only providers are saved with
+  /// an honest extension.
+  static _SpeechAudio _speechAudioFromResponse(http.Response response) {
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.startsWith('audio/pcm') ||
+        contentType.contains('audio/l16') ||
+        contentType.contains('linear16')) {
+      return (bytes: _wrapPcmInWav(response.bodyBytes), extension: 'wav');
+    }
+    return (
+      bytes: response.bodyBytes,
+      extension: _speechExtensionFor(response.bodyBytes),
+    );
   }
 
   Future<void> _ensureGeneratedDir(String dir) async {
@@ -602,10 +626,8 @@ final class MediaGateway {
   /// Whether [endpoint] is AIIN's managed speech alias, whose server-side
   /// router chooses per-upstream default voice/format when the request
   /// leaves them unset.
-  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) {
-    final model = endpoint.modelId.trim().toLowerCase();
-    return model == 'aiin/aiin_speech' || model == 'ain/aiin_speech';
-  }
+  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) =>
+      _isManagedSpeechAliasId(endpoint.modelId);
 
   /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
   /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
@@ -666,20 +688,19 @@ final class MediaGateway {
     Map<String, Object?>? parameters,
   }) async {
     final client = _httpClient ?? http.Client();
-    final payload = <String, Object?>{
-      ...?parameters,
-      'model': model ?? endpoint.modelId,
-      'input': text,
-    };
-    if (managed) {
-      if (voice.isNotEmpty) payload['voice'] = voice;
-    } else {
-      payload['voice'] = voice;
-      payload['response_format'] = parameters?['response_format'] ?? 'mp3';
-    }
-    final http.Response response;
-    try {
-      response = await client.post(
+    Future<http.Response> post(String format) {
+      final payload = <String, Object?>{
+        ...?parameters,
+        'model': model ?? endpoint.modelId,
+        'input': text,
+      };
+      if (managed) {
+        if (voice.isNotEmpty) payload['voice'] = voice;
+      } else {
+        payload['voice'] = voice;
+        payload['response_format'] = format;
+      }
+      return client.post(
         Uri.parse('${endpoint.baseUrl}/audio/speech'),
         headers: {
           ..._authHeaders(endpoint),
@@ -687,6 +708,40 @@ final class MediaGateway {
         },
         body: jsonEncode(payload),
       );
+    }
+
+    final http.Response response;
+    try {
+      if (managed) {
+        response = await post('');
+      } else {
+        final preferred = parameters?['response_format']?.toString() ?? 'mp3';
+        final formats = <String>[
+          preferred,
+          for (final candidate in const ['wav', 'pcm', 'mp3'])
+            if (candidate != preferred) candidate,
+        ];
+        http.Response? last;
+        String? lastBody;
+        for (final format in formats) {
+          last = await post(format);
+          if (last.statusCode == 200) break;
+          lastBody = last.body.trim();
+          if (last.statusCode != 400 ||
+              !lastBody.toLowerCase().contains('response_format')) {
+            throw StateError(
+              'Speech synthesis failed (HTTP ${last.statusCode}): $lastBody',
+            );
+          }
+        }
+        if (last == null || last.statusCode != 200) {
+          throw StateError(
+            'Speech synthesis failed (HTTP ${last?.statusCode ?? 0}): '
+            '${lastBody ?? 'unknown'}',
+          );
+        }
+        response = last;
+      }
     } finally {
       if (_httpClient == null) client.close();
     }

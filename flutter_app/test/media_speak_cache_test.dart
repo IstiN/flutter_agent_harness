@@ -173,6 +173,128 @@ void main() {
     expect(file.bytes.length, greaterThan(pcm.length));
   });
   test(
+    'managed aiin speech alias streams wav without response_format',
+    () async {
+      final env = MemoryExecutionEnv();
+      final wav = Uint8List.fromList([
+        0x52,
+        0x49,
+        0x46,
+        0x46,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x57,
+        0x41,
+        0x56,
+        0x45,
+        0x66,
+        0x6d,
+        0x74,
+        0x20,
+      ]);
+      final client = http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body.containsKey('response_format'), isFalse);
+        expect(body.containsKey('voice'), isFalse);
+        return http.Response.bytes(wav, 200);
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain/ain_speech',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        httpClient: client,
+      );
+
+      final chunks = await gateway.speakStream(text: 'Привет').toList();
+      expect(chunks, hasLength(1));
+      expect(chunks.single, wav);
+    },
+  );
+
+  test(
+    'openai TTS retries wav when the provider rejects mp3 response_format',
+    () async {
+      final env = MemoryExecutionEnv();
+      final formats = <String>[];
+      final wav = Uint8List.fromList([
+        0x52,
+        0x49,
+        0x46,
+        0x46,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x57,
+        0x41,
+        0x56,
+        0x45,
+        0x66,
+        0x6d,
+        0x74,
+        0x20,
+      ]);
+      final client = http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final format = body['response_format'] as String;
+        formats.add(format);
+        if (format != 'wav') {
+          return http.Response(
+            '{"error":{"message":"response_format \"$format\" is not '
+            'supported by this provider. Supported: pcm, wav."}}',
+            400,
+          );
+        }
+        return http.Response.bytes(wav, 200);
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'some-tts-model',
+          voice: 'sarah',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        httpClient: client,
+      );
+
+      final file = await gateway.speakCached(text: 'Привет');
+      expect(formats, ['mp3', 'wav']);
+      expect(file.path, endsWith('.wav'));
+      expect(file.bytes, wav);
+    },
+  );
+
+  test(
     'speakStream accumulates PCM into one gapless wav and caches it',
     () async {
       final env = MemoryExecutionEnv();

@@ -132,3 +132,9 @@ issue: 2813
   audio blocks with an omission placeholder, and a provider audio rejection
   retries once with all audio downgraded (fixes OpenRouter 404 "No endpoints
   found that support input audio" on the main chat after a voice call).
+- fix(voice): AIIN managed speech alias (`aiin/aiin_speech`, `ain_speech`) and
+  pcm/wav-only TTS providers no longer fail live TTS with HTTP 400
+  `response_format "mp3" is not supported`: managed alias requests omit
+  `response_format` and sniff/wrap the returned wav/pcm; OpenAI-compatible
+  TTS retries `wav`/`pcm` when the provider rejects the requested format;
+  `speakStream` tries pcm→wav→mp3 and saves with the honest extension.
