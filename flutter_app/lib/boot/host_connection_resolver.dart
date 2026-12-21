@@ -154,15 +154,17 @@ Future<void> _applyMediaSlotDefaults(
       // User-selected providers and their model choices stay untouched.
       if (existing.providerId == 'host' &&
           !existing.unsupported &&
-          existing.wire != entry.value.wire) {
+          (existing.wire != entry.value.wire ||
+              existing.modelId != entry.value.model ||
+              existing.voice != entry.value.voice)) {
         await mediaModels.setOverride(
           entry.key,
           MediaSlotOverride(
             providerKind: existing.providerKind,
             baseUrl: existing.baseUrl,
-            modelId: existing.modelId,
+            modelId: entry.value.model,
             apiKeyName: existing.apiKeyName,
-            voice: existing.voice,
+            voice: entry.value.voice,
             providerId: existing.providerId,
             useMainConnection: existing.useMainConnection,
             unsupported: existing.unsupported,
@@ -180,6 +182,7 @@ Future<void> _applyMediaSlotDefaults(
         baseUrl: baseUrl,
         modelId: entry.value.model,
         apiKeyName: keyName,
+        voice: entry.value.voice,
         providerId: 'host',
         wire: entry.value.wire,
       ),

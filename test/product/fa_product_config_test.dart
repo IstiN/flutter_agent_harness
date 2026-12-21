@@ -875,6 +875,56 @@ void main() {
       },
     );
 
+    test('audioTts slot accepts a default voice; other slots reject it', () {
+      final config = FaProductConfig.fromJson(
+        _valid(
+          featureFlags: <Object?>[],
+          hostConnection: _hostConnection(
+            mediaSlots: {
+              'audioTts': {
+                'model': 'deepgram/flux-tts',
+                'voice': 'flux-andrei-ru',
+              },
+              'imageGeneration': {'model': 'host/image_gen'},
+            },
+          ),
+        ),
+      );
+      expect(
+        config.hostConnection!.mediaSlots['audioTts']!.voice,
+        'flux-andrei-ru',
+      );
+      expect(
+        config.hostConnection!.mediaSlots['imageGeneration']!.voice,
+        isNull,
+      );
+      for (final bad in [
+        _hostConnection(
+          mediaSlots: {
+            'vision': {'model': 'host/flash', 'voice': 'alloy'},
+          },
+        ),
+        _hostConnection(
+          mediaSlots: {
+            'audioTts': {'model': 'host/tts', 'voice': ''},
+          },
+        ),
+        _hostConnection(
+          mediaSlots: {
+            'audioTts': {'model': 'host/tts', 'voice': 42},
+          },
+        ),
+      ]) {
+        expect(
+          () => FaProductConfig.fromJson(
+            _valid(featureFlags: <Object?>[], hostConnection: bad),
+          ),
+          throwsFormatException,
+          reason: 'voice case: $bad',
+        );
+      }
+    });
+
     test('quota fields validate; url must be HTTPS', () {
       for (final bad in [
         _hostConnection(quota: {'status': 200, 'errorCode': 'x'}),
