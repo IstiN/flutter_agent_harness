@@ -937,6 +937,7 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
       for (final entry in host.mediaSlots.entries)
         entry.key: {
           'model': entry.value.model,
+          if (entry.value.voice != null) 'voice': entry.value.voice,
           if (entry.value.wire != TranscriptionWire.whisperMultipart)
             'wire': entry.value.wire.wireName,
         },
