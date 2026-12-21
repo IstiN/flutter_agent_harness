@@ -642,6 +642,23 @@ void main() {
       expect(c.subagentsByParent['Main session'], hasLength(1));
     });
   });
+  test('duplicate local session ids collapse to the freshest row', () async {
+    final c = await controller([
+      local('dup', activity: t1),
+      local('dup', activity: t3),
+      local('other', activity: t2),
+    ]);
+    expect(c.visibleEntries.map((e) => e.id.value), ['dup', 'other']);
+    expect(c.visibleEntries.first.lastActivity, t3);
+
+    await c.replaceLocalEntries([
+      local('new', activity: t3),
+      local('dup', activity: t1),
+      local('dup', activity: t2),
+    ]);
+    expect(c.visibleEntries.map((e) => e.id.value), ['new', 'dup']);
+    expect(c.visibleEntries.last.lastActivity, t2);
+  });
 }
 
 /// Waits (bounded) until [condition] holds, pumping the event loop.

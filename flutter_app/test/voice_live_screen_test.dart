@@ -144,4 +144,37 @@ void main() {
     expect(find.byType(fa_ui.FaVoiceLiveOverlay), findsNothing);
     service.dispose();
   });
+  testWidgets(
+    'missing voice models show the setup card with model pickers instead of '
+    'falling back to another provider',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1400, 900);
+      addTearDown(tester.view.reset);
+      final env = MemoryExecutionEnv();
+      final chat = _fakeService(env);
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', chat);
+      final asr = _FakeAsr();
+      final service = VoiceLiveService(service: chat, asr: asr);
+      addTearDown(service.dispose);
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatScreen(manager: manager, asr: asr, voiceLive: service),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-live-toggle')));
+      await tester.pumpAndSettle();
+      expect(service.isActive, isTrue);
+      expect(service.needsAsrModel, isTrue);
+      expect(service.needsTtsModel, isTrue);
+      expect(service.isRecording, isFalse);
+      expect(find.byKey(const ValueKey('voice-live-setup')), findsOneWidget);
+      expect(find.text('Choose ASR model'), findsOneWidget);
+      expect(find.text('Choose TTS model'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-live-waveform')), findsNothing);
+    },
+  );
 }

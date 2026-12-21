@@ -34,6 +34,11 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     this.onClose,
     this.onMicTap,
     this.onMute,
+    this.onChooseAsrModel,
+    this.onChooseTtsModel,
+    this.onChooseModels,
+    this.needsAsrModel = false,
+    this.needsTtsModel = false,
     this.compact = false,
   });
 
@@ -64,6 +69,21 @@ class FaVoiceLiveOverlay extends StatelessWidget {
   /// Toggles mute.
   final VoidCallback? onMute;
 
+  /// Opens the ASR (`transcription`) model picker.
+  final VoidCallback? onChooseAsrModel;
+
+  /// Opens the TTS (`audioTts`) model picker.
+  final VoidCallback? onChooseTtsModel;
+
+  /// Opens the voice/model settings surface.
+  final VoidCallback? onChooseModels;
+
+  /// Whether the ASR model is missing and must be chosen.
+  final bool needsAsrModel;
+
+  /// Whether the TTS model is missing and must be chosen.
+  final bool needsTtsModel;
+
   /// Compact header-only form for narrow surfaces.
   final bool compact;
 
@@ -71,8 +91,10 @@ class FaVoiceLiveOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final setupNeeded = needsAsrModel || needsTtsModel;
     final active =
-        state == VoiceTurnState.listening || state == VoiceTurnState.speaking;
+        !setupNeeded &&
+        (state == VoiceTurnState.listening || state == VoiceTurnState.speaking);
     return Semantics(
       label: 'Voice live session',
       child: Material(
@@ -113,7 +135,9 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      faVoiceLiveStateLabel(state),
+                      setupNeeded
+                          ? 'Choose voice models'
+                          : faVoiceLiveStateLabel(state),
                       key: const ValueKey('voice-live-state'),
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: scheme.onSurface,
@@ -121,6 +145,13 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (onChooseModels != null)
+                    IconButton(
+                      tooltip: 'Choose voice models',
+                      key: const ValueKey('voice-live-models'),
+                      onPressed: onChooseModels,
+                      icon: const Icon(Icons.tune_rounded, size: 20),
+                    ),
                   if (onMute != null)
                     IconButton(
                       tooltip: muted ? 'Unmute' : 'Mute',
@@ -142,49 +173,59 @@ class FaVoiceLiveOverlay extends StatelessWidget {
               ),
               if (!compact) ...[
                 const SizedBox(height: 8),
-                Center(
-                  child: CustomPaint(
-                    key: const ValueKey('voice-live-waveform'),
-                    size: const Size(280, 64),
-                    painter: FaVoiceWaveformPainter(
-                      level: meterLevel.clamp(0.0, 1.0),
-                      color: active ? scheme.primary : scheme.outline,
+                if (setupNeeded)
+                  _VoiceSetupCard(
+                    theme: theme,
+                    needsAsrModel: needsAsrModel,
+                    needsTtsModel: needsTtsModel,
+                    onChooseAsrModel: onChooseAsrModel,
+                    onChooseTtsModel: onChooseTtsModel,
+                  )
+                else ...[
+                  Center(
+                    child: CustomPaint(
+                      key: const ValueKey('voice-live-waveform'),
+                      size: const Size(280, 64),
+                      painter: FaVoiceWaveformPainter(
+                        level: meterLevel.clamp(0.0, 1.0),
+                        color: active ? scheme.primary : scheme.outline,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                if (onMicTap != null)
-                  Center(
-                    child: Semantics(
-                      button: true,
-                      label: 'Voice input',
-                      child: InkWell(
-                        key: const ValueKey('voice-live-mic'),
-                        customBorder: const CircleBorder(),
-                        onTap: onMicTap,
-                        child: Container(
-                          width: 54,
-                          height: 54,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: active
-                                ? scheme.primary
-                                : scheme.surfaceContainerHighest,
-                            border: Border.all(
-                              color: scheme.primary.withValues(alpha: 0.55),
-                              width: 2,
+                  const SizedBox(height: 8),
+                  if (onMicTap != null)
+                    Center(
+                      child: Semantics(
+                        button: true,
+                        label: 'Voice input',
+                        child: InkWell(
+                          key: const ValueKey('voice-live-mic'),
+                          customBorder: const CircleBorder(),
+                          onTap: onMicTap,
+                          child: Container(
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: active
+                                  ? scheme.primary
+                                  : scheme.surfaceContainerHighest,
+                              border: Border.all(
+                                color: scheme.primary.withValues(alpha: 0.55),
+                                width: 2,
+                              ),
                             ),
-                          ),
-                          child: Icon(
-                            muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                            color: active
-                                ? scheme.onPrimary
-                                : scheme.onSurfaceVariant,
+                            child: Icon(
+                              muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                              color: active
+                                  ? scheme.onPrimary
+                                  : scheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                ],
               ],
               if (transcript.trim().isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -209,19 +250,48 @@ class FaVoiceLiveOverlay extends StatelessWidget {
               ],
               if (error != null && error!.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  error!,
-                  key: const ValueKey('voice-live-error'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.error,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: scheme.error.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: scheme.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          error!,
+                          key: const ValueKey('voice-live-error'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
               if (!compact) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Voice is steered into the active chat session — speak to '
-                  'interrupt',
+                  setupNeeded
+                      ? 'Choose ASR and TTS models to go live — voice is '
+                            'steered into the active chat session'
+                      : 'Voice is steered into the active chat session — '
+                            'speak to interrupt',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -341,4 +411,142 @@ class FaVoiceWaveformPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant FaVoiceWaveformPainter oldDelegate) =>
       oldDelegate.level != level || oldDelegate.color != color;
+}
+
+/// Setup card shown inside the overlay when ASR/TTS models are missing.
+class _VoiceSetupCard extends StatelessWidget {
+  const _VoiceSetupCard({
+    required this.theme,
+    required this.needsAsrModel,
+    required this.needsTtsModel,
+    this.onChooseAsrModel,
+    this.onChooseTtsModel,
+  });
+
+  final ThemeData theme;
+  final bool needsAsrModel;
+  final bool needsTtsModel;
+  final VoidCallback? onChooseAsrModel;
+  final VoidCallback? onChooseTtsModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = theme.colorScheme;
+    return Container(
+      key: const ValueKey('voice-live-setup'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 20, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Voice needs models',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Pick a speech-to-text model for your voice and a text-to-speech '
+            'model for spoken replies. Voice is steered into the active chat '
+            'session.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.25,
+            ),
+          ),
+          if (needsAsrModel) ...[
+            const SizedBox(height: 10),
+            _VoiceModelChoice(
+              label: 'Speech-to-text (ASR)',
+              buttonLabel: 'Choose ASR model',
+              buttonKey: const ValueKey('voice-live-choose-asr'),
+              icon: Icons.mic_none_rounded,
+              onPressed: onChooseAsrModel,
+              theme: theme,
+            ),
+          ],
+          if (needsTtsModel) ...[
+            const SizedBox(height: 10),
+            _VoiceModelChoice(
+              label: 'Text-to-speech (TTS)',
+              buttonLabel: 'Choose TTS model',
+              buttonKey: const ValueKey('voice-live-choose-tts'),
+              icon: Icons.record_voice_over_outlined,
+              onPressed: onChooseTtsModel,
+              theme: theme,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _VoiceModelChoice extends StatelessWidget {
+  const _VoiceModelChoice({
+    required this.label,
+    required this.buttonLabel,
+    required this.buttonKey,
+    required this.icon,
+    required this.theme,
+    this.onPressed,
+  });
+
+  final String label;
+  final String buttonLabel;
+  final Key buttonKey;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: scheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          if (onPressed != null)
+            FilledButton.tonal(
+              key: buttonKey,
+              onPressed: onPressed,
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                textStyle: theme.textTheme.labelSmall,
+              ),
+              child: Text(buttonLabel),
+            ),
+        ],
+      ),
+    );
+  }
 }

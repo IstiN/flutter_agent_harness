@@ -76,4 +76,32 @@ void main() {
     expect(a.shouldRepaint(c), isTrue);
     await tester.pumpWidget(_host(const CustomPaint(painter: a)));
   });
+  testWidgets('setup state offers ASR/TTS model pickers', (tester) async {
+    var asr = 0;
+    var tts = 0;
+    var models = 0;
+    await tester.pumpWidget(
+      _host(
+        FaVoiceLiveOverlay(
+          state: VoiceTurnState.idle,
+          needsAsrModel: true,
+          needsTtsModel: true,
+          onChooseAsrModel: () => asr++,
+          onChooseTtsModel: () => tts++,
+          onChooseModels: () => models++,
+          onMicTap: () {},
+        ),
+      ),
+    );
+    expect(find.text('Choose voice models'), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-live-setup')), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-live-waveform')), findsNothing);
+    expect(find.byKey(const ValueKey('voice-live-mic')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('voice-live-choose-asr')));
+    await tester.tap(find.byKey(const ValueKey('voice-live-choose-tts')));
+    await tester.tap(find.byKey(const ValueKey('voice-live-models')));
+    expect(asr, 1);
+    expect(tts, 1);
+    expect(models, 1);
+  });
 }

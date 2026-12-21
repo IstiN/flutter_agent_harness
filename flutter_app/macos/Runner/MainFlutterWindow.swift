@@ -1029,6 +1029,8 @@ private func registerMicChannel(messenger: FlutterBinaryMessenger) {
       result(micStartRecording())
     case "stopRecording":
       result(micStopRecording())
+    case "recordingLevel":
+      result(micRecordingLevel())
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -1059,6 +1061,7 @@ private func micStartRecording() -> Any {
   ]
   do {
     let recorder = try AVAudioRecorder(url: url, settings: settings)
+    recorder.isMeteringEnabled = true
     guard recorder.record(forDuration: micMaxRecordSeconds) else {
       return FlutterError(
         code: "record_failed",
@@ -1076,6 +1079,14 @@ private func micStartRecording() -> Any {
       details: nil,
     )
   }
+}
+
+private func micRecordingLevel() -> Any {
+  guard let recorder = micRecorder else { return NSNull() }
+  recorder.updateMeters()
+  let power = Double(recorder.averagePower(forChannel: 0))
+  let normalized = max(0.0, min(1.0, (power + 60.0) / 60.0))
+  return normalized
 }
 
 private func micStopRecording() -> Any {

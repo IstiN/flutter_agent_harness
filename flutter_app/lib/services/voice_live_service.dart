@@ -33,11 +33,14 @@ class VoiceLiveService extends ChangeNotifier {
     VoiceSttClient? stt,
     VoiceTtsClient? tts,
     VoiceChatBridge? chat,
+    VoicePauseDetector? pauseDetector,
+    this.levelPollInterval = const Duration(milliseconds: 80),
   }) : _asr = asr ?? createAsrService(),
        _sinkOverride = sink,
        _sttOverride = stt,
        _ttsOverride = tts,
-       _chatOverride = chat;
+       _chatOverride = chat,
+       _pauseDetector = pauseDetector ?? VoicePauseDetector();
 
   /// The active chat service (null in unit tests supplying all overrides).
   final AgentService? service;
@@ -47,6 +50,10 @@ class VoiceLiveService extends ChangeNotifier {
   final VoiceSttClient? _sttOverride;
   final VoiceTtsClient? _ttsOverride;
   final VoiceChatBridge? _chatOverride;
+  final VoicePauseDetector _pauseDetector;
+
+  /// Interval between microphone-level samples for pause detection.
+  final Duration levelPollInterval;
 
   VoiceLiveSession? _session;
   AgentVoiceChatBridge? _ownedBridge;
@@ -58,6 +65,12 @@ class VoiceLiveService extends ChangeNotifier {
   var _transcript = '';
   var _assistant = '';
   String? _error;
+  var _needsAsrModel = false;
+  var _needsTtsModel = false;
+  Timer? _levelTimer;
+  Timer? _autoListenTimer;
+  var _levelPollInFlight = false;
+  var _meterLevel = 0.0;
 
   /// Whether a live session is running.
   bool get isActive => _active;
@@ -80,10 +93,26 @@ class VoiceLiveService extends ChangeNotifier {
   /// Latest recoverable error (inline in the overlay).
   String? get error => _error;
 
+  /// Whether the live session is waiting for a configured ASR model.
+  bool get needsAsrModel => _needsAsrModel;
+
+  /// Whether the live session is waiting for a configured TTS model.
+  bool get needsTtsModel => _needsTtsModel;
+
+  /// Whether either voice model must be chosen before audio can flow.
+  bool get needsModelSetup => _needsAsrModel || _needsTtsModel;
+
+  /// Latest normalized microphone level (0..1) for the waveform.
+  double get meterLevel => _meterLevel;
+
   /// Starts a live session (or stops it when already active).
   Future<void> toggle() => _active ? stop() : start();
 
   /// Starts the session and opens the first recording turn.
+  ///
+  /// When the ASR or TTS media slot is not configured, the overlay opens in
+  /// a setup state instead of recording: the voice models are chosen
+  /// explicitly (never silently falling back to an unrelated provider).
   Future<void> start() async {
     if (_active) return;
     _error = null;
@@ -91,6 +120,47 @@ class VoiceLiveService extends ChangeNotifier {
     _assistant = '';
     final chat = _chatOverride ?? _buildBridge();
     if (chat == null) return;
+    if (!await _checkModelSetup()) {
+      _active = true;
+      _state = VoiceTurnState.idle;
+      notifyListeners();
+      return;
+    }
+    await _beginSession(chat);
+  }
+
+  /// Re-checks the model setup after a settings pick and continues the
+  /// pending session when both voice models are now configured.
+  Future<void> refreshModelSetup() async {
+    if (!_active || !needsModelSetup || _session != null) return;
+    final chat = _ownedBridge ?? _chatOverride ?? _buildBridge();
+    if (chat == null) return;
+    if (!await _checkModelSetup()) {
+      notifyListeners();
+      return;
+    }
+    await _beginSession(chat);
+  }
+
+  Future<bool> _checkModelSetup() async {
+    _needsAsrModel = false;
+    _needsTtsModel = false;
+    final chatService = service;
+    if (chatService != null) {
+      if (_sttOverride == null) {
+        _needsAsrModel = await chatService.resolveAsrTranscriber() == null;
+      }
+      if (_ttsOverride == null) {
+        final gateway = chatService.mediaGateway;
+        _needsTtsModel =
+            gateway == null ||
+            await gateway.endpointFor(MediaSlot.audioTts) == null;
+      }
+    }
+    return !needsModelSetup;
+  }
+
+  Future<void> _beginSession(VoiceChatBridge chat) async {
     final session = VoiceLiveSession(
       sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
@@ -122,6 +192,8 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _startRecording() async {
+    _autoListenTimer?.cancel();
+    _autoListenTimer = null;
     if (!_active || _recording || _muted) return;
     try {
       final ok = await _asr.requestAccess();
@@ -134,8 +206,12 @@ class VoiceLiveService extends ChangeNotifier {
       _recording = true;
       _error = null;
       _state = VoiceTurnState.listening;
+      _pauseDetector.reset();
+      _meterLevel = 0;
+      _startLevelPolling();
       notifyListeners();
     } on Object catch (error) {
+      _stopLevelPolling();
       _error = 'Microphone unavailable: $error';
       notifyListeners();
     }
@@ -144,6 +220,9 @@ class VoiceLiveService extends ChangeNotifier {
   Future<void> _finishRecording() async {
     if (!_recording) return;
     _recording = false;
+    _autoListenTimer?.cancel();
+    _autoListenTimer = null;
+    _stopLevelPolling();
     try {
       final recording = await _asr.stopRecording();
       final bytes = await _asr.readRecording(recording.path);
@@ -160,10 +239,69 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  void _startLevelPolling() {
+    _stopLevelPolling();
+    final source = _asr;
+    if (source is! AsrLevelSource) return;
+    final levelSource = source as AsrLevelSource;
+    _levelTimer = Timer.periodic(
+      levelPollInterval,
+      (_) => unawaited(_pollLevel(levelSource)),
+    );
+  }
+
+  Future<void> _pollLevel(AsrLevelSource source) async {
+    if (_levelPollInFlight || !_active || !_recording) return;
+    _levelPollInFlight = true;
+    try {
+      final level = await source.recordingLevel();
+      if (!_active || !_recording || level == null) return;
+      _meterLevel = level.clamp(0.0, 1.0);
+      if (_pauseDetector.addSample(_meterLevel, levelPollInterval)) {
+        _stopLevelPolling();
+        await _finishRecording();
+        return;
+      }
+      notifyListeners();
+    } on Object {
+      // Metering is best-effort; manual stop still works.
+    } finally {
+      _levelPollInFlight = false;
+    }
+  }
+
+  void _stopLevelPolling() {
+    _levelTimer?.cancel();
+    _levelTimer = null;
+    _levelPollInFlight = false;
+    _meterLevel = 0;
+  }
+
+  void _scheduleAutoListen() {
+    _autoListenTimer?.cancel();
+    _autoListenTimer = Timer(const Duration(milliseconds: 120), () {
+      _autoListenTimer = null;
+      if (!_active ||
+          _recording ||
+          _muted ||
+          needsModelSetup ||
+          _state != VoiceTurnState.listening ||
+          _error != null) {
+        return;
+      }
+      if (service?.agent.state.isStreaming == true) return;
+      unawaited(_startRecording());
+    });
+  }
+
   /// Mic affordance: start/stop a recording turn, or barge in on playback.
   Future<void> onMicTap() async {
     if (!_active) {
       await start();
+      return;
+    }
+    if (needsModelSetup) {
+      await refreshModelSetup();
       return;
     }
     if (_recording) {
@@ -184,6 +322,7 @@ class VoiceLiveService extends ChangeNotifier {
     _muted = !_muted;
     if (_muted && _recording) {
       _recording = false;
+      _stopLevelPolling();
       unawaited(
         _asr.stopRecording().then<void>((_) {}, onError: (Object _) {}),
       );
@@ -195,6 +334,17 @@ class VoiceLiveService extends ChangeNotifier {
     switch (event) {
       case VoiceLiveStateEvent(:final state):
         _state = state;
+        if (state == VoiceTurnState.listening &&
+            _active &&
+            !_recording &&
+            !_muted &&
+            !needsModelSetup &&
+            _error == null) {
+          _scheduleAutoListen();
+        } else {
+          _autoListenTimer?.cancel();
+          _autoListenTimer = null;
+        }
         notifyListeners();
       case VoiceLiveSpeechStartedEvent():
         _state = VoiceTurnState.listening;
@@ -223,6 +373,11 @@ class VoiceLiveService extends ChangeNotifier {
     _recording = false;
     _active = false;
     _state = VoiceTurnState.idle;
+    _needsAsrModel = false;
+    _needsTtsModel = false;
+    _autoListenTimer?.cancel();
+    _autoListenTimer = null;
+    _stopLevelPolling();
     final session = _session;
     _session = null;
     final events = _events;

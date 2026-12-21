@@ -14,6 +14,49 @@ import 'package:flutter/foundation.dart';
 /// previous one instead of overlapping two voices. [activeOwner] publishes
 /// which UI action is currently speaking so its button can flip to a stop
 /// (pause) icon and other buttons can reset to the speaker icon.
+/// Sniffs a MIME type from common speech payload magic bytes.
+///
+/// The macOS/iOS audio backend needs the media type for in-memory bytes
+/// (it writes a temp file without an extension), so WAV/MP3/OGG/FLAC
+/// replies otherwise fail with `AVPlayerItem.Status.failed`.
+String? faSpeechMimeType(Uint8List bytes) {
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x41 &&
+      bytes[10] == 0x56 &&
+      bytes[11] == 0x45) {
+    return 'audio/wav';
+  }
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x4F &&
+      bytes[1] == 0x67 &&
+      bytes[2] == 0x67 &&
+      bytes[3] == 0x53) {
+    return 'audio/ogg';
+  }
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x66 &&
+      bytes[1] == 0x4C &&
+      bytes[2] == 0x61 &&
+      bytes[3] == 0x43) {
+    return 'audio/flac';
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 0x49 &&
+      bytes[1] == 0x44 &&
+      bytes[2] == 0x33) {
+    return 'audio/mpeg';
+  }
+  if (bytes.length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
+    return 'audio/mpeg';
+  }
+  return null;
+}
+
 final class FaSpeechPlayback {
   static final AudioPlayer _player = AudioPlayer();
 
@@ -46,7 +89,9 @@ final class FaSpeechPlayback {
     await _player.stop();
     activeOwner.value = owner;
     try {
-      await _player.setSource(BytesSource(bytes));
+      await _player.setSource(
+        BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
+      );
       await _player.resume();
     } on Object {
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
@@ -66,7 +111,9 @@ final class FaSpeechPlayback {
     _playDone = done;
     activeOwner.value = owner;
     try {
-      await _player.setSource(BytesSource(bytes));
+      await _player.setSource(
+        BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
+      );
       await _player.resume();
     } on Object {
       _completePlayback();

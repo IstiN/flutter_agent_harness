@@ -122,6 +122,33 @@ void main() {
     service.dispose();
   });
 
+  test('auto-listens again after the agent finished speaking', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt();
+    final tts = _FakeTts();
+    final sink = _FakeSink();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+    );
+    await service.start();
+    expect(asr.starts, 1);
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    chat.deltas.add('Hi there.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(tts.chunks, ['Hi there.']);
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(asr.starts, 2);
+    await service.stop();
+    service.dispose();
+  });
+
   test('denied microphone surfaces an inline error', () async {
     final asr = _FakeAsr()..granted = false;
     final service = VoiceLiveService(
@@ -163,4 +190,42 @@ void main() {
     await service.stop();
     service.dispose();
   });
+  test('auto-stops the take after a pause in the mic level', () async {
+    final asr = _LevelAsr()..level = 0.9;
+    final stt = _FakeStt();
+    final tts = _FakeTts();
+    final sink = _FakeSink();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+      pauseDetector: VoicePauseDetector(
+        speechThreshold: 0.25,
+        minSpeech: const Duration(milliseconds: 1),
+        silence: const Duration(milliseconds: 1),
+      ),
+      levelPollInterval: const Duration(milliseconds: 10),
+    );
+    await service.start();
+    expect(service.isRecording, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    asr.level = 0;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(service.isRecording, isFalse);
+    expect(asr.stops, 1);
+    expect(stt.calls, 1);
+    expect(chat.steered, ['hello']);
+    await service.stop();
+    service.dispose();
+  });
+}
+
+final class _LevelAsr extends _FakeAsr implements AsrLevelSource {
+  double level = 0.9;
+
+  @override
+  Future<double?> recordingLevel() async => level;
 }

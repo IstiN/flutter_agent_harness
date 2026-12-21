@@ -12,3 +12,14 @@ issue: 2813
   the CLI, and a Gemini-Live-style overlay pinned over the active chat session
   in the Flutter app (steers transcripts into the ONE active agent; TTS
   streams back with barge-in).
+- fix(voice): show a guided voice-model setup card when the ASR/TTS media slots
+  are not configured (with direct ASR/TTS model pickers and a voice-models
+  action, never an implicit fallback provider), and collapse duplicate local
+  session ids in the chat list so creating a session in a folder no longer
+  trips the Sliver child-order assertion.
+- fix(voice): auto-stop the Flutter app microphone take on a real pause
+  (`VoicePauseDetector` + macOS/iOS AVAudioRecorder metering), auto-listen
+  again after the agent finishes speaking, show a guided ASR/TTS model setup
+  card (with direct pickers, no implicit active-provider fallback), sniff
+  speech MIME types so macOS/iOS AVPlayer plays streamed reply bytes, and
+  collapse duplicate local session ids in the chat list.

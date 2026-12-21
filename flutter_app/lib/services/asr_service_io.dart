@@ -17,7 +17,7 @@ bool get asrPlatformSupported => Platform.isMacOS || Platform.isIOS;
 AsrApi createAsrService() => const MethodChannelAsrApi();
 
 /// [AsrApi] over the `fah/mic` method channel.
-final class MethodChannelAsrApi implements AsrApi {
+final class MethodChannelAsrApi implements AsrApi, AsrLevelSource {
   const MethodChannelAsrApi();
 
   static const _channel = MethodChannel('fah/mic');
@@ -62,6 +62,18 @@ final class MethodChannelAsrApi implements AsrApi {
       durationMs: (raw['durationMs'] as num?)?.toInt() ?? 0,
       sampleRate: (raw['sampleRate'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  @override
+  Future<double?> recordingLevel() async {
+    if (!asrPlatformSupported) return null;
+    try {
+      return await _channel.invokeMethod<double>('recordingLevel');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
   }
 
   @override

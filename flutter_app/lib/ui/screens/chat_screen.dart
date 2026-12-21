@@ -40,6 +40,7 @@ import 'package:fa/services/upload.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/screens/settings.dart';
+import 'package:fa/ui/screens/settings_navigation.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
 import 'package:fa/ui/widgets/chat_composer.dart';
 import 'package:fa/ui/widgets/fah_wallpaper.dart';
@@ -493,6 +494,35 @@ class _ChatScreenState extends State<ChatScreen> {
             widget.service.agentNetwork.enrollmentUsesPlaintextStorage(),
       );
 
+  Future<void> _openVoiceSlotSettings(String slot) async {
+    await openMediaSlotSettings(
+      context,
+      service: widget.service,
+      slot: slot,
+      registry: widget.registry,
+      lastConnectionStore: widget.lastConnectionStore,
+    );
+    if (!mounted) return;
+    await _voiceLive.refreshModelSetup();
+  }
+
+  Future<void> _openVoiceModelsSettings() async {
+    await fa_ui.pushFaPage<void>(
+      context,
+      SettingsScreen(
+        service: widget.service,
+        env: widget.service.env,
+        registry: widget.registry,
+        lastConnectionStore: widget.lastConnectionStore,
+        categorized: true,
+        category: SettingsCategory.providersModels,
+      ),
+      dialogMaxWidth: 840,
+    );
+    if (!mounted) return;
+    await _voiceLive.refreshModelSetup();
+  }
+
   @override
   Widget build(BuildContext context) {
     final service = widget.service;
@@ -660,9 +690,20 @@ class _ChatScreenState extends State<ChatScreen> {
                       assistantText: _voiceLive.assistantText,
                       error: _voiceLive.error,
                       muted: _voiceLive.muted,
+                      meterLevel: _voiceLive.meterLevel,
+                      needsAsrModel: _voiceLive.needsAsrModel,
+                      needsTtsModel: _voiceLive.needsTtsModel,
                       onClose: () => unawaited(_voiceLive.stop()),
                       onMicTap: () => unawaited(_voiceLive.onMicTap()),
                       onMute: _voiceLive.toggleMute,
+                      onChooseAsrModel: () => unawaited(
+                        _openVoiceSlotSettings(fa_ui.MediaSlot.transcription),
+                      ),
+                      onChooseTtsModel: () => unawaited(
+                        _openVoiceSlotSettings(fa_ui.MediaSlot.audioTts),
+                      ),
+                      onChooseModels: () =>
+                          unawaited(_openVoiceModelsSettings()),
                     ),
                   ),
                 ),

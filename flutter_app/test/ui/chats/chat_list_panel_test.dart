@@ -1376,4 +1376,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.filter, ChatListFilter.all);
   });
+  testWidgets(
+    'duplicate session ids collapse and adding a session keeps the list stable',
+    (tester) async {
+      final controller = await makeController([
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 1)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 2)),
+        entry('other', lastActivity: DateTime.utc(2026, 1, 3)),
+      ]);
+      await pumpPanel(tester, controller);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:dup')),
+        findsOneWidget,
+      );
+
+      await controller.replaceLocalEntries([
+        entry('new', lastActivity: DateTime.utc(2026, 1, 5)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 2)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 1)),
+        entry('other', lastActivity: DateTime.utc(2026, 1, 3)),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:dup')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:new')),
+        findsOneWidget,
+      );
+    },
+  );
 }

@@ -48,6 +48,12 @@ abstract interface class AsrApi {
   Future<Uint8List> readRecording(String path);
 }
 
+/// Optional metering capability on an [AsrApi]: normalized level 0..1.
+abstract interface class AsrLevelSource {
+  /// Latest normalized microphone level (0..1), or null when unavailable.
+  Future<double?> recordingLevel();
+}
+
 /// Longest single recording in seconds — enforced natively (the recorder
 /// auto-stops) and by the argument clamp [asrRecordSeconds].
 const asrMaxRecordSeconds = 120;
