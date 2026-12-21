@@ -52,8 +52,12 @@
 // named — gh-2337's own supersession of test/ci_2088_macos_arm64_size_
 // floor_test.dart). The old-shape artifact still gates green against
 // the new floor (shrinkage is an improvement, the ratchet's own
-// semantics), so no coverage is lost: this file pins the same floors
-// two ways each, plus the iOS floor ci_2337 never covered.
+// semantics), so no coverage is lost: this file pins the iOS floor
+// two ways — the floor ci_2337 never covered. The macOS floors this
+// file's first revision also pinned were reseeded again by gh-2817
+// (their TOTALs moved past the shapes seeded here) and that ticket's
+// test/ci_2817_macos_size_floor_test.dart owns the macOS pins now —
+// the pin travels with the floor, so the macOS coverage moved with it.
 library;
 
 import 'dart:convert';
@@ -64,11 +68,6 @@ import 'package:test/test.dart';
 /// The baseline the build-mobile.yml iOS gate reads (#1331).
 const iosBaseline = 'scripts/size_budget/fa-ios.tsv';
 
-/// The baselines the build-macos.yml gates read — same missed reseed,
-/// same jsr 0.4.213 rows, they fail the cli leg identically.
-const arm64Baseline = 'scripts/size_budget/fa-macos-arm64.tsv';
-const x64Baseline = 'scripts/size_budget/fa-macos-x64.tsv';
-
 /// js_widget_runtime 0.4.213 bundle sizes (pub.dev archive
 /// js_widget_runtime-0.4.213.tar.gz, `stat -c %s` byte-verified, and
 /// equal to the gate's own GREW output in run 50735101506).
@@ -78,12 +77,6 @@ const jsr213NativeBytes = 1029324;
 /// iOS artifact TOTAL after the bump: 126,912,728 (the committed floor)
 /// + 2 × 130,639 (both jsr_three_web.js copies) + 130,566 (native).
 const iosNewTotalBytes = 127304572;
-
-/// macOS TOTALs after the bump: committed TOTAL + 130,639 + 130,566
-/// (the macOS artifacts bundle no test/assets/ row — the macOS floors
-/// never carried one).
-const arm64NewTotalBytes = 78754930;
-const x64NewTotalBytes = 81414241;
 
 /// Builds a directory artifact with the failing run's shape: the
 /// committed baseline rows, with every `js_widget_runtime/.../three/`
@@ -120,10 +113,9 @@ Directory buildArtifactFixture(int artifactTotalBytes, String baselinePath) {
   expect(fillerBytes, greaterThanOrEqualTo(0));
   const fillerChunk = 62183;
   final fillerCount = (fillerBytes / fillerChunk).ceil();
-  final fillerRoot = baselinePath == iosBaseline
-      ? '${dir.path}/Payload/Runner.app/Frameworks/App.framework/'
-            'flutter_assets/_sub_floor_payload'
-      : '${dir.path}/Fa.app/Contents/Resources/_sub_floor_payload';
+  final fillerRoot =
+      '${dir.path}/Payload/Runner.app/Frameworks/App.framework/'
+      'flutter_assets/_sub_floor_payload';
   for (var i = 0; i < fillerCount; i++) {
     final last = i == fillerCount - 1;
     writeSparseFile(
@@ -165,8 +157,8 @@ ProcessResult runGate({
 );
 
 void main() {
-  test('all three floors exist and carry a TOTAL row (gh-2815)', () {
-    for (final path in [iosBaseline, arm64Baseline, x64Baseline]) {
+  test('the iOS floor exists and carries a TOTAL row (gh-2815)', () {
+    for (final path in [iosBaseline]) {
       final file = File(path);
       expect(
         file.existsSync(),
@@ -184,41 +176,44 @@ void main() {
     }
   });
 
-  test('the committed floors pin the jsr 0.4.213 bundle rows (gh-2815)', () {
-    for (final path in [iosBaseline, arm64Baseline, x64Baseline]) {
-      final rows = <String, int>{};
-      for (final line in File(path).readAsLinesSync()) {
-        if (line.isEmpty) continue;
-        final split = line.split('\t');
-        rows[split[1]] = int.parse(split[0]);
+  test(
+    'the committed iOS floor pins the jsr 0.4.213 bundle rows (gh-2815)',
+    () {
+      for (final path in [iosBaseline]) {
+        final rows = <String, int>{};
+        for (final line in File(path).readAsLinesSync()) {
+          if (line.isEmpty) continue;
+          final split = line.split('\t');
+          rows[split[1]] = int.parse(split[0]);
+        }
+        final jsrRows =
+            rows.keys.where((k) => k.contains('js_widget_runtime')).toList()
+              ..sort();
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_web.js'))],
+          jsr213WebBytes,
+          reason:
+              '$path must pin the js_widget_runtime 0.4.213 web bundle '
+              'size — the 0.4.208 floor (859983) reds every iOS/macOS '
+              'leg with `GREW +15.2% ... 859983 -> 990622` '
+              '(run 50735101506)',
+        );
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_native.js'))],
+          jsr213NativeBytes,
+          reason:
+              '$path must pin the js_widget_runtime 0.4.213 native '
+              'bundle size — the 0.4.208 floor (898758) breaches at '
+              '+14.5%, past the +5% budget',
+        );
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('three_r1.shaderbundle'))],
+          612752,
+          reason: 'the R1 shader bundle is unchanged by the bump',
+        );
       }
-      final jsrRows =
-          rows.keys.where((k) => k.contains('js_widget_runtime')).toList()
-            ..sort();
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_web.js'))],
-        jsr213WebBytes,
-        reason:
-            '$path must pin the js_widget_runtime 0.4.213 web bundle '
-            'size — the 0.4.208 floor (859983) reds every iOS/macOS '
-            'leg with `GREW +15.2% ... 859983 -> 990622` '
-            '(run 50735101506)',
-      );
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_native.js'))],
-        jsr213NativeBytes,
-        reason:
-            '$path must pin the js_widget_runtime 0.4.213 native '
-            'bundle size — the 0.4.208 floor (898758) breaches at '
-            '+14.5%, past the +5% budget',
-      );
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('three_r1.shaderbundle'))],
-        612752,
-        reason: 'the R1 shader bundle is unchanged by the bump',
-      );
-    }
-  });
+    },
+  );
 
   test('iOS floor gates the jsr 0.4.213 artifact shape green (gh-2815)', () {
     final artifact = buildArtifactFixture(iosNewTotalBytes, iosBaseline);
@@ -276,80 +271,6 @@ void main() {
           '`--reseed` output for the shipped jsr 0.4.213 shape (rows '
           'path-sorted, TOTAL 127,304,572) — any hand-edit drift '
           'desyncs the floor from what the gate would have seeded',
-    );
-  });
-
-  test('arm64 floor gates the jsr 0.4.213 artifact shape green (gh-2815)', () {
-    final artifact = buildArtifactFixture(arm64NewTotalBytes, arm64Baseline);
-    final result = runGate(artifact: artifact, baselinePath: arm64Baseline);
-    expect(
-      result.exitCode,
-      0,
-      reason:
-          'the committed arm64 floor must accept the jsr 0.4.213 shape '
-          '— the stale 0.4.208 rows red the cli leg identically to '
-          'gh-2815. Gate output:\n${result.stdout}\n${result.stderr}',
-    );
-    expect(result.stdout, contains('size budget OK'));
-  });
-
-  test('committed arm64 floor is the byte-exact --reseed output for that '
-      'shape (gh-2815)', () {
-    final artifact = buildArtifactFixture(arm64NewTotalBytes, arm64Baseline);
-    final reseedDir = Directory.systemTemp.createTempSync('gh2815_reseed_a64');
-    addTearDown(() => reseedDir.deleteSync(recursive: true));
-    final reseeded = '${reseedDir.path}/reseed.tsv';
-    File(reseeded).writeAsStringSync('0\tseed\n0\tTOTAL\n');
-    final result = runGate(
-      artifact: artifact,
-      baselinePath: reseeded,
-      reseed: true,
-    );
-    expect(result.exitCode, 0, reason: '${result.stdout}');
-    expect(
-      File(reseeded).readAsBytesSync(),
-      File(arm64Baseline).readAsBytesSync(),
-      reason:
-          'the committed $arm64Baseline must be the byte-exact '
-          '`--reseed` output for the jsr 0.4.213 shape (60 rows ≥ 64 '
-          'KiB + TOTAL, path-sorted)',
-    );
-  });
-
-  test('x64 floor gates the jsr 0.4.213 artifact shape green (gh-2815)', () {
-    final artifact = buildArtifactFixture(x64NewTotalBytes, x64Baseline);
-    final result = runGate(artifact: artifact, baselinePath: x64Baseline);
-    expect(
-      result.exitCode,
-      0,
-      reason:
-          'the committed x64 floor must accept the jsr 0.4.213 shape — '
-          'the stale 0.4.208 rows red the cli leg identically to '
-          'gh-2815. Gate output:\n${result.stdout}\n${result.stderr}',
-    );
-    expect(result.stdout, contains('size budget OK'));
-  });
-
-  test('committed x64 floor is the byte-exact --reseed output for that '
-      'shape (gh-2815)', () {
-    final artifact = buildArtifactFixture(x64NewTotalBytes, x64Baseline);
-    final reseedDir = Directory.systemTemp.createTempSync('gh2815_reseed_x64');
-    addTearDown(() => reseedDir.deleteSync(recursive: true));
-    final reseeded = '${reseedDir.path}/reseed.tsv';
-    File(reseeded).writeAsStringSync('0\tseed\n0\tTOTAL\n');
-    final result = runGate(
-      artifact: artifact,
-      baselinePath: reseeded,
-      reseed: true,
-    );
-    expect(result.exitCode, 0, reason: '${result.stdout}');
-    expect(
-      File(reseeded).readAsBytesSync(),
-      File(x64Baseline).readAsBytesSync(),
-      reason:
-          'the committed $x64Baseline must be the byte-exact '
-          '`--reseed` output for the jsr 0.4.213 shape (59 rows ≥ 64 '
-          'KiB + TOTAL, path-sorted)',
     );
   });
 }
