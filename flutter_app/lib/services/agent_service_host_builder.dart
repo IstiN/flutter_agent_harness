@@ -134,6 +134,64 @@ extension AgentServiceHostBuilder on AgentService {
       // the app host exactly like on the CLI.
       replyAutoSpill: () =>
           subagentsConfig?.replyAutoSpill ?? defaultReplyAutoSpill,
+      // Durable subagent registry (issue #488 AC2): the same wiring the
+      // CLI has. Without it the in-memory registry was lost on every
+      // reload and `task_send`/`task_resume`/`task_status` answered
+      // "no subagent with id" although the child's JSONL sat on the drive
+      // — a reloaded session must still address its children.
+      registrySink: (registry) async {
+        final session = this.session;
+        if (session == null) return;
+        await session.appendCustomEntry(
+          customType: subagentRegistryRecordType,
+          data: registry,
+        );
+      },
+      registrySource: () async {
+        final session = this.session;
+        final repo = this.repo;
+        if (session == null) return const [];
+        // Raw file scan: the windowed boot open drops side-leaf custom
+        // records out of getEntries (the CLI's #488 lesson).
+        return subagentRegistryRows(
+          repo: repo,
+          parent: await session.getMetadata(),
+        );
+      },
+      // Durable deliverable artifacts (gh-1956 AC6) — pointer survives a
+      // restart, read back through the same raw scan.
+      deliverableArtifactSink: (artifact) async {
+        final session = this.session;
+        if (session == null) return;
+        await session.appendCustomEntry(
+          customType: deliverableArtifactRecordType,
+          data: artifact,
+        );
+      },
+      deliverableArtifactSource: () async {
+        final session = this.session;
+        final repo = this.repo;
+        if (session == null) return const [];
+        return deliverableArtifactRows(
+          repo: repo,
+          parent: await session.getMetadata(),
+        );
+      },
+      deliverableRedactor: redactionPipeline == null
+          ? null
+          : (text) => redactionPipeline!.redact(text),
+      // gh-1948: a running child's real session path (its registry handle
+      // carries the placeholder until the first transcript flush).
+      resolveChildSessionPath: (childId) async {
+        final session = this.session;
+        final repo = this.repo;
+        if (session == null) return null;
+        return resolveChildSessionPath(
+          repo: repo,
+          parent: await session.getMetadata(),
+          childId: childId,
+        );
+      },
       rolesResolver: rolesResolver,
       childSessionFactory: childSessionFactory,
     ),

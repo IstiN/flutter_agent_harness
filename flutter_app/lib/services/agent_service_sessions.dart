@@ -224,6 +224,9 @@ extension AgentServiceSessions on AgentService {
     sessionFile = null;
     agent.reset();
     messages.clear();
+    // A different (fresh) parent session owns its own subagent registry —
+    // the previous session's children must not stay addressable here.
+    subagentManagerValue?.reset();
     await dynamicMessages.forgetAll();
     error = null;
     persistedCount = 0;
@@ -496,6 +499,18 @@ extension AgentServiceSessions on AgentService {
     this.session = session;
     _alignSessionMessagingRoot(metadata);
     setMailboxPrefix(metadata.id);
+    // Subagent registry (issue #488 AC2): rehydrate THIS session's
+    // children from its persisted `subagent_registry` record (raw scan)
+    // and adopt transcript-only children — a reloaded/restarted session
+    // must still address its subagents in task_send/task_resume/
+    // task_status instead of answering "no subagent with id". Each parent
+    // session owns its registry, so a switch resets the previous view.
+    final subagentManager = subagentManagerValue;
+    if (subagentManager != null) {
+      subagentManager.reset();
+      await subagentManager.rehydrate();
+      if (gen != loadGeneration) return null;
+    }
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
     // The ledger re-projects the active branch (records carry richer

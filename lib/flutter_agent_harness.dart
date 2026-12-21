@@ -329,6 +329,8 @@ export 'src/task/subagent_heartbeat.dart';
 export 'src/task/delivery_slo.dart';
 export 'src/task/subagent_tools.dart';
 export 'src/task/subagent_scope.dart';
+export 'src/task/child_session_io.dart';
+export 'src/task/deliverables.dart' show deliverableArtifactRecordType;
 export 'src/tools/ask_tool.dart';
 export 'src/tools/obligation_tool.dart';
 export 'src/tools/working_set_tool.dart';
