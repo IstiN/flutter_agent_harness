@@ -346,4 +346,43 @@ void main() {
       await session.dispose();
     },
   );
+  test('noise-only transcript is not sent to the agent', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    stt.handler = (_) async => '<|speaker:0|> [noise]';
+    await session.submitUtterance(Uint8List.fromList([1]));
+    await _flush();
+    expect(chat.steered, isEmpty);
+    expect(session.turn.state, VoiceTurnState.listening);
+    expect(events.whereType<VoiceLiveTranscriptEvent>().last.text, isEmpty);
+    await session.stop();
+    await session.dispose();
+  });
+
+  test(
+    'synthesizes queued sentences in parallel with ordered playback',
+    () async {
+      final session = makeSession();
+      await session.start();
+      chat.controller.add('One. Two.');
+      await _flush();
+      // Both sentences start synthesizing before the first one finishes
+      // playing.
+      expect(tts.calls, ['One.', 'Two.']);
+      expect(tts.controllers, hasLength(2));
+      tts.controllers[0].add(Uint8List.fromList([1]));
+      tts.controllers[1].add(Uint8List.fromList([2]));
+      await tts.controllers[0].close();
+      await tts.controllers[1].close();
+      await _flush();
+      expect(sink.played, [
+        [1],
+        [2],
+      ]);
+      await session.stop();
+      await session.dispose();
+    },
+  );
 }

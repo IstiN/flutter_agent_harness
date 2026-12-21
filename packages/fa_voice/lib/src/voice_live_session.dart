@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'sentence_chunker.dart';
+import 'voice_transcript_sanitizer.dart';
 import 'voice_turn_controller.dart';
 
 /// One PCM16 frame from a microphone / audio edge.
@@ -180,7 +181,7 @@ final class VoiceLiveSession {
   StreamSubscription<String>? _assistantSub;
   StreamSubscription<void>? _assistantDoneSub;
   StreamSubscription<VoiceTurnEvent>? _turnSub;
-  StreamIterator<Uint8List>? _ttsIterator;
+  final Set<StreamIterator<Uint8List>> _ttsIterators = {};
   Future<void> _speakChain = Future<void>.value();
   var _pendingSpeech = 0;
   var _started = false;
@@ -282,13 +283,15 @@ final class VoiceLiveSession {
     String? filename,
   }) async {
     try {
-      final text = (await stt.transcribe(
+      final raw = await stt.transcribe(
         wav,
         language: config.language,
         filename: filename,
-      )).trim();
+      );
       if (!_isActive(generation)) return;
+      final text = sanitizeVoiceTranscript(raw);
       if (text.isEmpty) {
+        _emit(const VoiceLiveTranscriptEvent(''));
         turn.startListening();
         return;
       }
@@ -317,11 +320,42 @@ final class VoiceLiveSession {
 
   void _enqueueSpeech(String text) {
     final generation = _generation;
+    // Start synthesis immediately: sentence N+1 is generated while
+    // sentence N is still playing; playback below stays strictly ordered
+    // and still streams each sentence's chunks as they arrive.
+    final iterator = StreamIterator<Uint8List>(
+      tts.synthesize(text, voice: config.voice),
+    );
+    _ttsIterators.add(iterator);
+    final firstChunk = _nextChunk(iterator);
     _pendingSpeech++;
     _speakChain = _speakChain.then((_) async {
       try {
-        if (_isActive(generation)) await _speakSentence(text, generation);
+        if (!_isActive(generation)) return;
+        final first = await firstChunk;
+        if (!_isActive(generation)) return;
+        if (first is! bool) {
+          _emitTtsError(generation, first);
+          return;
+        }
+        if (!first) return;
+        turn.markSpeaking();
+        await sink.play(iterator.current);
+        while (true) {
+          final next = await _nextChunk(iterator);
+          if (!_isActive(generation)) break;
+          if (next is! bool) {
+            _emitTtsError(generation, next);
+            break;
+          }
+          if (!next) break;
+          await sink.play(iterator.current);
+        }
+      } on Object catch (error) {
+        _emitTtsError(generation, error);
       } finally {
+        _ttsIterators.remove(iterator);
+        await iterator.cancel();
         if (_pendingSpeech > 0) _pendingSpeech--;
         if (_pendingSpeech == 0 && _isActive(generation)) {
           turn.startListening();
@@ -330,25 +364,19 @@ final class VoiceLiveSession {
     });
   }
 
-  Future<void> _speakSentence(String text, int generation) async {
-    if (!_isActive(generation)) return;
-    turn.markSpeaking();
-    final iterator = StreamIterator<Uint8List>(
-      tts.synthesize(text, voice: config.voice),
-    );
-    _ttsIterator = iterator;
+  /// Captures a chunk/end/error as a value so an early synthesis failure
+  /// never becomes an unhandled async error while the job waits in queue.
+  Future<Object> _nextChunk(StreamIterator<Uint8List> iterator) async {
     try {
-      while (await iterator.moveNext()) {
-        if (!_isActive(generation)) break;
-        await sink.play(iterator.current);
-      }
+      return await iterator.moveNext();
     } on Object catch (error) {
-      if (_isActive(generation)) {
-        _emit(VoiceLiveErrorEvent('TTS failed: $error'));
-      }
-    } finally {
-      await iterator.cancel();
-      if (identical(_ttsIterator, iterator)) _ttsIterator = null;
+      return error;
+    }
+  }
+
+  void _emitTtsError(int generation, Object error) {
+    if (_isActive(generation)) {
+      _emit(VoiceLiveErrorEvent('TTS failed: $error'));
     }
   }
 
@@ -361,9 +389,9 @@ final class VoiceLiveSession {
   }
 
   Future<void> _cancelTts() async {
-    final iterator = _ttsIterator;
-    _ttsIterator = null;
-    if (iterator != null) {
+    final iterators = _ttsIterators.toList();
+    _ttsIterators.clear();
+    for (final iterator in iterators) {
       await iterator.cancel();
     }
   }

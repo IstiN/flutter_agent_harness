@@ -97,6 +97,7 @@ AgentConfig? _restore(
     apiKey: key,
     supportsImages:
         connection.supportsImages ?? modelIdSuggestsVision(connection.modelId),
+    thinkingLevel: connection.thinkingLevel,
   );
   return _bootOutcome(registry, config);
 }

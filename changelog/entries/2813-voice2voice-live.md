@@ -30,3 +30,8 @@ issue: 2813
   persist thinking-level choices from the quick model chip, and send
   explicit `reasoning_effort: none` to AIIN-compatible models when thinking
   is off so they stop reasoning by default.
+- fix(voice): prefetch TTS synthesis for queued sentences in parallel while
+  the previous sentence plays (playback stays ordered), sanitize noisy ASR
+  transcripts (`<|speaker:0|> [noise]` never steers the agent), and restore
+  the saved `thinkingLevel` on boot so the model picker rung really applies
+  to the next call.
