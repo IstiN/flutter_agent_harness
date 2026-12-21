@@ -3,7 +3,7 @@
 #
 # `dart publish` packs everything under the repo root that isn't
 # gitignored — and the root hosts sub-projects that are NOT part of the
-# pub package (flutter_app with its 57 MB wasm toolchain, yoclip media,
+# pub package (flutter_app with its 57 MB wasm toolchain,
 # browser_ext, office_addin, vendored forks, docs, packages/*). That
 # blew the archive past pub.dev's hard 100 MB cap (v0.1.406: 100.4 MB).
 #
@@ -22,7 +22,7 @@
 #   "${GITHUB_REF_NAME#v}" so the staged version always equals the tag.
 # Exits non-zero (with ::error) when the staged tree exceeds the guard.
 # The repo root hosts sub-projects that are NOT part of the pub package
-# (flutter_app, yoclip, browser_ext, office_addin, vendored forks, docs)
+# (flutter_app, browser_ext, office_addin, vendored forks, docs)
 # — `dart publish` packs everything under the root that isn't gitignored
 # (v0.1.406: 100.4 MB, over pub.dev's hard cap). Stage the package
 # surface instead. PATH dev-deps of the core pubspec must resolve inside
@@ -54,7 +54,7 @@ rsync -a "$repo_root"/ "$target"/ \
   --include 'packages/fa_llm_mock/' --include 'packages/fa_llm_mock/**' \
   --exclude '/.git' --exclude '/.github' --exclude '/.worktrees' \
   --exclude '/flutter_app' --exclude '/browser_ext' \
-  --exclude '/office_addin' --exclude '/yoclip' \
+  --exclude '/office_addin' \
   --exclude 'vendor/*' --exclude '/docs' --exclude '/fa-local' \
   --exclude 'packages/*' \
   --exclude '/pubspec_overrides.yaml' \
