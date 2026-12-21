@@ -47,3 +47,11 @@ issue: 2813
   `VoiceChatInterrupt`, drop stale assistant deltas until the next steer);
   log mic-tap, pause-end silence and total recording time so tap barge-in and
   end-of-turn delay are visible.
+- feat(voice): play OpenRouter-compatible TTS progressively from chunked
+  `response_format: pcm` responses (MediaGateway.speakStream wraps each
+  32 KiB PCM segment into a WAV chunk so playback can start before the whole
+  clip finishes; falls back to mp3 when a provider rejects pcm; caches the
+  full wav); log the resolved STT model/base URL (the legacy
+  `WhisperTranscriber` class is the OpenAI `/audio/transcriptions` wire
+  adapter, the actual model comes from the transcription media slot, e.g.
+  `aiin/aiin_transcribe`).

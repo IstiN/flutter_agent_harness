@@ -8,6 +8,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 
+final class _PcmStreamingClient extends http.BaseClient {
+  _PcmStreamingClient(this.chunks);
+
+  final List<Uint8List> chunks;
+  final requests = <http.Request>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request is http.Request) requests.add(request);
+    return http.StreamedResponse(
+      Stream<Uint8List>.fromIterable(chunks),
+      200,
+      headers: {'content-type': 'audio/pcm;rate=24000;channels=1'},
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -155,4 +172,54 @@ void main() {
     expect(file.bytes.sublist(0, 4), [0x52, 0x49, 0x46, 0x46]);
     expect(file.bytes.length, greaterThan(pcm.length));
   });
+  test(
+    'speakStream wraps PCM chunks progressively and caches the full wav',
+    () async {
+      final env = MemoryExecutionEnv();
+      final client = _PcmStreamingClient([
+        Uint8List.fromList(List.filled(20000, 1)),
+        Uint8List.fromList(List.filled(20000, 2)),
+        Uint8List.fromList(List.filled(20000, 3)),
+      ]);
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'elevenlabs/eleven-flash-v2.5',
+          voice: 'sarah',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        httpClient: client,
+      );
+
+      final chunks = await gateway.speakStream(text: 'Привет').toList();
+      expect(chunks, hasLength(2), reason: '32768-byte chunks + remainder');
+      for (final chunk in chunks) {
+        expect(chunk.sublist(0, 4), 'RIFF'.codeUnits);
+      }
+      expect(chunks.first.length, 32768 + 44);
+      final body =
+          jsonDecode(client.requests.single.body) as Map<String, dynamic>;
+      expect(body['model'], 'elevenlabs/eleven-flash-v2.5');
+      expect(body['voice'], 'sarah');
+      expect(body['response_format'], 'pcm');
+
+      final fromCache = await gateway.speakStream(text: 'Привет').toList();
+      expect(fromCache, hasLength(1));
+      expect(client.requests, hasLength(1));
+      expect(fromCache.single.length, 60000 + 44);
+    },
+  );
 }

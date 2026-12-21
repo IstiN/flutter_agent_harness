@@ -284,6 +284,181 @@ final class MediaGateway {
     if (quality != null && quality.trim().isNotEmpty) 'quality': quality.trim(),
   };
 
+  /// Streams speech as playable audio chunks for the live voice path.
+  ///
+  /// Requests OpenRouter/OpenAI-compatible `response_format: "pcm"` and wraps
+  /// each accumulated raw PCM chunk (16-bit, 24 kHz mono by default) into a
+  /// WAV container so [VoiceAudioSink.play] can start playback before the
+  /// whole clip finishes generating. Non-PCM responses and cached clips are
+  /// yielded as one chunk. Caches the full WAV under `generated/tts/`.
+  Stream<Uint8List> speakStream({required String text, String? voice}) async* {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw StateError('text is required');
+    final endpoint = await _requireEndpoint(MediaSlot.audioTts);
+    final plan = _speechCachePlan(endpoint, trimmed, voice);
+    final dir = '$generatedMediaDir/tts';
+    final cached = await _readCachedSpeech(
+      dir,
+      plan.key,
+      plan.possibleExtensions,
+      plan.usedVoice,
+    );
+    if (cached != null) {
+      yield cached.bytes;
+      return;
+    }
+    if (plan.google) {
+      final file = await speakCached(text: trimmed, voice: voice);
+      yield file.bytes;
+      return;
+    }
+    final client = _httpClient ?? http.Client();
+    try {
+      var response = await _openSpeechStream(
+        client,
+        endpoint,
+        trimmed,
+        plan.usedVoice,
+        managed: plan.managed,
+        pcm: true,
+      );
+      if (response.statusCode != 200) {
+        final firstError = await response.stream.bytesToString();
+        if (response.statusCode == 400) {
+          // A provider without PCM support falls back to a complete mp3 file.
+          response = await _openSpeechStream(
+            client,
+            endpoint,
+            trimmed,
+            plan.usedVoice,
+            managed: plan.managed,
+            pcm: false,
+          );
+          if (response.statusCode != 200) {
+            final error = await response.stream.bytesToString();
+            throw StateError(
+              'Speech synthesis failed (HTTP ${response.statusCode}): $error',
+            );
+          }
+        } else {
+          throw StateError(
+            'Speech synthesis failed (HTTP ${response.statusCode}): '
+            '$firstError',
+          );
+        }
+      }
+      final contentType = (response.headers['content-type'] ?? '')
+          .toLowerCase();
+      final isPcm =
+          contentType.startsWith('audio/pcm') ||
+          contentType.contains('audio/l16') ||
+          contentType.contains('linear16');
+      if (!isPcm) {
+        final bytes = await _readResponseBytes(response);
+        final audio = plan.managed
+            ? _managedSpeechAudio(
+                http.Response.bytes(bytes, 200, headers: response.headers),
+              )
+            : (bytes: bytes, extension: _speechExtensionFor(bytes));
+        await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+        yield audio.bytes;
+        return;
+      }
+      final rate =
+          int.tryParse(
+            RegExp(r'rate=(\d+)').firstMatch(contentType)?.group(1) ?? '',
+          ) ??
+          24000;
+      final channels =
+          int.tryParse(
+            RegExp(r'channels=(\d+)').firstMatch(contentType)?.group(1) ?? '',
+          ) ??
+          1;
+      final frameBytes = channels * 2; // 16-bit PCM
+      const targetBytes = 32768;
+      final pending = <int>[];
+      final all = BytesBuilder(copy: false);
+      await for (final part in response.stream) {
+        if (part.isEmpty) continue;
+        all.add(part);
+        pending.addAll(part);
+        while (pending.length >= targetBytes) {
+          var cut = targetBytes;
+          if (frameBytes > 0 && cut % frameBytes != 0) {
+            cut -= cut % frameBytes;
+          }
+          if (cut <= 0) cut = targetBytes;
+          final raw = Uint8List.fromList(pending.sublist(0, cut));
+          pending.removeRange(0, cut);
+          yield _wrapPcmInWav(raw, sampleRate: rate, channels: channels);
+        }
+      }
+      if (pending.isNotEmpty) {
+        final raw = Uint8List.fromList(pending);
+        yield _wrapPcmInWav(raw, sampleRate: rate, channels: channels);
+      }
+      final fullWav = _wrapPcmInWav(
+        all.takeBytes(),
+        sampleRate: rate,
+        channels: channels,
+      );
+      await _cacheSpeechBytes(dir, plan.key, 'wav', fullWav);
+    } finally {
+      if (_httpClient == null) client.close();
+    }
+  }
+
+  Future<http.StreamedResponse> _openSpeechStream(
+    http.Client client,
+    MediaEndpoint endpoint,
+    String text,
+    String? voice, {
+    required bool managed,
+    required bool pcm,
+  }) async {
+    final payload = <String, Object?>{
+      'model': endpoint.modelId,
+      'input': text,
+      'response_format': pcm ? 'pcm' : 'mp3',
+    };
+    if (managed) {
+      if (voice != null && voice.isNotEmpty) payload['voice'] = voice;
+    } else {
+      payload['voice'] = voice ?? '';
+    }
+    final request =
+        http.Request('POST', Uri.parse('${endpoint.baseUrl}/audio/speech'))
+          ..headers.addAll({
+            ..._authHeaders(endpoint),
+            'content-type': 'application/json',
+          })
+          ..body = jsonEncode(payload);
+    return client.send(request);
+  }
+
+  Future<Uint8List> _readResponseBytes(http.StreamedResponse response) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final part in response.stream) {
+      builder.add(part);
+    }
+    return builder.takeBytes();
+  }
+
+  Future<void> _cacheSpeechBytes(
+    String dir,
+    String key,
+    String extension,
+    Uint8List bytes,
+  ) async {
+    try {
+      await _ensureGeneratedDir(dir);
+      await env.writeBinaryFile('$dir/$key.$extension', bytes);
+      AppAnalytics.instance.mediaGenerated('speak');
+    } on Object {
+      // Caching is best effort: streamed playback already reached the user.
+    }
+  }
+
   /// Synthesizes speech and caches the audio under `generated/tts/`.
   ///
   /// The cache key covers the endpoint, model, voice and text, so speaking
@@ -362,7 +537,7 @@ final class MediaGateway {
         .toString();
     final possibleExtensions = managed
         ? const ['wav', 'mp3', 'ogg', 'flac']
-        : [google ? 'wav' : 'mp3'];
+        : [google ? 'wav' : 'wav', 'mp3'];
     return _SpeechCachePlan(
       usedVoice: usedVoice,
       key: key,
@@ -449,9 +624,7 @@ final class MediaGateway {
   /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
   /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
   /// is wrapped into a playable WAV; otherwise the container is sniffed.
-  static _SpeechAudio _managedSpeechAudio(
-    http.Response response,
-  ) {
+  static _SpeechAudio _managedSpeechAudio(http.Response response) {
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
     final raw = response.bodyBytes;
     if (contentType.startsWith('audio/pcm') ||
@@ -1307,10 +1480,13 @@ final class MediaGateway {
 
   /// Wraps raw LINEAR16 PCM (24 kHz mono — the Gemini TTS output format) in
   /// a 44-byte RIFF/WAVE header so the bytes play as a `.wav` file.
-  static Uint8List _wrapPcmInWav(Uint8List pcm, {int sampleRate = 24000}) {
-    const channels = 1;
+  static Uint8List _wrapPcmInWav(
+    Uint8List pcm, {
+    int sampleRate = 24000,
+    int channels = 1,
+  }) {
     const bitsPerSample = 16;
-    const blockAlign = channels * bitsPerSample ~/ 8;
+    final blockAlign = channels * bitsPerSample ~/ 8;
     final header = ByteData(44);
     void ascii(int offset, String text) {
       for (var i = 0; i < text.length; i++) {

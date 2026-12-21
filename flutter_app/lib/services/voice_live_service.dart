@@ -449,6 +449,12 @@ final class _GatewayVoiceStt implements VoiceSttClient {
     final watch = Stopwatch()..start();
     final transcriber = await service.resolveAsrTranscriber();
     if (transcriber == null) throw StateError(asrNoEndpointMessage);
+    if (transcriber is WhisperTranscriber) {
+      debugPrint(
+        '[voice] stt model=${transcriber.config.modelId} '
+        'baseUrl=${transcriber.config.baseUrl}',
+      );
+    }
     debugPrint('[voice] stt request bytes=${wav.length}');
     final text = await transcriber.transcribe(
       bytes: wav,
@@ -477,12 +483,25 @@ final class _GatewayVoiceTts implements VoiceTtsClient {
     }
     final watch = Stopwatch()..start();
     debugPrint('[voice] tts request chars=${text.length}');
-    final file = await gateway.speakCached(text: text, voice: voice);
+    var first = true;
+    var chunks = 0;
+    var bytes = 0;
+    await for (final chunk in gateway.speakStream(text: text, voice: voice)) {
+      if (first) {
+        first = false;
+        debugPrint(
+          '[voice] tts first audio ms=${watch.elapsedMilliseconds} '
+          'bytes=${chunk.length}',
+        );
+      }
+      chunks++;
+      bytes += chunk.length;
+      yield chunk;
+    }
     debugPrint(
-      '[voice] tts response ms=${watch.elapsedMilliseconds} '
-      'bytes=${file.bytes.length} detail=${file.detail}',
+      '[voice] tts stream done ms=${watch.elapsedMilliseconds} '
+      'chunks=$chunks bytes=$bytes',
     );
-    yield file.bytes;
   }
 }
 
