@@ -2486,26 +2486,17 @@ jobs:
         shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # gh-2817: the shard decodes the LFS-tracked store-listing PNGs
-      # (android_icon_test, play_store_listing_guard walk
-      # flutter_app/fastlane/metadata/**/images/*.png) — a plain checkout
-      # leaves 130-byte LFS pointer text files where the guards expect
-      # pixels (run 50754530098 red'd both). Same targeted materialization
-      # as the sibling LFS-consuming legs.
+      # gh-2817 (merging main's gh-2816 fix): the shard decodes the
+      # LFS-tracked store-listing PNGs (android_icon_test,
+      # play_store_listing_guard walk flutter_app/fastlane/metadata/**/images/*.png)
+      # — a plain checkout leaves 130-byte LFS pointer text files where the
+      # guards expect pixels (run 50754530098 red'd both). Main's gh-2816
+      # materialized the narrower metadata/** subtree; this superset include
+      # pulls the identical LFS object set (every LFS-tracked fastlane file
+      # lives under metadata/** — one step, not two).
       - uses: ./.github/actions/materialize-goldens
         with:
           include: flutter_app/fastlane/**
-
-      # gh-2816: android_icon_test + play_store_listing_guard_test decode
-      # the Play listing images (flutter_app/fastlane/metadata/android/**),
-      # which are Git LFS-tracked — the default checkout leaves pointer
-      # text where each PNG belongs and the decoders red with "not a
-      # decodable PNG/JPEG". Materialize exactly that subtree (hosted
-      # runners ship git-lfs); the golden suite is intentionally not run
-      # here, so the LFS golden set stays unpulled.
-      - uses: ./.github/actions/materialize-goldens
-        with:
-          include: flutter_app/fastlane/metadata/**
 
       # arm64: no official linux-arm64 release tarball (x64-only manifest) —
       # subosito/flutter-action cannot fetch stable here. Bootstrap via git
