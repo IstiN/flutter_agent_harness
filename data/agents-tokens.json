@@ -41,17 +41,6 @@
   "pr-2689": [
     {
       "leg": "review",
-      "at": "2026-12-07T12:36:00Z",
-      "prompt": 44230,
-      "completion": 16716,
-      "total": 60946,
-      "cacheRead": 1342220,
-      "requests": 30,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    },
-    {
-      "leg": "review",
       "at": "2026-12-07T13:08:50Z",
       "prompt": 198793,
       "completion": 7089,
@@ -2819,6 +2808,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "50785064918"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-21T13:02:50Z",
+      "prompt": 34492,
+      "completion": 13636,
+      "total": 48128,
+      "cacheRead": 1190784,
+      "requests": 30,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "50801326601"
     }
   ]
 }
