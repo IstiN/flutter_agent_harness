@@ -1076,33 +1076,82 @@ void main() {
     },
   );
 
-  test('stale shorter session log never overwrites the remote revision', () async {
+  test('append-only session enqueue keeps ONLY the appended suffix in the '
+      'durable outbox (round-trips through the payload codec)', () async {
     final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
     var ids = 0;
     final engine = DriveSyncEngine(
       provider: remote,
-      store: MemoryDriveSyncStore(),
+      store: store,
       env: MemoryExecutionEnv(),
-      operationId: () => 'op-stale-${++ids}',
+      operationId: () => 'op-suffix-${++ids}',
     );
-    final session = DrivePath.parse('/drive/sessions/stale.jsonl');
-    await engine.enqueueUpload(
+    final session = DrivePath.parse('/drive/sessions/suffix.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
+    await engine.flush(scope, identity);
+    final snapshot = await engine.enqueueUpload(
       scope,
       identity,
       session,
       _bytes('{"a":1}\n{"b":2}\n'),
     );
+    final head = snapshot.pending.single;
+    expect(head.appendOffset, '{"a":1}\n'.length);
+    expect(utf8.decode(head.bytes), '{"b":2}\n');
+    expect(head.sha256, cryptoSha256(_bytes('{"a":1}\n{"b":2}\n')));
+    expect(head.payloadSha256, cryptoSha256(_bytes('{"b":2}\n')));
+
+    // Durable round-trip: the persisted payload carries the tiny suffix and
+    // still verifies its own hash.
+    final payload =
+        jsonDecode(jsonEncode(snapshot.payloadJson())) as Map<String, Object?>;
+    final decoded = DriveWorkspaceSnapshot.fromPayload(
+      payload.cast<String, Object?>(),
+      storageRevision: snapshot.storageRevision,
+    );
+    final decodedHead = decoded.pending.single;
+    expect(decodedHead.appendOffset, head.appendOffset);
+    expect(utf8.decode(decodedHead.bytes), '{"b":2}\n');
+    expect(decodedHead.sha256, head.sha256);
+
     await engine.flush(scope, identity);
-    await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
-    final snapshot = await engine.flush(scope, identity);
-    expect(remote.appendCalls, 0);
+    expect(remote.appendCalls, 1);
+    expect(remote.appendOrder, ['{"b":2}\n']);
     expect(remote.uploadCalls, 1);
     expect(remote.textAt(scope, session), '{"a":1}\n{"b":2}\n');
-    expect(
-      snapshot.files[session.absolute]!.status,
-      DriveSyncStatus.conflict,
-    );
   });
+
+  test(
+    'stale shorter session log never overwrites the remote revision',
+    () async {
+      final remote = FakeRemoteDriveProvider();
+      var ids = 0;
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: MemoryDriveSyncStore(),
+        env: MemoryExecutionEnv(),
+        operationId: () => 'op-stale-${++ids}',
+      );
+      final session = DrivePath.parse('/drive/sessions/stale.jsonl');
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        session,
+        _bytes('{"a":1}\n{"b":2}\n'),
+      );
+      await engine.flush(scope, identity);
+      await engine.enqueueUpload(scope, identity, session, _bytes('{"a":1}\n'));
+      final snapshot = await engine.flush(scope, identity);
+      expect(remote.appendCalls, 0);
+      expect(remote.uploadCalls, 1);
+      expect(remote.textAt(scope, session), '{"a":1}\n{"b":2}\n');
+      expect(
+        snapshot.files[session.absolute]!.status,
+        DriveSyncStatus.conflict,
+      );
+    },
+  );
 
   test('failed append falls back to full upload instead of looping', () async {
     final remote = FakeRemoteDriveProvider();

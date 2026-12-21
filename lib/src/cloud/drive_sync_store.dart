@@ -17,11 +17,22 @@ final class DriveOperationRecord {
     required this.authGeneration,
     required this.createdAt,
     this.delete = false,
+    this.appendOffset,
+    this.payloadSha256,
   });
 
   final String operationId;
   final DrivePath path;
+
+  /// The upload payload. For a full-content operation this is the whole
+  /// file; for an append-only suffix operation ([appendOffset] != null) it
+  /// is ONLY the appended tail — a 17MB session JSONL must never round-trip
+  /// through the durable outbox (base64 + sha256 on every store load froze
+  /// the web UI for tens of seconds per append).
   final Uint8List bytes;
+
+  /// Hash of the FULL local content (the post-append file) — what the
+  /// snapshot's `localSha256` and the identical-content check compare.
   final String sha256;
   final String fingerprint;
   final String? baseRevision;
@@ -29,6 +40,14 @@ final class DriveOperationRecord {
   final int authGeneration;
   final DateTime createdAt;
   final bool delete;
+
+  /// Byte offset where [bytes] starts in the full content; null for a
+  /// full-content payload.
+  final int? appendOffset;
+
+  /// Hash of [bytes] itself when it is a suffix ([appendOffset] != null);
+  /// null otherwise (then [sha256] is the payload hash too).
+  final String? payloadSha256;
 
   DriveOperationRecord rebase(String? revision) => DriveOperationRecord(
     operationId: operationId,
@@ -41,6 +60,8 @@ final class DriveOperationRecord {
     authGeneration: authGeneration,
     createdAt: createdAt,
     delete: delete,
+    appendOffset: appendOffset,
+    payloadSha256: payloadSha256,
   );
 
   /// gh-2618 AC8: same-account re-authentication re-fences the queued
@@ -57,6 +78,8 @@ final class DriveOperationRecord {
     authGeneration: authGeneration,
     createdAt: createdAt,
     delete: delete,
+    appendOffset: appendOffset,
+    payloadSha256: payloadSha256,
   );
 
   Map<String, Object?> toJson({bool base64EncodeBytes = true}) => {
@@ -70,6 +93,8 @@ final class DriveOperationRecord {
     'authGeneration': authGeneration,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'delete': delete,
+    if (appendOffset != null) 'appendOffset': appendOffset,
+    if (payloadSha256 != null) 'payloadSha256': payloadSha256,
   };
 
   factory DriveOperationRecord.fromJson(Map<String, Object?> json) {
@@ -83,7 +108,12 @@ final class DriveOperationRecord {
     }
     final bytes = Uint8List.fromList(base64Decode(encodedBytes));
     final sha = json['sha256']! as String;
-    if (cryptoSha256(bytes) != sha) {
+    final appendOffset = (json['appendOffset'] as num?)?.toInt();
+    final payloadSha256 = json['payloadSha256'] as String?;
+    // A suffix operation's bytes are the tail, not the full content — the
+    // integrity check covers the payload it actually stores.
+    final expected = appendOffset == null ? sha : (payloadSha256 ?? sha);
+    if (cryptoSha256(bytes) != expected) {
       throw const FormatException('pending drive operation hash mismatch');
     }
     return DriveOperationRecord(
@@ -97,6 +127,8 @@ final class DriveOperationRecord {
       authGeneration: json['authGeneration']! as int,
       createdAt: DateTime.parse(json['createdAt']! as String).toUtc(),
       delete: json['delete']! as bool,
+      appendOffset: appendOffset,
+      payloadSha256: payloadSha256,
     );
   }
 }
