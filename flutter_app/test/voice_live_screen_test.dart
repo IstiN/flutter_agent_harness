@@ -63,6 +63,9 @@ final class _FakeChat implements VoiceChatBridge {
   Stream<String> get assistantTextDeltas => deltas.stream;
 
   @override
+  Stream<void> get assistantTurnCompletes => const Stream<void>.empty();
+
+  @override
   void steerUserText(String text) {}
 }
 
@@ -134,6 +137,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(fa_ui.FaVoiceLiveOverlay), findsOneWidget);
     expect(find.text('Listening…'), findsOneWidget);
+
+    // Manager bookkeeping (lazy names/previews) must not tear down live
+    // voice while the agent is still answering.
+    manager.notifySessionListeners();
+    await tester.pump();
+    expect(service.isActive, isTrue);
+    expect(find.byType(fa_ui.FaVoiceLiveOverlay), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('voice-live-close')));
     await tester.pump();

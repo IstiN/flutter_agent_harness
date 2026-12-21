@@ -68,6 +68,9 @@ final class _FakeChat implements VoiceChatBridge {
   Stream<String> get assistantTextDeltas => deltas.stream;
 
   @override
+  Stream<void> get assistantTurnCompletes => const Stream<void>.empty();
+
+  @override
   void steerUserText(String text) {}
 }
 

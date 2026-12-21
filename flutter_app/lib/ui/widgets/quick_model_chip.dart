@@ -175,6 +175,7 @@ MediaSlotProviderPickerPage quickModelPickerPage(
     // gh-2749: the host-only branded build preconfigures its single
     // provider, so the chat model picker goes straight to the model list.
     skipSingleProviderStep: true,
+    initialThinkingLevel: service.agent.state.model.thinkingLevel,
   );
 }
 
@@ -266,6 +267,7 @@ Future<void> _applyQuickModelChoice(
     baseUrl: override.baseUrl,
     apiKey: _resolveOverrideKey(registry, override),
     providerId: override.providerId,
+    thinkingLevel: override.thinkingLevel,
   );
   final agentConfig = agentConfigFrom(config);
   try {

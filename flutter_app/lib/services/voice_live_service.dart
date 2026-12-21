@@ -289,7 +289,12 @@ class VoiceLiveService extends ChangeNotifier {
           _error != null) {
         return;
       }
-      if (service?.agent.state.isStreaming == true) return;
+      if (service?.agent.state.isStreaming == true) {
+        // The agent is still producing text after the latest spoken
+        // sentence; keep waiting instead of dropping the auto-listen.
+        _scheduleAutoListen();
+        return;
+      }
       unawaited(_startRecording());
     });
   }

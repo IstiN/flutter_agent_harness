@@ -89,10 +89,14 @@ void main() {
     final bridge = AgentVoiceChatBridge(agent: agent, steer: (_) {});
     final deltas = <String>[];
     final sub = bridge.assistantTextDeltas.listen(deltas.add);
+    var completes = 0;
+    final doneSub = bridge.assistantTurnCompletes.listen((_) => completes++);
     await agent.prompt('go');
     await Future<void>.delayed(Duration.zero);
     expect(deltas, contains('hi'));
+    expect(completes, greaterThanOrEqualTo(1));
     await sub.cancel();
+    await doneSub.cancel();
     await bridge.dispose();
   });
 }

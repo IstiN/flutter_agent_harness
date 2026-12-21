@@ -23,3 +23,10 @@ issue: 2813
   card (with direct pickers, no implicit active-provider fallback), sniff
   speech MIME types so macOS/iOS AVPlayer plays streamed reply bytes, and
   collapse duplicate local session ids in the chat list.
+- fix(voice): keep the live overlay and TTS alive across session-manager
+  notifications (only a real session switch tears voice down), queue all
+  reply sentences so each one is spoken and flush the final fragment on
+  turn completion, retry auto-listen while the agent is still streaming,
+  persist thinking-level choices from the quick model chip, and send
+  explicit `reasoning_effort: none` to AIIN-compatible models when thinking
+  is off so they stop reasoning by default.

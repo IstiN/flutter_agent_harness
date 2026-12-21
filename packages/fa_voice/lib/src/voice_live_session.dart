@@ -64,6 +64,10 @@ abstract interface class VoiceChatBridge {
 
   /// Assistant text deltas from the active session.
   Stream<String> get assistantTextDeltas;
+
+  /// Completes once the active run's assistant text stream ended; the
+  /// session flushes any unterminated sentence chunk on it.
+  Stream<void> get assistantTurnCompletes;
 }
 
 /// Live voice session settings.
@@ -174,9 +178,11 @@ final class VoiceLiveSession {
       StreamController<VoiceLiveEvent>.broadcast(sync: true);
   StreamSubscription<VoiceAudioFrame>? _sourceSub;
   StreamSubscription<String>? _assistantSub;
+  StreamSubscription<void>? _assistantDoneSub;
   StreamSubscription<VoiceTurnEvent>? _turnSub;
   StreamIterator<Uint8List>? _ttsIterator;
   Future<void> _speakChain = Future<void>.value();
+  var _pendingSpeech = 0;
   var _started = false;
   var _generation = 0;
 
@@ -200,6 +206,9 @@ final class VoiceLiveSession {
       });
     }
     _assistantSub = chat.assistantTextDeltas.listen(_onAssistantDelta);
+    _assistantDoneSub = chat.assistantTurnCompletes.listen(
+      (_) => _flushPendingSpeech(),
+    );
     turn.startListening();
     if (input != null) await input.start();
   }
@@ -223,6 +232,7 @@ final class VoiceLiveSession {
   void interrupt() {
     if (!_started) return;
     _generation++;
+    _pendingSpeech = 0;
     _chunker.clear();
     unawaited(_cancelTts());
     unawaited(sink.clear());
@@ -239,9 +249,11 @@ final class VoiceLiveSession {
     if (input != null) await input.stop();
     await _sourceSub?.cancel();
     await _assistantSub?.cancel();
+    await _assistantDoneSub?.cancel();
     await _turnSub?.cancel();
     _sourceSub = null;
     _assistantSub = null;
+    _assistantDoneSub = null;
     _turnSub = null;
     await _cancelTts();
     turn.stop();
@@ -293,13 +305,29 @@ final class VoiceLiveSession {
     if (!_started || delta.isEmpty) return;
     _emit(VoiceLiveAssistantDeltaEvent(delta));
     final chunks = _chunker.add(delta);
-    final generation = _generation;
     for (final chunk in chunks) {
-      _speakChain = _speakChain.then((_) async {
-        if (!_isActive(generation)) return;
-        await _speakSentence(chunk, generation);
-      });
+      _enqueueSpeech(chunk);
     }
+  }
+
+  void _flushPendingSpeech() {
+    final rest = _chunker.flush();
+    if (rest != null) _enqueueSpeech(rest);
+  }
+
+  void _enqueueSpeech(String text) {
+    final generation = _generation;
+    _pendingSpeech++;
+    _speakChain = _speakChain.then((_) async {
+      try {
+        if (_isActive(generation)) await _speakSentence(text, generation);
+      } finally {
+        if (_pendingSpeech > 0) _pendingSpeech--;
+        if (_pendingSpeech == 0 && _isActive(generation)) {
+          turn.startListening();
+        }
+      }
+    });
   }
 
   Future<void> _speakSentence(String text, int generation) async {
@@ -322,11 +350,11 @@ final class VoiceLiveSession {
       await iterator.cancel();
       if (identical(_ttsIterator, iterator)) _ttsIterator = null;
     }
-    if (_isActive(generation)) turn.startListening();
   }
 
   void _onBargeInCancel() {
     _generation++;
+    _pendingSpeech = 0;
     _chunker.clear();
     unawaited(_cancelTts());
     unawaited(sink.clear());

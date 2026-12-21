@@ -88,9 +88,13 @@ final class FakeTts implements VoiceTtsClient {
 final class FakeChat implements VoiceChatBridge {
   final steered = <String>[];
   final controller = StreamController<String>();
+  final completes = StreamController<void>.broadcast(sync: true);
 
   @override
   Stream<String> get assistantTextDeltas => controller.stream;
+
+  @override
+  Stream<void> get assistantTurnCompletes => completes.stream;
 
   @override
   void steerUserText(String text) => steered.add(text);
@@ -314,4 +318,32 @@ void main() {
     await session.stop();
     await session.dispose();
   });
+  test(
+    'speaks every sentence and flushes the final fragment on completion',
+    () async {
+      final session = makeSession();
+      await session.start();
+      chat.controller.add('Привет! Я на связи');
+      await _flush();
+      expect(tts.calls, ['Привет!']);
+      tts.controllers[0].add(Uint8List.fromList([1]));
+      await tts.controllers[0].close();
+      await _flush();
+      expect(sink.played, [
+        [1],
+      ]);
+      chat.completes.add(null);
+      await _flush();
+      expect(tts.calls, ['Привет!', 'Я на связи']);
+      tts.controllers[1].add(Uint8List.fromList([2]));
+      await tts.controllers[1].close();
+      await _flush();
+      expect(sink.played, [
+        [1],
+        [2],
+      ]);
+      await session.stop();
+      await session.dispose();
+    },
+  );
 }

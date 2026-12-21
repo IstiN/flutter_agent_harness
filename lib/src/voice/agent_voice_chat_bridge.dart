@@ -38,11 +38,16 @@ final class AgentVoiceChatBridge implements VoiceChatBridge {
   final StreamController<String> _deltas = StreamController<String>.broadcast(
     sync: true,
   );
+  final StreamController<void> _turnCompletes =
+      StreamController<void>.broadcast(sync: true);
   late final void Function() _unsubscribe;
   var _disposed = false;
 
   @override
   Stream<String> get assistantTextDeltas => _deltas.stream;
+
+  @override
+  Stream<void> get assistantTurnCompletes => _turnCompletes.stream;
 
   @override
   void steerUserText(String text) {
@@ -58,6 +63,10 @@ final class AgentVoiceChatBridge implements VoiceChatBridge {
   }
 
   void _onEvent(AgentEvent event, CancelToken cancelToken) {
+    if (event is AgentEndEvent) {
+      if (!_turnCompletes.isClosed) _turnCompletes.add(null);
+      return;
+    }
     if (event is! MessageUpdateEvent) return;
     final inner = event.assistantMessageEvent;
     if (inner is TextDeltaEvent && inner.delta.isNotEmpty) {
@@ -71,5 +80,6 @@ final class AgentVoiceChatBridge implements VoiceChatBridge {
     _disposed = true;
     _unsubscribe();
     await _deltas.close();
+    await _turnCompletes.close();
   }
 }

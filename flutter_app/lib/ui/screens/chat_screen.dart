@@ -246,6 +246,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   late final fa_ui.FaChatSpeech _chatSpeech;
   late VoiceLiveService _voiceLive;
+  String? _voiceBoundSessionId;
 
   @override
   void initState() {
@@ -253,6 +254,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _voiceLive =
         widget.voiceLive ??
         VoiceLiveService(service: widget.service, asr: widget.asr);
+    _voiceBoundSessionId = widget.manager.activeId;
     widget.manager.addListener(_onManagerChanged);
     widget.service.chatImageNotice.addListener(_onImageNoticeChanged);
     _installAppLauncher();
@@ -319,7 +321,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _onManagerChanged() {
-    if (widget.manager.active == null) {
+    final active = widget.manager.active;
+    if (active == null) {
       // The active session was closed and none remain: create a fresh one so
       // the chat never points at a removed session.
       widget.manager.ensureActiveSession(
@@ -328,6 +331,12 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
+    // Only a real session switch may tear down live voice. The manager also
+    // notifies for lazy title/preview fills and listing refreshes during a
+    // run — those arrive while the agent is answering and must not cancel
+    // TTS or close the overlay.
+    if (active.id == _voiceBoundSessionId) return;
+    _voiceBoundSessionId = active.id;
     // Session switch: stop a voice session bound to the old service and
     // rebuild the controller over the new active one.
     unawaited(_voiceLive.stop());

@@ -1085,6 +1085,11 @@ bool _isGoogleModel(Model model) {
       model.baseUrl.contains('generativelanguage.googleapis.com');
 }
 
+/// AIIN models may reason by default; an explicit off must reach the wire.
+bool _isAiinModel(Model model) {
+  return model.provider == 'aiin' || model.baseUrl.contains('api.aiin.by');
+}
+
 /// Matches a 400 whose body rejects the request's content-block types —
 /// the text-only-endpoint shape (issue #42, z.ai glm-5.3:
 /// `messages.content.type is invalid, allowed values: ['text']`; other
@@ -1352,6 +1357,14 @@ void _applyReasoningParam(
       params['reasoning'] = {'effort': effort};
     } else {
       params['reasoning_effort'] = effort;
+    }
+  } else if (effort == null && _isAiinModel(model)) {
+    // AIN models think by default when no reasoning field is sent; explicit
+    // off sends "none" so the UI's off rung actually disables thinking.
+    if (compat.thinkingFormat == ThinkingFormat.openrouter) {
+      params['reasoning'] = {'effort': 'none'};
+    } else {
+      params['reasoning_effort'] = 'none';
     }
   }
 }
