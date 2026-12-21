@@ -229,7 +229,7 @@ void main() {
   );
 
   test(
-    'managed alias retries without a stale voice on 400 invalid argument',
+    'managed alias leaves voice empty even with a stale saved voice',
     () async {
       final env = MemoryExecutionEnv();
       final wav = Uint8List.fromList([
@@ -254,13 +254,6 @@ void main() {
       final client = http_testing.MockClient((request) async {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         bodies.add(body);
-        if ((body['voice'] ?? '') == 'sarah') {
-          return http.Response(
-            '{"error":{"message":"HTTP 400: Request contains an invalid '
-            'argument.","code":400}}',
-            400,
-          );
-        }
         return http.Response.bytes(wav, 200);
       });
       final store = MediaModelsStore.inMemory();
@@ -289,10 +282,9 @@ void main() {
       final chunks = await gateway.speakStream(text: 'Привет').toList();
       expect(chunks, hasLength(1));
       expect(chunks.single, wav);
-      expect(bodies, hasLength(2));
-      expect(bodies.first['voice'], 'sarah');
-      expect(bodies.last.containsKey('voice'), isFalse);
-      expect(bodies.last.containsKey('response_format'), isFalse);
+      expect(bodies, hasLength(1));
+      expect(bodies.single.containsKey('voice'), isFalse);
+      expect(bodies.single.containsKey('response_format'), isFalse);
     },
   );
 

@@ -223,11 +223,12 @@ final class MediaGateway {
     String usedModel,
     Map<String, Object?>? parameters,
   ) async {
-    final explicit = argument != null && argument.isNotEmpty ? argument : '';
+    // Managed alias: leave `voice` empty; the server routes the default
+    // voice for its upstream (a saved/argument voice may be invalid there).
     final response = await _postSpeech(
       endpoint,
       text,
-      explicit,
+      '',
       managed: true,
       model: usedModel,
       parameters: parameters,
@@ -237,7 +238,7 @@ final class MediaGateway {
       'speech',
       audio.extension,
       audio.bytes,
-      detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
+      detail: 'voice "auto"',
     );
   }
 
@@ -504,19 +505,19 @@ final class MediaGateway {
     // Ignore a saved OpenAI-style voice on the managed alias: the server
     // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
     // stale `alloy` is exactly what made the Gemini leg answer 400.
-    final configuredUsable =
-        configured != null &&
-            configured.isNotEmpty &&
-            configured.toLowerCase() != 'alloy'
-        ? configured
-        : null;
-    final usedVoice = _speechCacheVoice(
-      argument,
-      configured,
-      configuredUsable,
-      google,
-      managed,
-    );
+    // The managed alias routes server-side and its default voice depends on
+    // the upstream; a saved voice from another TTS model can be invalid, so
+    // the alias always goes voice-less (the server picks the default).
+    const String? configuredUsable = null;
+    final usedVoice = managed
+        ? null
+        : _speechCacheVoice(
+            argument,
+            configured,
+            configuredUsable,
+            google,
+            managed,
+          );
     final key = sha256
         .convert(
           utf8.encode(
@@ -549,7 +550,7 @@ final class MediaGateway {
     bool google,
     bool managed,
   ) => managed
-      ? (argument != null && argument.isNotEmpty ? argument : configuredUsable)
+      ? null
       : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
 
   Future<GeneratedMediaFile?> _readCachedSpeech(
@@ -688,14 +689,14 @@ final class MediaGateway {
     Map<String, Object?>? parameters,
   }) async {
     final client = _httpClient ?? http.Client();
-    Future<http.Response> post(String format, {bool includeVoice = true}) {
+    Future<http.Response> post(String format) {
       final payload = <String, Object?>{
         ...?parameters,
         'model': model ?? endpoint.modelId,
         'input': text,
       };
       if (managed) {
-        if (includeVoice && voice.isNotEmpty) payload['voice'] = voice;
+        // Leave voice empty for the managed alias: server-side default.
       } else {
         payload['voice'] = voice;
         payload['response_format'] = format;
@@ -713,17 +714,7 @@ final class MediaGateway {
     final http.Response response;
     try {
       if (managed) {
-        var managedResponse = await post('');
-        // A voice saved for a previous TTS model (e.g. an ElevenLabs
-        // `sarah`) is not valid for the alias's current upstream and the
-        // server answers 400 "Request contains an invalid argument": retry
-        // with the server-routed default voice.
-        if (managedResponse.statusCode == 400 &&
-            voice.isNotEmpty &&
-            managedResponse.body.toLowerCase().contains('invalid argument')) {
-          managedResponse = await post('', includeVoice: false);
-        }
-        response = managedResponse;
+        response = await post('');
       } else {
         final preferred = parameters?['response_format']?.toString() ?? 'mp3';
         final formats = <String>[

@@ -142,3 +142,6 @@ issue: 2813
   default voice when the saved TTS voice is stale from a previous model
   (e.g. ElevenLabs `sarah` -> provider 400 "Request contains an invalid
   argument"); verified against `aiin/aiin_speech` directly.
+- fix(voice): the managed `ain_speech` alias always leaves `voice` empty
+  (server-routed default) — saved/argument voices from other TTS models are
+  not sent, so a stale `sarah` can no longer cause a 400.

@@ -1306,6 +1306,6 @@ void main() {
     ).speak(text: 'hello', voice: 'Kore');
     expect(audio.path, startsWith('generated/speech-'));
     expect(audio.path, endsWith('.mp3'));
-    expect(audio.detail, contains('Kore'));
+    expect(audio.detail, contains('auto'));
   });
 }
