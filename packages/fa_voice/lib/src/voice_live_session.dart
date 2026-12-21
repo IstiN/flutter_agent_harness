@@ -507,7 +507,7 @@ final class VoiceLiveSession {
     if (_speechSeq == 0 &&
         config.minFirstChunkChars > 0 &&
         chunk.length < config.minFirstChunkChars &&
-        (chunk.endsWith('!') || chunk.endsWith('?'))) {
+        (chunk.contains('!') || chunk.contains('?'))) {
       _heldFirstChunk = chunk;
       return;
     }
