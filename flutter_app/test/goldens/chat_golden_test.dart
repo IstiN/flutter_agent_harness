@@ -500,7 +500,26 @@ void main() {
       });
       expect(find.byType(SandboxAudioPlayer), findsOneWidget);
       expect(find.byType(SandboxVideoPlayer), findsOneWidget);
-      expect(find.text('0:00 / 0:07'), findsOneWidget);
+      // Both players render their own 'm:ss / m:ss' readout
+      // (media_player.dart: the audio tile carries the same position Text
+      // as the video one), and both fakes are fixed 0:07 — so the same
+      // text exists twice on this frame. Assert each player's OWN label;
+      // a repo-wide findsOneWidget went stale when the audio readout
+      // landed and red the golden-regen capture at exactly this line.
+      expect(
+        find.descendant(
+          of: find.byType(SandboxAudioPlayer),
+          matching: find.text('0:00 / 0:07'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(SandboxVideoPlayer),
+          matching: find.text('0:00 / 0:07'),
+        ),
+        findsOneWidget,
+      );
       // The players are deterministic fakes (paused at 0:00) — the only
       // capture hazard on this tile was the composer caret's blink phase
       // (issue #2160); kill it before the snapshot.

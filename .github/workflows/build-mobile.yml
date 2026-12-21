@@ -353,6 +353,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gh-2816: the store-listing images are Git LFS-tracked
+          # (.gitattributes: flutter_app/fastlane/**/*.png) — the default
+          # checkout leaves pointer text where each PNG should be and the
+          # play_store lane dies at edits.images.upload with HTTP 400
+          # INVALID_ARGUMENT "Image type invalid". The lane's own
+          # PlayListingSync gate (gh-2816) reds LOCALLY on pointers, so
+          # the checkout must actually fetch the LFS bytes.
+          lfs: true
 
       - name: Setup Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
