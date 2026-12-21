@@ -63,9 +63,12 @@ List<ChatListEntry> _visibleConversationEntries(ChatListController controller) {
   final localSessionIds = {
     for (final entry in controller.localEntries) entry.id.value,
   };
+  final seen = <String>{};
   return [
     for (final entry in controller.visibleEntries)
-      if (!_isSubagentWithLiveParent(localSessionIds, entry)) entry,
+      if (!_isSubagentWithLiveParent(localSessionIds, entry) &&
+          seen.add(entry.id.canonical))
+        entry,
   ];
 }
 

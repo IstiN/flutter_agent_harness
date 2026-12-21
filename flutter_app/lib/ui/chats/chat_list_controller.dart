@@ -363,14 +363,17 @@ final class ChatListController extends ChangeNotifier {
       _pinStore.setPinned(entry.id, !entry.pinned);
 
   List<ChatListEntry> get _entries {
-    final result = <ChatListEntry>[
-      for (final entry in _localEntries) _effectiveLocal(entry),
-      for (final item in _networkItems)
-        _effectiveNetwork(
-          item.toEntry(networkName: _networkNames[item.networkId]),
-        ),
-    ];
-    return result;
+    final byId = <String, ChatListEntry>{};
+    for (final entry in _localEntries) {
+      byId.putIfAbsent(entry.id.canonical, () => _effectiveLocal(entry));
+    }
+    for (final item in _networkItems) {
+      final entry = _effectiveNetwork(
+        item.toEntry(networkName: _networkNames[item.networkId]),
+      );
+      byId.putIfAbsent(entry.id.canonical, () => entry);
+    }
+    return byId.values.toList();
   }
 
   /// Local session sources can surface the same id from more than one
