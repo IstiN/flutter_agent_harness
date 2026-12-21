@@ -105,6 +105,11 @@ typedef FaSpeechStopper = Future<void> Function();
 /// Launches a js mini-app referenced by a tool result (fa-only feature).
 typedef FaChatAppLauncher = void Function(BuildContext context, String appId);
 
+/// Opens a subagent's chat by its id/display name (the picker's row flow).
+/// Null hides the "open subagent" chips on task tool tiles.
+typedef FaChatSubagentOpener =
+    Future<void> Function(BuildContext context, String subagentId);
+
 /// One OS drop delivered to the chat surface (issue #465). [files] are
 /// filesystem paths or in-memory items to stage as attachments; [rawText]
 /// carries the drag's text payload when the platform exposes one (Linux
@@ -203,8 +208,7 @@ abstract final class FaChatHost {
 
   /// Saves a chat media asset (image/video) bytes under [name]; null hides
   /// the download icon in the message action row.
-  static Future<bool> Function(String name, Uint8List bytes)?
-  mediaDownloader;
+  static Future<bool> Function(String name, Uint8List bytes)? mediaDownloader;
 
   /// Playback override for synthesized speech bytes (tests/goldens); null
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
@@ -238,6 +242,11 @@ abstract final class FaChatHost {
 
   /// Mini-app launcher for js-app tool results; null hides the affordance.
   static FaChatAppLauncher? appLauncher;
+
+  /// Subagent chat opener for `task*` tool results: the tile renders one
+  /// jump chip per subagent id it finds (`agent://<id>`, `id: <id>`, the
+  /// batch headings, `child "<id>"`); null hides the chips.
+  static FaChatSubagentOpener? subagentOpener;
 
   /// The Navigator key of the Apps section on wide screens. Set by the
   /// host's wide layout shell and cleared on dispose. `pushJsApp` reveals

@@ -1235,6 +1235,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
     FaChatHost.onFilesPanelChanged = _onChatFilesPanelChanged;
+    // `task*` tool tiles get a jump chip per subagent they name.
+    FaChatHost.subagentOpener = (context, id) => openSubagentById(id);
   }
 
   @override
@@ -1420,6 +1422,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     }
     if (FaChatHost.onFilesPanelChanged == _onChatFilesPanelChanged) {
       FaChatHost.onFilesPanelChanged = null;
+    }
+    if (FaChatHost.subagentOpener != null) {
+      FaChatHost.subagentOpener = null;
     }
     super.dispose();
   }
