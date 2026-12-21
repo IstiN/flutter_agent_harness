@@ -175,7 +175,77 @@ class ChatMessageTile extends StatelessWidget {
     if (message.role == 'user') return _textBubble(context, isUser: true);
     if (message.role == 'assistant') return _textBubble(context, isUser: false);
     if (message.role == 'thinking') return _thinkingTile(context);
+    if (message.role == 'voiceCall') return _voiceCallTile(context);
     return _toolOrSystemTile(context);
+  }
+
+  Widget _voiceCallTile(BuildContext context) {
+    final theme = Theme.of(context);
+    final card = message.data is FaVoiceCallCard
+        ? message.data as FaVoiceCallCard
+        : null;
+    final title = card?.title ?? message.content;
+    final duration = card?.duration ?? Duration.zero;
+    final transcript = card?.transcript ?? const <FaVoiceCallTurn>[];
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60);
+    final durationLabel =
+        '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.graphic_eq_rounded, size: 16, color: muted),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '$title · $durationLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.thumb_up_alt_outlined, size: 13, color: muted),
+              const SizedBox(width: 4),
+              Icon(Icons.thumb_down_alt_outlined, size: 13, color: muted),
+            ],
+          ),
+          if (transcript.isNotEmpty)
+            Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                dense: true,
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(left: 22, right: 22),
+                title: Text(
+                  'Transcript',
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                ),
+                children: [
+                  for (final turn in transcript)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '${turn.role == 'user' ? 'You' : 'Fa'}: ${turn.text}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   List<String>? get _systemNotices {

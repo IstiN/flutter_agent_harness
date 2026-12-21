@@ -17,6 +17,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
+import 'package:fa_ui/fa_ui.dart'
+    show FaChatMessage, FaVoiceCallCard, FaVoiceCallTurn;
 import 'agent_service.dart';
 
 extension AgentServiceInbox on AgentService {
@@ -302,6 +304,90 @@ extension AgentServiceInbox on AgentService {
       'the user only hears your answer if it is sent back to $fromId; a '
       'normal chat reply is not delivered to it.',
     );
+  }
+
+  /// Custom-record type for persisted voice-call history cards.
+  static const String voiceCallRecordType = 'voice_call';
+
+  /// Builds the chat row for a persisted or live voice call.
+  static FaChatMessage voiceCallMessage({
+    required String title,
+    required Duration duration,
+    required List<({String role, String text})> transcript,
+  }) => FaChatMessage(
+    role: 'voiceCall',
+    content: title,
+    data: FaVoiceCallCard(
+      title: title,
+      duration: duration,
+      transcript: [
+        for (final turn in transcript)
+          FaVoiceCallTurn(role: turn.role, text: turn.text),
+      ],
+    ),
+  );
+
+  /// Appends a voice-call summary row to the active chat and persists it as
+  /// a `voice_call` custom record (replayed on session load).
+  Future<void> recordVoiceCall({
+    required String title,
+    required Duration duration,
+    required List<({String role, String text})> transcript,
+  }) async {
+    messages.add(
+      voiceCallMessage(
+        title: title,
+        duration: duration,
+        transcript: transcript,
+      ),
+    );
+    notify();
+    final s = session;
+    if (s == null) return;
+    await s.appendCustomEntry(
+      customType: voiceCallRecordType,
+      data: {
+        'title': title,
+        'durationMs': duration.inMilliseconds,
+        'transcript': [
+          for (final turn in transcript) {'role': turn.role, 'text': turn.text},
+        ],
+      },
+    );
+  }
+
+  /// Rebuilds voice-call history rows from the active branch's custom records.
+  Future<List<FaChatMessage>> voiceCallRowsFromSession(Session s) async {
+    final branch = await s.getBranch();
+    final rows = <FaChatMessage>[];
+    for (final record in branch) {
+      if (record is! CustomRecord || record.customType != voiceCallRecordType) {
+        continue;
+      }
+      final data = record.data;
+      if (data is! Map) continue;
+      final title = (data['title'] ?? 'Voice call').toString();
+      final durationMs = (data['durationMs'] as num?)?.toInt() ?? 0;
+      final transcript = <({String role, String text})>[];
+      final rawTurns = data['transcript'];
+      if (rawTurns is List) {
+        for (final raw in rawTurns) {
+          if (raw is! Map) continue;
+          transcript.add((
+            role: (raw['role'] ?? 'user').toString(),
+            text: (raw['text'] ?? '').toString(),
+          ));
+        }
+      }
+      rows.add(
+        voiceCallMessage(
+          title: title,
+          duration: Duration(milliseconds: durationMs),
+          transcript: transcript,
+        ),
+      );
+    }
+    return rows;
   }
 
   /// The main agent's inbox as steering messages: each pending fabric

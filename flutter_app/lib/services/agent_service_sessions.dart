@@ -559,6 +559,9 @@ extension AgentServiceSessions on AgentService {
       rebuilt.insert(at, marker);
       dynamicMessages.byId(marker.data?.toString() ?? '')?.markerIndex = at;
     }
+    // Voice-call history cards ride the end of the restored transcript
+    // (their custom records carry no message index).
+    rebuilt.addAll(await voiceCallRowsFromSession(session));
     messages
       ..clear()
       ..addAll(rebuilt);

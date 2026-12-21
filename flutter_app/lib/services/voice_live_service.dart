@@ -502,6 +502,7 @@ class VoiceLiveService extends ChangeNotifier {
     _autoListenTimer = null;
     _callTimer?.cancel();
     _callTimer = null;
+    final callStartedAt = _callStartedAt;
     _callStartedAt = null;
     _pendingAudioBytes = null;
     _pendingAudioFilename = null;
@@ -527,7 +528,82 @@ class VoiceLiveService extends ChangeNotifier {
     await events?.cancel();
     await session?.dispose();
     if (bridge != null) await bridge.dispose();
+    if (service != null &&
+        subagent != null &&
+        callStartedAt != null &&
+        _callElapsedAt(callStartedAt) >= const Duration(seconds: 1)) {
+      final turns = _voiceCallTranscript(subagent);
+      if (turns.isNotEmpty) {
+        String? title;
+        for (final turn in turns) {
+          if (turn.role == 'user' && turn.text.trim().isNotEmpty) {
+            title = _oneLine(turn.text, 80);
+            break;
+          }
+        }
+        unawaited(
+          service!
+              .recordVoiceCall(
+                title: title ?? 'Voice call',
+                duration: _callElapsedAt(callStartedAt),
+                transcript: turns,
+              )
+              .catchError((Object error) {
+                debugPrint('[voice] call history record failed: $error');
+              }),
+        );
+      }
+    }
     subagent?.dispose();
+  }
+
+  static Duration _callElapsedAt(DateTime startedAt) =>
+      DateTime.now().difference(startedAt);
+
+  static List<({String role, String text})> _voiceCallTranscript(
+    VoiceChatSubagent subagent,
+  ) {
+    final turns = <({String role, String text})>[];
+    for (final message in subagent.agent.state.messages) {
+      if (message is UserMessage) {
+        final text = _messageText(message.content);
+        if (text.isEmpty || text.startsWith('[agent message')) continue;
+        final cleaned = text
+            .replaceAll(RegExp(r'^\[voice message\]\s*'), '')
+            .replaceAll(voiceLiveControlInstruction, '')
+            .replaceAll(voiceEndCallTag, '')
+            .trim();
+        if (cleaned.isNotEmpty) turns.add((role: 'user', text: cleaned));
+      } else if (message is AssistantMessage) {
+        final text = message.content
+            .whereType<TextContent>()
+            .map((block) => block.text)
+            .join(' ')
+            .replaceAll(voiceEndCallTag, '')
+            .trim();
+        if (text.isNotEmpty) turns.add((role: 'assistant', text: text));
+      }
+    }
+    return turns;
+  }
+
+  static String _messageText(Object content) {
+    if (content is String) return content.trim();
+    if (content is List<ContentBlock>) {
+      return content
+          .whereType<TextContent>()
+          .map((block) => block.text)
+          .join(' ')
+          .trim();
+    }
+    return '';
+  }
+
+  static String _oneLine(String text, int maxChars) {
+    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.length <= maxChars
+        ? flat
+        : '${flat.substring(0, maxChars - 1)}…';
   }
 
   static String _audioMimeTypeForFilename(String filename) {

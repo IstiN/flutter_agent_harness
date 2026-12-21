@@ -159,3 +159,7 @@ issue: 2813
   the 4-sentence reply in the 21:04 log fired 4 parallel AIIN `ain_speech`
   requests, contended, and pushed first audio to 29 s (queue waits 29/42/54/59 s);
   with the cap the first two start together and the rest follow in order.
+- feat(voice): finished live calls append a Grok-style `voiceCall` row to
+  the chat history (waveform icon, title from the first user utterance,
+  duration, expandable transcript); stored as a `voice_call` custom record
+  and replayed on session load.

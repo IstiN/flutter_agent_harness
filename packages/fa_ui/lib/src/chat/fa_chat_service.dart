@@ -111,6 +111,36 @@ final class FaChatMessage {
   final FaChatDeliveryStatus? deliveryStatus;
 }
 
+/// One spoken turn stored in a voice-call history card.
+final class FaVoiceCallTurn {
+  const FaVoiceCallTurn({required this.role, required this.text});
+
+  /// `user` or `assistant`.
+  final String role;
+
+  /// Spoken text.
+  final String text;
+}
+
+/// Payload of a `voiceCall`-role [FaChatMessage]: what the call was about,
+/// how long it lasted, and the spoken transcript.
+final class FaVoiceCallCard {
+  const FaVoiceCallCard({
+    required this.title,
+    required this.duration,
+    this.transcript = const [],
+  });
+
+  /// Short call title (the first user utterance, trimmed).
+  final String title;
+
+  /// Call duration.
+  final Duration duration;
+
+  /// Spoken turns, oldest first.
+  final List<FaVoiceCallTurn> transcript;
+}
+
 /// One attachment of a user message: [bytes] when the record carries the
 /// inline image part, plus the sandbox [path] it was staged under
 /// (`uploads/…`, null for bytes sent without a path — in-app screenshots).
