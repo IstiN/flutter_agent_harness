@@ -270,6 +270,10 @@ Future<void> _applyQuickModelChoice(
     thinkingLevel: override.thinkingLevel,
   );
   final agentConfig = agentConfigFrom(config);
+  debugPrint(
+    '[fah] quick model apply: model=${agentConfig.modelId} '
+    'thinkingLevel=${agentConfig.thinkingLevel ?? 'off'}',
+  );
   try {
     await service.reconfigure(agentConfig);
   } on ProviderConnectionException catch (error) {

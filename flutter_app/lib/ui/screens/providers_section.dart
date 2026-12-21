@@ -90,6 +90,7 @@ class DefaultChatModelSection extends StatelessWidget {
     debugPrint(
       '[fah] default chat model apply: kind=${config.providerKind} '
       'model=${config.modelId} baseUrl=${config.baseUrl} '
+      'thinkingLevel=${config.thinkingLevel ?? 'off'} '
       'key.len=${config.apiKey.length}',
     );
     await service.reconfigure(config);

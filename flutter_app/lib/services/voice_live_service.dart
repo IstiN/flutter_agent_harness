@@ -161,11 +161,17 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _beginSession(VoiceChatBridge chat) async {
+    final model = service?.agent.state.model;
+    debugPrint(
+      '[voice] begin model=${model?.id} provider=${model?.provider} '
+      'thinking=${model?.thinkingLevel ?? 'off'} reasoning=${model?.reasoning}',
+    );
     final session = VoiceLiveSession(
       sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts: _ttsOverride ?? _GatewayVoiceTts(service!),
       chat: chat,
+      config: VoiceLiveConfig(logger: debugPrint),
     );
     _session = session;
     _events = session.events.listen(_onEvent);
@@ -219,6 +225,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   Future<void> _finishRecording() async {
     if (!_recording) return;
+    final recordWatch = Stopwatch()..start();
     _recording = false;
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
@@ -227,6 +234,10 @@ class VoiceLiveService extends ChangeNotifier {
       final recording = await _asr.stopRecording();
       final bytes = await _asr.readRecording(recording.path);
       final filename = recording.path.split(RegExp(r'[/\\]')).last;
+      debugPrint(
+        '[voice] record done ms=${recordWatch.elapsedMilliseconds} '
+        'bytes=${bytes.length} file=$filename',
+      );
       final session = _session;
       if (session == null || !_active) return;
       _state = VoiceTurnState.thinking;
@@ -423,13 +434,20 @@ final class _GatewayVoiceStt implements VoiceSttClient {
     String? language,
     String? filename,
   }) async {
+    final watch = Stopwatch()..start();
     final transcriber = await service.resolveAsrTranscriber();
     if (transcriber == null) throw StateError(asrNoEndpointMessage);
-    return transcriber.transcribe(
+    debugPrint('[voice] stt request bytes=${wav.length}');
+    final text = await transcriber.transcribe(
       bytes: wav,
       filename: filename ?? 'utterance.wav',
       language: language,
     );
+    debugPrint(
+      '[voice] stt response ms=${watch.elapsedMilliseconds} '
+      'chars=${text.length}',
+    );
+    return text;
   }
 }
 
@@ -445,7 +463,13 @@ final class _GatewayVoiceTts implements VoiceTtsClient {
     if (gateway == null) {
       throw StateError('No TTS model is configured for voice mode.');
     }
+    final watch = Stopwatch()..start();
+    debugPrint('[voice] tts request chars=${text.length}');
     final file = await gateway.speakCached(text: text, voice: voice);
+    debugPrint(
+      '[voice] tts response ms=${watch.elapsedMilliseconds} '
+      'bytes=${file.bytes.length} detail=${file.detail}',
+    );
     yield file.bytes;
   }
 }
@@ -453,8 +477,15 @@ final class _GatewayVoiceTts implements VoiceTtsClient {
 /// Sink that serializes sentence playback through [FaChatHost].
 final class _FlutterVoiceAudioSink implements VoiceAudioSink {
   @override
-  Future<void> play(Uint8List pcm16) =>
-      FaChatHost.playSpeechAndWait(pcm16, owner: this);
+  Future<void> play(Uint8List pcm16) async {
+    final watch = Stopwatch()..start();
+    debugPrint('[voice] audio play bytes=${pcm16.length}');
+    await FaChatHost.playSpeechAndWait(pcm16, owner: this);
+    debugPrint(
+      '[voice] audio done ms=${watch.elapsedMilliseconds} '
+      'bytes=${pcm16.length}',
+    );
+  }
 
   @override
   Future<void> clear() => FaChatHost.stopSpeech();

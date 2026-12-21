@@ -35,3 +35,8 @@ issue: 2813
   transcripts (`<|speaker:0|> [noise]` never steers the agent), and restore
   the saved `thinkingLevel` on boot so the model picker rung really applies
   to the next call.
+- chore(voice): add millisecond timing logs across the live pipeline (record,
+  STT, first assistant delta, TTS enqueue/request/response, play start/done,
+  audio set_source/resume) and log the effective model thinking/reasoning
+  state on reconfigure and session start, so the end-to-end voice latency
+  budget and thinking-off resolution are visible in the console.

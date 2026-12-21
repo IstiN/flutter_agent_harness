@@ -74,7 +74,10 @@ abstract interface class VoiceChatBridge {
 /// Live voice session settings.
 final class VoiceLiveConfig {
   /// Creates session config.
-  const VoiceLiveConfig({this.language, this.voice});
+  const VoiceLiveConfig({this.language, this.voice, this.logger});
+
+  /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
+  final void Function(String message)? logger;
 
   /// Optional STT language hint.
   final String? language;
@@ -185,6 +188,9 @@ final class VoiceLiveSession {
   Future<void> _speakChain = Future<void>.value();
   var _pendingSpeech = 0;
   var _started = false;
+  final Stopwatch _turnWatch = Stopwatch();
+  var _sawDelta = false;
+  var _speechSeq = 0;
   var _generation = 0;
 
   /// Broadcast stream of session events.
@@ -194,9 +200,12 @@ final class VoiceLiveSession {
   bool get isRunning => _started;
 
   /// Starts capture, turn processing and assistant consumption.
+  void _log(String message) => config.logger?.call('[voice] $message');
+
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    _log('session start');
     _generation++;
     turn.addCancelListener(_onBargeInCancel);
     _turnSub = turn.events.listen(_onTurnEvent);
@@ -259,6 +268,7 @@ final class VoiceLiveSession {
     await _cancelTts();
     turn.stop();
     await sink.clear();
+    _log('session stop');
   }
 
   void _onTurnEvent(VoiceTurnEvent event) {
@@ -282,6 +292,8 @@ final class VoiceLiveSession {
     int generation, {
     String? filename,
   }) async {
+    final sttWatch = Stopwatch()..start();
+    _log('stt start bytes=${wav.length}');
     try {
       final raw = await stt.transcribe(
         wav,
@@ -290,12 +302,21 @@ final class VoiceLiveSession {
       );
       if (!_isActive(generation)) return;
       final text = sanitizeVoiceTranscript(raw);
+      _log(
+        'stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length} '
+        'textLen=${text.length}',
+      );
       if (text.isEmpty) {
         _emit(const VoiceLiveTranscriptEvent(''));
         turn.startListening();
         return;
       }
       _emit(VoiceLiveTranscriptEvent(text));
+      _turnWatch
+        ..reset()
+        ..start();
+      _sawDelta = false;
+      _log('steer text="$text"');
       chat.steerUserText(text);
     } on Object catch (error) {
       if (!_isActive(generation)) return;
@@ -306,6 +327,13 @@ final class VoiceLiveSession {
 
   void _onAssistantDelta(String delta) {
     if (!_started || delta.isEmpty) return;
+    if (!_sawDelta) {
+      _sawDelta = true;
+      _log(
+        'assistant first delta after steer '
+        'ms=${_turnWatch.elapsedMilliseconds} chars=${delta.length}',
+      );
+    }
     _emit(VoiceLiveAssistantDeltaEvent(delta));
     final chunks = _chunker.add(delta);
     for (final chunk in chunks) {
@@ -320,6 +348,9 @@ final class VoiceLiveSession {
 
   void _enqueueSpeech(String text) {
     final generation = _generation;
+    final seq = ++_speechSeq;
+    final enqueuedAt = DateTime.now();
+    _log('tts enqueue #$seq chars=${text.length} text="$text"');
     // Start synthesis immediately: sentence N+1 is generated while
     // sentence N is still playing; playback below stays strictly ordered
     // and still streams each sentence's chunks as they arrive.
@@ -333,14 +364,28 @@ final class VoiceLiveSession {
       try {
         if (!_isActive(generation)) return;
         final first = await firstChunk;
+        final firstMs = DateTime.now().difference(enqueuedAt).inMilliseconds;
         if (!_isActive(generation)) return;
         if (first is! bool) {
           _emitTtsError(generation, first);
           return;
         }
-        if (!first) return;
+        if (!first) {
+          _log('tts empty #$seq after_ms=$firstMs');
+          return;
+        }
+        _log('tts first chunk #$seq after_ms=$firstMs');
         turn.markSpeaking();
+        final playStarted = DateTime.now();
+        _log(
+          'play start #$seq queue_wait_ms='
+          '${playStarted.difference(enqueuedAt).inMilliseconds}',
+        );
         await sink.play(iterator.current);
+        _log(
+          'play done #$seq ms='
+          '${DateTime.now().difference(playStarted).inMilliseconds}',
+        );
         while (true) {
           final next = await _nextChunk(iterator);
           if (!_isActive(generation)) break;
@@ -376,6 +421,7 @@ final class VoiceLiveSession {
 
   void _emitTtsError(int generation, Object error) {
     if (_isActive(generation)) {
+      _log('tts error: $error');
       _emit(VoiceLiveErrorEvent('TTS failed: $error'));
     }
   }

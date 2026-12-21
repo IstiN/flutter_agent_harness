@@ -110,17 +110,33 @@ final class FaSpeechPlayback {
     final done = Completer<void>();
     _playDone = done;
     activeOwner.value = owner;
+    final sw = Stopwatch()..start();
     try {
       await _player.setSource(
         BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
       );
+    } on Object {
+      _completePlayback();
+      if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      rethrow;
+    }
+    final setMs = sw.elapsedMilliseconds;
+    try {
       await _player.resume();
     } on Object {
       _completePlayback();
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
     }
+    debugPrint(
+      '[speech] audio_start set_source_ms=$setMs '
+      'resume_ms=${sw.elapsedMilliseconds - setMs} '
+      'bytes=${bytes.length}',
+    );
     await done.future;
+    debugPrint(
+      '[speech] done elapsed_ms=${sw.elapsedMilliseconds} bytes=${bytes.length}',
+    );
   }
 
   /// Stops the current speech utterance (no-op when idle) and clears the
