@@ -325,6 +325,51 @@ void main() {
     });
   });
 
+  group('audio downgrade for text-only models', () {
+    final textOnly = Model(
+      id: 'ain/ain_flash',
+      api: 'openai-completions',
+      provider: 'openrouter',
+      baseUrl: 'https://api.aiin.by/v1',
+      input: const ['text'],
+      contextWindow: 128000,
+      maxTokens: 16384,
+    );
+    UserMessage voiceTurn() => UserMessage(
+      content: const [
+        TextContent(text: '[voice message]'),
+        AudioContent(data: 'AAAA', mimeType: 'audio/mp4'),
+      ],
+      timestamp: DateTime.utc(2026),
+    );
+
+    test('replaces audio with a placeholder for a text-only model', () {
+      final out = downgradeUnsupportedAudio([voiceTurn()], textOnly);
+      final blocks = (out.single as UserMessage).content as List<ContentBlock>;
+      expect(blocks.whereType<AudioContent>(), isEmpty);
+      expect(
+        blocks.whereType<TextContent>().map((b) => b.text),
+        contains(nonVisionUserAudioPlaceholder),
+      );
+      expect(messagesContainAudio(out), isFalse);
+    });
+
+    test('keeps audio for an audio-capable model', () {
+      final audioModel = Model(
+        id: 'google/gemini-3.1-flash-lite',
+        api: 'openai-completions',
+        provider: 'openrouter',
+        baseUrl: 'https://api.aiin.by/v1',
+        input: const ['text', 'image', 'audio'],
+        contextWindow: 128000,
+        maxTokens: 16384,
+      );
+      final out = downgradeUnsupportedAudio([voiceTurn()], audioModel);
+      final blocks = (out.single as UserMessage).content as List<ContentBlock>;
+      expect(blocks.whereType<AudioContent>(), hasLength(1));
+    });
+  });
+
   group('vision-model no-op fast path (gh-2007 review thread 4)', () {
     // The hottest path in the library: every request of an
     // image-capable/video-incapable model (today's whole roster) with no

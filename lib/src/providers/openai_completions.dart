@@ -265,13 +265,19 @@ final class _OpenAICompletionsSession {
     try {
       response = await _startRequest();
     } on ProviderHttpError catch (error) {
-      if (!_isImageContentRejection(error) ||
-          !messagesContainImages(context.messages)) {
+      if (_isAudioContentRejection(error) &&
+          messagesContainAudio(context.messages)) {
+        response = await _startRequest(
+          messages: downgradeAllAudio(context.messages),
+        );
+      } else if (_isImageContentRejection(error) &&
+          messagesContainImages(context.messages)) {
+        response = await _startRequest(
+          messages: downgradeAllImages(context.messages),
+        );
+      } else {
         rethrow;
       }
-      response = await _startRequest(
-        messages: downgradeAllImages(context.messages),
-      );
     }
     await _consumeSse(response);
     _finish();
@@ -1103,6 +1109,16 @@ final _imageContentRejection = RegExp(
   caseSensitive: false,
 );
 
+/// Whether [error] is a provider rejection of audio content parts (a
+/// text-only endpoint refusing a request whose transcript carries audio).
+bool _isAudioContentRejection(ProviderHttpError error) {
+  final body = error.body.toLowerCase();
+  return error.statusCode >= 400 &&
+      (body.contains('input audio') ||
+          body.contains('audio input') ||
+          body.contains('support audio'));
+}
+
 bool _isImageContentRejection(ProviderHttpError error) {
   return error.statusCode == 400 && _imageContentRejection.hasMatch(error.body);
 }
@@ -1381,7 +1397,10 @@ List<Map<String, dynamic>> _convertMessages(
     params.add({'role': 'system', 'content': context.systemPrompt});
   }
 
-  final messages = downgradeUnsupportedImages(context.messages, model);
+  final messages = downgradeUnsupportedAudio(
+    downgradeUnsupportedImages(context.messages, model),
+    model,
+  );
   for (var i = 0; i < messages.length; i++) {
     final message = messages[i];
     if (message is UserMessage) {

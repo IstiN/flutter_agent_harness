@@ -59,6 +59,17 @@ const nonVisionUserVideoPlaceholder =
 const nonVisionToolVideoPlaceholder =
     '(tool video omitted: model does not support video)';
 
+/// Placeholder substituted for user-message audio when the target model has
+/// no `audio` input (e.g. a text-only chat model asked to continue a
+/// transcript that contains earlier voice messages).
+const nonVisionUserAudioPlaceholder =
+    '(voice message omitted: model does not support audio input)';
+
+/// Placeholder substituted for tool-result audio when the target model has
+/// no `audio` input.
+const nonVisionToolAudioPlaceholder =
+    '(tool audio omitted: model does not support audio input)';
+
 /// Placeholder substituted for user-message images after the backend
 /// rejected the request as undecodable (e.g. Gemini's 400 `Unable to
 /// process input image`): the retry tells the model WHY the image is gone
@@ -160,6 +171,86 @@ List<Message> downgradeUnsupportedImages(List<Message> messages, Model model) {
   );
   if (dropped > 0) textOnlyImageDropNotice?.call(dropped);
   return out;
+}
+
+/// Replaces audio blocks with the omission placeholders when [model] has no
+/// `audio` input modality. Without this, a text-only model asked to continue
+/// a session whose history contains voice messages sends `input_audio` and
+/// the provider rejects the whole request (OpenRouter 404 "No endpoints found
+/// that support input audio").
+List<Message> downgradeUnsupportedAudio(List<Message> messages, Model model) {
+  if (model.input.contains('audio')) return messages;
+  return _replaceAudio(messages);
+}
+
+/// Replaces EVERY audio block regardless of the model's declared modalities
+/// (provider-rejection retry path).
+List<Message> downgradeAllAudio(List<Message> messages) =>
+    _replaceAudio(messages);
+
+bool messagesContainAudio(List<Message> messages) {
+  for (final message in messages) {
+    if (message is UserMessage) {
+      final blocks = message.content;
+      if (blocks is List<ContentBlock> &&
+          blocks.any((b) => b is AudioContent)) {
+        return true;
+      }
+    } else if (message is ToolResultMessage &&
+        message.content.any((b) => b is AudioContent)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+List<Message> _replaceAudio(List<Message> messages) {
+  var replacedAny = false;
+  final out = <Message>[];
+  for (final message in messages) {
+    if (message is UserMessage && message.content is List<ContentBlock>) {
+      final blocks = message.content as List<ContentBlock>;
+      final next = <ContentBlock>[];
+      var replaced = false;
+      for (final block in blocks) {
+        if (block is AudioContent) {
+          next.add(const TextContent(text: nonVisionUserAudioPlaceholder));
+          replaced = true;
+        } else {
+          next.add(block);
+        }
+      }
+      replacedAny |= replaced;
+      out.add(
+        replaced
+            ? UserMessage(content: next, timestamp: message.timestamp)
+            : message,
+      );
+    } else if (message is ToolResultMessage &&
+        message.content.any((b) => b is AudioContent)) {
+      final next = <ContentBlock>[];
+      for (final block in message.content) {
+        if (block is AudioContent) {
+          next.add(const TextContent(text: nonVisionToolAudioPlaceholder));
+        } else {
+          next.add(block);
+        }
+      }
+      replacedAny = true;
+      out.add(
+        ToolResultMessage(
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          content: next,
+          isError: message.isError,
+          timestamp: message.timestamp,
+        ),
+      );
+    } else {
+      out.add(message);
+    }
+  }
+  return replacedAny ? out : messages;
 }
 
 /// Replaces EVERY image block with [undecodableUserImagePlaceholder] /

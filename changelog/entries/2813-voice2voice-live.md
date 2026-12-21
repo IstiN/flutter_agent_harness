@@ -127,3 +127,8 @@ issue: 2813
   fabric and injects an attributed `from voice: ...` turn into the main chat
   (visible + wakes the main agent even without the inbox watcher); the voice
   prompt forbids claiming a hand-off without an actual tool call.
+- fix(providers): text-only models no longer receive `input_audio` from old
+  voice messages in session history — `downgradeUnsupportedAudio` replaces
+  audio blocks with an omission placeholder, and a provider audio rejection
+  retries once with all audio downgraded (fixes OpenRouter 404 "No endpoints
+  found that support input audio" on the main chat after a voice call).
