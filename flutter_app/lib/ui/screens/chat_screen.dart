@@ -687,6 +687,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       error: _voiceLive.error,
                       muted: _voiceLive.muted,
                       meterLevel: _voiceLive.meterLevel,
+                      elapsed: _voiceLive.callElapsed,
                       needsAsrModel: _voiceLive.needsAsrModel,
                       needsTtsModel: _voiceLive.needsTtsModel,
                       onClose: () => unawaited(_voiceLive.stop()),

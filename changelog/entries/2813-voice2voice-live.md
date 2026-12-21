@@ -99,3 +99,8 @@ issue: 2813
   "Start voice chat" button (accent while active); the live overlay is a
   compact call bar with settings gear, mute, waveform + mic, and a red
   end-call button; golden updated.
+- fix(voice): voice chat uses the configured `voice` router model from the
+  Voice chat settings whenever it is pinned (store or yaml); only an
+  unconfigured role falls back to the current main model.
+- feat(ui): live call bar shows the assistant avatar and an elapsed-call
+  timer; voice chat button/overlay restyled; golden refreshed.

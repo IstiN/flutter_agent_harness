@@ -85,6 +85,13 @@ class VoiceLiveService extends ChangeNotifier {
   var _levelPollInFlight = false;
   var _meterLevel = 0.0;
   Stopwatch? _recordingWatch;
+  DateTime? _callStartedAt;
+  Timer? _callTimer;
+
+  /// Elapsed time of the active live call (zero when idle).
+  Duration get callElapsed => _callStartedAt == null
+      ? Duration.zero
+      : DateTime.now().difference(_callStartedAt!);
 
   /// Whether a live session is running.
   bool get isActive => _active;
@@ -193,6 +200,11 @@ class VoiceLiveService extends ChangeNotifier {
     _events = session.events.listen(_onEvent);
     await session.start();
     _active = true;
+    _callStartedAt = DateTime.now();
+    _callTimer?.cancel();
+    _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_active) notifyListeners();
+    });
     _state = VoiceTurnState.listening;
     notifyListeners();
     await _startRecording();
@@ -440,6 +452,9 @@ class VoiceLiveService extends ChangeNotifier {
     _needsTtsModel = false;
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
+    _callTimer?.cancel();
+    _callTimer = null;
+    _callStartedAt = null;
     _stopLevelPolling();
     final session = _session;
     _session = null;

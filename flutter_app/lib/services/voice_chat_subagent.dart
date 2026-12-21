@@ -56,8 +56,22 @@ class VoiceChatSubagent {
 
   ({Model model, StreamFunction stream}) _resolveLeg() {
     try {
-      final leg = service.taskRolesResolver?.resolveRole(voiceModelRole);
-      if (leg != null) return leg;
+      final storeOverride = service.taskModelsStore?.overrideFor(
+        voiceModelRole,
+      );
+      final resolver = service.taskRolesResolver;
+      final pinned =
+          storeOverride != null ||
+          (resolver?.config.pinsRole(
+                voiceModelRole,
+                cwd: resolver.cwd,
+                homeDir: resolver.homeDir,
+              ) ??
+              false);
+      if (pinned) {
+        final leg = resolver?.resolveRole(voiceModelRole);
+        if (leg != null) return leg;
+      }
     } on Object catch (error) {
       AppLog.i('voice', 'voice routing role failed: $error');
     }

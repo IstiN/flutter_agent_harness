@@ -5,6 +5,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../chat/fa_glyphs.dart' show FaAiAvatar;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show VoiceTurnState;
 
@@ -40,6 +42,7 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     this.needsAsrModel = false,
     this.needsTtsModel = false,
     this.compact = false,
+    this.elapsed = Duration.zero,
   });
 
   /// Current turn state.
@@ -87,6 +90,9 @@ class FaVoiceLiveOverlay extends StatelessWidget {
   /// Compact header-only form for narrow surfaces.
   final bool compact;
 
+  /// Elapsed call time shown in the call bar (zero when idle/unknown).
+  final Duration elapsed;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -131,6 +137,8 @@ class FaVoiceLiveOverlay extends StatelessWidget {
             children: [
               Row(
                 children: [
+                  const FaAiAvatar(size: 26),
+                  const SizedBox(width: 8),
                   _LivePill(active: active, theme: theme),
                   const SizedBox(width: 10),
                   Expanded(
@@ -143,6 +151,14 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                         color: scheme.onSurface,
                         fontWeight: FontWeight.w600,
                       ),
+                    ),
+                  ),
+                  Text(
+                    _formatElapsed(elapsed),
+                    key: const ValueKey('voice-live-duration'),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   if (onChooseModels != null)
@@ -313,6 +329,12 @@ class FaVoiceLiveOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+String _formatElapsed(Duration duration) {
+  final minutes = duration.inMinutes;
+  final seconds = duration.inSeconds % 60;
+  return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
 class _LivePill extends StatelessWidget {
