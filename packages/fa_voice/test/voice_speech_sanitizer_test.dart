@@ -25,6 +25,8 @@ void main() {
     test('empty and punctuation-only input becomes empty', () {
       expect(sanitizeSpeechText('   '), '');
       expect(sanitizeSpeechText('...'), '');
+      expect(sanitizeSpeechText('.'), '');
+      expect(sanitizeSpeechText(' . '), '');
     });
   });
 }

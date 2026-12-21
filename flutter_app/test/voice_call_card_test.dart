@@ -5,6 +5,8 @@
 import 'dart:typed_data';
 
 import 'package:fa_ui/fa_ui.dart';
+import 'package:fa_ui/src/chat/chat_message_projection.dart';
+import 'package:flutter_chat_core/flutter_chat_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';

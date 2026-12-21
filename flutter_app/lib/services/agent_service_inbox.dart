@@ -309,6 +309,11 @@ extension AgentServiceInbox on AgentService {
   /// Custom-record type for persisted voice-call history cards.
   static const String voiceCallRecordType = 'voice_call';
 
+  static String _stripVoiceAttribution(String text) => text
+      .replaceFirst(RegExp(r'^\[voice from user\]\s*'), '')
+      .replaceFirst(RegExp(r'^\[voice message\]\s*'), '')
+      .trim();
+
   /// Builds the chat row for a persisted or live voice call.
   static FaChatMessage voiceCallMessage({
     required String title,
@@ -318,11 +323,14 @@ extension AgentServiceInbox on AgentService {
     role: 'voiceCall',
     content: title,
     data: FaVoiceCallCard(
-      title: title,
+      title: _stripVoiceAttribution(title),
       duration: duration,
       transcript: [
         for (final turn in transcript)
-          FaVoiceCallTurn(role: turn.role, text: turn.text),
+          FaVoiceCallTurn(
+            role: turn.role,
+            text: _stripVoiceAttribution(turn.text),
+          ),
       ],
     ),
   );
@@ -344,6 +352,10 @@ extension AgentServiceInbox on AgentService {
     notify();
     final s = session;
     if (s == null) return;
+    debugPrint(
+      '[voice] call history record title="$title" '
+      'duration_ms=${duration.inMilliseconds} turns=${transcript.length}',
+    );
     await s.appendCustomEntry(
       customType: voiceCallRecordType,
       data: {
@@ -379,7 +391,9 @@ extension AgentServiceInbox on AgentService {
       }
       final data = record.data;
       if (data is! Map) continue;
-      final title = (data['title'] ?? 'Voice call').toString();
+      final title = _stripVoiceAttribution(
+        (data['title'] ?? 'Voice call').toString(),
+      );
       final durationMs = (data['durationMs'] as num?)?.toInt() ?? 0;
       final transcript = <({String role, String text})>[];
       final rawTurns = data['transcript'];
@@ -388,7 +402,7 @@ extension AgentServiceInbox on AgentService {
           if (raw is! Map) continue;
           transcript.add((
             role: (raw['role'] ?? 'user').toString(),
-            text: (raw['text'] ?? '').toString(),
+            text: _stripVoiceAttribution((raw['text'] ?? '').toString()),
           ));
         }
       }

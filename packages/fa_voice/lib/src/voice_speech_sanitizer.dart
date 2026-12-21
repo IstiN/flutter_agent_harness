@@ -39,5 +39,9 @@ String sanitizeSpeechText(String raw) {
   text = text.replaceAll(RegExp(r',\s*,'), ',');
   text = text.replaceAll(RegExp(r'^[\s,;:]+'), '');
   text = text.replaceAll(RegExp(r'[\s,;:]+$'), '');
+  // A lone punctuation fragment (the streaming chunker can split `...`
+  // into separate `.` deltas) has no words to speak — skip it instead of
+  // letting TTS pronounce the mark itself («точка», «этон»).
+  if (!RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(text)) return '';
   return text.trim();
 }

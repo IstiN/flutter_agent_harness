@@ -187,3 +187,9 @@ issue: 2813
   inline user/assistant bubbles, header tap opens `FaVoiceCallDetailPage`
   with the full call transcript and a per-turn replay button (TTS through
   the host speech backend). New widget test `voice_call_card_test`.
+- fix(voice): render `voiceCall` rows through the custom projection
+  (`chat_message_projection.dart` had no `voiceCall` case, so the card
+  fell back to a plain system text row); strip the `[voice from user]`
+  attribution from call titles/turns (new + replayed records); skip
+  punctuation-only TTS chunks (`.`) so ellipses split by the streaming
+  chunker are never spoken as a standalone mark; log the recorded call.

@@ -127,6 +127,7 @@ Message _projectDisplayMessage(
     case 'widget':
     case 'compaction':
     case 'compactionExpand':
+    case 'voiceCall':
       return Message.custom(
         id: id,
         authorId: chat.role == 'tool' ? 'tool' : 'system',

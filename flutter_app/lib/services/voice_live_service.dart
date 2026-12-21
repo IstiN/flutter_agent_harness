@@ -572,6 +572,7 @@ class VoiceLiveService extends ChangeNotifier {
         if (text.isEmpty || text.startsWith('[agent message')) continue;
         final cleaned = text
             .replaceAll(RegExp(r'^\[voice message\]\s*'), '')
+            .replaceAll(RegExp(r'^\[voice from user\]\s*'), '')
             .replaceAll(voiceLiveControlInstruction, '')
             .replaceAll(voiceEndCallTag, '')
             .trim();
