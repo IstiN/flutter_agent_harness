@@ -376,6 +376,24 @@ void main() {
     await events.close();
   });
 
+  testWidgets('the popover hugs the badge when flipped above', (tester) async {
+    final c = await controller([
+      entry('poc'),
+      entry('scan', parentId: 'poc', isSubagent: true, streaming: true),
+    ]);
+    await pumpBadge(tester, controller: c, sessionId: 'poc');
+    final badge = find.byKey(const ValueKey('chatSubagentBadge'));
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(
+      find.byKey(const ValueKey('chatSubagentPopover')),
+    );
+    // Anchored at the bottom of the screen: it flips above the badge with a
+    // tight 6px gap, never floating at a fixed max-height offset.
+    expect(panel.bottom, closeTo(tester.getRect(badge).top - 6, 1));
+    expect(panel.right, closeTo(tester.getRect(badge).right, 1));
+  });
+
   testWidgets('the Active tab shows an empty state when nothing runs', (
     tester,
   ) async {

@@ -351,16 +351,10 @@ class _SubagentPopoverRoute extends PopupRoute<void> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    // Below the anchor by default, flipped above when it would overflow.
-    const width = 316.0;
-    const maxHeight = 420.0;
-    final left = (anchor.right - width)
-        .clamp(8.0, math.max(8.0, bounds.width - width - 8))
-        .toDouble();
-    var top = anchor.bottom + 6;
-    if (top + maxHeight > bounds.height - 8) {
-      top = math.max(8.0, anchor.top - maxHeight - 6);
-    }
+    // Below the anchor by default, flipped above when it would overflow —
+    // placed by the panel's OWN height (CustomSingleChildLayout), so the
+    // popover hugs the badge instead of floating a fixed max-height above
+    // it.
     return Stack(
       children: [
         // Outside tap closes without changing the chat.
@@ -370,16 +364,16 @@ class _SubagentPopoverRoute extends PopupRoute<void> {
             onTap: () => Navigator.of(context).pop(),
           ),
         ),
-        Positioned(
-          left: left,
-          top: top,
-          width: width,
-          child: _SubagentPopoverPanel(
-            family: family,
-            resolveFamily: resolveFamily,
-            refresh: refresh,
-            liveEvents: liveEvents,
-            onOpen: onOpen,
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _SubagentPopoverLayout(anchor: anchor, bounds: bounds),
+            child: _SubagentPopoverPanel(
+              family: family,
+              resolveFamily: resolveFamily,
+              refresh: refresh,
+              liveEvents: liveEvents,
+              onOpen: onOpen,
+            ),
           ),
         ),
       ],
@@ -398,6 +392,59 @@ class _SubagentPopoverRoute extends PopupRoute<void> {
       child: child,
     );
   }
+}
+
+/// Places the popover against its anchor using the panel's ACTUAL size:
+/// below the badge, flipped above with a tight 6px gap when it would
+/// overflow, clamped to the overlay edges (a fixed max-height flip left a
+/// visible gap above the badge).
+class _SubagentPopoverLayout extends SingleChildLayoutDelegate {
+  const _SubagentPopoverLayout({required this.anchor, required this.bounds});
+
+  final Rect anchor;
+  final Rect bounds;
+
+  static const double panelWidth = 316;
+  static const double maxPanelHeight = 420;
+  static const double edge = 8;
+  static const double gap = 6;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        maxWidth: panelWidth,
+        maxHeight: math.max(
+          0,
+          math.min(maxPanelHeight, constraints.maxHeight - edge * 2),
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final left = (anchor.right - childSize.width)
+        .clamp(edge, math.max(edge, size.width - childSize.width - edge))
+        .toDouble();
+    final below = anchor.bottom + gap;
+    final above = anchor.top - childSize.height - gap;
+    final fitsBelow = below + childSize.height <= size.height - edge;
+    final fitsAbove = above >= edge;
+    final double top;
+    if (fitsBelow) {
+      top = below;
+    } else if (fitsAbove) {
+      top = above;
+    } else {
+      top = (size.height - childSize.height - edge).clamp(
+        edge,
+        math.max(edge, size.height - edge),
+      );
+    }
+    return Offset(left, top);
+  }
+
+  @override
+  bool shouldRelayout(_SubagentPopoverLayout oldDelegate) =>
+      oldDelegate.anchor != anchor || oldDelegate.bounds != bounds;
 }
 
 class _SubagentPopoverPanel extends StatefulWidget {
@@ -447,6 +494,7 @@ class _SubagentPopoverPanelState extends State<_SubagentPopoverPanel> {
     final showDone = _userChosen ?? running.isEmpty;
     final visible = showDone ? done : running;
     return Material(
+      key: const ValueKey('chatSubagentPopover'),
       elevation: 12,
       color: tokens.surface2,
       shape: RoundedRectangleBorder(
