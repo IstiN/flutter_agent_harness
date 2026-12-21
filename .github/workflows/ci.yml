@@ -4124,12 +4124,37 @@ jobs:
         run: |
           set -o pipefail
           cd flutter_app
-          if ! flutter build macos --debug 2>&1 | tee /tmp/build-macos.log; then
-            if grep -qiE 'cocoapods|pod install|pod repo|No podspec' /tmp/build-macos.log; then
-              echo "::error::macOS build failed in the CocoaPods layer — likely spec drift. Fix: cd flutter_app/macos && pod install --repo-update, commit the regenerated Podfile.lock (the pods cache re-rolls weekly, see the cache step). Raw log above."
+          # gh-2817 rework: triage mirrors the iOS sibling leg, plus ONE
+          # bounded re-attempt for the self-hosted tool-crash signature.
+          # run 50763513949: CompileXIB died with no ibtool stderr
+          # ("the following command failed with exit code 0 but produced
+          # no further output", ×2 SwiftCompile) while `pod install` ran
+          # green in 9.6s in the same log — the old broad
+          # `cocoapods|pod install` grep matched that echo and reported
+          # "likely spec drift. Fix: pod install --repo-update" for a
+          # non-CocoaPods crash. The crash-retry is the lane's documented
+          # transient mode (gh-1806: the identical SHA went green 34
+          # minutes later); genuine compile errors never retry.
+          attempt=1
+          while true; do
+            rm -f /tmp/build-macos.log
+            if flutter build macos --debug 2>&1 | tee /tmp/build-macos.log; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 1 ] && grep -q 'failed with exit code 0 but produced no further output' /tmp/build-macos.log; then
+              echo "::warning::build tool crashed without diagnostics (attempt $attempt) — retrying once (gh-2817 rework; gh-1806 transient mode)"
+              attempt=2
+              continue
+            fi
+            if grep -qE 'Hash of downloaded file|build\.dart returned with exit code|Building native assets failed|build_hooks failed' /tmp/build-macos.log; then
+              echo "::error::macOS build failed in the NATIVE-ASSETS layer: a package build hook failed — see the iOS leg's gh-1296 note; the log names the package and its 'To reproduce run:' line. NOT a CocoaPods/Podfile problem. Raw log above."
+            elif grep -qE "CocoaPods could not find compatible versions|The sandbox is not in sync with the Podfile\.lock|No podspec found|Error running pod install|Unable to satisfy the following requirements" /tmp/build-macos.log; then
+              echo "::error::macOS build failed in the CocoaPods layer — spec/sandbox drift. Fix: cd flutter_app/macos && pod install --repo-update, commit the regenerated Podfile.lock (the pods cache re-rolls weekly, see the cache step; scripts/check_lockfiles.sh pod-sync catches this class pre-merge). Raw log above."
+            else
+              echo "::error::macOS build failed (Xcode/app layer — no CocoaPods or native-assets signature in the log; read the first error above)."
             fi
             exit 1
-          fi
+          done
 
   # ─────────────────────────────────────────────────────────────────────────
   # SEC-08 (#796): CI supply-chain gate. Runs on EVERY PR — no path gating,
