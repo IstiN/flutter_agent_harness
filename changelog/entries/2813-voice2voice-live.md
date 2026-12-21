@@ -88,3 +88,14 @@ issue: 2813
 - feat(chat): voice messages render as an inline audio player in the user
   bubble (no more raw `[voice message]` bubbles); the internal voice prompt
   instruction is stripped from the visible transcript.
+- fix(voice): an empty/error voice turn no longer leaves the overlay stuck in
+  Thinking — the session returns to listening and surfaces an actionable
+  "model returned no answer / check audio input" error; the voice subagent
+  aborts a stalled run after 25 s.
+- fix(voice): an unconfigured `voice` routing role now falls back to the
+  chat's CURRENT model, not the yaml default role (which could be a
+  non-audio model and make direct audio hang).
+- feat(ui): voice buttons redone — the composer now has a circular waveform
+  "Start voice chat" button (accent while active); the live overlay is a
+  compact call bar with settings gear, mute, waveform + mic, and a red
+  end-call button; golden updated.

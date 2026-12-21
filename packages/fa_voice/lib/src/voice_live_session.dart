@@ -489,6 +489,21 @@ final class VoiceLiveSession {
     }
     final rest = _chunker.flush();
     if (rest != null) _enqueueSpeech(rest);
+    // A run can end with no speakable text — a provider error (for example an
+    // audio message sent to a model without audio input) or an empty answer.
+    // Never leave the turn stuck in `thinking`: return to listening and
+    // surface the actionable error.
+    if (_pendingSpeech == 0 && !_muteAssistantDeltas && !_endCallEmitted) {
+      if (!_sawDelta) {
+        _emit(
+          const VoiceLiveErrorEvent(
+            'The voice model returned no answer. Check that the active model '
+            'supports audio input.',
+          ),
+        );
+      }
+      turn.startListening();
+    }
   }
 
   void _enqueueSpeech(String text) {

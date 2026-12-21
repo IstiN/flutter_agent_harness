@@ -147,10 +147,10 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                   ),
                   if (onChooseModels != null)
                     IconButton(
-                      tooltip: 'Choose voice models',
+                      tooltip: 'Voice chat settings',
                       key: const ValueKey('voice-live-models'),
                       onPressed: onChooseModels,
-                      icon: const Icon(Icons.tune_rounded, size: 20),
+                      icon: const Icon(Icons.settings_outlined, size: 20),
                     ),
                   if (onMute != null)
                     IconButton(
@@ -164,10 +164,14 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                     ),
                   if (onClose != null)
                     IconButton(
-                      tooltip: 'Close voice mode',
+                      tooltip: 'End voice chat',
                       key: const ValueKey('voice-live-close'),
                       onPressed: onClose,
-                      icon: const Icon(Icons.close_rounded, size: 20),
+                      icon: Icon(
+                        Icons.call_end_rounded,
+                        size: 20,
+                        color: scheme.error,
+                      ),
                     ),
                 ],
               ),
@@ -181,51 +185,56 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                     onChooseAsrModel: onChooseAsrModel,
                     onChooseTtsModel: onChooseTtsModel,
                   )
-                else ...[
-                  Center(
-                    child: CustomPaint(
-                      key: const ValueKey('voice-live-waveform'),
-                      size: const Size(280, 64),
-                      painter: FaVoiceWaveformPainter(
-                        level: meterLevel.clamp(0.0, 1.0),
-                        color: active ? scheme.primary : scheme.outline,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (onMicTap != null)
-                    Center(
-                      child: Semantics(
-                        button: true,
-                        label: 'Voice input',
-                        child: InkWell(
-                          key: const ValueKey('voice-live-mic'),
-                          customBorder: const CircleBorder(),
-                          onTap: onMicTap,
-                          child: Container(
-                            width: 54,
-                            height: 54,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: active
-                                  ? scheme.primary
-                                  : scheme.surfaceContainerHighest,
-                              border: Border.all(
-                                color: scheme.primary.withValues(alpha: 0.55),
-                                width: 2,
-                              ),
-                            ),
-                            child: Icon(
-                              muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                              color: active
-                                  ? scheme.onPrimary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CustomPaint(
+                          key: const ValueKey('voice-live-waveform'),
+                          size: const Size(double.infinity, 36),
+                          painter: FaVoiceWaveformPainter(
+                            level: meterLevel.clamp(0.0, 1.0),
+                            color: active ? scheme.primary : scheme.outline,
                           ),
                         ),
                       ),
-                    ),
-                ],
+                      if (onMicTap != null) ...[
+                        const SizedBox(width: 10),
+                        Semantics(
+                          button: true,
+                          label: 'Voice input',
+                          child: InkWell(
+                            key: const ValueKey('voice-live-mic'),
+                            customBorder: const CircleBorder(),
+                            onTap: onMicTap,
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: active
+                                    ? scheme.primary
+                                    : scheme.surfaceContainerHighest,
+                                border: Border.all(
+                                  color: scheme.primary.withValues(alpha: 0.55),
+                                  width: 2,
+                                ),
+                              ),
+                              child: Icon(
+                                muted
+                                    ? Icons.mic_off_rounded
+                                    : Icons.mic_rounded,
+                                size: 20,
+                                color: active
+                                    ? scheme.onPrimary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
               ],
               if (transcript.trim().isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -290,8 +299,8 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                   setupNeeded
                       ? 'Choose ASR and TTS models to go live — voice is '
                             'steered into the active chat session'
-                      : 'Voice is steered into the active chat session — '
-                            'speak to interrupt',
+                      : 'Voice chat subagent is listening — heavy tasks go '
+                            'to the main agent',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,

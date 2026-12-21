@@ -123,4 +123,14 @@ void main() {
     expect((trimmed.first as UserMessage).content, startsWith('turn '));
     sub.dispose();
   });
+  test('unconfigured voice role falls back to the current main model', () {
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    final sub = VoiceChatSubagent(service: service);
+    expect(sub.agent.state.model.id, 'main-model');
+    sub.dispose();
+  });
 }

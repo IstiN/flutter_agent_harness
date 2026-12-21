@@ -563,24 +563,7 @@ class _ChatScreenState extends State<ChatScreen> {
             modelChip: widget.modelChip,
             onModelChipTap: widget.onModelChipTap,
             chipMenuLabel: widget.chipMenuLabel,
-            inputHeader: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.inputHeader != null) widget.inputHeader!,
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: fa_ui.FaButton(
-                    key: const ValueKey('voice-live-toggle'),
-                    label: _voiceLive.isActive
-                        ? 'Voice chat on'
-                        : 'Start voice chat',
-                    variant: fa_ui.FaButtonVariant.ghost,
-                    dense: true,
-                    onPressed: () => unawaited(_voiceLive.toggle()),
-                  ),
-                ),
-              ],
-            ),
+            inputHeader: widget.inputHeader,
             settingsBuilder: (_) => SettingsScreen(
               service: service,
               env: service.env,
@@ -641,6 +624,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
               dropBridge: drop,
               onSubmit: _interceptDapSubmit,
+              onVoiceChat: () => unawaited(_voiceLive.toggle()),
+              voiceChatActive: _voiceLive.isActive,
             ),
             onPermissionAction: (permission, action) {
               if (action == 'openSettings') {

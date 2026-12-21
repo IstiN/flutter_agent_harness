@@ -465,4 +465,21 @@ void main() {
       await session.stop();
     },
   );
+  test('empty assistant turn returns to listening with an error', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    session.events.listen(events.add);
+    await session.start();
+    await session.submitAudioUtterance(
+      Uint8List.fromList([1, 2, 3]),
+      filename: 'voice.m4a',
+      mimeType: 'audio/mp4',
+    );
+    await _flush();
+    chat.completes.add(null);
+    await _flush();
+    expect(events.whereType<VoiceLiveErrorEvent>(), isNotEmpty);
+    expect(session.turn.state, VoiceTurnState.listening);
+    await session.stop();
+  });
 }

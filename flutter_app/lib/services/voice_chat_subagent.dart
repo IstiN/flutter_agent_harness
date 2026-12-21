@@ -27,7 +27,8 @@ class VoiceChatSubagent {
       streamFunction: leg.stream,
       toolRegistry: ToolRegistry([_delegateTool()]),
       maxEmptyRetries: 1,
-      runIdleTimeout: const Duration(seconds: 90),
+      // A voice turn that stalls must surface an error, not spin forever.
+      runIdleTimeout: const Duration(seconds: 25),
     );
     agent.transformContext = _trimContext;
   }
