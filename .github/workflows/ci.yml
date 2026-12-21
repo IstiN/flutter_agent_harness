@@ -2486,6 +2486,14 @@ jobs:
         shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # gh-2815 rework: the store-listing asset guards (android_icon_test,
+      # play_store_listing_guard_test) decode flutter_app/fastlane/**/*.png
+      # bytes, which are Git LFS pointers in a plain checkout (the LFS
+      # migration moved them; store-metadata.yml materializes its own paths
+      # the same way). Materialize exactly those before flutter test.
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/fastlane/**
 
       # arm64: no official linux-arm64 release tarball (x64-only manifest) —
       # subosito/flutter-action cannot fetch stable here. Bootstrap via git
