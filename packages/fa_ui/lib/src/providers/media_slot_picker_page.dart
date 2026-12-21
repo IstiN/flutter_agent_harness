@@ -18,6 +18,7 @@ import 'package:fa_ui/src/providers/voice_presets.dart';
 import 'package:fa_ui/src/stores/media_models_store.dart';
 import 'package:fa_ui/src/stores/provider_registry.dart';
 import 'package:fa_ui/src/stores/session_keys_store.dart';
+import 'package:fa_ui/src/stores/task_models_store.dart';
 import 'package:fa_ui/src/utils/page_presentation.dart';
 import 'package:fa_ui/src/strings/fa_ui_strings.dart';
 import 'package:fa_ui/src/widgets/fa_route_header.dart';
@@ -202,8 +203,15 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
       appBar: faRouteAppBar(context: context, title: Text(title)),
       body: SafeArea(
         child: ListenableBuilder(
-          listenable: registry,
+          listenable: Listenable.merge([
+            registry,
+            if (TaskModelsScope.maybeOf(context) != null)
+              TaskModelsScope.maybeOf(context)!,
+          ]),
           builder: (context, _) {
+            final voiceRouter = slot == MediaSlot.transcription
+                ? TaskModelsScope.maybeOf(context)?.overrideFor(TaskRole.voice)
+                : null;
             return ListView(
               padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
@@ -241,6 +249,38 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
                                 useMainConnection: true,
                               ),
                             ),
+                    ),
+                  ),
+                if (slot == MediaSlot.transcription && voiceRouter != null)
+                  _providerTile(
+                    context,
+                    theme,
+                    label: 'Same as voice router model',
+                    subtitle:
+                        '${voiceRouter.modelId} · '
+                        '${providerHostOf(voiceRouter.baseUrl)}',
+                    leading: Icons.graphic_eq_rounded,
+                    checked:
+                        initial?.providerId == 'voice-router' &&
+                        initial?.modelId == voiceRouter.modelId &&
+                        initial?.baseUrl == voiceRouter.baseUrl,
+                    onTap: () => Navigator.of(context).pop(
+                      MediaSlotEditorResult.save(
+                        MediaSlotOverride(
+                          providerKind: voiceRouter.providerKind,
+                          baseUrl: voiceRouter.baseUrl,
+                          modelId: voiceRouter.modelId,
+                          apiKeyName: voiceRouter.apiKeyName,
+                          keyless: voiceRouter.keyless,
+                          providerId: 'voice-router',
+                          // Voice router models are chat-completion models:
+                          // transcribe through their audio chat wire, not
+                          // Whisper multipart.
+                          wire: TranscriptionWire.chatCompletionsAudio,
+                          voiceSpeed: initial?.voiceSpeed ?? 1.0,
+                          voiceLanguage: initial?.voiceLanguage,
+                        ),
+                      ),
                     ),
                   ),
                 // Issue #2085: a media slot can be marked UNSUPPORTED —

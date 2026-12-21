@@ -120,3 +120,6 @@ issue: 2813
   SubagentManager (`voice`), sends work to the main agent via the messaging
   fabric (`agent_message`, not a user chat bubble), and polls its own inbox
   so main-agent replies are spoken back to the user.
+- feat(voice-settings): the Transcription picker now offers "Same as voice
+  router model" — copies the `voice` role's endpoint/model (e.g.
+  google/gemini-3.1-flash-lite) with the audio chat-completions wire.
