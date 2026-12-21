@@ -138,3 +138,7 @@ issue: 2813
   `response_format` and sniff/wrap the returned wav/pcm; OpenAI-compatible
   TTS retries `wav`/`pcm` when the provider rejects the requested format;
   `speakStream` tries pcm→wav→mp3 and saves with the honest extension.
+- fix(voice): managed AIIN speech alias retries with the server-routed
+  default voice when the saved TTS voice is stale from a previous model
+  (e.g. ElevenLabs `sarah` -> provider 400 "Request contains an invalid
+  argument"); verified against `aiin/aiin_speech` directly.

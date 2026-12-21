@@ -229,6 +229,74 @@ void main() {
   );
 
   test(
+    'managed alias retries without a stale voice on 400 invalid argument',
+    () async {
+      final env = MemoryExecutionEnv();
+      final wav = Uint8List.fromList([
+        0x52,
+        0x49,
+        0x46,
+        0x46,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x57,
+        0x41,
+        0x56,
+        0x45,
+        0x66,
+        0x6d,
+        0x74,
+        0x20,
+      ]);
+      final bodies = <Map<String, dynamic>>[];
+      final client = http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        if ((body['voice'] ?? '') == 'sarah') {
+          return http.Response(
+            '{"error":{"message":"HTTP 400: Request contains an invalid '
+            'argument.","code":400}}',
+            400,
+          );
+        }
+        return http.Response.bytes(wav, 200);
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain_speech',
+          voice: 'sarah',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        httpClient: client,
+      );
+
+      final chunks = await gateway.speakStream(text: 'Привет').toList();
+      expect(chunks, hasLength(1));
+      expect(chunks.single, wav);
+      expect(bodies, hasLength(2));
+      expect(bodies.first['voice'], 'sarah');
+      expect(bodies.last.containsKey('voice'), isFalse);
+      expect(bodies.last.containsKey('response_format'), isFalse);
+    },
+  );
+
+  test(
     'openai TTS retries wav when the provider rejects mp3 response_format',
     () async {
       final env = MemoryExecutionEnv();

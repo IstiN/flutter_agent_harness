@@ -688,14 +688,14 @@ final class MediaGateway {
     Map<String, Object?>? parameters,
   }) async {
     final client = _httpClient ?? http.Client();
-    Future<http.Response> post(String format) {
+    Future<http.Response> post(String format, {bool includeVoice = true}) {
       final payload = <String, Object?>{
         ...?parameters,
         'model': model ?? endpoint.modelId,
         'input': text,
       };
       if (managed) {
-        if (voice.isNotEmpty) payload['voice'] = voice;
+        if (includeVoice && voice.isNotEmpty) payload['voice'] = voice;
       } else {
         payload['voice'] = voice;
         payload['response_format'] = format;
@@ -713,7 +713,17 @@ final class MediaGateway {
     final http.Response response;
     try {
       if (managed) {
-        response = await post('');
+        var managedResponse = await post('');
+        // A voice saved for a previous TTS model (e.g. an ElevenLabs
+        // `sarah`) is not valid for the alias's current upstream and the
+        // server answers 400 "Request contains an invalid argument": retry
+        // with the server-routed default voice.
+        if (managedResponse.statusCode == 400 &&
+            voice.isNotEmpty &&
+            managedResponse.body.toLowerCase().contains('invalid argument')) {
+          managedResponse = await post('', includeVoice: false);
+        }
+        response = managedResponse;
       } else {
         final preferred = parameters?['response_format']?.toString() ?? 'mp3';
         final formats = <String>[
