@@ -155,3 +155,7 @@ issue: 2813
   preserved), and a short first exclamation/question (`Привет!`) is merged
   with the next sentence (minFirstChunkChars=12 in the app) so it is not
   followed by a multi-second TTS gap.
+- perf(voice): cap live TTS concurrency at 2 (`VoiceLiveConfig.maxConcurrentTts`):
+  the 4-sentence reply in the 21:04 log fired 4 parallel AIIN `ain_speech`
+  requests, contended, and pushed first audio to 29 s (queue waits 29/42/54/59 s);
+  with the cap the first two start together and the rest follow in order.

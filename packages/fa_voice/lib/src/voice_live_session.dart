@@ -108,6 +108,7 @@ final class VoiceLiveConfig {
     this.voice,
     this.logger,
     this.minFirstChunkChars = 0,
+    this.maxConcurrentTts = 2,
   });
 
   /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
@@ -123,6 +124,13 @@ final class VoiceLiveConfig {
   /// like "Привет!" is not spoken alone before the response's TTS latency
   /// gap. 0 disables the merge.
   final int minFirstChunkChars;
+
+  /// Maximum number of TTS requests in flight at once. Non-streaming TTS
+  /// gateways (e.g. AIIN `ain_speech`) contend hard when every sentence is
+  /// fired in parallel (observed 29 s first audio for 4 parallel sentences);
+  /// capping at 2 overlaps the first two while keeping the first sound
+  /// early. Streams still play strictly in order.
+  final int maxConcurrentTts;
 }
 
 /// Base class for [VoiceLiveSession] UI events.
@@ -241,6 +249,8 @@ final class VoiceLiveSession {
   var _deltaBuffer = '';
   var _heldFirstChunk = '';
   var _endCallEmitted = false;
+  var _activeTtsStarts = 0;
+  final _ttsStartWaiters = <Completer<void>>[];
 
   void _resetControlState() {
     _deltaBuffer = '';
@@ -553,7 +563,13 @@ final class VoiceLiveSession {
       tts.synthesize(text, voice: config.voice),
     );
     _ttsIterators.add(iterator);
-    final firstChunk = _nextChunk(iterator);
+    final firstChunk = _acquireTtsStart().then((_) async {
+      try {
+        return await _nextChunk(iterator);
+      } finally {
+        _releaseTtsStart();
+      }
+    });
     _pendingSpeech++;
     _speakChain = _speakChain.then((_) async {
       try {
@@ -603,6 +619,25 @@ final class VoiceLiveSession {
         }
       }
     });
+  }
+
+  Future<void> _acquireTtsStart() async {
+    final limit = config.maxConcurrentTts < 1 ? 1 : config.maxConcurrentTts;
+    if (_activeTtsStarts < limit) {
+      _activeTtsStarts++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _ttsStartWaiters.add(waiter);
+    await waiter.future;
+  }
+
+  void _releaseTtsStart() {
+    if (_ttsStartWaiters.isNotEmpty) {
+      _ttsStartWaiters.removeAt(0).complete();
+      return;
+    }
+    if (_activeTtsStarts > 0) _activeTtsStarts--;
   }
 
   /// Captures a chunk/end/error as a value so an early synthesis failure
