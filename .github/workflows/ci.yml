@@ -2496,6 +2496,17 @@ jobs:
         with:
           include: flutter_app/fastlane/**
 
+      # gh-2816: android_icon_test + play_store_listing_guard_test decode
+      # the Play listing images (flutter_app/fastlane/metadata/android/**),
+      # which are Git LFS-tracked — the default checkout leaves pointer
+      # text where each PNG belongs and the decoders red with "not a
+      # decodable PNG/JPEG". Materialize exactly that subtree (hosted
+      # runners ship git-lfs); the golden suite is intentionally not run
+      # here, so the LFS golden set stays unpulled.
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/fastlane/metadata/**
+
       # arm64: no official linux-arm64 release tarball (x64-only manifest) —
       # subosito/flutter-action cannot fetch stable here. Bootstrap via git
       # clone instead: flutter_tools pulls the official arm64 Dart SDK itself.

@@ -304,6 +304,70 @@ if $PROGRAM_NAME == __FILE__
     ok("gh-1405: the completeness gate runs before any network call (zero requests)")
   end
 
+  # ── gh-2816: LFS-pointer images are caught LOCALLY, before any network ──
+  # The store-listing images are Git LFS-tracked (.gitattributes:
+  # flutter_app/fastlane/**/*.png). A checkout that fetched no LFS content
+  # (actions/checkout default lfs: false) leaves 131-byte POINTER TEXT
+  # where each PNG should be; uploading that as image/png is exactly the
+  # HTTP 400 INVALID_ARGUMENT "Image type invalid" the 2026-12-21 play
+  # leg died on (play_listing_sync.rb upload_image!). The gate must fail
+  # the sync BEFORE any network call, naming EVERY offending file and the
+  # fix (actions/checkout with: lfs: true).
+  Dir.mktmpdir do |root|
+    metadata_dir = metadata_dir_with_goldens(root)
+    # The incident's exact bytes: git-lfs pointers masquerading as pngs
+    # (2+ items — the gate must report the whole set, not the first hit).
+    pointer = "version https://git-lfs.github.com/spec/v1\n" \
+              "oid sha256:c8c68a417aac3eab3f81e717640290952f3b435a9de78488ec36f1b1182\n" \
+              "size 452921\n"
+    File.binwrite(File.join(metadata_dir, "en-US/images/phoneScreenshots/01_store_chat.png"), pointer)
+    File.binwrite(File.join(metadata_dir, "ru-RU/images/icon.png"), pointer)
+
+    begin
+      PlayListingSync.validate_image_files!(metadata_dir)
+      raise "FAIL: an LFS-pointer image must fail the image gate"
+    rescue RuntimeError => e
+      ["/en-US/images/phoneScreenshots/01_store_chat.png",
+       "/ru-RU/images/icon.png"].each do |offender|
+        unless e.message.include?(offender)
+          raise "FAIL: must name EVERY offending file, missing #{offender}, got: #{e.message}"
+        end
+      end
+      unless e.message.include?("LFS") && e.message.include?("lfs: true")
+        raise "FAIL: must name the LFS pointer + the checkout fix, got: #{e.message}"
+      end
+    end
+    ok("gh-2816: LFS-pointer .png files fail the image gate naming every file + the fix")
+
+    http = FakePlayHttp.new
+    begin
+      PlayListingSync.sync_and_verify!(metadata_dir: metadata_dir,
+                                       json_key: service_account_json,
+                                       package_name: "dev.fa1.app", http: http)
+      raise "FAIL: the pointer tree must abort the sync at the image gate"
+    rescue RuntimeError => e
+      raise "FAIL: sync must surface the image gate, got: #{e.message}" unless e.message.include?("LFS")
+    end
+    unless http.calls.empty?
+      raise "FAIL: the image gate must precede EVERY network call, got: #{http.calls.inspect}"
+    end
+    ok("gh-2816: the image gate runs before any network call (zero requests)")
+  end
+
+  # gh-2816: non-pointer bytes are NOT the gate's business — the fixtures
+  # themselves are text (the sha256 contract is byte equality, not image
+  # decoding), so the gate pins exactly the pointer wire format and
+  # nothing else.
+  Dir.mktmpdir do |root|
+    metadata_dir = metadata_dir_with_goldens(root)
+    File.binwrite(File.join(metadata_dir, "en-US/images/phoneScreenshots/01_store_chat.png"),
+                  "version https://example.test/not-lfs\noid sha256:0\nsize 1\n")
+    unless PlayListingSync.validate_image_files!(metadata_dir) == true
+      raise "FAIL: non-lfs text must pass the image gate"
+    end
+    ok("gh-2816: non-lfs bytes pass the image gate (pointer wire format only)")
+  end
+
   # ── gh-1402: store-side untitled languages are skipped, never touched ───
   # The sync discovers languages from repo dirs ∪ the Play listing. A
   # listing language with NO store-side title cannot be part of an image

@@ -68,7 +68,6 @@ import 'package:test/test.dart';
 /// The baseline the build-mobile.yml iOS gate reads (#1331).
 const iosBaseline = 'scripts/size_budget/fa-ios.tsv';
 
-
 /// js_widget_runtime 0.4.213 bundle sizes (pub.dev archive
 /// js_widget_runtime-0.4.213.tar.gz, `stat -c %s` byte-verified, and
 /// equal to the gate's own GREW output in run 50735101506).
@@ -114,10 +113,9 @@ Directory buildArtifactFixture(int artifactTotalBytes, String baselinePath) {
   expect(fillerBytes, greaterThanOrEqualTo(0));
   const fillerChunk = 62183;
   final fillerCount = (fillerBytes / fillerChunk).ceil();
-  final fillerRoot = baselinePath == iosBaseline
-      ? '${dir.path}/Payload/Runner.app/Frameworks/App.framework/'
-            'flutter_assets/_sub_floor_payload'
-      : '${dir.path}/Fa.app/Contents/Resources/_sub_floor_payload';
+  final fillerRoot =
+      '${dir.path}/Payload/Runner.app/Frameworks/App.framework/'
+      'flutter_assets/_sub_floor_payload';
   for (var i = 0; i < fillerCount; i++) {
     final last = i == fillerCount - 1;
     writeSparseFile(
@@ -178,41 +176,44 @@ void main() {
     }
   });
 
-  test('the committed iOS floor pins the jsr 0.4.213 bundle rows (gh-2815)', () {
-    for (final path in [iosBaseline]) {
-      final rows = <String, int>{};
-      for (final line in File(path).readAsLinesSync()) {
-        if (line.isEmpty) continue;
-        final split = line.split('\t');
-        rows[split[1]] = int.parse(split[0]);
+  test(
+    'the committed iOS floor pins the jsr 0.4.213 bundle rows (gh-2815)',
+    () {
+      for (final path in [iosBaseline]) {
+        final rows = <String, int>{};
+        for (final line in File(path).readAsLinesSync()) {
+          if (line.isEmpty) continue;
+          final split = line.split('\t');
+          rows[split[1]] = int.parse(split[0]);
+        }
+        final jsrRows =
+            rows.keys.where((k) => k.contains('js_widget_runtime')).toList()
+              ..sort();
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_web.js'))],
+          jsr213WebBytes,
+          reason:
+              '$path must pin the js_widget_runtime 0.4.213 web bundle '
+              'size — the 0.4.208 floor (859983) reds every iOS/macOS '
+              'leg with `GREW +15.2% ... 859983 -> 990622` '
+              '(run 50735101506)',
+        );
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_native.js'))],
+          jsr213NativeBytes,
+          reason:
+              '$path must pin the js_widget_runtime 0.4.213 native '
+              'bundle size — the 0.4.208 floor (898758) breaches at '
+              '+14.5%, past the +5% budget',
+        );
+        expect(
+          rows[jsrRows.firstWhere((k) => k.endsWith('three_r1.shaderbundle'))],
+          612752,
+          reason: 'the R1 shader bundle is unchanged by the bump',
+        );
       }
-      final jsrRows =
-          rows.keys.where((k) => k.contains('js_widget_runtime')).toList()
-            ..sort();
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_web.js'))],
-        jsr213WebBytes,
-        reason:
-            '$path must pin the js_widget_runtime 0.4.213 web bundle '
-            'size — the 0.4.208 floor (859983) reds every iOS/macOS '
-            'leg with `GREW +15.2% ... 859983 -> 990622` '
-            '(run 50735101506)',
-      );
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('jsr_three_native.js'))],
-        jsr213NativeBytes,
-        reason:
-            '$path must pin the js_widget_runtime 0.4.213 native '
-            'bundle size — the 0.4.208 floor (898758) breaches at '
-            '+14.5%, past the +5% budget',
-      );
-      expect(
-        rows[jsrRows.firstWhere((k) => k.endsWith('three_r1.shaderbundle'))],
-        612752,
-        reason: 'the R1 shader bundle is unchanged by the bump',
-      );
-    }
-  });
+    },
+  );
 
   test('iOS floor gates the jsr 0.4.213 artifact shape green (gh-2815)', () {
     final artifact = buildArtifactFixture(iosNewTotalBytes, iosBaseline);

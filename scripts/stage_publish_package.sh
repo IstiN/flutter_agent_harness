@@ -3,8 +3,8 @@
 #
 # `dart publish` packs everything under the repo root that isn't
 # gitignored — and the root hosts sub-projects that are NOT part of the
-# pub package (flutter_app with its 57 MB wasm toolchain,
-# browser_ext, office_addin, vendored forks, docs, packages/*). That
+# pub package (flutter_app with its 57 MB wasm toolchain, browser_ext,
+# office_addin, vendored forks, docs, packages/*). That
 # blew the archive past pub.dev's hard 100 MB cap (v0.1.406: 100.4 MB).
 #
 # The staged copy carries the package surface (~32 MB) plus the two PATH
