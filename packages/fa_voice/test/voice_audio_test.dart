@@ -85,4 +85,51 @@ void main() {
       expect(header.getUint32(24, Endian.little), 8000);
     });
   });
+
+  group('trimWavSilence', () {
+    Uint8List wav({
+      required int silentHead,
+      required int voiced,
+      required int silentTail,
+    }) {
+      final pcm = BytesBuilder();
+      void addSilence(int samples) {
+        for (var i = 0; i < samples; i++) {
+          pcm.add([0, 0]);
+        }
+      }
+
+      void addTone(int samples) {
+        for (var i = 0; i < samples; i++) {
+          final v = 10000;
+          pcm.add([v & 0xff, (v >> 8) & 0xff]);
+        }
+      }
+
+      addSilence(silentHead);
+      addTone(voiced);
+      addSilence(silentTail);
+      return encodeWavPcm16(pcm.toBytes());
+    }
+
+    test('trims leading/trailing silence with pre/post roll', () {
+      final input = wav(silentHead: 16000, voiced: 8000, silentTail: 8000);
+      final out = trimWavSilence(input);
+      final view = ByteData.sublistView(out);
+      final dataLength = view.getUint32(40, Endian.little);
+      // 120 ms pre-roll (1920) + 8000 voiced + 250 ms post-roll (4000).
+      expect(dataLength, (1920 + 8000 + 4000) * 2);
+      expect(out.length, 44 + dataLength);
+    });
+
+    test('returns input unchanged when nothing is voiced', () {
+      final input = wav(silentHead: 4000, voiced: 0, silentTail: 4000);
+      expect(trimWavSilence(input), same(input));
+    });
+
+    test('returns input unchanged for non-WAV bytes', () {
+      final input = Uint8List.fromList([1, 2, 3, 4, 5]);
+      expect(trimWavSilence(input), same(input));
+    });
+  });
 }

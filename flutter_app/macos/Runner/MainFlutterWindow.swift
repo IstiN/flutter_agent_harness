@@ -999,8 +999,8 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
   }
 }
 
-/// The `fah/mic` method channel: microphone capture to a temporary .m4a
-/// file (AVAudioRecorder, AAC 44.1 kHz mono, auto-stop at 120 s — no
+/// The `fah/mic` method channel: microphone capture to a temporary .wav
+/// file (AVAudioRecorder, PCM16 16 kHz mono, auto-stop at 120 s — no
 /// streaming). Methods: `isAvailable`, `requestAccess`, `startRecording`,
 /// and `stopRecording` → {path, durationMs, sampleRate}. Needs the
 /// `com.apple.security.device.audio-input` entitlement (sandbox) and the
@@ -1052,12 +1052,17 @@ private func micStartRecording() -> Any {
     )
   }
   let url = FileManager.default.temporaryDirectory
-    .appendingPathComponent("fah-mic-\(UUID().uuidString).m4a")
+    .appendingPathComponent("fah-mic-\(UUID().uuidString).wav")
+  // PCM16 WAV (not AAC m4a) so the Dart edge can trim leading/trailing
+  // silence before STT: the recorder starts before the user speaks.
   let settings: [String: Any] = [
-    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-    AVSampleRateKey: 44100,
+    AVFormatIDKey: Int(kAudioFormatLinearPCM),
+    AVSampleRateKey: 16000,
     AVNumberOfChannelsKey: 1,
-    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+    AVLinearPCMBitDepthKey: 16,
+    AVLinearPCMIsFloatKey: false,
+    AVLinearPCMIsBigEndianKey: false,
+    AVLinearPCMIsNonInterleaved: false,
   ]
   do {
     let recorder = try AVAudioRecorder(url: url, settings: settings)
@@ -1104,7 +1109,7 @@ private func micStopRecording() -> Any {
   return [
     "path": recorder.url.path,
     "durationMs": durationMs,
-    "sampleRate": 44100,
+    "sampleRate": 16000,
   ]
 }
 

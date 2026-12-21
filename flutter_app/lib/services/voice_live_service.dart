@@ -276,13 +276,15 @@ class VoiceLiveService extends ChangeNotifier {
     _stopLevelPolling();
     try {
       final recording = await _asr.stopRecording();
-      final bytes = await _asr.readRecording(recording.path);
+      final rawBytes = await _asr.readRecording(recording.path);
+      final bytes = trimWavSilence(rawBytes);
       final filename = recording.path.split(RegExp(r'[/\\]')).last;
       final total = _recordingWatch?.elapsedMilliseconds;
       _recordingWatch = null;
       debugPrint(
         '[voice] record done stop_ms=${recordWatch.elapsedMilliseconds} '
-        'total_ms=$total bytes=${bytes.length} file=$filename',
+        'total_ms=$total bytes=${bytes.length} '
+        'raw_bytes=${rawBytes.length} file=$filename',
       );
       final session = _session;
       if (session == null || !_active) return;

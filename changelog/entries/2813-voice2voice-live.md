@@ -163,3 +163,9 @@ issue: 2813
   the chat history (waveform icon, title from the first user utterance,
   duration, expandable transcript); stored as a `voice_call` custom record
   and replayed on session load.
+- feat(voice): trim leading/trailing silence before STT. Native mic recording
+  moved from AAC `.m4a` to PCM16 WAV 16 kHz mono (macOS/iOS `fah/mic`), and
+  `trimWavSilence` (fa_voice, pure Dart) cuts silence to 120 ms pre-roll /
+  250 ms post-roll in `VoiceLiveService._finishRecording` — a take is no
+  longer sent with seconds of leading silence (`record done bytes=...
+  raw_bytes=...`).
