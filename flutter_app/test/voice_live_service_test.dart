@@ -305,6 +305,27 @@ void main() {
     await service.stop();
     service.dispose();
   });
+  test('assistant end-call marker stops the live voice session', () async {
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: _FakeAsr(),
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: chat,
+      directAudioInput: true,
+    );
+    await service.start();
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    expect(service.isActive, isTrue);
+    chat.deltas.add('До связи [[END_VOICE_CALL]]');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.isActive, isFalse);
+    expect(service.state, VoiceTurnState.idle);
+    service.dispose();
+  });
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {

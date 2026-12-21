@@ -128,7 +128,7 @@ extension AgentServiceMedia on AgentService {
     final caption = text.trim().isEmpty ? '[voice message]' : text.trim();
     final message = UserMessage(
       content: [
-        TextContent(text: caption),
+        TextContent(text: '$caption\n$voiceLiveControlInstruction'),
         AudioContent(
           data: base64Encode(bytes),
           mimeType: _audioMimeTypeForFilename(filename),

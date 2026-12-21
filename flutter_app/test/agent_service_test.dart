@@ -909,9 +909,18 @@ void main() {
         final bytes = Uint8List.fromList([4, 5, 6]);
         await service.sendVoiceAudio(bytes: bytes, filename: 'voice.m4a');
         await service.waitForIdle();
-        expect(service.messages.first.content, '[voice message]');
+        expect(service.messages.first.content, isEmpty);
+        expect(service.messages.first.audioAttachments.single.bytes, bytes);
+        expect(
+          service.messages.first.audioAttachments.single.mimeType,
+          'audio/mp4',
+        );
         expect(sent.content, isA<List<ContentBlock>>());
         final blocks = sent.content as List<ContentBlock>;
+        expect(
+          blocks.whereType<TextContent>().single.text,
+          contains(voiceLiveControlInstruction),
+        );
         final audio = blocks.whereType<AudioContent>().single;
         expect(audio.mimeType, 'audio/mp4');
         expect(base64Decode(audio.data), bytes);

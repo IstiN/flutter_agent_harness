@@ -78,4 +78,20 @@ void main() {
     expect(detector.addSample(0.0, const Duration(milliseconds: 250)), isFalse);
     expect(detector.addSample(0.0, const Duration(milliseconds: 50)), isTrue);
   });
+  test('a noise-only take below minPeak never ends the recording', () {
+    final detector = VoicePauseDetector(
+      speechThreshold: 0.25,
+      minSpeech: const Duration(milliseconds: 100),
+      minPeak: 0.45,
+      silence: const Duration(milliseconds: 300),
+    );
+    for (var i = 0; i < 20; i++) {
+      expect(
+        detector.addSample(0.3, const Duration(milliseconds: 100)),
+        isFalse,
+      );
+    }
+    expect(detector.peakLevel, closeTo(0.3, 0.0001));
+    expect(detector.heardSpeech, isTrue);
+  });
 }

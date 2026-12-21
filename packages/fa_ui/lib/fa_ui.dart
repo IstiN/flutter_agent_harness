@@ -56,6 +56,7 @@ export 'src/providers/quota_gauge.dart';
 export 'src/providers/sso_flows.dart';
 export 'src/providers/task_models_section.dart';
 export 'src/providers/unified_model_picker.dart';
+export 'src/providers/voice_chat_section.dart';
 export 'src/providers/voice_presets.dart';
 export 'src/stores/keychain_store.dart';
 export 'src/stores/media_models_store.dart';

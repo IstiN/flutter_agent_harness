@@ -221,7 +221,9 @@ class ChatMessageTile extends StatelessWidget {
     // assistant card or blue user capsule behind. A user message with real
     // attachments still renders its attachment strip without a text body.
     if (message.content.trim().isEmpty &&
-        (!isUser || message.attachments.isEmpty)) {
+        (!isUser ||
+            (message.attachments.isEmpty &&
+                message.audioAttachments.isEmpty))) {
       return const SizedBox.shrink();
     }
     final withCopy = _wrapWithCopyButton(
@@ -396,7 +398,9 @@ class ChatMessageTile extends StatelessWidget {
   /// attachment's bytes are gone from the record, and a compact file chip
   /// for non-image attachments.
   Widget _userAttachments(BuildContext context) {
-    if (message.attachments.isEmpty) return const SizedBox.shrink();
+    if (message.attachments.isEmpty && message.audioAttachments.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final strings = FaChatStrings.of(context);
     final palette = fahChatColorsOf(context);
     final thumbs = <int, Uint8List>{
@@ -411,6 +415,14 @@ class ChatMessageTile extends StatelessWidget {
         spacing: 6,
         runSpacing: 6,
         children: [
+          for (final audio in message.audioAttachments)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: SandboxAudioPlayer(
+                bytes: Future<Uint8List?>.value(audio.bytes),
+                controllerFactory: audioControllerFactory,
+              ),
+            ),
           for (final (i, thumb)
               in thumbs.entries.take(_kMaxBubbleThumbs).indexed)
             GestureDetector(

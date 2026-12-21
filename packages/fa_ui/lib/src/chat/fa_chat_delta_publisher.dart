@@ -171,6 +171,7 @@ final class FaChatDeltaPublisher {
     role: message.role,
     content: message.content,
     attachments: message.attachments,
+    audioAttachments: message.audioAttachments,
     toolName: message.toolName,
     isError: message.isError,
     data: message.data,
@@ -244,6 +245,15 @@ final class _ChatRowSnapshot {
                   bytesIdentity: identityHashCode(attachment.bytes),
                   byteLength: attachment.bytes?.length,
                 ),
+            ],
+      audioAttachments = message.audioAttachments.isEmpty
+          ? const []
+          : [
+              for (final audio in message.audioAttachments)
+                (
+                  bytesIdentity: identityHashCode(audio.bytes),
+                  byteLength: audio.bytes.length,
+                ),
             ];
 
   final String id;
@@ -254,9 +264,13 @@ final class _ChatRowSnapshot {
   final FaChatDeliveryStatus? deliveryStatus;
   final Object? data;
   final List<({String? path, int bytesIdentity, int? byteLength})> attachments;
+  final List<({int bytesIdentity, int byteLength})> audioAttachments;
 
   bool contentEquals(_ChatRowSnapshot other) =>
-      _sameText(other) && _sameFlags(other) && _sameAttachments(other);
+      _sameText(other) &&
+      _sameFlags(other) &&
+      _sameAttachments(other) &&
+      _sameAudioAttachments(other);
 
   bool _sameText(_ChatRowSnapshot other) =>
       id == other.id &&
@@ -273,6 +287,14 @@ final class _ChatRowSnapshot {
     if (attachments.length != other.attachments.length) return false;
     for (var i = 0; i < attachments.length; i++) {
       if (attachments[i] != other.attachments[i]) return false;
+    }
+    return true;
+  }
+
+  bool _sameAudioAttachments(_ChatRowSnapshot other) {
+    if (audioAttachments.length != other.audioAttachments.length) return false;
+    for (var i = 0; i < audioAttachments.length; i++) {
+      if (audioAttachments[i] != other.audioAttachments[i]) return false;
     }
     return true;
   }

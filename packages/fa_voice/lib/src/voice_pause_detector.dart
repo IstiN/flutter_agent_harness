@@ -9,8 +9,9 @@ library;
 final class VoicePauseDetector {
   /// Creates a detector.
   VoicePauseDetector({
-    this.speechThreshold = 0.25,
-    this.minSpeech = const Duration(milliseconds: 150),
+    this.speechThreshold = 0.35,
+    this.minSpeech = const Duration(milliseconds: 300),
+    this.minPeak = 0.45,
     this.silence = const Duration(milliseconds: 900),
   });
 
@@ -20,11 +21,19 @@ final class VoicePauseDetector {
   /// Minimum accumulated voiced time before a pause may end the take.
   final Duration minSpeech;
 
+  /// Minimum peak normalized level required before a pause may end the take.
+  ///
+  /// Ambient noise/room hum can sit above a low speech threshold; requiring a
+  /// clear speech peak rejects a noise-only take (owner incident: after TTS a
+  /// quiet room triggered a 2 s take and the model answered "I hear silence").
+  final double minPeak;
+
   /// Continuous silence after speech that ends the take.
   final Duration silence;
 
   Duration _speech = Duration.zero;
   Duration _silence = Duration.zero;
+  double _peak = 0;
   bool _heardSpeech = false;
 
   /// Whether any voiced sample has been observed since [reset].
@@ -36,10 +45,14 @@ final class VoicePauseDetector {
   /// Accumulated trailing silence since the last voiced sample.
   Duration get silenceDuration => _silence;
 
+  /// Highest normalized level observed since [reset].
+  double get peakLevel => _peak;
+
   /// Resets all accumulated state.
   void reset() {
     _speech = Duration.zero;
     _silence = Duration.zero;
+    _peak = 0;
     _heardSpeech = false;
   }
 
@@ -51,12 +64,14 @@ final class VoicePauseDetector {
     if (level >= speechThreshold) {
       _heardSpeech = true;
       _speech += elapsed;
+      _peak = level > _peak ? level : _peak;
       _silence = Duration.zero;
       return false;
     }
     if (!_heardSpeech) return false;
     _silence += elapsed;
     if (_speech < minSpeech) return false;
+    if (_peak < minPeak) return false;
     return _silence >= silence;
   }
 }

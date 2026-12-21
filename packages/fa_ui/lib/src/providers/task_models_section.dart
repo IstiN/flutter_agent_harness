@@ -32,6 +32,7 @@ class TaskModelsSection extends StatelessWidget {
     this.mainModelId = '',
     this.registry,
     this.modelsFetcher,
+    this.roles = TaskRole.all,
   });
 
   /// Store override; falls back to the nearest [TaskModelsScope].
@@ -48,6 +49,9 @@ class TaskModelsSection extends StatelessWidget {
 
   /// `/models` fetch override (tests), forwarded to the model page.
   final ModelsEndpointFetcher? modelsFetcher;
+
+  /// Roles rendered as rows; defaults to every [TaskRole.all] entry.
+  final List<String> roles;
 
   /// The icon each role's row shows.
   static const roleIcons = <String, IconData>{
@@ -69,7 +73,7 @@ class TaskModelsSection extends StatelessWidget {
     return faStoreSection(
       store,
       (context, store) => [
-        for (final role in TaskRole.all) _buildRoleRow(context, store, role),
+        for (final role in roles) _buildRoleRow(context, store, role),
       ],
     );
   }

@@ -6,17 +6,21 @@ import 'dart:async';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 /// App-side owner of the voice2voice live session.
 ///
-/// Production uses the existing media slots and the active chat session:
+/// Production uses the existing media slots and a dedicated **voice-chat
+/// subagent**:
 /// - ASR resolves through [AgentService.resolveAsrTranscriber] (the
 ///   `transcription` slot / provider fallback);
 /// - TTS resolves through [AgentService.mediaGateway] (`audioTts` slot);
-/// - transcripts steer the ONE active session via [AgentService.sendText];
+/// - the subagent runs on the `voice` routing model ([VoiceChatSubagent]),
+///   only speaks, and forwards heavy operations to the main agent through
+///   `send_to_main_agent`;
 /// - assistant deltas come from [AgentVoiceChatBridge] and are chunked by
 ///   `fa_voice` into streamed TTS playback.
 ///
@@ -65,6 +69,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   VoiceLiveSession? _session;
   AgentVoiceChatBridge? _ownedBridge;
+  VoiceChatSubagent? _ownedVoiceSubagent;
   StreamSubscription<VoiceLiveEvent>? _events;
   var _active = false;
   var _recording = false;
@@ -170,7 +175,8 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _beginSession(VoiceChatBridge chat) async {
-    final model = service?.agent.state.model;
+    final model =
+        _ownedVoiceSubagent?.agent.state.model ?? service?.agent.state.model;
     debugPrint(
       '[voice] begin model=${model?.id} provider=${model?.provider} '
       'baseUrl=${model?.baseUrl} '
@@ -199,11 +205,12 @@ class VoiceLiveService extends ChangeNotifier {
       notifyListeners();
       return null;
     }
+    final subagent = VoiceChatSubagent(service: chatService);
+    _ownedVoiceSubagent = subagent;
     final bridge = AgentVoiceChatBridge(
-      agent: chatService.agent,
-      steer: (text) => chatService.sendText(text),
-      steerAudio: (bytes, {required filename, required mimeType}) =>
-          chatService.sendVoiceAudio(bytes: bytes, filename: filename),
+      agent: subagent.agent,
+      steer: (text) => subagent.steerUserText(text),
+      steerAudio: subagent.steerUserAudio,
     );
     _ownedBridge = bridge;
     return bridge;
@@ -294,7 +301,9 @@ class VoiceLiveService extends ChangeNotifier {
       if (_pauseDetector.addSample(_meterLevel, levelPollInterval)) {
         debugPrint(
           '[voice] pause end silence_ms='
-          '${_pauseDetector.silenceDuration.inMilliseconds}',
+          '${_pauseDetector.silenceDuration.inMilliseconds} '
+          'voiced_ms=${_pauseDetector.voicedDuration.inMilliseconds} '
+          'peak=${_pauseDetector.peakLevel.toStringAsFixed(2)}',
         );
         _stopLevelPolling();
         await _finishRecording();
@@ -327,8 +336,12 @@ class VoiceLiveService extends ChangeNotifier {
           _error != null) {
         return;
       }
-      if (service?.agent.state.isStreaming == true) {
-        // The agent is still producing text after the latest spoken
+      final voiceBusy =
+          _ownedVoiceSubagent?.agent.state.isStreaming ??
+          service?.agent.state.isStreaming ??
+          false;
+      if (voiceBusy) {
+        // The voice subagent is still producing text after the latest spoken
         // sentence; keep waiting instead of dropping the auto-listen.
         _scheduleAutoListen();
         return;
@@ -407,6 +420,9 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveBargeInEvent():
         _assistant = '';
         notifyListeners();
+      case VoiceLiveEndCallEvent():
+        debugPrint('[voice] assistant requested end call');
+        unawaited(stop());
       case VoiceLiveErrorEvent(:final message):
         _error = message;
         notifyListeners();
@@ -431,6 +447,8 @@ class VoiceLiveService extends ChangeNotifier {
     _events = null;
     final bridge = _ownedBridge;
     _ownedBridge = null;
+    final subagent = _ownedVoiceSubagent;
+    _ownedVoiceSubagent = null;
     // The overlay leaves immediately; the audio cleanup below is awaited by
     // callers that care (tests/host shutdown) but never blocks the close UX.
     notifyListeners();
@@ -444,6 +462,7 @@ class VoiceLiveService extends ChangeNotifier {
     await events?.cancel();
     await session?.dispose();
     if (bridge != null) await bridge.dispose();
+    subagent?.dispose();
   }
 
   static String _audioMimeTypeForFilename(String filename) {

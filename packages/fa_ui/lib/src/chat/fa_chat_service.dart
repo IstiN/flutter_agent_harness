@@ -54,6 +54,7 @@ final class FaChatMessage {
     required this.role,
     required this.content,
     this.attachments = const [],
+    this.audioAttachments = const [],
     this.toolName,
     this.isError = false,
     this.data,
@@ -91,6 +92,11 @@ final class FaChatMessage {
   /// known (bytes dropped from the record), and a file chip otherwise.
   final List<FaChatAttachment> attachments;
 
+  /// Audio attachments (voice live messages): rendered as inline audio
+  /// players in the user bubble. Kept separate from image [attachments] so
+  /// bytes never reach the image-thumbnail path.
+  final List<FaChatAudioAttachment> audioAttachments;
+
   /// Tool name for `tool` messages (rendered collapsed by default).
   final String? toolName;
 
@@ -109,6 +115,26 @@ final class FaChatMessage {
 /// inline image part, plus the sandbox [path] it was staged under
 /// (`uploads/…`, null for bytes sent without a path — in-app screenshots).
 typedef FaChatAttachment = ({Uint8List? bytes, String? path});
+
+/// One audio attachment of a user message (a recorded voice message): played
+/// inline in the bubble through [SandboxAudioPlayer].
+final class FaChatAudioAttachment {
+  /// Creates an audio attachment.
+  const FaChatAudioAttachment({
+    required this.bytes,
+    required this.mimeType,
+    this.filename,
+  });
+
+  /// Encoded audio bytes (m4a/wav/mp3/...).
+  final Uint8List bytes;
+
+  /// MIME type of [bytes].
+  final String mimeType;
+
+  /// Optional original filename.
+  final String? filename;
+}
 
 /// The transcript index of the LIVE thinking block (issue #1374): the
 /// NEWEST `thinking`-role message while the run streams, -1 when idle.

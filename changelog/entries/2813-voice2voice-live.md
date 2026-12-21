@@ -73,3 +73,18 @@ issue: 2813
   carries a `[voice message]` caption. Requires an audio-capable main model
   (current `aiin/aiin_flash` route rejects `input_audio` with 404; use an
   audio-capable provider/model).
+- fix(voice): quiet-room noise no longer triggers a 2 s empty recording —
+  `VoicePauseDetector` now defaults to a higher speech gate (0.35), a
+  300 ms minimum voiced duration and a clear 0.45 peak, and logs
+  `voiced_ms`/`peak` with the pause event.
+- feat(voice): live voice now runs a dedicated voice-chat subagent on the
+  `voice` routing model; it only speaks and sends heavy tasks to the main
+  agent through the `send_to_main_agent` tool (system prompt included).
+  Its own dedicated "Voice chat" settings section picks the routing model,
+  TTS and ASR with the same provider→model flow as the other model settings.
+- feat(voice): an assistant reply containing `[[END_VOICE_CALL]]` ends the
+  live call; the marker is stripped from visible text/TTS and the audio
+  message prompt tells the model how to end a call.
+- feat(chat): voice messages render as an inline audio player in the user
+  bubble (no more raw `[voice message]` bubbles); the internal voice prompt
+  instruction is stripped from the visible transcript.

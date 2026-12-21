@@ -571,7 +571,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   alignment: Alignment.centerRight,
                   child: fa_ui.FaButton(
                     key: const ValueKey('voice-live-toggle'),
-                    label: _voiceLive.isActive ? 'Voice live on' : 'Voice live',
+                    label: _voiceLive.isActive
+                        ? 'Voice chat on'
+                        : 'Start voice chat',
                     variant: fa_ui.FaButtonVariant.ghost,
                     dense: true,
                     onPressed: () => unawaited(_voiceLive.toggle()),

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'sentence_chunker.dart';
@@ -88,6 +89,17 @@ abstract interface class VoiceChatBridge {
   Stream<void> get assistantTurnCompletes;
 }
 
+/// Control marker a live-voice assistant emits to end the call. The audio
+/// message prompt instructs the model to include it ONLY when the user asks to
+/// hang up; the host strips it from visible text/TTS and stops the session.
+const String voiceEndCallTag = '[[END_VOICE_CALL]]';
+
+/// Prompt instruction appended to live-voice user turns so the model knows
+/// how to end the call.
+const String voiceLiveControlInstruction =
+    'Voice live call mode. If the user asks to end or hang up the call, '
+    'include the exact marker $voiceEndCallTag in your reply and nothing else.';
+
 /// Live voice session settings.
 final class VoiceLiveConfig {
   /// Creates session config.
@@ -146,6 +158,12 @@ final class VoiceLiveAssistantDeltaEvent extends VoiceLiveEvent {
 final class VoiceLiveBargeInEvent extends VoiceLiveEvent {
   /// Creates a barge-in event.
   const VoiceLiveBargeInEvent();
+}
+
+/// The assistant asked to end the call (control marker in its reply).
+final class VoiceLiveEndCallEvent extends VoiceLiveEvent {
+  /// Creates an end-call event.
+  const VoiceLiveEndCallEvent();
 }
 
 /// A recoverable session failure.
@@ -211,6 +229,13 @@ final class VoiceLiveSession {
   var _muteAssistantDeltas = false;
   var _speechSeq = 0;
   var _generation = 0;
+  var _deltaBuffer = '';
+  var _endCallEmitted = false;
+
+  void _resetControlState() {
+    _deltaBuffer = '';
+    _endCallEmitted = false;
+  }
 
   /// Broadcast stream of session events.
   Stream<VoiceLiveEvent> get events => _events.stream;
@@ -278,6 +303,7 @@ final class VoiceLiveSession {
     }
     final audioBridge = bridge as VoiceAudioChatBridge;
     turn.markThinking();
+    _resetControlState();
     _turnWatch
       ..reset()
       ..start();
@@ -332,6 +358,7 @@ final class VoiceLiveSession {
     _assistantSub = null;
     _assistantDoneSub = null;
     _turnSub = null;
+    _resetControlState();
     await _cancelTts();
     turn.stop();
     await sink.clear();
@@ -379,6 +406,7 @@ final class VoiceLiveSession {
         return;
       }
       _emit(VoiceLiveTranscriptEvent(text));
+      _resetControlState();
       _turnWatch
         ..reset()
         ..start();
@@ -393,23 +421,72 @@ final class VoiceLiveSession {
     }
   }
 
+  /// Removes the end-call marker from streamed assistant text (even when it
+  /// arrives split across deltas) and emits [VoiceLiveEndCallEvent] once.
+  String _filterAssistantDelta(String delta) {
+    _deltaBuffer += delta;
+    final out = StringBuffer();
+    while (true) {
+      final index = _deltaBuffer.indexOf(voiceEndCallTag);
+      if (index >= 0) {
+        out.write(_deltaBuffer.substring(0, index));
+        _deltaBuffer = _deltaBuffer.substring(index + voiceEndCallTag.length);
+        if (!_endCallEmitted) {
+          _endCallEmitted = true;
+          _emit(const VoiceLiveEndCallEvent());
+        }
+        continue;
+      }
+      var hold = 0;
+      final maxHold = math.min(_deltaBuffer.length, voiceEndCallTag.length - 1);
+      for (var n = maxHold; n > 0; n--) {
+        if (_deltaBuffer.endsWith(voiceEndCallTag.substring(0, n))) {
+          hold = n;
+          break;
+        }
+      }
+      out.write(
+        hold == 0
+            ? _deltaBuffer
+            : _deltaBuffer.substring(0, _deltaBuffer.length - hold),
+      );
+      _deltaBuffer = hold == 0
+          ? ''
+          : _deltaBuffer.substring(_deltaBuffer.length - hold);
+      break;
+    }
+    return out.toString();
+  }
+
   void _onAssistantDelta(String delta) {
     if (!_started || delta.isEmpty || _muteAssistantDeltas) return;
+    final visible = _filterAssistantDelta(delta);
+    if (visible.isEmpty) return;
     if (!_sawDelta) {
       _sawDelta = true;
       _log(
         'assistant first delta after steer '
-        'ms=${_turnWatch.elapsedMilliseconds} chars=${delta.length}',
+        'ms=${_turnWatch.elapsedMilliseconds} chars=${visible.length}',
       );
     }
-    _emit(VoiceLiveAssistantDeltaEvent(delta));
-    final chunks = _chunker.add(delta);
+    _emit(VoiceLiveAssistantDeltaEvent(visible));
+    final chunks = _chunker.add(visible);
     for (final chunk in chunks) {
       _enqueueSpeech(chunk);
     }
   }
 
   void _flushPendingSpeech() {
+    if (_deltaBuffer.isNotEmpty) {
+      final tail = _deltaBuffer;
+      _deltaBuffer = '';
+      if (!voiceEndCallTag.startsWith(tail)) {
+        _emit(VoiceLiveAssistantDeltaEvent(tail));
+        for (final chunk in _chunker.add(tail)) {
+          _enqueueSpeech(chunk);
+        }
+      }
+    }
     final rest = _chunker.flush();
     if (rest != null) _enqueueSpeech(rest);
   }
@@ -511,6 +588,7 @@ final class VoiceLiveSession {
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
+    _resetControlState();
     _speakChain = Future<void>.value();
     _muteAssistantDeltas = true;
     _interruptAssistant();

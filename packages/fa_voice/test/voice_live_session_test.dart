@@ -440,4 +440,29 @@ void main() {
     expect(tts.calls, ['Слышу тебя.']);
     await session.stop();
   });
+  test(
+    'end-call marker is stripped from deltas, TTS and emits an event',
+    () async {
+      final session = makeSession();
+      final events = <VoiceLiveEvent>[];
+      session.events.listen(events.add);
+      await session.start();
+      await session.submitAudioUtterance(
+        Uint8List.fromList([1, 2, 3]),
+        filename: 'voice.m4a',
+        mimeType: 'audio/mp4',
+      );
+      await _flush();
+      chat.controller.add('Хорошо, до связи. [[END_');
+      chat.controller.add('VOICE_CALL]]');
+      await _flush();
+      expect(
+        events.whereType<VoiceLiveAssistantDeltaEvent>().map((e) => e.delta),
+        ['Хорошо, до связи. '],
+      );
+      expect(events.whereType<VoiceLiveEndCallEvent>(), hasLength(1));
+      expect(tts.calls, ['Хорошо, до связи.']);
+      await session.stop();
+    },
+  );
 }
