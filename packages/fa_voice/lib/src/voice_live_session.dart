@@ -58,6 +58,12 @@ abstract interface class VoiceTtsClient {
   Stream<Uint8List> synthesize(String text, {String? voice});
 }
 
+/// Optional host capability: abort the active assistant run on barge-in.
+abstract interface class VoiceChatInterrupt {
+  /// Cancels the in-flight assistant generation/stream.
+  void interruptAssistant();
+}
+
 /// Bridge into the ONE active chat agent session.
 abstract interface class VoiceChatBridge {
   /// Steers a finished user utterance into the active session.
@@ -190,6 +196,7 @@ final class VoiceLiveSession {
   var _started = false;
   final Stopwatch _turnWatch = Stopwatch();
   var _sawDelta = false;
+  var _muteAssistantDeltas = false;
   var _speechSeq = 0;
   var _generation = 0;
 
@@ -241,9 +248,13 @@ final class VoiceLiveSession {
   /// (used by turn-based edges for a push-to-talk barge-in).
   void interrupt() {
     if (!_started) return;
+    _log('interrupt');
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
+    _speakChain = Future<void>.value();
+    _muteAssistantDeltas = true;
+    _interruptAssistant();
     unawaited(_cancelTts());
     unawaited(sink.clear());
     turn.startListening();
@@ -317,6 +328,7 @@ final class VoiceLiveSession {
         ..start();
       _sawDelta = false;
       _log('steer text="$text"');
+      _muteAssistantDeltas = false;
       chat.steerUserText(text);
     } on Object catch (error) {
       if (!_isActive(generation)) return;
@@ -326,7 +338,7 @@ final class VoiceLiveSession {
   }
 
   void _onAssistantDelta(String delta) {
-    if (!_started || delta.isEmpty) return;
+    if (!_started || delta.isEmpty || _muteAssistantDeltas) return;
     if (!_sawDelta) {
       _sawDelta = true;
       _log(
@@ -401,9 +413,10 @@ final class VoiceLiveSession {
       } finally {
         _ttsIterators.remove(iterator);
         await iterator.cancel();
-        if (_pendingSpeech > 0) _pendingSpeech--;
-        if (_pendingSpeech == 0 && _isActive(generation)) {
-          turn.startListening();
+        // Old-generation jobs must not touch the next turn's pending count.
+        if (_isActive(generation)) {
+          if (_pendingSpeech > 0) _pendingSpeech--;
+          if (_pendingSpeech == 0) turn.startListening();
         }
       }
     });
@@ -427,11 +440,22 @@ final class VoiceLiveSession {
   }
 
   void _onBargeInCancel() {
+    _log('barge-in cancel');
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
+    _speakChain = Future<void>.value();
+    _muteAssistantDeltas = true;
+    _interruptAssistant();
     unawaited(_cancelTts());
     unawaited(sink.clear());
+  }
+
+  void _interruptAssistant() {
+    final bridge = chat;
+    if (bridge is VoiceChatInterrupt) {
+      (bridge as VoiceChatInterrupt).interruptAssistant();
+    }
   }
 
   Future<void> _cancelTts() async {

@@ -40,3 +40,10 @@ issue: 2813
   audio set_source/resume) and log the effective model thinking/reasoning
   state on reconfigure and session start, so the end-to-end voice latency
   budget and thinking-off resolution are visible in the console.
+- fix(voice): keep live voice audio playing across: tab switches (the shell owns
+  the VoiceLiveService bound to the active chat session instead of the tab's
+  ChatScreen disposing it); make mic-tap barge-in stop TTS immediately (reset
+  the pending speak chain, abort the active agent run through
+  `VoiceChatInterrupt`, drop stale assistant deltas until the next steer);
+  log mic-tap, pause-end silence and total recording time so tap barge-in and
+  end-of-turn delay are visible.

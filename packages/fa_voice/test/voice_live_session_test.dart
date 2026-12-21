@@ -85,10 +85,11 @@ final class FakeTts implements VoiceTtsClient {
   }
 }
 
-final class FakeChat implements VoiceChatBridge {
+final class FakeChat implements VoiceChatBridge, VoiceChatInterrupt {
   final steered = <String>[];
   final controller = StreamController<String>();
   final completes = StreamController<void>.broadcast(sync: true);
+  var aborted = 0;
 
   @override
   Stream<String> get assistantTextDeltas => controller.stream;
@@ -98,6 +99,9 @@ final class FakeChat implements VoiceChatBridge {
 
   @override
   void steerUserText(String text) => steered.add(text);
+
+  @override
+  void interruptAssistant() => aborted++;
 }
 
 void main() {
@@ -314,7 +318,24 @@ void main() {
     session.interrupt();
     await _flush();
     expect(sink.clears, greaterThanOrEqualTo(1));
+    expect(chat.aborted, greaterThanOrEqualTo(1));
     expect(session.turn.state, VoiceTurnState.listening);
+    // Stale deltas after an interrupt are ignored until the next steer.
+    chat.controller.add('Stale answer.');
+    await _flush();
+    expect(tts.calls, isEmpty);
+    await session.submitUtterance(
+      Uint8List.fromList([4, 5, 6]),
+      filename: 'next.wav',
+    );
+    await _flush();
+    chat.controller.add('Fresh answer.');
+    await _flush();
+    expect(tts.calls, ['Fresh answer.']);
+    final fresh = tts.controllers.single;
+    fresh.add(Uint8List.fromList([8]));
+    await _flush();
+    expect(sink.played.any((p) => p.length == 1 && p[0] == 8), isTrue);
     await session.stop();
     await session.dispose();
   });

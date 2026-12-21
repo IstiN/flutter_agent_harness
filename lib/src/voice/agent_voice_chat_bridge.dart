@@ -14,7 +14,8 @@ import '../types.dart';
 
 /// Forwards voice transcripts into the host's steering path and exposes the
 /// active agent's streamed text deltas to the voice session.
-final class AgentVoiceChatBridge implements VoiceChatBridge {
+final class AgentVoiceChatBridge
+    implements VoiceChatBridge, VoiceChatInterrupt {
   /// Creates a bridge over [agent].
   ///
   /// [steer] is the host's single active-session steering entry point (the
@@ -48,6 +49,13 @@ final class AgentVoiceChatBridge implements VoiceChatBridge {
 
   @override
   Stream<void> get assistantTurnCompletes => _turnCompletes.stream;
+
+  @override
+  @override
+  void interruptAssistant() {
+    if (_disposed) return;
+    agent.abort();
+  }
 
   @override
   void steerUserText(String text) {

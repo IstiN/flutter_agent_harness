@@ -63,9 +63,14 @@ final class _FakeTts implements VoiceTtsClient {
 final class _FakeSink implements VoiceAudioSink {
   final played = <Uint8List>[];
   int cleared = 0;
+  Completer<void>? gate;
 
   @override
-  Future<void> play(Uint8List pcm16) async => played.add(pcm16);
+  Future<void> play(Uint8List pcm16) async {
+    final g = gate;
+    if (g != null) await g.future;
+    played.add(pcm16);
+  }
 
   @override
   Future<void> clear() async => cleared++;
@@ -124,6 +129,43 @@ void main() {
     expect(sink.cleared, greaterThanOrEqualTo(1));
     service.dispose();
   });
+
+  test(
+    'mic tap during speaking interrupts playback and records again',
+    () async {
+      final asr = _FakeAsr();
+      final stt = _FakeStt();
+      final tts = _FakeTts();
+      final sink = _FakeSink();
+      final chat = _FakeChat();
+      final service = VoiceLiveService(
+        asr: asr,
+        stt: stt,
+        tts: tts,
+        sink: sink,
+        chat: chat,
+      );
+      await service.start();
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      sink.gate = Completer<void>();
+      chat.deltas.add('Hi there.');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.state, VoiceTurnState.speaking);
+      final clearsBefore = sink.cleared;
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      expect(sink.cleared, greaterThan(clearsBefore));
+      expect(service.isRecording, isTrue);
+      expect(service.state, VoiceTurnState.listening);
+      expect(asr.starts, 2);
+      sink.gate!.complete();
+      await Future<void>.delayed(Duration.zero);
+      await service.stop();
+      service.dispose();
+    },
+  );
 
   test('auto-listens again after the agent finished speaking', () async {
     final asr = _FakeAsr();

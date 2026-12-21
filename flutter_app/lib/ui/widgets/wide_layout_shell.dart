@@ -30,6 +30,7 @@ import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/project_mount_flow.dart';
@@ -1146,14 +1147,31 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (mounted) setState(() {});
   }
 
+  /// Shell-owned live voice controller: survives section/tab switches while
+  /// remaining bound to the active chat session (disposed on session switch).
+  VoiceLiveService? voiceLive;
+  FlutterManagedSession? _voiceLiveSession;
+
   /// The service we're currently listening to (for model-change rebuilds).
   AgentService? _listenedService;
   bool? _lastServiceStreaming;
   int _lastServiceMessageCount = 0;
   String? _lastServiceModelKey;
 
+  void _bindVoiceLive(FlutterManagedSession? session) {
+    if (identical(session, _voiceLiveSession)) return;
+    _voiceLiveSession = session;
+    final previous = voiceLive;
+    voiceLive = session == null
+        ? null
+        : VoiceLiveService(service: session.service, asr: widget.asr);
+    previous?.dispose();
+  }
+
   void _subscribeToActiveService() {
-    final active = widget.manager.active?.service;
+    final activeSession = widget.manager.active;
+    final active = activeSession?.service;
+    _bindVoiceLive(activeSession);
     if (active == _listenedService) return;
     _listenedService?.removeListener(_onServiceChanged);
     _listenedService = active;
@@ -1390,6 +1408,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
+    voiceLive?.dispose();
+    voiceLive = null;
+    _voiceLiveSession = null;
     _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);

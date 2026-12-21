@@ -133,6 +133,7 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
       uploadPicker: widget.uploadPicker,
       asr: widget.asr,
       asrTranscriber: widget.asrTranscriber,
+      voiceLive: voiceLive,
       audioControllerFactory: widget.audioControllerFactory,
       videoControllerFactory: widget.videoControllerFactory,
       projectIcon: Icons.folder_outlined,

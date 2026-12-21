@@ -71,6 +71,7 @@ class VoiceLiveService extends ChangeNotifier {
   Timer? _autoListenTimer;
   var _levelPollInFlight = false;
   var _meterLevel = 0.0;
+  Stopwatch? _recordingWatch;
 
   /// Whether a live session is running.
   bool get isActive => _active;
@@ -210,6 +211,7 @@ class VoiceLiveService extends ChangeNotifier {
       }
       await _asr.startRecording();
       _recording = true;
+      _recordingWatch = Stopwatch()..start();
       _error = null;
       _state = VoiceTurnState.listening;
       _pauseDetector.reset();
@@ -234,9 +236,11 @@ class VoiceLiveService extends ChangeNotifier {
       final recording = await _asr.stopRecording();
       final bytes = await _asr.readRecording(recording.path);
       final filename = recording.path.split(RegExp(r'[/\\]')).last;
+      final total = _recordingWatch?.elapsedMilliseconds;
+      _recordingWatch = null;
       debugPrint(
-        '[voice] record done ms=${recordWatch.elapsedMilliseconds} '
-        'bytes=${bytes.length} file=$filename',
+        '[voice] record done stop_ms=${recordWatch.elapsedMilliseconds} '
+        'total_ms=$total bytes=${bytes.length} file=$filename',
       );
       final session = _session;
       if (session == null || !_active) return;
@@ -269,6 +273,10 @@ class VoiceLiveService extends ChangeNotifier {
       if (!_active || !_recording || level == null) return;
       _meterLevel = level.clamp(0.0, 1.0);
       if (_pauseDetector.addSample(_meterLevel, levelPollInterval)) {
+        debugPrint(
+          '[voice] pause end silence_ms='
+          '${_pauseDetector.silenceDuration.inMilliseconds}',
+        );
         _stopLevelPolling();
         await _finishRecording();
         return;
@@ -312,6 +320,10 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Mic affordance: start/stop a recording turn, or barge in on playback.
   Future<void> onMicTap() async {
+    debugPrint(
+      '[voice] mic tap active=$_active state=$_state recording=$_recording '
+      'muted=$_muted',
+    );
     if (!_active) {
       await start();
       return;
