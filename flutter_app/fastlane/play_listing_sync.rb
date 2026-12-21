@@ -160,6 +160,38 @@ module PlayListingSync
           "title for language <lang>'):\n#{problems.join("\n")}"
   end
 
+  # gh-2816 image gate: the store-listing images are Git LFS-tracked
+  # (.gitattributes: flutter_app/fastlane/**/*.png), so a checkout that
+  # fetched no LFS content (actions/checkout default lfs: false) leaves
+  # git-lfs POINTER TEXT (the "version https://git-lfs.github.com/spec/v1"
+  # wire format) where each .png should be. Uploading those bytes as
+  # image/png is exactly Play's HTTP 400 INVALID_ARGUMENT "Image type
+  # invalid" (2026-12-21 play leg, play_listing_sync.rb upload_image!).
+  # The gate matches the pointer wire format across EVERY managed image
+  # of EVERY repo locale and fails BEFORE any network call, naming every
+  # offending file and the fix — the gate never lets Google say it first
+  # (the gh-1402 rule, image half). Returns true; raises one report.
+  LFS_POINTER_MAGIC = "version https://git-lfs.github.com/spec/v1".freeze
+
+  def lfs_pointer?(path)
+    File.open(path, "rb") { |f| f.gets.to_s.start_with?(LFS_POINTER_MAGIC) }
+  end
+
+  def validate_image_files!(metadata_dir)
+    pointers = repo_locales(metadata_dir).flat_map { |locale|
+      MANAGED_TYPES.flat_map { |type| local_images(metadata_dir, locale, type) }
+    }.select { |path| lfs_pointer?(path) }
+    return true if pointers.empty?
+
+    raise "Play listing images are GIT LFS POINTERS, not image bytes — the " \
+          "checkout fetched no LFS content, so these files hold pointer text " \
+          "and Play rejects the upload (HTTP 400 INVALID_ARGUMENT 'Image type " \
+          "invalid'):\n" \
+          "#{pointers.map { |path| "  #{path}" }.join("\n")}\n" \
+          "Fix: check out with LFS content (actions/checkout with: lfs: true, " \
+          "or git lfs pull) before the lane runs."
+  end
+
   # gh-1402: the locale PARTITION the sync works on — [managed, skipped].
   # managed = store-side listings with a NON-EMPTY title (repo-backed or
   # console-created alike; a repo locale with no store listing yet is also
@@ -204,6 +236,9 @@ module PlayListingSync
   def sync_and_verify!(metadata_dir:, json_key:, package_name:, http: Http.new, now: Time.now,
                        sha_attempts: 5, sha_backoff: 30, skip_untitled: true)
     validate_listing_completeness!(metadata_dir)
+    # gh-2816: the image half of the same pre-network rule — pointer text
+    # must abort the sync before a single request leaves the runner.
+    validate_image_files!(metadata_dir)
 
     auth = bearer!(json_key, http: http, now: now)
     edit_id = begin_edit!(http, package_name, auth)
