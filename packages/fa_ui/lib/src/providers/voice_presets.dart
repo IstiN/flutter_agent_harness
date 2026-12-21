@@ -109,6 +109,19 @@ const List<FaVoicePreset> _openAiTtsVoices = [
   FaVoicePreset(id: 'shimmer'),
 ];
 
+/// The ElevenLabs stock voices (ids are ElevenLabs voice ids; no public
+/// per-voice sample clips are shipped here).
+const List<FaVoicePreset> _elevenLabsVoices = [
+  FaVoicePreset(id: '21m00Tcm4TlvDq8ikWAM', label: 'Rachel', trait: 'Calm'),
+  FaVoicePreset(id: 'AZnzlk1XvdvUeBnXmld', label: 'Domi', trait: 'Strong'),
+  FaVoicePreset(id: 'EXAVITQu4vr4xnSDxMaL', label: 'Bella', trait: 'Soft'),
+  FaVoicePreset(id: 'ErXwobaYiN019PkySvjV', label: 'Antoni', trait: 'Warm'),
+  FaVoicePreset(id: 'MF3mGyEYCl7XYWbV9V6O', label: 'Elli', trait: 'Emotive'),
+  FaVoicePreset(id: 'TxGEqnHWrfWFTfGW9XjX', label: 'Josh', trait: 'Deep'),
+  FaVoicePreset(id: 'VR6AewLTigWG4xSOukaG', label: 'Arnold', trait: 'Crisp'),
+  FaVoicePreset(id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam', trait: 'Narrator'),
+];
+
 /// The known voice presets for a media model, matched by its provider
 /// [baseUrl] (may be null — e.g. "same as main connection") and [modelId],
 /// both case-insensitively:
@@ -132,6 +145,9 @@ List<FaVoicePreset> faVoicePresetsFor({
     return _geminiTtsVoices;
   }
   if (id.contains('kokoro')) return _kokoroVoices;
+  if (id.contains('eleven') || url.contains('eleven')) {
+    return _elevenLabsVoices;
+  }
   if (id.contains('tts')) return _openAiTtsVoices;
   return const [];
 }

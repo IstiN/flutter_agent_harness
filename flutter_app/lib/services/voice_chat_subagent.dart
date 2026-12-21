@@ -70,7 +70,7 @@ class VoiceChatSubagent {
               false);
       if (pinned) {
         final leg = resolver?.resolveRole(voiceModelRole);
-        if (leg != null) return leg;
+        if (leg != null) return _normalizeVoiceLeg(leg);
       }
     } on Object catch (error) {
       AppLog.i('voice', 'voice routing role failed: $error');
@@ -79,6 +79,24 @@ class VoiceChatSubagent {
       model: service.agent.state.model,
       stream: service.agent.streamFunction,
     );
+  }
+
+  /// Some endpoints (for example `meta/muse-ember-1.1`) refuse a disabled
+  /// reasoning mode with HTTP 400. Voice routing needs the lightest legal
+  /// rung in that case — `minimal` — otherwise every audio turn dies before
+  /// the first token.
+  ({Model model, StreamFunction stream}) _normalizeVoiceLeg(
+    ({Model model, StreamFunction stream}) leg,
+  ) {
+    final model = leg.model;
+    final level = model.thinkingLevel;
+    if (model.reasoning && (level == null || level.isEmpty || level == 'off')) {
+      return (
+        model: model.copyWith(thinkingLevel: 'minimal'),
+        stream: leg.stream,
+      );
+    }
+    return leg;
   }
 
   /// Steers a transcript turn into the voice subagent.

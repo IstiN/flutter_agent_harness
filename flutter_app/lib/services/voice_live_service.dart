@@ -189,12 +189,19 @@ class VoiceLiveService extends ChangeNotifier {
       'baseUrl=${model?.baseUrl} '
       'thinking=${model?.thinkingLevel ?? 'off'} reasoning=${model?.reasoning}',
     );
+    final ttsSlot = service?.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
     final session = VoiceLiveSession(
       sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts: _ttsOverride ?? _GatewayVoiceTts(service!),
       chat: chat,
-      config: VoiceLiveConfig(logger: debugPrint),
+      config: VoiceLiveConfig(
+        language: (ttsSlot?.voiceLanguage?.isEmpty ?? true)
+            ? null
+            : ttsSlot?.voiceLanguage,
+        voice: ttsSlot?.voice,
+        logger: debugPrint,
+      ),
     );
     _session = session;
     _events = session.events.listen(_onEvent);
@@ -436,6 +443,7 @@ class VoiceLiveService extends ChangeNotifier {
         debugPrint('[voice] assistant requested end call');
         unawaited(stop());
       case VoiceLiveErrorEvent(:final message):
+        debugPrint('[voice] error $message');
         _error = message;
         notifyListeners();
     }

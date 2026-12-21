@@ -563,7 +563,45 @@ class _ChatScreenState extends State<ChatScreen> {
             modelChip: widget.modelChip,
             onModelChipTap: widget.onModelChipTap,
             chipMenuLabel: widget.chipMenuLabel,
-            inputHeader: widget.inputHeader,
+            inputHeader: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.inputHeader != null) widget.inputHeader!,
+                if (_voiceLive.isActive)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: fa_ui.FaVoiceLiveOverlay(
+                          state: _voiceLive.state,
+                          transcript: _voiceLive.transcript,
+                          assistantText: _voiceLive.assistantText,
+                          error: _voiceLive.error,
+                          muted: _voiceLive.muted,
+                          meterLevel: _voiceLive.meterLevel,
+                          elapsed: _voiceLive.callElapsed,
+                          needsAsrModel: _voiceLive.needsAsrModel,
+                          needsTtsModel: _voiceLive.needsTtsModel,
+                          onClose: () => unawaited(_voiceLive.stop()),
+                          onMicTap: () => unawaited(_voiceLive.onMicTap()),
+                          onMute: _voiceLive.toggleMute,
+                          onChooseAsrModel: () => unawaited(
+                            _openVoiceSlotSettings(
+                              fa_ui.MediaSlot.transcription,
+                            ),
+                          ),
+                          onChooseTtsModel: () => unawaited(
+                            _openVoiceSlotSettings(fa_ui.MediaSlot.audioTts),
+                          ),
+                          onChooseModels: () =>
+                              unawaited(_openVoiceModelsSettings()),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             settingsBuilder: (_) => SettingsScreen(
               service: service,
               env: service.env,
@@ -671,41 +709,6 @@ class _ChatScreenState extends State<ChatScreen> {
             wallpaperBuilder: (_) => const FahWallpaper(),
             videoControllerFactory: widget.videoControllerFactory,
           ),
-          if (_voiceLive.isActive)
-            Positioned(
-              top: 64,
-              left: 12,
-              right: 12,
-              child: SafeArea(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: fa_ui.FaVoiceLiveOverlay(
-                      state: _voiceLive.state,
-                      transcript: _voiceLive.transcript,
-                      assistantText: _voiceLive.assistantText,
-                      error: _voiceLive.error,
-                      muted: _voiceLive.muted,
-                      meterLevel: _voiceLive.meterLevel,
-                      elapsed: _voiceLive.callElapsed,
-                      needsAsrModel: _voiceLive.needsAsrModel,
-                      needsTtsModel: _voiceLive.needsTtsModel,
-                      onClose: () => unawaited(_voiceLive.stop()),
-                      onMicTap: () => unawaited(_voiceLive.onMicTap()),
-                      onMute: _voiceLive.toggleMute,
-                      onChooseAsrModel: () => unawaited(
-                        _openVoiceSlotSettings(fa_ui.MediaSlot.transcription),
-                      ),
-                      onChooseTtsModel: () => unawaited(
-                        _openVoiceSlotSettings(fa_ui.MediaSlot.audioTts),
-                      ),
-                      onChooseModels: () =>
-                          unawaited(_openVoiceModelsSettings()),
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );

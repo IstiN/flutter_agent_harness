@@ -72,6 +72,8 @@ final class MediaSlotOverride {
     this.keyless = false,
     this.wire = TranscriptionWire.whisperMultipart,
     this.thinkingLevel,
+    this.voiceSpeed = 1.0,
+    this.voiceLanguage,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -88,6 +90,8 @@ final class MediaSlotOverride {
         keyless: json['keyless'] == true,
         wire: transcriptionWireFromName(json['wire']),
         thinkingLevel: json['thinkingLevel']?.toString(),
+        voiceSpeed: (json['voiceSpeed'] as num?)?.toDouble() ?? 1.0,
+        voiceLanguage: json['voiceLanguage']?.toString(),
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -140,6 +144,33 @@ final class MediaSlotOverride {
   /// off) for the generic role/default-chat picker flow.
   final String? thinkingLevel;
 
+  /// TTS speaking speed multiplier (1.0 = normal) for the live voice path.
+  final double voiceSpeed;
+
+  /// TTS/ASR language hint (`null`/`auto` = auto-detect).
+  final String? voiceLanguage;
+
+  /// Copies the live-voice tuning fields, preserving every endpoint field.
+  MediaSlotOverride copyWithVoiceTuning({
+    String? voice,
+    double? voiceSpeed,
+    String? voiceLanguage,
+  }) => MediaSlotOverride(
+    providerKind: providerKind,
+    baseUrl: baseUrl,
+    modelId: modelId,
+    apiKeyName: apiKeyName,
+    voice: voice ?? this.voice,
+    providerId: providerId,
+    useMainConnection: useMainConnection,
+    unsupported: unsupported,
+    keyless: keyless,
+    wire: wire,
+    thinkingLevel: thinkingLevel,
+    voiceSpeed: voiceSpeed ?? this.voiceSpeed,
+    voiceLanguage: voiceLanguage ?? this.voiceLanguage,
+  );
+
   /// JSON form persisted in the store file; absent fields stay absent.
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
@@ -153,6 +184,9 @@ final class MediaSlotOverride {
     if (keyless) 'keyless': true,
     if (wire != TranscriptionWire.whisperMultipart) 'wire': wire.wireName,
     if (thinkingLevel != null) 'thinkingLevel': thinkingLevel,
+    if (voiceSpeed != 1.0) 'voiceSpeed': voiceSpeed,
+    if (voiceLanguage != null && voiceLanguage!.isNotEmpty)
+      'voiceLanguage': voiceLanguage,
   };
 
   @override
@@ -175,6 +209,8 @@ final class MediaEndpoint {
     this.voice,
     this.keyless = false,
     this.wire = TranscriptionWire.whisperMultipart,
+    this.voiceSpeed = 1.0,
+    this.voiceLanguage,
   });
 
   /// Provider adapter kind (usable media endpoints are
@@ -209,6 +245,12 @@ final class MediaEndpoint {
 
   /// Transcription request dialect; irrelevant to other media slots.
   final TranscriptionWire wire;
+
+  /// TTS speaking speed multiplier for the live voice path.
+  final double voiceSpeed;
+
+  /// TTS/ASR language hint for the live voice path (null = auto-detect).
+  final String? voiceLanguage;
 }
 
 /// The main connection's endpoint details, supplied by the caller (built
@@ -399,6 +441,8 @@ class MediaModelsStore extends ChangeNotifier {
         voice: override.voice,
         keyless: override.keyless,
         wire: override.wire,
+        voiceSpeed: override.voiceSpeed,
+        voiceLanguage: override.voiceLanguage,
       ),
     );
   }
@@ -427,6 +471,8 @@ class MediaModelsStore extends ChangeNotifier {
       voice: endpoint.voice,
       keyless: endpoint.keyless,
       wire: endpoint.wire,
+      voiceSpeed: endpoint.voiceSpeed,
+      voiceLanguage: endpoint.voiceLanguage,
     );
   }
 

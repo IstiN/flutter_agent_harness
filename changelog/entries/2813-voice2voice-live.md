@@ -104,3 +104,12 @@ issue: 2813
   unconfigured role falls back to the current main model.
 - feat(ui): live call bar shows the assistant avatar and an elapsed-call
   timer; voice chat button/overlay restyled; golden refreshed.
+- fix(voice): reasoning-only voice router endpoints (e.g. `meta/muse-ember-1.1`)
+  now get `thinkingLevel: minimal` instead of `off` (which the endpoint
+  rejects with 400), and voice errors are logged (`[voice] error ...`).
+- fix(ui): the live call bar now sits ABOVE the composer input (not as a
+  top overlay); golden refreshed.
+- feat(voice-settings): Voice chat now shows Speed slider, 2-column voice
+  cards with preview play, and Language selector (persisted on the `audioTts`
+  slot override: `voiceSpeed`, `voiceLanguage`, `voice`); ElevenLabs presets
+  added; voice/language are wired into the live session config.
