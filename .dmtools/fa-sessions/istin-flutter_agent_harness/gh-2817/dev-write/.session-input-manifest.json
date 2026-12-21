@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-21T13:43:01.119Z",
+  "ticketKey": "gh-2817",
+  "headSha": "e4b308d8cde2107a72a9635ebd28edf6d21d30a6",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:1f2865088c758ba2",
+      "size": 730
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:1b5d2a994c328f29",
+      "size": 496
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:460aaafdce768541",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a118df50d72e0b8c",
+      "size": 8000
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:c42d7036a029b854",
+      "size": 3038
+    },
+    "request.md": {
+      "hash": "fnv1a64:79d8a8f107f906a7",
+      "size": 4701
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e1b552bac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:10263170ac664c15",
+      "size": 4816
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:79d8a8f107f906a7",
+      "size": 4701
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-21:c53a99b6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — the macOS floor reseed breaks `test/ci_2815_ios_size_floor_test.dart` (4 tests), failing 3 CI checks on `cd6db7ac`**\n\nThis PR reseeds `fa-macos-arm64.tsv` / `fa-macos-x64.tsv` to the v1.0.901 shape (TOTALs 78,754,930 → **80,017,015** / 81,414,241 → **82,733,285**), but `test/ci_2815_ios_size_floor_test.dart` — merged into `main` by gh-2815 (#2820) while this branch was in flight, and pulled in by the `cd6db7ac` merge — **hardcodes the superseded TOTALs** at `test/ci_2815_ios_size_floor_test.dart:85-86`:\n\n```dart\nconst arm64NewTotalBytes = 78754930; // ← now 80017015\nconst x64NewTotalBytes = 81414241;   // ← now 82733285\n```\n\nIts fixture builder computes `fillerBytes = artifactTotal − Σ(committed baseline rows)` and asserts `≥ 0` — against the reseeded (larger) floors and the old (smaller) totals that goes negative, so these 4 tests fail:\n\n- `arm64 floor gates the jsr 0.4.213 artifact shape green` → `Actual: <-52097>`\n- `committed arm64 floor is the byte-exact --reseed output for that shape` → `Actual: <-52097>`\n- `x64 floor gates the jsr 0.4.213 artifact shape green` → `Actual: <-95282>`\n- `committed x64 floor is the byte-exact --reseed output for that shape` → `Actual: <-95282>`\n\n**CI impact on `cd6db7ac`** (all one root cause): `Core tests (shard 1/4)` ❌ (4 failed), `Hostile shard 1/4` ❌ (same shard under hostile env), `Hostile ambient env` ❌ (the gh-2773 fan-in fails loudly because the shard failed).\n\n**Reproduced locally** (not from logs alone):\n\n- at `origin/main` (`5eabe0b57`): `dart test test/ci_2815_ios_size_floor_test.dart` → **8/8 passed** (green floor test)\n- on this branch: same command → **4 passed, 4 failed** with byte-identical actuals (−52097 / −95282) as the CI run\n\nThe new `ci_2817_macos_size_floor_test.dart` (15/15 green, verified) pins the same floors correctly — the old test's macOS half is its superseded duplicate. Per this PR's own convention (its header: *\"the pin travels with the floor, per-ticket named\"*, which is why `ci_2337` was deleted):\n\n1. **Preferred:** drop the macOS floor coverage from `ci_2815_ios_size_floor_test.dart` (tests at lines ~281-345 + the `arm64Baseline`/`x64Baseline` consts) — `ci_2817_macos_size_floor_test.dart` now owns the macOS floors; keep the iOS tests.\n2. Alternative: update lines 85-86 to `80017015` / `82733285` — but that leaves two per-ticket tests pinning the same floors, and the next reseed must edit both.\n\n(The PR description's \"all 3 failures demonstrated independent of this change\" predates the #2820 merge — the 4th failure class arrived with `ci_2815_ios_size_floor_test.dart` and is **caused by** this reseed. Once fixed, the daily-publish `cli` leg the ticket files can go green.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-21:87d628d2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# `PRT_kwDOTXdlLc7G8BUc` — superseded macOS floor pins in `ci_2815_ios_size_floor_test.dart`\n\nFixed on this branch per your preferred option: the macOS floor coverage is **removed** from `test/ci_2815_ios_size_floor_test.dart` — `test/ci_2817_macos_size_floor_test.dart` owns the macOS pins now (the pin travels with the floor, this PR's own convention, same mechanism as the `ci_2337` supersession).\n\nWhat changed in `ci_2815_ios_size_floor_test.dart`:\n\n- dropped the 4 macOS tests (`arm64 floor gates …`, `committed arm64 floor is the byte-exact --reseed output …`, `x64 floor gates …`, `committed x64 floor …`) — the failing four, with actuals −52097/−95282 exactly as you measured;\n- dropped the superseded consts (`arm64Baseline`/`x64Baseline`, `arm64NewTotalBytes=78754930`/`x64NewTotalBytes=81414241`);\n- the two all-baselines sweeps (`all three floors exist and carry a TOTAL row`, `the committed floors pin the jsr 0.4.213 bundle rows`) now iterate the iOS baseline only;\n- header updated to record the ownership move (gh-2817's reseed moved the macOS TOTALs again; `ci_2817` pins them);\n- iOS coverage untouched (4 tests, green).\n\nWhy option 1 and not updating lines 85-86: `ci_2817_macos_size_floor_test.dart` already pins the current floors two ways (real-gate green against the reseeded TSVs + byte-exact `--reseed` round-trip, 8/8 on this branch) — keeping both would leave two per-ticket tests on one floor, and the next reseed would have to edit both, exactly the trap you flagged.\n\nVerification on this branch:\n\n- `dart test test/ci_2815_ios_size_floor_test.dart` → 4/4 (was 4 passed, 4 failed);\n- `dart test test/ci_2817_macos_size_floor_test.dart` → 8/8 (macOS floors stay pinned at the reseeded 80,017,015 / 82,733,285 TOTALs);\n- `dart test --exclude-tags integration` (full suite) → recorded in the rework summary; the 4 ci_2815 failures are gone."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-21:e9accd4f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The macOS size-floor reseed (the ticket's fix) is correct and fully pinned by the new `ci_2817` tests (15/15 green, verified byte-exact `--reseed` round-trip), but it reds CI on this very branch: `test/ci_2815_ios_size_floor_test.dart` (merged to `main` by gh-2815 during this PR's flight) still pins the superseded macOS TOTALs, so 4 of its tests fail (−52097/−95282) and take down `Core tests (shard 1/4)`, `Hostile shard 1/4` and the `Hostile ambient env` fan-in.\n\n**Key Issues**:\n- 🚨 BLOCKING — `scripts/size_budget/fa-macos-arm64.tsv:60` reseed invalidates `test/ci_2815_ios_size_floor_test.dart:85-86` (stale `arm64NewTotalBytes=78754930` / `x64NewTotalBytes=81414241`); reproduced locally: 8/8 green at `origin/main`, 4 failed on this branch. Supersede the old test's macOS half per this PR's own \"pin travels with the floor\" convention.\n\n**Next Steps**:\n1. Delete the macOS floor pins from `ci_2815_ios_size_floor_test.dart` (keep iOS) — `ci_2817_macos_size_floor_test.dart` owns the macOS floors now.\n2. Push; CI re-runs — all three red checks share this one root cause.\n\n**Digest** (no thread needed):\n- `scripts/stage_publish_package.sh:6` — yoclip-exclusion cleanup is fine (verified: `publish_staging_test.dart` 29/29 green) but unmentioned in the PR description; the description's \"3 independent failures\" census is also stale (now 4, and not independent — see the blocking thread)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-21:688583ef",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Re-review of the rework delta (cdcd6db7ac → e4b308d8): the previously blocking F1 is **fixed** — the superseded macOS floor pins (4 tests + 4 consts) are removed from `test/ci_2815_ios_size_floor_test.dart` and `test/ci_2817_macos_size_floor_test.dart` now owns the macOS floors at the reseeded TOTALs (80,017,015 / 82,733,285). Verified locally: `dart test test/ci_2815_ios_size_floor_test.dart` → 4/4, `dart test test/ci_2817_macos_size_floor_test.dart` → 8/8 (real gate vs. real reseeded baselines + byte-exact `--reseed` round-trips), `dart analyze` clean on all 4 changed test files, no dangling references to the deleted tests. Only NIT-level items remain — none block merge.\n\n**Key Issues** (digest — no threads needed):\n- `test/ci_2815_ios_size_floor_test.dart:71` — stray blank line left where the `arm64Baseline`/`x64Baseline` consts were deleted; `dart format` flags the file (it was format-clean at `cdcd6db7ac`).\n- `test/ci_2815_ios_size_floor_test.dart:181` — the renamed test name exceeds the 80-col formatter width (`dart format` rewraps lines 181-215); the pre-commit hook self-heals on the next touch.\n- `test/ci_2815_ios_size_floor_test.dart:120` — the `Fa.app/Contents/Resources` else-branch of `buildArtifactFixture`'s `fillerRoot` is unreachable now (both call sites pass `iosBaseline` only).\n\n**Next Steps**:\n1. Mergeable as-is — the three digest lines above can be picked up opportunistically (or left to the pre-commit self-heal on the next touch of the file)."
+    }
+  ]
+}
