@@ -182,3 +182,8 @@ issue: 2813
   pushes the live `task_models.json` override into the resolver
   (`setRoleChain`, new `removeRoleChain` on clear) and `_adoptVoiceLeg`
   switches the live subagent before the next turn.
+- feat(voice): Grok-style voice-call conversation card in the chat history
+  (`voiceCall` row): header (`graphic_eq` title · duration, thumbs, open),
+  inline user/assistant bubbles, header tap opens `FaVoiceCallDetailPage`
+  with the full call transcript and a per-turn replay button (TTS through
+  the host speech backend). New widget test `voice_call_card_test`.

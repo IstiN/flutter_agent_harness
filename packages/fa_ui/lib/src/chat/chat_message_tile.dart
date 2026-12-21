@@ -27,6 +27,7 @@ import 'fa_kaomoji.dart';
 import 'speech_playback.dart';
 import 'speech_text.dart';
 import 'upload_utils.dart' show isInlineImageMimeType, mimeTypeForUploadName;
+import 'voice_call_detail_page.dart';
 
 /// Builds the leading avatar for a transcript message [role] (`user` /
 /// `assistant` / `system` / `tool`); return null for roles without one.
@@ -193,82 +194,111 @@ class ChatMessageTile extends StatelessWidget {
         '${minutes.toString().padLeft(2, '0')}:'
         '${seconds.toString().padLeft(2, '0')}';
     final muted = theme.colorScheme.onSurfaceVariant;
+    final payload = FaVoiceCallCard(
+      title: title,
+      duration: duration,
+      transcript: transcript,
+    );
+    void open() {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => FaVoiceCallDetailPage(card: payload),
+        ),
+      );
+    }
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.graphic_eq_rounded, size: 16, color: muted),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  '$title · $durationLabel',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(Icons.thumb_up_alt_outlined, size: 13, color: muted),
-              const SizedBox(width: 4),
-              Icon(Icons.thumb_down_alt_outlined, size: 13, color: muted),
-            ],
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
           ),
-          if (transcript.isNotEmpty)
-            Theme(
-              data: theme.copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                dense: true,
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(left: 22, right: 22),
-                title: Row(
-                  mainAxisSize: MainAxisSize.min,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(16),
+              ),
+              onTap: open,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
                   children: [
-                    Text(
-                      'Transcript',
-                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: 'Copy call transcript',
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 14,
-                      padding: const EdgeInsets.all(4),
-                      constraints: const BoxConstraints(
-                        minWidth: 24,
-                        minHeight: 24,
-                      ),
-                      icon: Icon(Icons.copy_rounded, color: muted),
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(
-                          text: [
-                            for (final turn in transcript)
-                              '${turn.role == 'user' ? 'You' : 'Fa'}: ${turn.text}',
-                          ].join('\n'),
+                    Icon(Icons.graphic_eq_rounded, size: 16, color: muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$title · $durationLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: muted,
                         ),
                       ),
                     ),
+                    Icon(Icons.thumb_up_alt_outlined, size: 14, color: muted),
+                    const SizedBox(width: 4),
+                    Icon(Icons.thumb_down_alt_outlined, size: 14, color: muted),
+                    const SizedBox(width: 8),
+                    Icon(Icons.open_in_new_rounded, size: 16, color: muted),
                   ],
                 ),
-                children: [
-                  for (final turn in transcript)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: SelectableText(
-                          '${turn.role == 'user' ? 'You' : 'Fa'}: ${turn.text}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                    ),
-                ],
               ),
             ),
-        ],
+            if (transcript.isNotEmpty) ...[
+              Divider(
+                height: 1,
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final turn in transcript)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _voiceCallBubble(context, turn),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _voiceCallBubble(BuildContext context, FaVoiceCallTurn turn) {
+    final theme = Theme.of(context);
+    final isUser = turn.role == 'user';
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 520),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isUser
+              ? theme.colorScheme.surfaceContainerHighest
+              : theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+          ),
+        ),
+        child: SelectableText(
+          turn.text,
+          style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
+        ),
       ),
     );
   }
