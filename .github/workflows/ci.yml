@@ -2486,6 +2486,15 @@ jobs:
         shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # gh-2817: the shard decodes the LFS-tracked store-listing PNGs
+      # (android_icon_test, play_store_listing_guard walk
+      # flutter_app/fastlane/metadata/**/images/*.png) — a plain checkout
+      # leaves 130-byte LFS pointer text files where the guards expect
+      # pixels (run 50754530098 red'd both). Same targeted materialization
+      # as the sibling LFS-consuming legs.
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/fastlane/**
 
       # arm64: no official linux-arm64 release tarball (x64-only manifest) —
       # subosito/flutter-action cannot fetch stable here. Bootstrap via git
