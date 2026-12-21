@@ -749,6 +749,23 @@ final class ModelRolesResolver {
     agent.state.model = wrapper.currentModel;
   }
 
+  /// Drops [role]'s own chain (runtime clear of a role override): the role
+  /// falls back to its inherit rules again and its cached wrapper is
+  /// rebuilt on the next run.
+  void removeRoleChain(String role) {
+    if (!config.roles.containsKey(role)) return;
+    final roles = {...config.roles}..remove(role);
+    final pinned = {...config.runtimePinned}..remove(role);
+    config = ModelRolesConfig(
+      roles: roles,
+      pathOverrides: config.pathOverrides,
+      retry: config.retry,
+      runtimePinned: pinned,
+    );
+    _wrappers.remove(role);
+    _rings.clear();
+  }
+
   /// Replaces the `default` role's chain (runtime `/model <id>` switch);
   /// the new chain takes effect on the next run.
   void setDefaultChain(List<ModelRef> chain) {

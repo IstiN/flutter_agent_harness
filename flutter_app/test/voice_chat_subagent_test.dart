@@ -141,6 +141,38 @@ void main() {
     expect((trimmed.first as UserMessage).content, startsWith('turn '));
     sub.dispose();
   });
+  test(
+    'a voice-router pick made during a call applies on the next turn',
+    () async {
+      final voiceModels = <Model>[];
+      final taskModels = TaskModelsStore.inMemory();
+      final service = AgentService(
+        agent: _agent(_textStream('main')),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+        taskModelsStore: taskModels,
+        rolesStreamFactory: (kind, key) =>
+            _textStream('voice reply', seen: voiceModels),
+      );
+      final sub = VoiceChatSubagent(service: service);
+      expect(sub.agent.state.model.id, 'main-model');
+      await taskModels.setOverride(
+        TaskRole.voice,
+        const TaskRoleConfig(
+          providerKind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:8000/v1',
+          modelId: 'ukisai/Swift-Qwen4-35B-A3B-MLX-4bit',
+          keyless: true,
+        ),
+      );
+      sub.steerUserText('hello');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(sub.agent.state.model.id, 'ukisai/Swift-Qwen4-35B-A3B-MLX-4bit');
+      expect(voiceModels.single.id, 'ukisai/Swift-Qwen4-35B-A3B-MLX-4bit');
+      sub.dispose();
+    },
+  );
+
   test('unconfigured voice role falls back to the current main model', () {
     final service = AgentService(
       agent: _agent(_textStream('main')),

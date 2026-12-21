@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/app_log.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 /// The live voice-chat subagent: it talks to the user by voice on the
@@ -185,12 +186,75 @@ class VoiceChatSubagent {
     return start <= 0 ? messages : messages.sublist(start);
   }
 
+  /// Applies a routing-role change made in Settings to the LIVE voice
+  /// subagent (the model picker normally edits `task_models.json` while a
+  /// call is running; without this the call kept the model it started on).
+  void _adoptVoiceLeg() {
+    if (agent.state.isStreaming) return;
+    try {
+      final leg = _resolveLeg();
+      final current = agent.state.model;
+      if (leg.model.id == current.id &&
+          leg.model.provider == current.provider &&
+          leg.model.baseUrl == current.baseUrl &&
+          leg.model.thinkingLevel == current.thinkingLevel) {
+        return;
+      }
+      agent.state.model = leg.model;
+      agent.streamFunction = leg.stream;
+      debugPrint(
+        '[voice] route switched model=${leg.model.id} '
+        'provider=${leg.model.provider} baseUrl=${leg.model.baseUrl}',
+      );
+      AppLog.i(
+        'voice',
+        'route switched to ${leg.model.id} (${leg.model.provider})',
+      );
+    } on Object catch (error) {
+      AppLog.i('voice', 'voice route refresh failed: $error');
+    }
+  }
+
+  String? _appliedVoiceOverride;
+  List<ModelRef>? _voiceChainBeforeStore;
+
   ({Model model, StreamFunction stream}) _resolveLeg() {
     try {
       final storeOverride = service.taskModelsStore?.overrideFor(
         voiceModelRole,
       );
       final resolver = service.taskRolesResolver;
+      if (resolver != null) {
+        if (storeOverride != null) {
+          final signature =
+              '${storeOverride.providerKind}|${storeOverride.baseUrl}|'
+              '${storeOverride.modelId}|${storeOverride.apiKeyName}|'
+              '${storeOverride.keyless}|${storeOverride.thinkingLevel}';
+          if (_appliedVoiceOverride != signature) {
+            _voiceChainBeforeStore ??= resolver.config.roles[voiceModelRole];
+            resolver.setRoleChain(voiceModelRole, [
+              ModelRef(
+                provider: storeOverride.providerKind,
+                modelId: storeOverride.modelId,
+                apiKeyName: storeOverride.apiKeyName,
+                baseUrl: storeOverride.baseUrl,
+                keyless: storeOverride.keyless,
+                thinkingLevel: storeOverride.thinkingLevel,
+              ),
+            ]);
+            _appliedVoiceOverride = signature;
+          }
+        } else if (_appliedVoiceOverride != null) {
+          final previous = _voiceChainBeforeStore;
+          if (previous != null && previous.isNotEmpty) {
+            resolver.setRoleChain(voiceModelRole, previous);
+          } else {
+            resolver.removeRoleChain(voiceModelRole);
+          }
+          _appliedVoiceOverride = null;
+          _voiceChainBeforeStore = null;
+        }
+      }
       final pinned =
           storeOverride != null ||
           (resolver?.config.pinsRole(
@@ -256,8 +320,10 @@ class VoiceChatSubagent {
   }
 
   void _submit(UserMessage message) {
-    // Refresh the compact session snapshot before each turn — the main
-    // chat may have moved on since the voice call started.
+    // Refresh the compact session snapshot and the routing leg before each
+    // turn — the main chat and the Settings' voice-router pick may have
+    // moved on since the call started.
+    _adoptVoiceLeg();
     agent.state.systemPrompt = _systemPrompt();
     if (agent.state.isStreaming) {
       agent.steer(message);

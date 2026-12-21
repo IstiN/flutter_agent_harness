@@ -176,3 +176,9 @@ issue: 2813
 - fix(voice): sanitize assistant text before TTS (`sanitizeSpeechText`):
   `...`/`…` becomes a comma pause instead of being read as three dots,
   Markdown bold/code/links/bullets are stripped.
+- fix(voice): a voice-router model picked in Settings now applies to the
+  voice subagent. The app roles resolver snapshots its role map at service
+  init, and an already-open call kept the model it started on; `_resolveLeg`
+  pushes the live `task_models.json` override into the resolver
+  (`setRoleChain`, new `removeRoleChain` on clear) and `_adoptVoiceLeg`
+  switches the live subagent before the next turn.
