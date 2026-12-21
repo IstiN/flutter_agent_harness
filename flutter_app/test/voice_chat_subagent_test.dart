@@ -97,10 +97,28 @@ void main() {
       contains('Sent'),
     );
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(
-      mainMessages.whereType<UserMessage>().single.content,
-      'from voice: run the tests',
+    final delivered =
+        mainMessages.whereType<UserMessage>().single.content as String;
+    expect(delivered, startsWith('from voice (agent message'));
+    expect(delivered, contains('agent_message'));
+    expect(delivered, contains('to: "voice"'));
+    sub.dispose();
+  });
+
+  test('voice system prompt carries compact main-session context', () async {
+    final main = _agent(_textStream('main'));
+    main.state.messages = [UserMessage.text('работаем над проектом VoiceBox')];
+    final service = AgentService(
+      agent: main,
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
     );
+    final sub = VoiceChatSubagent(service: service);
+    expect(
+      sub.agent.state.systemPrompt,
+      contains('Current main-session context'),
+    );
+    expect(sub.agent.state.systemPrompt, contains('VoiceBox'));
     sub.dispose();
   });
 

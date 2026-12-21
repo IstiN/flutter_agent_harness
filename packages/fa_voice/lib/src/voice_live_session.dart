@@ -103,7 +103,12 @@ const String voiceLiveControlInstruction =
 /// Live voice session settings.
 final class VoiceLiveConfig {
   /// Creates session config.
-  const VoiceLiveConfig({this.language, this.voice, this.logger});
+  const VoiceLiveConfig({
+    this.language,
+    this.voice,
+    this.logger,
+    this.minFirstChunkChars = 0,
+  });
 
   /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
   final void Function(String message)? logger;
@@ -113,6 +118,11 @@ final class VoiceLiveConfig {
 
   /// Optional TTS voice id.
   final String? voice;
+
+  /// Hold a short first sentence until the next one arrives so a greeting
+  /// like "Привет!" is not spoken alone before the response's TTS latency
+  /// gap. 0 disables the merge.
+  final int minFirstChunkChars;
 }
 
 /// Base class for [VoiceLiveSession] UI events.
@@ -221,7 +231,6 @@ final class VoiceLiveSession {
   StreamSubscription<VoiceTurnEvent>? _turnSub;
   final Set<StreamIterator<Uint8List>> _ttsIterators = {};
   Future<void> _speakChain = Future<void>.value();
-  Future<void> _ttsStartChain = Future<void>.value();
   var _pendingSpeech = 0;
   var _started = false;
   final Stopwatch _turnWatch = Stopwatch();
@@ -230,6 +239,7 @@ final class VoiceLiveSession {
   var _speechSeq = 0;
   var _generation = 0;
   var _deltaBuffer = '';
+  var _heldFirstChunk = '';
   var _endCallEmitted = false;
 
   void _resetControlState() {
@@ -333,8 +343,8 @@ final class VoiceLiveSession {
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
+    _heldFirstChunk = '';
     _speakChain = Future<void>.value();
-    _ttsStartChain = Future<void>.value();
     _muteAssistantDeltas = true;
     _interruptAssistant();
     unawaited(_cancelTts());
@@ -359,6 +369,7 @@ final class VoiceLiveSession {
     _assistantDoneSub = null;
     _turnSub = null;
     _resetControlState();
+    _heldFirstChunk = '';
     await _cancelTts();
     turn.stop();
     await sink.clear();
@@ -472,8 +483,25 @@ final class VoiceLiveSession {
     _emit(VoiceLiveAssistantDeltaEvent(visible));
     final chunks = _chunker.add(visible);
     for (final chunk in chunks) {
-      _enqueueSpeech(chunk);
+      _enqueueOrHoldFirst(chunk);
     }
+  }
+
+  void _enqueueOrHoldFirst(String chunk) {
+    if (_heldFirstChunk.isNotEmpty) {
+      final combined = '$_heldFirstChunk $chunk';
+      _heldFirstChunk = '';
+      _enqueueSpeech(combined);
+      return;
+    }
+    if (_speechSeq == 0 &&
+        config.minFirstChunkChars > 0 &&
+        chunk.length < config.minFirstChunkChars &&
+        (chunk.endsWith('!') || chunk.endsWith('?'))) {
+      _heldFirstChunk = chunk;
+      return;
+    }
+    _enqueueSpeech(chunk);
   }
 
   void _flushPendingSpeech() {
@@ -483,12 +511,17 @@ final class VoiceLiveSession {
       if (!voiceEndCallTag.startsWith(tail)) {
         _emit(VoiceLiveAssistantDeltaEvent(tail));
         for (final chunk in _chunker.add(tail)) {
-          _enqueueSpeech(chunk);
+          _enqueueOrHoldFirst(chunk);
         }
       }
     }
     final rest = _chunker.flush();
-    if (rest != null) _enqueueSpeech(rest);
+    if (rest != null) _enqueueOrHoldFirst(rest);
+    if (_heldFirstChunk.isNotEmpty) {
+      final held = _heldFirstChunk;
+      _heldFirstChunk = '';
+      _enqueueSpeech(held);
+    }
     // A run can end with no speakable text — a provider error (for example an
     // audio message sent to a model without audio input) or an empty answer.
     // Never leave the turn stuck in `thinking`: return to listening and
@@ -511,25 +544,16 @@ final class VoiceLiveSession {
     final seq = ++_speechSeq;
     final enqueuedAt = DateTime.now();
     _log('tts enqueue #$seq chars=${text.length} text="$text"');
-    // Start synthesis immediately: sentence N+1 is generated while
-    // sentence N is still playing; playback below stays strictly ordered
-    // and still streams each sentence's chunks as they arrive.
+    // Start synthesis immediately for EVERY sentence: playback below stays
+    // strictly ordered via [_speakChain], while network latency of later
+    // sentences overlaps the first one. Non-streaming TTS endpoints answer
+    // only after the whole sentence is generated, so serializing requests
+    // made an N-sentence reply wait N × the endpoint latency.
     final iterator = StreamIterator<Uint8List>(
       tts.synthesize(text, voice: config.voice),
     );
     _ttsIterators.add(iterator);
-    // Start each sentence's network stream only after the previous
-    // sentence's first audio chunk arrived: parallel first requests contend
-    // at the TTS gateway and delay sentence #1's first sound.
-    final previousFirst = _ttsStartChain;
-    final firstReady = Completer<void>();
-    _ttsStartChain = firstReady.future;
-    final firstChunk = previousFirst.then((_) => _nextChunk(iterator));
-    unawaited(
-      firstChunk.whenComplete(() {
-        if (!firstReady.isCompleted) firstReady.complete();
-      }),
-    );
+    final firstChunk = _nextChunk(iterator);
     _pendingSpeech++;
     _speakChain = _speakChain.then((_) async {
       try {
@@ -603,6 +627,7 @@ final class VoiceLiveSession {
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
+    _heldFirstChunk = '';
     _resetControlState();
     _speakChain = Future<void>.value();
     _muteAssistantDeltas = true;

@@ -145,3 +145,13 @@ issue: 2813
 - fix(voice): the managed `ain_speech` alias always leaves `voice` empty
   (server-routed default) — saved/argument voices from other TTS models are
   not sent, so a stale `sarah` can no longer cause a 400.
+- feat(voice): voice subagent now has `agent_directory` and `agent_message`
+  (parent main shown, "you" = `<prefix>/voice`), carries a compact snapshot
+  of the current main-session context in its system prompt (refreshed each
+  turn), and delegates to main as an explicit agent-message envelope telling
+  the main agent to reply with `agent_message(to: "voice")` (a normal chat
+  reply is not delivered back).
+- perf(voice): live TTS sentence requests start in parallel (ordered playback
+  preserved), and a short first exclamation/question (`Привет!`) is merged
+  with the next sentence (minFirstChunkChars=12 in the app) so it is not
+  followed by a multi-second TTS gap.

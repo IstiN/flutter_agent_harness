@@ -21,16 +21,89 @@ class VoiceChatSubagent {
   /// Creates the voice subagent for [service].
   VoiceChatSubagent({required this.service}) {
     final leg = _resolveLeg();
+    final manager = service.subagentManager;
+    final tools = <AgentTool>[
+      _delegateTool(),
+      if (manager != null)
+        agentDirectoryTool(manager, currentSubagentId: () => subagentId),
+      if (manager != null) _voiceAgentMessageTool(manager),
+    ];
     agent = Agent(
       model: leg.model,
-      systemPrompt: voiceChatSubagentSystemPrompt,
+      systemPrompt: _systemPrompt(),
       streamFunction: leg.stream,
-      toolRegistry: ToolRegistry([_delegateTool()]),
+      toolRegistry: ToolRegistry(tools),
       maxEmptyRetries: 1,
       // A voice turn that stalls must surface an error, not spin forever.
       runIdleTimeout: const Duration(seconds: 25),
     );
     agent.transformContext = _trimContext;
+  }
+
+  /// Builds the system prompt with the compact current main-session context
+  /// so the voice agent knows what the user is working on.
+  String _systemPrompt() {
+    final manager = service.subagentManager;
+    final parent = manager == null
+        ? 'main'
+        : '${manager.mailboxOf(manager.selfId)} (agent_directory: "main")';
+    final context = _compactMainSessionContext();
+    if (context.isEmpty) {
+      return '$voiceChatSubagentSystemPrompt\n\n'
+          'Your parent main agent address: $parent.\n';
+    }
+    return '$voiceChatSubagentSystemPrompt\n\n'
+        'Your parent main agent address: $parent.\n\n'
+        '## Current main-session context (compact)\n'
+        'The user is talking to you by voice while this chat session is open. '
+        'Use this compact context to stay in the loop; it may be trimmed.\n'
+        '$context\n';
+  }
+
+  String _compactMainSessionContext() {
+    final messages = service.agent.state.messages;
+    if (messages.isEmpty) return '';
+    final lines = <String>[];
+    for (final message in messages) {
+      if (message is UserMessage) {
+        final text = _textFromUserContent(message.content).trim();
+        if (text.isEmpty) continue;
+        lines.add('user: ${_oneLine(text, 500)}');
+      } else if (message is AssistantMessage) {
+        final text = message.content
+            .whereType<TextContent>()
+            .map((block) => block.text)
+            .join('\n')
+            .trim();
+        if (text.isEmpty) continue;
+        lines.add('assistant: ${_oneLine(text, 500)}');
+      }
+    }
+    if (lines.isEmpty) return '';
+    if (lines.length <= 30) return lines.join('\n');
+    return [
+      ...lines.take(4),
+      '… (${lines.length - 28} older message(s) trimmed) …',
+      ...lines.skip(lines.length - 24),
+    ].join('\n');
+  }
+
+  static String _textFromUserContent(Object content) {
+    if (content is String) return content;
+    if (content is List<ContentBlock>) {
+      return content
+          .whereType<TextContent>()
+          .map((block) => block.text)
+          .join('\n');
+    }
+    return '';
+  }
+
+  static String _oneLine(String text, int maxChars) {
+    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return flat.length <= maxChars
+        ? flat
+        : '${flat.substring(0, maxChars - 1)}…';
   }
 
   /// The active host service (owns the main agent and the routing resolver).
@@ -183,6 +256,9 @@ class VoiceChatSubagent {
   }
 
   void _submit(UserMessage message) {
+    // Refresh the compact session snapshot before each turn — the main
+    // chat may have moved on since the voice call started.
+    agent.state.systemPrompt = _systemPrompt();
     if (agent.state.isStreaming) {
       agent.steer(message);
       return;
@@ -197,6 +273,65 @@ class VoiceChatSubagent {
       AppLog.i('voice', 'voice subagent run failed: $error');
     }
   }
+
+  /// `agent_message` for the voice surface: messages to the parent `main`
+  /// go through the host bridge (immediate main-chat visibility + wake)
+  /// instead of waiting for a main inbox tick.
+  AgentTool _voiceAgentMessageTool(SubagentManager manager) => AgentTool(
+    name: 'agent_message',
+    label: 'agent_message',
+    tier: ApprovalTier.write,
+    description:
+        'Send a message to another agent. Use to: "main" for the parent '
+        'main agent (ask it for heavy work or facts from the project); the '
+        'main agent receives it as an agent message and can reply with '
+        'agent_message to "voice". Other sibling/child ids from '
+        'agent_directory also work.',
+    parameters: const {
+      'type': 'object',
+      'properties': {
+        'to': {
+          'type': 'string',
+          'description':
+              'Recipient id/name from agent_directory; "main" is the parent '
+              'main agent.',
+        },
+        'message': {
+          'type': 'string',
+          'description': 'Message body for the recipient.',
+        },
+      },
+      'required': ['to', 'message'],
+    },
+    execute: (arguments, cancelToken, onUpdate) async {
+      final to = (arguments['to'] ?? '').toString().trim();
+      final message = (arguments['message'] ?? '').toString().trim();
+      if (to.isEmpty || message.isEmpty) {
+        throw StateError('agent_message needs "to" and a non-empty "message"');
+      }
+      final mainAddresses = {
+        'main',
+        'parent',
+        manager.selfId,
+        manager.mailboxOf(manager.selfId),
+        if (manager.mailboxPrefix.isNotEmpty) '${manager.mailboxPrefix}/main',
+      };
+      if (mainAddresses.contains(to)) {
+        await service.sendAgentMessageToMain(fromId: subagentId, text: message);
+        return ToolExecutionResult.text('message sent to main');
+      }
+      final target = manager.mailboxOf(to);
+      await manager.enqueueMessage(
+        to,
+        SubagentMessage(
+          fromId: subagentId,
+          text: message,
+          sentAt: DateTime.now().toUtc().toIso8601String(),
+        ),
+      );
+      return ToolExecutionResult.text('message queued for "$target"');
+    },
+  );
 
   AgentTool _delegateTool() => AgentTool(
     name: 'send_to_main_agent',
@@ -256,6 +391,14 @@ The main agent owns the project, its tools, and the chat transcript; you own
 ONLY the spoken conversation.
 
 Rules:
+- You are a subagent in the main chat's session family. The main agent is
+  your parent: `agent_directory` shows it (mailbox .../main) and other
+  agents. To ask main for project facts or heavy work, call
+  `agent_message(to: "main", message: ...)` (or `send_to_main_agent`); main
+  replies via agent_message and you receive the reply in your inbox. Never
+  pretend you sent/asked anything unless the tool actually ran.
+- The compact main-session context below is your window into what the user
+  is working on; use it instead of saying you have no context.
 - Keep replies short, natural, and speakable: no markdown, no code blocks,
   no long lists. You are being read aloud through TTS.
 - Do not perform heavy work yourself (coding, file operations, shell, web

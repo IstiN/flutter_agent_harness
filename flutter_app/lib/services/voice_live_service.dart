@@ -204,6 +204,7 @@ class VoiceLiveService extends ChangeNotifier {
             : ttsSlot?.voiceLanguage,
         voice: ttsSlot?.voice,
         logger: debugPrint,
+        minFirstChunkChars: 12,
       ),
     );
     await _ownedVoiceSubagent?.start();

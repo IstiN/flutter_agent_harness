@@ -295,7 +295,13 @@ extension AgentServiceInbox on AgentService {
         AppLog.i('voice', 'agent message fabric delivery failed: $error');
       }
     }
-    await sendText('from $fromId: $trimmed');
+    await sendText(
+      'from $fromId (agent message — not a direct user message): $trimmed\n\n'
+      'This was sent by the "$fromId" agent (the live voice subagent). To '
+      'answer it, call agent_message with to: "$fromId" and message: ... — '
+      'the user only hears your answer if it is sent back to $fromId; a '
+      'normal chat reply is not delivered to it.',
+    );
   }
 
   /// The main agent's inbox as steering messages: each pending fabric

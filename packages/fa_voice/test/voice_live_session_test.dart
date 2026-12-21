@@ -393,6 +393,25 @@ void main() {
     await session.dispose();
   });
 
+  test('short first sentence merges with the next one', () async {
+    final session = makeSession(
+      config: const VoiceLiveConfig(minFirstChunkChars: 12),
+    );
+    await session.start();
+    chat.controller.add('Привет! Как дела?');
+    await _flush();
+    expect(tts.calls, ['Привет! Как дела?']);
+    final t = tts.controllers.single;
+    t.add(Uint8List.fromList([1]));
+    await t.close();
+    await _flush();
+    expect(sink.played, [
+      [1],
+    ]);
+    await session.stop();
+    await session.dispose();
+  });
+
   test(
     'synthesizes queued sentences in parallel with ordered playback',
     () async {
