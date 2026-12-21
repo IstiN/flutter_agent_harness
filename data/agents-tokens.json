@@ -27,17 +27,6 @@
   ],
   "issue-2683": [
     {
-      "leg": "review",
-      "at": "2026-12-07T11:31:24Z",
-      "prompt": 65583,
-      "completion": 6347,
-      "total": 71930,
-      "cacheRead": 794997,
-      "requests": 13,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    },
-    {
       "leg": "rework",
       "at": "2026-12-07T18:40:28Z",
       "prompt": 58199,
@@ -2843,6 +2832,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "50757815292"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-21T11:33:47Z",
+      "prompt": 228045,
+      "completion": 12154,
+      "total": 240199,
+      "cacheRead": 3505088,
+      "requests": 37,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "50785064918"
     }
   ]
 }
