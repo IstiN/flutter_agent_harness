@@ -123,3 +123,7 @@ issue: 2813
 - feat(voice-settings): the Transcription picker now offers "Same as voice
   router model" — copies the `voice` role's endpoint/model (e.g.
   google/gemini-3.1-flash-lite) with the audio chat-completions wire.
+- fix(voice): `send_to_main_agent` now both records an agent message in the
+  fabric and injects an attributed `from voice: ...` turn into the main chat
+  (visible + wakes the main agent even without the inbox watcher); the voice
+  prompt forbids claiming a hand-off without an actual tool call.

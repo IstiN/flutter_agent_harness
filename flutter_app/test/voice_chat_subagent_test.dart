@@ -99,7 +99,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(
       mainMessages.whereType<UserMessage>().single.content,
-      '[voice chat] run the tests',
+      'from voice: run the tests',
     );
     sub.dispose();
   });

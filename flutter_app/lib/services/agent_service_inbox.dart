@@ -265,6 +265,39 @@ extension AgentServiceInbox on AgentService {
     }
   }
 
+  /// Delivers an AGENT message to the main agent AND surfaces it in the
+  /// main chat transcript immediately: enqueued in the messaging fabric
+  /// (agent-message semantics), then injected as an attributed user turn
+  /// (`from <fromId>: ...`) so it is visible in the chat and wakes the main
+  /// agent even when the inbox watcher is not armed.
+  Future<void> sendAgentMessageToMain({
+    required String fromId,
+    required String text,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final manager = subagentManagerValue;
+    if (manager != null) {
+      try {
+        await manager.enqueueMessage(
+          manager.selfId,
+          SubagentMessage(
+            fromId: fromId,
+            text: trimmed,
+            sentAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+        // The transcript injection below IS the delivery to the main agent;
+        // drain the inbox copy so the watcher cannot deliver it a second
+        // time.
+        await manager.drainMessages(manager.selfId);
+      } on Object catch (error) {
+        AppLog.i('voice', 'agent message fabric delivery failed: $error');
+      }
+    }
+    await sendText('from $fromId: $trimmed');
+  }
+
   /// The main agent's inbox as steering messages: each pending fabric
   /// message becomes a user message attributed to its sender, so the
   /// transcript reads like a chat between agents.

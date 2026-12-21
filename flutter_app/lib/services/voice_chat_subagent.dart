@@ -70,6 +70,7 @@ class VoiceChatSubagent {
         );
       }
       await manager.update(subagentId, status: SubagentStatus.running);
+      AppLog.i('voice', 'subagent $subagentId registered in session');
       _inboxTimer = Timer.periodic(
         const Duration(seconds: 1),
         (_) => unawaited(_pumpInbox()),
@@ -222,30 +223,17 @@ class VoiceChatSubagent {
       if (message.isEmpty) {
         throw StateError('send_to_main_agent needs a non-empty message');
       }
-      final manager = service.subagentManager;
-      if (manager != null) {
-        try {
-          await manager.enqueueMessage(
-            manager.selfId,
-            SubagentMessage(
-              fromId: subagentId,
-              text: message,
-              sentAt: DateTime.now().toUtc().toIso8601String(),
-            ),
-          );
-          return ToolExecutionResult.text(
-            'Sent to the main agent as an agent message.',
-          );
-        } on Object catch (error) {
-          AppLog.i('voice', 'agent message to main failed: $error');
-        }
+      AppLog.i('voice', 'send_to_main_agent chars=${message.length}');
+      try {
+        await service.sendAgentMessageToMain(fromId: subagentId, text: message);
+        AppLog.i('voice', 'agent message delivered to main');
+        return ToolExecutionResult.text(
+          'Sent to the main agent as an agent message.',
+        );
+      } on Object catch (error) {
+        AppLog.i('voice', 'agent message to main failed: $error');
+        rethrow;
       }
-      unawaited(
-        service.sendText('[voice chat] $message').catchError((Object error) {
-          AppLog.i('voice', 'delegation to main failed: $error');
-        }),
-      );
-      return ToolExecutionResult.text('Sent to the main agent.');
     },
   );
 
@@ -273,6 +261,9 @@ Rules:
 - Do not perform heavy work yourself (coding, file operations, shell, web
   research, long tasks). Call `send_to_main_agent` with a clear, self-contained
   task and tell the user you passed it to the main agent.
+- NEVER say you forwarded/passed/sent a task unless the `send_to_main_agent`
+  tool actually ran in THIS turn. A spoken claim without the tool call is a
+  lie — call the tool first, then speak.
 - Simple conversation, clarification, and short answers you handle directly.
 - The user is in a live voice call. If the user asks to end or hang up the
   call, include the exact marker [[END_VOICE_CALL]] in your reply and nothing
