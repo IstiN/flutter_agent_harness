@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:fa_ui/src/chat/chat_message_projection.dart';
 import 'package:flutter_chat_core/flutter_chat_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +24,7 @@ final class _FakeSpeech implements FaChatSpeech {
 
 void main() {
   testWidgets(
-    'voice call row renders a Grok-style conversation and opens its detail page',
+    'voice call row is a collapsed conversation entry that opens as a chat session',
     (tester) async {
       tester.view.physicalSize = const Size(900, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -47,6 +48,9 @@ void main() {
           ],
         ),
       );
+      final projected = projectFaChatMessages([row]).single;
+      expect(projected, isA<CustomMessage>());
+      expect(projected.metadata?['role'], 'voiceCall');
       await tester.pumpWidget(
         MaterialApp(
           theme: buildFahTheme(),
@@ -60,14 +64,22 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Привет, как дела? · 01:16'), findsOneWidget);
-      expect(find.text('Всё хорошо.'), findsOneWidget);
+      // History shows the collapsed one-line call entry, not the transcript.
+      expect(find.text('Всё хорошо.'), findsNothing);
 
       await tester.tap(find.textContaining('Привет, как дела? · 01:16'));
       await tester.pumpAndSettle();
       expect(find.byType(FaVoiceCallDetailPage), findsOneWidget);
       expect(find.text('Voice call · 01:16'), findsOneWidget);
-      expect(find.byTooltip('Replay message'), findsNWidgets(2));
-      await tester.tap(find.byTooltip('Replay message').last);
+      expect(find.byType(ChatMessageTile), findsNWidgets(2));
+      expect(find.text('Всё хорошо.'), findsOneWidget);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer();
+      await gesture.moveTo(tester.getCenter(find.text('Всё хорошо.')));
+      await tester.pumpAndSettle();
+      final speakButton = find.byKey(const ValueKey('chatSpeakMessage'));
+      expect(speakButton, findsOneWidget);
+      await tester.tap(speakButton);
       await tester.pumpAndSettle();
       expect(speech.calls, ['Всё хорошо.']);
     },

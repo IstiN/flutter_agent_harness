@@ -193,3 +193,8 @@ issue: 2813
   attribution from call titles/turns (new + replayed records); skip
   punctuation-only TTS chunks (`.`) so ellipses split by the streaming
   chunker are never spoken as a standalone mark; log the recorded call.
+- feat(voice): voice-call history entry is now a collapsed one-line row
+  (`waveform · title · mm:ss`); tapping opens the call as an ordinary chat
+  session (`FaVoiceCallDetailPage` now renders stock `ChatMessageTile`
+  bubbles with the existing copy/speak action buttons). `plainSpeechText`
+  also normalizes ellipses for replay.
