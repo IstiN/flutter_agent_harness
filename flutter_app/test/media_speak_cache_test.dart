@@ -173,7 +173,7 @@ void main() {
     expect(file.bytes.length, greaterThan(pcm.length));
   });
   test(
-    'speakStream wraps PCM chunks progressively and caches the full wav',
+    'speakStream accumulates PCM into one gapless wav and caches it',
     () async {
       final env = MemoryExecutionEnv();
       final client = _PcmStreamingClient([
@@ -205,11 +205,9 @@ void main() {
       );
 
       final chunks = await gateway.speakStream(text: 'Привет').toList();
-      expect(chunks, hasLength(2), reason: '32768-byte chunks + remainder');
-      for (final chunk in chunks) {
-        expect(chunk.sublist(0, 4), 'RIFF'.codeUnits);
-      }
-      expect(chunks.first.length, 32768 + 44);
+      expect(chunks, hasLength(1));
+      expect(chunks.single.sublist(0, 4), 'RIFF'.codeUnits);
+      expect(chunks.single.length, 60000 + 44);
       final body =
           jsonDecode(client.requests.single.body) as Map<String, dynamic>;
       expect(body['model'], 'elevenlabs/eleven-flash-v2.5');

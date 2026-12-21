@@ -51,4 +51,10 @@ void main() {
       expect(c.flush(), isNull);
     });
   });
+  test('strips a stray leading m<digits> marker from speech', () {
+    final c = SentenceChunker();
+    final out = c.add('m78 Больше всего люблю код.');
+    expect(out, ['Больше всего люблю код.']);
+    expect(c.add('m65 Вторая фраза.'), ['Вторая фраза.']);
+  });
 }

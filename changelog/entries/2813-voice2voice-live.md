@@ -55,3 +55,9 @@ issue: 2813
   `WhisperTranscriber` class is the OpenAI `/audio/transcriptions` wire
   adapter, the actual model comes from the transcription media slot, e.g.
   `aiin/aiin_transcribe`).
+- fix(voice): play each TTS sentence as one gapless WAV instead of 32 KiB
+  PCM chunks (per-chunk `audioplayers.setSource` added ~100 ms of dead air
+  at every boundary and made speech choppy); start a sentence's TTS request
+  only after the previous sentence's first audio arrived (parallel first
+  requests contended at the gateway: first audio 2.0–3.6 s vs 1.4 s
+  sequential); strip stray leading `m<digits>` markers from spoken text.

@@ -286,11 +286,14 @@ final class MediaGateway {
 
   /// Streams speech as playable audio chunks for the live voice path.
   ///
-  /// Requests OpenRouter/OpenAI-compatible `response_format: "pcm"` and wraps
-  /// each accumulated raw PCM chunk (16-bit, 24 kHz mono by default) into a
-  /// WAV container so [VoiceAudioSink.play] can start playback before the
-  /// whole clip finishes generating. Non-PCM responses and cached clips are
-  /// yielded as one chunk. Caches the full WAV under `generated/tts/`.
+  /// Requests OpenRouter/OpenAI-compatible `response_format: "pcm"`, reads
+  /// the chunked response to completion, wraps the raw PCM (16-bit, 24 kHz
+  /// mono by default) into one WAV container and yields that single playable
+  /// chunk. Per-chunk playback through `audioplayers` adds a set_source gap
+  /// (~100 ms) at every boundary, which makes speech sound choppy; sentence
+  /// level prefetching keeps consecutive sentences overlapping instead.
+  /// Non-PCM responses and cached clips are yielded as one chunk too.
+  /// Caches the full WAV under `generated/tts/`.
   Stream<Uint8List> speakStream({required String text, String? voice}) async* {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw StateError('text is required');
@@ -374,28 +377,10 @@ final class MediaGateway {
             RegExp(r'channels=(\d+)').firstMatch(contentType)?.group(1) ?? '',
           ) ??
           1;
-      final frameBytes = channels * 2; // 16-bit PCM
-      const targetBytes = 32768;
-      final pending = <int>[];
       final all = BytesBuilder(copy: false);
       await for (final part in response.stream) {
         if (part.isEmpty) continue;
         all.add(part);
-        pending.addAll(part);
-        while (pending.length >= targetBytes) {
-          var cut = targetBytes;
-          if (frameBytes > 0 && cut % frameBytes != 0) {
-            cut -= cut % frameBytes;
-          }
-          if (cut <= 0) cut = targetBytes;
-          final raw = Uint8List.fromList(pending.sublist(0, cut));
-          pending.removeRange(0, cut);
-          yield _wrapPcmInWav(raw, sampleRate: rate, channels: channels);
-        }
-      }
-      if (pending.isNotEmpty) {
-        final raw = Uint8List.fromList(pending);
-        yield _wrapPcmInWav(raw, sampleRate: rate, channels: channels);
       }
       final fullWav = _wrapPcmInWav(
         all.takeBytes(),
@@ -403,6 +388,7 @@ final class MediaGateway {
         channels: channels,
       );
       await _cacheSpeechBytes(dir, plan.key, 'wav', fullWav);
+      yield fullWav;
     } finally {
       if (_httpClient == null) client.close();
     }

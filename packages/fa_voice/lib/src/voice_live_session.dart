@@ -192,6 +192,7 @@ final class VoiceLiveSession {
   StreamSubscription<VoiceTurnEvent>? _turnSub;
   final Set<StreamIterator<Uint8List>> _ttsIterators = {};
   Future<void> _speakChain = Future<void>.value();
+  Future<void> _ttsStartChain = Future<void>.value();
   var _pendingSpeech = 0;
   var _started = false;
   final Stopwatch _turnWatch = Stopwatch();
@@ -253,6 +254,7 @@ final class VoiceLiveSession {
     _pendingSpeech = 0;
     _chunker.clear();
     _speakChain = Future<void>.value();
+    _ttsStartChain = Future<void>.value();
     _muteAssistantDeltas = true;
     _interruptAssistant();
     unawaited(_cancelTts());
@@ -370,7 +372,18 @@ final class VoiceLiveSession {
       tts.synthesize(text, voice: config.voice),
     );
     _ttsIterators.add(iterator);
-    final firstChunk = _nextChunk(iterator);
+    // Start each sentence's network stream only after the previous
+    // sentence's first audio chunk arrived: parallel first requests contend
+    // at the TTS gateway and delay sentence #1's first sound.
+    final previousFirst = _ttsStartChain;
+    final firstReady = Completer<void>();
+    _ttsStartChain = firstReady.future;
+    final firstChunk = previousFirst.then((_) => _nextChunk(iterator));
+    unawaited(
+      firstChunk.whenComplete(() {
+        if (!firstReady.isCompleted) firstReady.complete();
+      }),
+    );
     _pendingSpeech++;
     _speakChain = _speakChain.then((_) async {
       try {

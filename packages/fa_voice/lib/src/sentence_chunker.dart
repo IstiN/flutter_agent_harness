@@ -50,7 +50,11 @@ final class SentenceChunker {
     return rest.isEmpty ? null : rest;
   }
 
-  String _emit(String raw) => raw.trim();
+  /// Strips stray citation/memory markers (e.g. `m78 `) the model sometimes
+  /// prepends to streamed text; they must never be spoken aloud.
+  static final _leadingMarker = RegExp(r'^\s*[\[【<]?[mM]\d+[\]】>]?\s*');
+
+  String _emit(String raw) => raw.replaceFirst(_leadingMarker, '').trim();
 
   static final _sentenceChars = RegExp(r'[.\n?!。？！]');
 
