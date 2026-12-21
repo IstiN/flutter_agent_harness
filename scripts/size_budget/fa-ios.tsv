@@ -56,10 +56,10 @@
 738484	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/wasm/zip.wasm
 82244	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html
 89344	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/flutter_inappwebview_web/assets/web/web_support.js
-898758	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
-859983	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_web.js
+1029324	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
+990622	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_web.js
 612752	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/assets/three/three_r1.shaderbundle
-859983	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/test/assets/jsr_three_web.js
+990622	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/js_widget_runtime/test/assets/jsr_three_web.js
 682280	Payload/Runner.app/Frameworks/App.framework/flutter_assets/packages/liquid_glass_widgets/shaders/liquid_glass_geometry_blended.frag
 9426160	Payload/Runner.app/Frameworks/Flutter.framework/Flutter
 864880	Payload/Runner.app/Frameworks/Flutter.framework/icudtl.dat
@@ -71,4 +71,4 @@
 10178400	Payload/Runner.app/Runner
 77995	Payload/Runner.app/_CodeSignature/CodeResources
 172096	SwiftSupport/iphoneos/libswiftCompatibilitySpan.dylib
-126912728	TOTAL
+127304572	TOTAL
