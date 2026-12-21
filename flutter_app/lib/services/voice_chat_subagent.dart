@@ -44,6 +44,63 @@ class VoiceChatSubagent {
   /// bounded; heavy history belongs to the main agent).
   static const int maxHistoryMessages = 24;
 
+  /// Stable address of the live voice subagent inside the session family.
+  static const String subagentId = 'voice';
+
+  Timer? _inboxTimer;
+  var _started = false;
+
+  /// Registers the voice subagent in the session's [SubagentManager] (so the
+  /// main agent can address it with `agent_message`) and starts pumping its
+  /// inbox for replies from the main agent.
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    final manager = service.subagentManager;
+    if (manager == null) return;
+    try {
+      if (manager[subagentId] == null) {
+        await manager.register(
+          id: subagentId,
+          name: 'Voice chat',
+          agentType: 'voice',
+          task:
+              'Live voice call with the user — speaks and delegates heavy '
+              'tasks to the main agent.',
+        );
+      }
+      await manager.update(subagentId, status: SubagentStatus.running);
+      _inboxTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => unawaited(_pumpInbox()),
+      );
+    } on Object catch (error) {
+      AppLog.i('voice', 'voice subagent registration failed: $error');
+    }
+  }
+
+  Future<void> _pumpInbox() async {
+    final manager = service.subagentManager;
+    if (manager == null || agent.state.isStreaming) return;
+    try {
+      final mail = await manager.drainMessages(subagentId);
+      if (mail.isEmpty) return;
+      final text = mail
+          .map((m) => 'from ${m.fromId}: ${m.text.trim()}')
+          .where((line) => line.isNotEmpty)
+          .join('\n');
+      if (text.isEmpty) return;
+      _submit(
+        UserMessage.text(
+          '[agent message from the main agent]\n$text\n'
+          'Reply to the user briefly about this update.',
+        ),
+      );
+    } on Object catch (error) {
+      AppLog.i('voice', 'voice inbox pump failed: $error');
+    }
+  }
+
   /// Keep only the recent voice turns; never split a tool-call pair.
   List<Message> _trimContext(List<Message> messages, CancelToken? cancelToken) {
     if (messages.length <= maxHistoryMessages) return messages;
@@ -165,6 +222,24 @@ class VoiceChatSubagent {
       if (message.isEmpty) {
         throw StateError('send_to_main_agent needs a non-empty message');
       }
+      final manager = service.subagentManager;
+      if (manager != null) {
+        try {
+          await manager.enqueueMessage(
+            manager.selfId,
+            SubagentMessage(
+              fromId: subagentId,
+              text: message,
+              sentAt: DateTime.now().toUtc().toIso8601String(),
+            ),
+          );
+          return ToolExecutionResult.text(
+            'Sent to the main agent as an agent message.',
+          );
+        } on Object catch (error) {
+          AppLog.i('voice', 'agent message to main failed: $error');
+        }
+      }
       unawaited(
         service.sendText('[voice chat] $message').catchError((Object error) {
           AppLog.i('voice', 'delegation to main failed: $error');
@@ -174,9 +249,15 @@ class VoiceChatSubagent {
     },
   );
 
-  /// Aborts any in-flight voice run.
+  /// Aborts any in-flight voice run and retires the session subagent handle.
   void dispose() {
+    _inboxTimer?.cancel();
+    _inboxTimer = null;
     agent.abort();
+    final manager = service.subagentManager;
+    if (manager != null && manager[subagentId] != null) {
+      unawaited(manager.update(subagentId, status: SubagentStatus.completed));
+    }
   }
 }
 

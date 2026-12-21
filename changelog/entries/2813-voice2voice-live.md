@@ -113,3 +113,10 @@ issue: 2813
   cards with preview play, and Language selector (persisted on the `audioTts`
   slot override: `voiceSpeed`, `voiceLanguage`, `voice`); ElevenLabs presets
   added; voice/language are wired into the live session config.
+- fix(voice): when the voice routing model rejects raw audio, the live
+  session retries the SAME turn through speech-to-text instead of dying with
+  "no answer" (meta/muse-ember-1.1 accepts text/reasoning but not audio).
+- feat(voice-agent): the live voice subagent registers in the session's
+  SubagentManager (`voice`), sends work to the main agent via the messaging
+  fabric (`agent_message`, not a user chat bubble), and polls its own inbox
+  so main-agent replies are spoken back to the user.

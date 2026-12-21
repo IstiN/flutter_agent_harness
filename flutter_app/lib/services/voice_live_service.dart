@@ -87,6 +87,9 @@ class VoiceLiveService extends ChangeNotifier {
   Stopwatch? _recordingWatch;
   DateTime? _callStartedAt;
   Timer? _callTimer;
+  Uint8List? _pendingAudioBytes;
+  String? _pendingAudioFilename;
+  var _audioFallbackAttempted = false;
 
   /// Elapsed time of the active live call (zero when idle).
   Duration get callElapsed => _callStartedAt == null
@@ -203,6 +206,7 @@ class VoiceLiveService extends ChangeNotifier {
         logger: debugPrint,
       ),
     );
+    await _ownedVoiceSubagent?.start();
     _session = session;
     _events = session.events.listen(_onEvent);
     await session.start();
@@ -284,12 +288,17 @@ class VoiceLiveService extends ChangeNotifier {
       _state = VoiceTurnState.thinking;
       notifyListeners();
       if (_sendsAudioDirectly) {
+        _pendingAudioBytes = bytes;
+        _pendingAudioFilename = filename;
+        _audioFallbackAttempted = false;
         await session.submitAudioUtterance(
           bytes,
           filename: filename,
           mimeType: _audioMimeTypeForFilename(filename),
         );
       } else {
+        _pendingAudioBytes = null;
+        _pendingAudioFilename = null;
         await session.submitUtterance(bytes, filename: filename);
       }
     } on Object catch (error) {
@@ -396,6 +405,17 @@ class VoiceLiveService extends ChangeNotifier {
     await _startRecording();
   }
 
+  Future<void> _retryTurnThroughStt(Uint8List bytes, String filename) async {
+    try {
+      debugPrint('[voice] audio rejected — retrying turn through STT');
+      await _session?.submitUtterance(bytes, filename: filename);
+    } on Object catch (error) {
+      _error = 'Voice input failed: $error';
+      _state = VoiceTurnState.listening;
+      notifyListeners();
+    }
+  }
+
   /// Toggles the microphone mute flag.
   void toggleMute() {
     _muted = !_muted;
@@ -432,8 +452,12 @@ class VoiceLiveService extends ChangeNotifier {
         _transcript = text;
         _assistant = '';
         _error = null;
+        _pendingAudioBytes = null;
+        _pendingAudioFilename = null;
         notifyListeners();
       case VoiceLiveAssistantDeltaEvent(:final delta):
+        _pendingAudioBytes = null;
+        _pendingAudioFilename = null;
         _assistant += delta;
         notifyListeners();
       case VoiceLiveBargeInEvent():
@@ -444,6 +468,21 @@ class VoiceLiveService extends ChangeNotifier {
         unawaited(stop());
       case VoiceLiveErrorEvent(:final message):
         debugPrint('[voice] error $message');
+        if (_pendingAudioBytes != null && !_audioFallbackAttempted) {
+          // The voice routing model rejected the raw audio (e.g. a text-only
+          // endpoint such as meta/muse-ember-1.1): retry the SAME turn via
+          // speech-to-text instead of dead-ending the call.
+          _audioFallbackAttempted = true;
+          final bytes = _pendingAudioBytes!;
+          final filename = _pendingAudioFilename ?? 'utterance.m4a';
+          _pendingAudioBytes = null;
+          _pendingAudioFilename = null;
+          _error = null;
+          _state = VoiceTurnState.thinking;
+          notifyListeners();
+          unawaited(_retryTurnThroughStt(bytes, filename));
+          return;
+        }
         _error = message;
         notifyListeners();
     }
@@ -463,6 +502,8 @@ class VoiceLiveService extends ChangeNotifier {
     _callTimer?.cancel();
     _callTimer = null;
     _callStartedAt = null;
+    _pendingAudioBytes = null;
+    _pendingAudioFilename = null;
     _stopLevelPolling();
     final session = _session;
     _session = null;
