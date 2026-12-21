@@ -57,4 +57,15 @@ void main() {
     expect(out, ['Больше всего люблю код.']);
     expect(c.add('m65 Вторая фраза.'), ['Вторая фраза.']);
   });
+  test('long sentence splits at a clause boundary after the soft limit', () {
+    final c = SentenceChunker(softChunkChars: 20);
+    final out = c.add(
+      'Первая часть довольно длинная, вторая часть тоже длинная, и третья.',
+    );
+    expect(out, [
+      'Первая часть довольно длинная,',
+      'вторая часть тоже длинная,',
+      'и третья.',
+    ]);
+  });
 }

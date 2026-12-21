@@ -4,10 +4,19 @@ library;
 /// Sentence-oriented chunker for streaming TTS.
 final class SentenceChunker {
   /// Creates a chunker with a maximum [maxChunkChars] safety bound.
-  SentenceChunker({this.maxChunkChars = 220}) : assert(maxChunkChars > 0);
+  ///
+  /// Long sentences are also split at natural clause punctuation
+  /// (`,` `;` `:` `—`) once they reach [softChunkChars], so a long first
+  /// sentence does not hold TTS until its full 220-character hard bound.
+  SentenceChunker({this.maxChunkChars = 220, this.softChunkChars = 95})
+    : assert(maxChunkChars > 0),
+      assert(softChunkChars > 0);
 
   /// Maximum characters in one emitted chunk before a hard split.
   final int maxChunkChars;
+
+  /// Minimum sentence length at which a clause boundary may emit a chunk.
+  final int softChunkChars;
 
   String _buffer = '';
 
@@ -22,6 +31,12 @@ final class SentenceChunker {
     while (true) {
       final end = _sentenceEnd(_buffer);
       if (end < 0) {
+        final clause = _clauseEnd(_buffer, _buffer.length);
+        if (clause >= 0) {
+          out.add(_emit(_buffer.substring(0, clause)));
+          _buffer = _buffer.substring(clause);
+          continue;
+        }
         if (_buffer.length > maxChunkChars) {
           final hard = _buffer.lastIndexOf(RegExp(r'\s'), maxChunkChars);
           final cut = hard > 0 ? hard : maxChunkChars;
@@ -30,6 +45,16 @@ final class SentenceChunker {
           continue;
         }
         break;
+      }
+      if (end + 1 > softChunkChars) {
+        // A complete-but-long sentence arrives in one delta: emit its first
+        // clause now instead of synthesizing all `soft`+ characters at once.
+        final clause = _clauseEnd(_buffer, end + 1);
+        if (clause >= 0) {
+          out.add(_emit(_buffer.substring(0, clause)));
+          _buffer = _buffer.substring(clause);
+          continue;
+        }
       }
       final chunk = _emit(_buffer.substring(0, end + 1));
       _buffer = _buffer.substring(end + 1);
@@ -57,6 +82,19 @@ final class SentenceChunker {
   String _emit(String raw) => raw.replaceFirst(_leadingMarker, '').trim();
 
   static final _sentenceChars = RegExp(r'[.\n?!。？！]');
+  static final _clauseChars = RegExp(r'[,;:—–](?=\s)');
+
+  /// First clause boundary at or after [softChunkChars], including the
+  /// punctuation but not the following whitespace. -1 when none.
+  int _clauseEnd(String text, int limit) {
+    if (text.length < softChunkChars) return -1;
+    final scan = text.length < limit ? text : text.substring(0, limit);
+    for (final match in _clauseChars.allMatches(scan)) {
+      final end = match.start + 1;
+      if (end >= softChunkChars) return end;
+    }
+    return -1;
+  }
 
   int _sentenceEnd(String text) {
     for (final match in _sentenceChars.allMatches(text)) {

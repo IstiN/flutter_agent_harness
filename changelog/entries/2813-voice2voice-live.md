@@ -61,3 +61,8 @@ issue: 2813
   only after the previous sentence's first audio arrived (parallel first
   requests contended at the gateway: first audio 2.0–3.6 s vs 1.4 s
   sequential); strip stray leading `m<digits>` markers from spoken text.
+- perf(voice): split long sentences at natural clause punctuation
+  (`,` `;` `:` `—`) once they reach 95 chars (`SentenceChunker.softChunkChars`)
+  so a 220+ char first sentence no longer blocks TTS on its full synthesis
+  (log: 3.88 s first audio for a 220-char first chunk); short sentences keep
+  one WAV, long ones get natural comma pauses between clause WAVs.
