@@ -1476,7 +1476,7 @@ jobs:
           echo "Checked out: $(git -C "$GITHUB_WORKSPACE" log -1 --oneline)"
           cd "$GITHUB_WORKSPACE"
 
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1
         with:
           sdk: stable
           architecture: ${{ matrix.arch }}
@@ -1623,7 +1623,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # gh-1684 decision 4 (gate symmetry): the SAME exact patch pin
           # the pages.yml leg carried and the PR gate carries (#1431 —
