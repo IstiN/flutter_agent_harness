@@ -12,19 +12,6 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "pr-2678": [
-    {
-      "leg": "review",
-      "at": "2026-12-07T09:58:41Z",
-      "prompt": 45954,
-      "completion": 2465,
-      "total": 48419,
-      "cacheRead": 444673,
-      "requests": 10,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    }
-  ],
   "pr-2679": [
     {
       "leg": "review",
@@ -34,19 +21,6 @@
       "total": 82459,
       "cacheRead": 772538,
       "requests": 11,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    }
-  ],
-  "issue-2680": [
-    {
-      "leg": "review",
-      "at": "2026-12-07T09:58:49Z",
-      "prompt": 34797,
-      "completion": 11022,
-      "total": 45819,
-      "cacheRead": 1482412,
-      "requests": 37,
       "source": "reported",
       "model": "kimi-for-coding"
     }
@@ -2838,6 +2812,18 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "50749386858"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-21T10:04:44Z",
+      "prompt": 217693,
+      "completion": 20949,
+      "total": 238642,
+      "cacheRead": 4110848,
+      "requests": 46,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "50769219349"
     }
   ],
   "issue-2816": [
