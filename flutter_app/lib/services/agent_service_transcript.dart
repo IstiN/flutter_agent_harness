@@ -209,13 +209,12 @@ extension AgentServiceTranscript on AgentService {
       return;
     }
     final rows = await session.buildChatTranscriptRows();
+    final rebuilt = spliceRevealedHistory(
+      chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
+    );
     messages
       ..clear()
-      ..addAll(
-        spliceRevealedHistory(
-          chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
-        ),
-      )
+      ..addAll(await appendVoiceCallRows(session, rebuilt))
       // gh-2651: the relief path runs MID-RUN — the live rows (streaming
       // assistant/thinking bubbles, in-flight tool tiles) are not records
       // yet; a records-only rebuild drops them and the rest of the turn

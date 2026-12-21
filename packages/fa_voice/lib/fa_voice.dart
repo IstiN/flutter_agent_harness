@@ -12,3 +12,4 @@ export 'src/voice_live_session.dart';
 export 'src/voice_pause_detector.dart';
 export 'src/voice_turn_controller.dart';
 export 'src/voice_transcript_sanitizer.dart';
+export 'src/voice_speech_sanitizer.dart';

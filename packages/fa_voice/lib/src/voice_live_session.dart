@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'sentence_chunker.dart';
+import 'voice_speech_sanitizer.dart';
 import 'voice_transcript_sanitizer.dart';
 import 'voice_turn_controller.dart';
 
@@ -549,7 +550,9 @@ final class VoiceLiveSession {
     }
   }
 
-  void _enqueueSpeech(String text) {
+  void _enqueueSpeech(String rawText) {
+    final text = sanitizeSpeechText(rawText);
+    if (text.isEmpty) return;
     final generation = _generation;
     final seq = ++_speechSeq;
     final enqueuedAt = DateTime.now();

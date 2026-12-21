@@ -298,13 +298,12 @@ extension AgentServiceHistory on AgentService {
     final branch = viewBranch;
     if (session == null || branch == null) return;
     final projected = await session.projectPathForChat(branch);
+    final rebuilt = spliceRevealedHistory(
+      chatRowsToFaChatMessages(projected, ordinaryRow: toChatMessage),
+    );
     messages
       ..clear()
-      ..addAll(
-        spliceRevealedHistory(
-          chatRowsToFaChatMessages(projected, ordinaryRow: toChatMessage),
-        ),
-      );
+      ..addAll(await appendVoiceCallRows(session, rebuilt));
     await rebuildTrajectory(records: branch);
     notify();
   }
@@ -324,9 +323,10 @@ extension AgentServiceHistory on AgentService {
     final projected = resetLoadedUsageAnchors(context.messages);
     agent.state.messages = projected;
     persistedCount = projected.length;
+    final rebuilt = chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage);
     messages
       ..clear()
-      ..addAll(chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage));
+      ..addAll(await appendVoiceCallRows(session, rebuilt));
     await rebuildTrajectory();
     notify();
   }

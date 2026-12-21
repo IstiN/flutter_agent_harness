@@ -224,9 +224,34 @@ class ChatMessageTile extends StatelessWidget {
                 dense: true,
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(left: 22, right: 22),
-                title: Text(
-                  'Transcript',
-                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                title: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Transcript',
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Copy call transcript',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 14,
+                      padding: const EdgeInsets.all(4),
+                      constraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
+                      icon: Icon(Icons.copy_rounded, color: muted),
+                      onPressed: () => Clipboard.setData(
+                        ClipboardData(
+                          text: [
+                            for (final turn in transcript)
+                              '${turn.role == 'user' ? 'You' : 'Fa'}: ${turn.text}',
+                          ].join('\n'),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 children: [
                   for (final turn in transcript)
@@ -234,7 +259,7 @@ class ChatMessageTile extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
+                        child: SelectableText(
                           '${turn.role == 'user' ? 'You' : 'Fa'}: ${turn.text}',
                           style: theme.textTheme.bodySmall,
                         ),

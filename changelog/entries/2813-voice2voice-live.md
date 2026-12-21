@@ -169,3 +169,10 @@ issue: 2813
   250 ms post-roll in `VoiceLiveService._finishRecording` — a take is no
   longer sent with seconds of leading silence (`record done bytes=...
   raw_bytes=...`).
+- fix(voice): replay `voice_call` cards in EVERY transcript rebuild path
+  (external-append watch rebuild, paging, reproject), not only on session
+  load — the live card added on call end was wiped by the watch rebuild;
+  transcript lines are selectable and carry a copy-transcript button.
+- fix(voice): sanitize assistant text before TTS (`sanitizeSpeechText`):
+  `...`/`…` becomes a comma pause instead of being read as three dots,
+  Markdown bold/code/links/bullets are stripped.

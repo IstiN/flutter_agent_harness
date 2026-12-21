@@ -356,6 +356,19 @@ extension AgentServiceInbox on AgentService {
     );
   }
 
+  /// Appends the active branch's persisted voice-call cards to a rebuilt
+  /// transcript (every transcript rebuild path must call this: a live call
+  /// row added by [recordVoiceCall] is wiped by the external-append watch
+  /// rebuild unless the custom record is replayed).
+  Future<List<FaChatMessage>> appendVoiceCallRows(
+    Session s,
+    List<FaChatMessage> rows,
+  ) async {
+    final calls = await voiceCallRowsFromSession(s);
+    if (calls.isEmpty) return rows;
+    return [...rows, ...calls];
+  }
+
   /// Rebuilds voice-call history rows from the active branch's custom records.
   Future<List<FaChatMessage>> voiceCallRowsFromSession(Session s) async {
     final branch = await s.getBranch();
