@@ -205,6 +205,12 @@ abstract final class FaChatHost {
   /// speaker button next to Copy.
   static FaChatSpeech? speech;
 
+  /// Opens a persisted chat session by id through the host's normal
+  /// session-open path (used by voice-call history cards to open their
+  /// child session like any subagent session). Null keeps the in-card
+  /// fallback detail page.
+  static Future<void> Function(String sessionId)? openSession;
+
   /// Saves a chat media asset (image/video) bytes under [name]; null hides
   /// the download icon in the message action row.
   static Future<bool> Function(String name, Uint8List bytes)? mediaDownloader;

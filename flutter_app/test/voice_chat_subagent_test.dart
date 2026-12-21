@@ -173,6 +173,77 @@ void main() {
     },
   );
 
+  test('voice call creates a child session and compacts it on close', () async {
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    final sub = VoiceChatSubagent(service: service, contextWindowCap: 100000);
+    await sub.start();
+    expect(sub.voiceSessionId, isNotNull);
+    sub.steerUserText('привет');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await sub.flushSession();
+    final sessions = await service.repo.list();
+    final child = sessions.firstWhere((m) => m.id == sub.voiceSessionId);
+    final session = await service.repo.open(child);
+    final before = await session.getBranch();
+    final messages = before
+        .whereType<MessageRecord>()
+        .map((record) => record.message)
+        .toList();
+    expect(
+      messages.whereType<UserMessage>().any(
+        (m) => (m.content as String).contains('привет'),
+      ),
+      isTrue,
+    );
+    await sub.compactOnClose();
+    final reopened = await service.repo.open(child);
+    final after = await reopened.getBranch();
+    expect(after.length, greaterThanOrEqualTo(before.length));
+    // The end-of-call pass always leaves a compaction/digest record.
+    expect(
+      after.any(
+        (record) =>
+            record.type == 'compact_checkpoint' ||
+            record.type == 'compaction' ||
+            record.type == 'custom',
+      ),
+      isTrue,
+      reason: 'after=${after.map((r) => r.type).toList()}',
+    );
+    sub.dispose();
+  });
+
+  test('voice child session applies its own context window cap', () {
+    final main = Agent(
+      model: Model(
+        id: 'main-model',
+        api: 'test',
+        provider: 'test',
+        baseUrl: 'https://example.com/v1',
+        contextWindow: 500000,
+        maxTokens: 4096,
+      ),
+      systemPrompt: 'test',
+      streamFunction: _textStream('main'),
+      toolRegistry: ToolRegistry(const []),
+    );
+    final service = AgentService(
+      agent: main,
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    final sub = VoiceChatSubagent(service: service, contextWindowCap: 200000);
+    // Main keeps the full 500k window; the voice session uses its own 200k
+    // limit for faster prompts/compaction.
+    expect(main.state.model.contextWindow, 500000);
+    expect(sub.agent.state.model.contextWindow, 200000);
+    sub.dispose();
+  });
+
   test('unconfigured voice role falls back to the current main model', () {
     final service = AgentService(
       agent: _agent(_textStream('main')),

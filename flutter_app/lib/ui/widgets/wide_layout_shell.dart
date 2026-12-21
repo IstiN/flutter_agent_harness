@@ -1252,6 +1252,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     FaChatHost.jsAppNavigatorKey = appsNavigatorKey;
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
+    FaChatHost.openSession = openSessionById;
     FaChatHost.onFilesPanelChanged = _onChatFilesPanelChanged;
   }
 
@@ -1438,6 +1439,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     }
     if (FaChatHost.revealActiveChat == revealActiveChat) {
       FaChatHost.revealActiveChat = null;
+    }
+    if (FaChatHost.openSession == openSessionById) {
+      FaChatHost.openSession = null;
     }
     if (FaChatHost.onFilesPanelChanged == _onChatFilesPanelChanged) {
       FaChatHost.onFilesPanelChanged = null;

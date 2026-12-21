@@ -1,4 +1,5 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
+import 'dart:async';
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
@@ -198,6 +199,7 @@ class ChatMessageTile extends StatelessWidget {
       title: title,
       duration: duration,
       transcript: transcript,
+      sessionId: card?.sessionId,
     );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -206,11 +208,19 @@ class ChatMessageTile extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => FaVoiceCallDetailPage(card: payload),
-              ),
-            ),
+            onTap: () {
+              final sessionId = payload.sessionId;
+              final open = FaChatHost.openSession;
+              if (sessionId != null && open != null) {
+                unawaited(open(sessionId));
+                return;
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => FaVoiceCallDetailPage(card: payload),
+                ),
+              );
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(

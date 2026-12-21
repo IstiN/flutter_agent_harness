@@ -319,12 +319,14 @@ extension AgentServiceInbox on AgentService {
     required String title,
     required Duration duration,
     required List<({String role, String text})> transcript,
+    String? sessionId,
   }) => FaChatMessage(
     role: 'voiceCall',
     content: title,
     data: FaVoiceCallCard(
       title: _stripVoiceAttribution(title),
       duration: duration,
+      sessionId: sessionId,
       transcript: [
         for (final turn in transcript)
           FaVoiceCallTurn(
@@ -341,12 +343,14 @@ extension AgentServiceInbox on AgentService {
     required String title,
     required Duration duration,
     required List<({String role, String text})> transcript,
+    String? sessionId,
   }) async {
     messages.add(
       voiceCallMessage(
         title: title,
         duration: duration,
         transcript: transcript,
+        sessionId: sessionId,
       ),
     );
     notify();
@@ -361,6 +365,7 @@ extension AgentServiceInbox on AgentService {
       data: {
         'title': title,
         'durationMs': duration.inMilliseconds,
+        if (sessionId != null) 'sessionId': sessionId,
         'transcript': [
           for (final turn in transcript) {'role': turn.role, 'text': turn.text},
         ],
@@ -395,6 +400,7 @@ extension AgentServiceInbox on AgentService {
         (data['title'] ?? 'Voice call').toString(),
       );
       final durationMs = (data['durationMs'] as num?)?.toInt() ?? 0;
+      final sessionId = data['sessionId'] as String?;
       final transcript = <({String role, String text})>[];
       final rawTurns = data['transcript'];
       if (rawTurns is List) {
@@ -411,6 +417,7 @@ extension AgentServiceInbox on AgentService {
           title: title,
           duration: Duration(milliseconds: durationMs),
           transcript: transcript,
+          sessionId: sessionId,
         ),
       );
     }

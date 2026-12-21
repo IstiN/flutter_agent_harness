@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-
 import 'package:fa/l10n/l10n_ext.dart';
 
 import 'package:fa/ui/widgets/fa_mark.dart';
@@ -15,8 +14,32 @@ import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation.dart';
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellNarrow on WideLayoutShellState {
+  /// Opens a persisted (e.g. voice-call child) session by id through the
+  /// same row-open flow the chat list uses; refreshes the listing first
+  /// because a freshly created voice session may not be projected yet.
+  Future<void> openSessionById(String sessionId) async {
+    await reloadPersistedSessions();
+    if (!mounted) return;
+    final entry = chatController.localEntryFor(sessionId);
+    if (entry != null) {
+      await openLocalEntry(entry);
+      return;
+    }
+    final persisted = persistedSessions
+        .where((session) => session.id == sessionId)
+        .firstOrNull;
+    if (persisted != null) {
+      if (isNarrow) {
+        await openNarrowPersistedSession(persisted);
+      } else {
+        await openPersistedSession(persisted);
+      }
+    }
+  }
+
   /// Opens a Local-section row through the existing open flow (live via
   /// the relay/switch, persisted via the clone path), then clears the
   /// row's unread count the same way the chat list does.

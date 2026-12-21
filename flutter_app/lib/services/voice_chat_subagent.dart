@@ -14,13 +14,24 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 /// The live voice-chat subagent: it talks to the user by voice on the
 /// `voice` routing model and forwards heavy operations to the main agent.
 ///
-/// The subagent owns its own tiny transcript (never the main chat's JSONL
-/// history), has ONE tool — `send_to_main_agent` — and keeps its spoken
-/// answers short and speakable. The main agent keeps the project tools and
-/// the heavy work; the voice agent stays responsive.
+/// Each call owns a real child session (`voice_call` + sessionId): the
+/// transcript is flushed to its own JSONL (one session per voice call),
+/// the call gets a separate context-window cap, and closing ALWAYS leaves
+/// a final compaction digest in that session. The subagent has ONE
+/// delegation tool — `send_to_main_agent` — and keeps its spoken answers
+/// short and speakable; the main agent keeps the project tools and heavy
+/// work.
 class VoiceChatSubagent {
+  /// Default context-window limit of a voice child session (tokens): the
+  /// voice model may advertise a much larger window, but a call is a small
+  /// live conversation — capping it keeps prompts/compaction fast.
+  static const int defaultContextWindowCap = 200000;
+
   /// Creates the voice subagent for [service].
-  VoiceChatSubagent({required this.service}) {
+  VoiceChatSubagent({
+    required this.service,
+    this.contextWindowCap = defaultContextWindowCap,
+  }) {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
     final tools = <AgentTool>[
@@ -30,16 +41,26 @@ class VoiceChatSubagent {
       if (manager != null) _voiceAgentMessageTool(manager),
     ];
     agent = Agent(
-      model: leg.model,
+      model: _capModel(leg.model),
       systemPrompt: _systemPrompt(),
       streamFunction: leg.stream,
       toolRegistry: ToolRegistry(tools),
       maxEmptyRetries: 1,
+      contextWindowCap: contextWindowCap,
       // A voice turn that stalls must surface an error, not spin forever.
       runIdleTimeout: const Duration(seconds: 25),
     );
     agent.transformContext = _trimContext;
   }
+
+  /// The voice session's own context limit (`voice.contextWindowCap` style
+  /// parameter, default 200k): the model may offer more, the call uses the
+  /// smaller window so prompts stay fast.
+  final int contextWindowCap;
+
+  Model _capModel(Model model) => model.contextWindow > contextWindowCap
+      ? model.copyWith(contextWindow: contextWindowCap)
+      : model;
 
   /// Builds the system prompt with the compact current main-session context
   /// so the voice agent knows what the user is working on.
@@ -48,7 +69,7 @@ class VoiceChatSubagent {
     final parent = manager == null
         ? 'main'
         : '${manager.mailboxOf(manager.selfId)} (agent_directory: "main")';
-    final context = _compactMainSessionContext();
+    final context = _cachedMainContext ?? _compactMainSessionContext();
     if (context.isEmpty) {
       return '$voiceChatSubagentSystemPrompt\n\n'
           'Your parent main agent address: $parent.\n';
@@ -59,6 +80,15 @@ class VoiceChatSubagent {
         'The user is talking to you by voice while this chat session is open. '
         'Use this compact context to stay in the loop; it may be trimmed.\n'
         '$context\n';
+  }
+
+  String? _cachedMainContext;
+
+  /// Precomputes the compact main-session snapshot while the user is still
+  /// recording / STT is in flight, so the next voice turn does not pay for
+  /// walking the main transcript in its critical path.
+  void prepareTurnContext() {
+    _cachedMainContext = _compactMainSessionContext();
   }
 
   String _compactMainSessionContext() {
@@ -123,6 +153,77 @@ class VoiceChatSubagent {
 
   Timer? _inboxTimer;
   var _started = false;
+  Session? _voiceSession;
+  String? _voiceSessionId;
+  var _flushedMessages = 0;
+
+  /// The persisted child session id of THIS call (null when the host has no
+  /// session repo); the history card stores it and opens the session.
+  String? get voiceSessionId => _voiceSessionId;
+
+  Future<void> _ensureVoiceSession() async {
+    if (_voiceSession != null) return;
+    final created = await service.createVoiceChildSession(
+      modelId: agent.state.model.id,
+    );
+    if (created == null) return;
+    _voiceSession = created;
+    _voiceSessionId = (await created.getMetadata()).id;
+    AppLog.i('voice', 'child session created id=$_voiceSessionId');
+  }
+
+  /// Flushes any new agent messages into the call's child session.
+  Future<void> flushSession() async {
+    final session = _voiceSession;
+    if (session == null) return;
+    final messages = List<Message>.of(agent.state.messages);
+    try {
+      while (_flushedMessages < messages.length) {
+        await session.appendMessage(messages[_flushedMessages]);
+        _flushedMessages++;
+      }
+    } on Object catch (error) {
+      AppLog.i('voice', 'child session flush failed: $error');
+    }
+  }
+
+  /// End-of-call pass: flush the raw transcript, then ALWAYS compact the
+  /// child session (final conversation digest persists after the call).
+  Future<void> compactOnClose() async {
+    await flushSession();
+    final session = _voiceSession;
+    if (session == null) return;
+    final model = agent.state.model;
+    final window = model.contextWindow;
+    if (window <= 0) return;
+    try {
+      await AutoCompactorFactory(
+        session: session,
+        state: agent.state,
+        window: window,
+        // Always produce a final digest even for a short call: a normal
+        // keepRecent floor would see a small transcript as "nothing to
+        // fold" and write no summary at all.
+        settings: const CompactionSettings(
+          enabled: true,
+          reserveTokens: 1024,
+          keepRecentTokens: 1,
+        ),
+        sources: AutoCompactorSources(
+          smolStream: agent.streamFunction,
+          smolModel: model,
+          mainStream: agent.streamFunction,
+          mainModel: model,
+        ),
+        hooks: const _SilentVoiceCompactionHooks(),
+        engine: service.appCompactionEngine,
+        force: true,
+      ).run();
+      AppLog.i('voice', 'end-of-call compaction finished id=$_voiceSessionId');
+    } on Object catch (error) {
+      AppLog.i('voice', 'end-of-call compaction failed: $error');
+    }
+  }
 
   /// Registers the voice subagent in the session's [SubagentManager] (so the
   /// main agent can address it with `agent_message`) and starts pumping its
@@ -130,6 +231,7 @@ class VoiceChatSubagent {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    await _ensureVoiceSession();
     final manager = service.subagentManager;
     if (manager == null) return;
     try {
@@ -144,6 +246,12 @@ class VoiceChatSubagent {
         );
       }
       await manager.update(subagentId, status: SubagentStatus.running);
+      if (_voiceSession != null) {
+        await manager.attachSession(
+          subagentId,
+          (await _voiceSession!.getMetadata()).path,
+        );
+      }
       AppLog.i('voice', 'subagent $subagentId registered in session');
       _inboxTimer = Timer.periodic(
         const Duration(seconds: 1),
@@ -178,12 +286,34 @@ class VoiceChatSubagent {
 
   /// Keep only the recent voice turns; never split a tool-call pair.
   List<Message> _trimContext(List<Message> messages, CancelToken? cancelToken) {
-    if (messages.length <= maxHistoryMessages) return messages;
-    var start = messages.length - maxHistoryMessages;
-    while (start > 0 && messages[start] is! UserMessage) {
-      start++;
+    var trimmed = messages;
+    if (trimmed.length > maxHistoryMessages) {
+      var start = trimmed.length - maxHistoryMessages;
+      while (start > 0 && trimmed[start] is! UserMessage) {
+        start--;
+      }
+      if (start > 0) trimmed = trimmed.sublist(start);
     }
-    return start <= 0 ? messages : messages.sublist(start);
+    // Voice sessions have their own smaller context limit: drop the oldest
+    // turns until the request fits the capped window (headroom reserved).
+    final window = agent.state.model.contextWindow;
+    if (window <= 0) return trimmed;
+    final limit = window > 16384 ? window - 16384 : window;
+    while (trimmed.length > 2) {
+      final tokens = estimateRequestTokens(
+        trimmed,
+        systemPrompt: agent.state.systemPrompt,
+        tools: agent.state.tools,
+      );
+      if (tokens <= limit) break;
+      var next = 1;
+      while (next < trimmed.length && trimmed[next] is! UserMessage) {
+        next++;
+      }
+      if (next >= trimmed.length) break;
+      trimmed = trimmed.sublist(next);
+    }
+    return trimmed;
   }
 
   /// Applies a routing-role change made in Settings to the LIVE voice
@@ -200,7 +330,7 @@ class VoiceChatSubagent {
           leg.model.thinkingLevel == current.thinkingLevel) {
         return;
       }
-      agent.state.model = leg.model;
+      agent.state.model = _capModel(leg.model);
       agent.streamFunction = leg.stream;
       debugPrint(
         '[voice] route switched model=${leg.model.id} '
@@ -265,13 +395,19 @@ class VoiceChatSubagent {
               false);
       if (pinned) {
         final leg = resolver?.resolveRole(voiceModelRole);
-        if (leg != null) return _normalizeVoiceLeg(leg);
+        if (leg != null) {
+          final normalized = _normalizeVoiceLeg(leg);
+          return (
+            model: _capModel(normalized.model),
+            stream: normalized.stream,
+          );
+        }
       }
     } on Object catch (error) {
       AppLog.i('voice', 'voice routing role failed: $error');
     }
     return (
-      model: service.agent.state.model,
+      model: _capModel(service.agent.state.model),
       stream: service.agent.streamFunction,
     );
   }
@@ -337,6 +473,9 @@ class VoiceChatSubagent {
       await agent.promptMessage(message);
     } on Object catch (error) {
       AppLog.i('voice', 'voice subagent run failed: $error');
+    } finally {
+      await flushSession();
+      _cachedMainContext = null;
     }
   }
 
@@ -478,3 +617,26 @@ Rules:
   call, include the exact marker [[END_VOICE_CALL]] in your reply and nothing
   else.
 ''';
+
+/// Silent compaction hooks for the end-of-call voice digest pass.
+class _SilentVoiceCompactionHooks implements AutoCompactorHooks {
+  const _SilentVoiceCompactionHooks();
+
+  @override
+  void onDelta(String delta) {}
+
+  @override
+  void onAttemptStart(String label, int attempt, Duration budget) {}
+
+  @override
+  void onPass(AutoCompactorPass pass) {}
+
+  @override
+  void onRetry(int attempt, int maxAttempts, Duration backoff, Object error) {}
+
+  @override
+  void onDone(int passes, int tokens, {String? reason}) {}
+
+  @override
+  void onBothRolesFailed(Object lastError) {}
+}

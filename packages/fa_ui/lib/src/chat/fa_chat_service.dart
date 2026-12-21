@@ -129,6 +129,7 @@ final class FaVoiceCallCard {
     required this.title,
     required this.duration,
     this.transcript = const [],
+    this.sessionId,
   });
 
   /// Short call title (the first user utterance, trimmed).
@@ -139,6 +140,10 @@ final class FaVoiceCallCard {
 
   /// Spoken turns, oldest first.
   final List<FaVoiceCallTurn> transcript;
+
+  /// The persisted child session (JSONL id) this call was recorded into;
+  /// tapping the history entry opens it through the normal session UI.
+  final String? sessionId;
 }
 
 /// One attachment of a user message: [bytes] when the record carries the

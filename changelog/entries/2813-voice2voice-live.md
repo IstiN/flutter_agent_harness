@@ -198,3 +198,14 @@ issue: 2813
   session (`FaVoiceCallDetailPage` now renders stock `ChatMessageTile`
   bubbles with the existing copy/speak action buttons). `plainSpeechText`
   also normalizes ellipses for replay.
+- feat(voice): one REAL child session per voice call — the voice agent now
+  creates a `voice-<ts>` subagent JSONL (`agent: subagent`, `parent`), flushes
+  its messages, attaches the session to the `voice` handle, and the
+  `voice_call` record carries `sessionId`; tapping the history row opens that
+  session through the host's normal session-open path (`FaChatHost.openSession`
+  wired by the wide shell) instead of the custom full-screen route (kept as
+  fallback for old records). The voice session has its own context limit
+  (`voice.contextWindowCap`, default 200000, main session keeps the full
+  model window); the compact main-session snapshot is precomputed while the
+  user is still recording; closing a call ALWAYS runs a forced end-of-call
+  compaction so the final digest remains in the child session.

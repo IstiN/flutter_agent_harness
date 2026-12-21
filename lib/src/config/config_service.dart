@@ -1732,6 +1732,7 @@ final _sectionValidators = <String, void Function(dynamic value, String label)>{
   'fabric': (value, _) => FabricConfig.fromYaml(value),
   'providerTimeouts': (value, _) => validateProviderTimeoutsSection(value),
   'agent': (value, _) => validateAgentSection(value),
+  'voice': (value, label) => _validateVoiceSection(value, label),
   'skills': (value, _) => _validateSkillsSection(value),
   // The power section (sleep prevention, issue #325) delegates to the
   // SAME public strict parser CliConfig.fromYaml uses — no mirror to
@@ -2003,5 +2004,21 @@ void _validateStringMap(Object? node, String section) {
     if (entry.value is! String) {
       throw ConfigException('$section.${entry.key} must be a string');
     }
+  }
+}
+
+/// Strict `voice:` section validator for `fa config check` / `set`: a map
+/// with an optional integer `contextWindowCap` >= 16384 (tokens).
+void _validateVoiceSection(dynamic value, String label) {
+  if (value == null) return;
+  if (value is! Map) {
+    throw ConfigException('$label: voice section must be a map');
+  }
+  final cap = value['contextWindowCap'];
+  if (cap == null) return;
+  if (cap is! int || cap < 16384) {
+    throw ConfigException(
+      '$label.contextWindowCap must be an integer >= 16384 (tokens)',
+    );
   }
 }

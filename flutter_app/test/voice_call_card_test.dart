@@ -84,4 +84,39 @@ void main() {
       expect(speech.calls, ['Всё хорошо.']);
     },
   );
+
+  testWidgets('voice call row opens its persisted child session via host', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    FaChatHost.openSession = (sessionId) async {
+      opened.add(sessionId);
+    };
+    addTearDown(() => FaChatHost.openSession = null);
+    final row = FaChatMessage(
+      role: 'voiceCall',
+      content: 'Привет',
+      data: const FaVoiceCallCard(
+        title: 'Привет',
+        duration: Duration(seconds: 10),
+        sessionId: 'child-session-1',
+        transcript: [FaVoiceCallTurn(role: 'user', text: 'Привет')],
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFahTheme(),
+        home: Scaffold(
+          body: ChatMessageTile(
+            message: row,
+            images: SandboxImageResolver(MemoryExecutionEnv()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Привет · 00:10'));
+    await tester.pumpAndSettle();
+    expect(opened, ['child-session-1']);
+  });
 }

@@ -236,6 +236,10 @@ class AgentService extends ChangeNotifier
     /// drives the compaction wiring and the loop's over-window guard.
     @visibleForTesting int? contextWindowCap,
 
+    /// Separate context limit for voice child sessions
+    /// (`voice.contextWindowCap`); null reads the config/default at boot.
+    @visibleForTesting int? voiceContextWindowCap,
+
     /// Test seam for the per-model capability override layer
     /// (`models.overrides`, gh-2479): injected INSTEAD of the config-file
     /// read so widget tests stay home-free. Null = the boot read (the
@@ -302,6 +306,8 @@ class AgentService extends ChangeNotifier
            trajectorySettingsStore?.enabled ?? trajectoryEnabled,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
+       // ignore: prefer_initializing_formals
+       voiceContextWindowCap = voiceContextWindowCap,
        // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverrides,
        approval = ApprovalManager(
@@ -1043,6 +1049,8 @@ class AgentService extends ChangeNotifier
     // Owner context-window cap (gh-1077): `agent.contextWindowCap`, the
     // same project < user config chain the CLI honors. Null = uncapped.
     contextWindowCap = loadAppContextWindowCap(env.sessionCwd);
+    voiceContextWindowCap =
+        appConfig?.voiceContextWindowCap ?? defaultVoiceContextWindowCap;
     // Per-model capability overrides (`models.overrides`, gh-2479): the
     // SAME process-wide layer the CLI installs at boot — roles chains and
     // the active model resolve the pins. A test seam wins (home-free
@@ -1325,6 +1333,10 @@ class AgentService extends ChangeNotifier
   /// loop's over-window guard (via the [Agent] constructor). Null =
   /// uncapped.
   int? contextWindowCap;
+
+  /// Separate context-window limit for voice child sessions
+  /// (`voice.contextWindowCap`; default [defaultVoiceContextWindowCap]).
+  int? voiceContextWindowCap;
 
   /// The config-carried window of the ACTIVE connection
   /// (endpoint-reported / picker-stored / catalog, resolved by

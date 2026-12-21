@@ -40,7 +40,12 @@ class VoiceLiveService extends ChangeNotifier {
     VoicePauseDetector? pauseDetector,
     this.directAudioInput,
     this.levelPollInterval = const Duration(milliseconds: 80),
-  }) : _asr = asr ?? createAsrService(),
+    int? voiceContextWindowCap,
+  }) : voiceContextWindowCap =
+           voiceContextWindowCap ??
+           service?.voiceContextWindowCap ??
+           defaultVoiceContextWindowCap,
+       _asr = asr ?? createAsrService(),
        _sinkOverride = sink,
        _sttOverride = stt,
        _ttsOverride = tts,
@@ -63,6 +68,11 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Interval between microphone-level samples for pause detection.
   final Duration levelPollInterval;
+
+  /// Separate context-window limit for the voice child session (tokens):
+  /// the main session may use the full 500k model window, the call stays
+  /// small (default 200k) so prompts stay fast.
+  final int voiceContextWindowCap;
 
   bool get _sendsAudioDirectly =>
       directAudioInput ?? (service?.transcriptionUsesMainConnection ?? false);
@@ -229,7 +239,10 @@ class VoiceLiveService extends ChangeNotifier {
       notifyListeners();
       return null;
     }
-    final subagent = VoiceChatSubagent(service: chatService);
+    final subagent = VoiceChatSubagent(
+      service: chatService,
+      contextWindowCap: voiceContextWindowCap,
+    );
     _ownedVoiceSubagent = subagent;
     final bridge = AgentVoiceChatBridge(
       agent: subagent.agent,
@@ -252,6 +265,10 @@ class VoiceLiveService extends ChangeNotifier {
         return;
       }
       await _asr.startRecording();
+      // Precompute the compact main-session snapshot while the user is
+      // still recording, so the voice turn does not walk the main
+      // transcript after STT.
+      _ownedVoiceSubagent?.prepareTurnContext();
       _recording = true;
       _recordingWatch = Stopwatch()..start();
       _error = null;
@@ -530,33 +547,43 @@ class VoiceLiveService extends ChangeNotifier {
     await events?.cancel();
     await session?.dispose();
     if (bridge != null) await bridge.dispose();
-    if (service != null &&
-        subagent != null &&
-        callStartedAt != null &&
-        _callElapsedAt(callStartedAt) >= const Duration(seconds: 1)) {
-      final turns = _voiceCallTranscript(subagent);
-      if (turns.isNotEmpty) {
-        String? title;
-        for (final turn in turns) {
-          if (turn.role == 'user' && turn.text.trim().isNotEmpty) {
-            title = _oneLine(turn.text, 80);
-            break;
+    subagent?.dispose();
+    if (service != null && subagent != null && callStartedAt != null) {
+      final elapsed = _callElapsedAt(callStartedAt);
+      await subagent.flushSession();
+      if (elapsed >= const Duration(seconds: 1)) {
+        final turns = _voiceCallTranscript(subagent);
+        if (turns.isNotEmpty) {
+          String? title;
+          for (final turn in turns) {
+            if (turn.role == 'user' && turn.text.trim().isNotEmpty) {
+              title = _oneLine(turn.text, 80);
+              break;
+            }
+          }
+          try {
+            // Record the history card first so it shows immediately with
+            // the child sessionId; the id is already known before the
+            // end-of-call digest runs.
+            await service!.recordVoiceCall(
+              title: title ?? 'Voice call',
+              duration: elapsed,
+              transcript: turns,
+              sessionId: subagent.voiceSessionId,
+            );
+          } on Object catch (error) {
+            debugPrint('[voice] call history record failed: $error');
           }
         }
-        unawaited(
-          service!
-              .recordVoiceCall(
-                title: title ?? 'Voice call',
-                duration: _callElapsedAt(callStartedAt),
-                transcript: turns,
-              )
-              .catchError((Object error) {
-                debugPrint('[voice] call history record failed: $error');
-              }),
-        );
+      }
+      // ALWAYS compact the voice child session at the end of the call so
+      // the final conversation digest persists after closing.
+      try {
+        await subagent.compactOnClose();
+      } on Object catch (error) {
+        debugPrint('[voice] end-of-call compaction failed: $error');
       }
     }
-    subagent?.dispose();
   }
 
   static Duration _callElapsedAt(DateTime startedAt) =>

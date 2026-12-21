@@ -29,6 +29,33 @@ extension AgentServiceSubagents on AgentService {
   set subagentManager(SubagentManager? manager) =>
       subagentManagerValue = manager;
 
+  /// Creates the persisted child session for ONE voice call (1 session per
+  /// voice session): its own subagent JSONL hanging off the parent, using
+  /// the host's child-session factory when wired (same path a task child
+  /// takes) and the repo directly in lightweight/test services. Returns
+  /// null when the host cannot create sessions.
+  Future<Session?> createVoiceChildSession({required String modelId}) async {
+    final manager = subagentManagerValue;
+    final parentId = manager?.parentSessionId ?? sessionId ?? 'main';
+    final childId = 'voice-${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      return await repo.create(
+        JsonlSessionCreateOptions(
+          cwd: env.sessionCwd,
+          metadata: {
+            'agent': 'subagent',
+            'id': childId,
+            'parent': parentId,
+            'model': modelId,
+            'name': 'Voice call',
+          },
+        ),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
   /// the child session is unavailable or the id is unknown.
