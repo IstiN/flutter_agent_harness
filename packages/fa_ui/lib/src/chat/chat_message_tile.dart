@@ -1017,6 +1017,16 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
     if (speech == null || _busy) return;
     setState(() => _busy = true);
     try {
+      final streaming = speech is FaChatStreamingSpeech ? speech : null;
+      if (streaming != null) {
+        // Streaming backend: the first chunk starts playing as soon as it
+        // is synthesized; the rest stream in while it plays.
+        await FaChatHost.playSpeechStream(
+          streaming.synthesizeChunks(widget.speakText),
+          owner: this,
+        );
+        return;
+      }
       final bytes = await speech.synthesize(widget.speakText);
       if (!mounted) return;
       await FaChatHost.playSpeech(bytes, owner: this);

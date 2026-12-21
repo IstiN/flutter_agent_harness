@@ -95,9 +95,22 @@ abstract interface class FaChatSpeech {
   Future<Uint8List> synthesize(String text);
 }
 
+/// Optional streaming extension of [FaChatSpeech]: yields audio chunks in
+/// playback order so the first one can start before the whole utterance is
+/// synthesized (the pipeline pulls the next chunk while the current plays).
+abstract interface class FaChatStreamingSpeech implements FaChatSpeech {
+  /// Synthesizes [text] as a sequence of playable audio chunks.
+  Stream<Uint8List> synthesizeChunks(String text);
+}
+
 /// Plays synthesized speech bytes. Null uses [FaSpeechPlayback.playBytes].
 typedef FaSpeechPlayer =
     Future<void> Function(Uint8List bytes, {Object? owner});
+
+/// Plays a stream of synthesized speech chunks. Null uses
+/// [FaSpeechPlayback.playStream].
+typedef FaSpeechStreamPlayer =
+    Future<void> Function(Stream<Uint8List> chunks, {Object? owner});
 
 /// Stops the currently playing speech (tests inject a no-plugin stub).
 typedef FaSpeechStopper = Future<void> Function();
@@ -214,6 +227,10 @@ abstract final class FaChatHost {
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
   static FaSpeechPlayer? speechPlayer;
 
+  /// Playback override for streaming speech chunks (tests/goldens); null
+  /// uses the built-in audioplayers-backed [FaSpeechPlayback.playStream].
+  static FaSpeechStreamPlayer? speechStreamPlayer;
+
   /// Stop override for tests/goldens; null uses [FaSpeechPlayback.stop].
   static FaSpeechStopper? speechStopper;
 
@@ -227,6 +244,21 @@ abstract final class FaChatHost {
       return;
     }
     await FaSpeechPlayback.playBytes(bytes, owner: owner);
+  }
+
+  /// Plays a stream of speech chunks through the installed stream player
+  /// (or the default), publishing [owner] as the speaking action.
+  static Future<void> playSpeechStream(
+    Stream<Uint8List> chunks, {
+    Object? owner,
+  }) async {
+    final player = speechStreamPlayer;
+    if (player != null) {
+      FaSpeechPlayback.activeOwner.value = owner;
+      await player(chunks, owner: owner);
+      return;
+    }
+    await FaSpeechPlayback.playStream(chunks, owner: owner);
   }
 
   /// Stops the current speech playback and resets the speaking icon.

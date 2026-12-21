@@ -22,6 +22,25 @@ final class _FakeSpeech implements FaChatSpeech {
   Future<Uint8List> synthesize(String text) => _onSynthesize(text);
 }
 
+final class _FakeStreamingSpeech implements FaChatStreamingSpeech {
+  _FakeStreamingSpeech(
+    this._onChunks, {
+    void Function(String text)? onSynthesize,
+  }) : _onSynthesize = onSynthesize;
+
+  final Stream<Uint8List> Function(String text) _onChunks;
+  final void Function(String text)? _onSynthesize;
+
+  @override
+  Future<Uint8List> synthesize(String text) async {
+    _onSynthesize?.call(text);
+    return Uint8List.fromList([9]);
+  }
+
+  @override
+  Stream<Uint8List> synthesizeChunks(String text) => _onChunks(text);
+}
+
 void main() {
   SandboxImageResolver images() => SandboxImageResolver(MemoryExecutionEnv());
 
@@ -835,6 +854,44 @@ void main() {
       await tester.pumpAndSettle();
       expect(synthesized, ['Title hello world']);
       expect(played, [1, 2, 3]);
+    });
+
+    testWidgets('a streaming speech backend plays the chunk stream', (
+      tester,
+    ) async {
+      final streamed = <Uint8List>[];
+      var synthesizedWhole = 0;
+      FaChatHost.speech = _FakeStreamingSpeech((text) async* {
+        yield Uint8List.fromList([1, 2]);
+        yield Uint8List.fromList([3]);
+      }, onSynthesize: (_) => synthesizedWhole++);
+      FaChatHost.speechStreamPlayer = (chunks, {owner}) async {
+        await for (final chunk in chunks) {
+          streamed.add(chunk);
+        }
+      };
+      addTearDown(() {
+        FaChatHost.speech = null;
+        FaChatHost.speechStreamPlayer = null;
+        FaSpeechPlayback.activeOwner.value = null;
+      });
+      await tester.pumpWidget(
+        themedWrap(
+          tile(FaChatMessage(role: 'assistant', content: 'длинное сообщение')),
+        ),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('chatSpeakMessage')));
+      await tester.pumpAndSettle();
+      expect(synthesizedWhole, 0);
+      expect(streamed, [
+        [1, 2],
+        [3],
+      ]);
     });
 
     testWidgets('hovering reveals actions without reflowing the transcript', (
