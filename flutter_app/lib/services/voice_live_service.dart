@@ -165,6 +165,7 @@ class VoiceLiveService extends ChangeNotifier {
     final model = service?.agent.state.model;
     debugPrint(
       '[voice] begin model=${model?.id} provider=${model?.provider} '
+      'baseUrl=${model?.baseUrl} '
       'thinking=${model?.thinkingLevel ?? 'off'} reasoning=${model?.reasoning}',
     );
     final session = VoiceLiveSession(

@@ -198,6 +198,22 @@ void main() {
       expect(body['reasoning_effort'], 'none');
     });
 
+    test('AIIN app-shaped model (openai-completions + aiin baseUrl) '
+        'also sends explicit reasoning_effort none', () async {
+      final body = await _captureOpenAi(
+        Model(
+          id: 'ain/ain_flash',
+          api: 'openai-completions',
+          provider: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          reasoning: false,
+          contextWindow: 200000,
+          maxTokens: 16384,
+        ),
+      );
+      expect(body['reasoning_effort'], 'none');
+    });
+
     test('no pin → byte-identical payload (REG-1)', () async {
       final body = await _captureOpenAi(_openAiModel());
       expect(body.containsKey('reasoning_effort'), isFalse);
