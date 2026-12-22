@@ -17,6 +17,7 @@ import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
+import 'package:flutter/material.dart' show Center, SizedBox;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -173,5 +174,36 @@ void main() {
   ) async {
     await _pumpVoiceOverlay(tester, size: goldenSizeDesktop);
     await expectGolden(tester, 'voice_live_overlay_session_controls');
+  });
+
+  testWidgets('listening waveform arms — mic level drives the waves', (
+    tester,
+  ) async {
+    await pumpGolden(
+      tester,
+      Center(
+        child: SizedBox(
+          width: 560,
+          child: fa_ui.FaVoiceLiveOverlay(
+            state: VoiceTurnState.listening,
+            meterLevel: 0.65,
+            wavePhase: 0.3,
+            voicePresets: const [
+              fa_ui.FaVoicePreset(id: 'auto', label: 'Auto'),
+              fa_ui.FaVoicePreset(id: 'maya', label: 'Maya'),
+            ],
+            voice: 'maya',
+            voiceSpeed: 1.2,
+            onVoiceChanged: (_) {},
+            onVoiceSpeedChanged: (_) {},
+            onResetVoiceSettings: () {},
+          ),
+        ),
+      ),
+      size: goldenSizeWide,
+      theme: buildFahTheme(),
+      wrap: (child) => child,
+    );
+    await expectGolden(tester, 'voice_live_wave_arms');
   });
 }

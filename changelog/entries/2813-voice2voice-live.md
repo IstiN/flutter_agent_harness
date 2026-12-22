@@ -409,3 +409,15 @@ issue: 2813
   resolved per TTS phrase, speed via the audio sink, language for STT), so
   two sessions' voice agents can speak with different voices while global
   settings stay the default.
+- feat(voice): listening waveform redesigned after YoLoIT's assistant arms —
+  smooth Catmull-Rom sine curves with layered glow, centre-bright edge-fade
+  gradient and amplitude driven by the normalized mic level; the animation
+  phase advances on each mic-meter poll (`VoiceLiveService.wavePhase`), so
+  the wave travels while listening without a wall-clock ticker (goldens stay
+  deterministic: `voice_live_wave_arms`).
+- fix(voice): long TTS replies could stall silently in the speaking state —
+  the macOS `fah/stream_audio` `AVAudioPlayerNode` underran when the next
+  TTS chunk arrived later than the 1 s first chunk and an `isPlaying` guard
+  skipped `play()`, leaving queued buffers unrendered and `drain` pending
+  until the call was closed (70 s stall observed); `push` now restarts the
+  engine/player when starved.

@@ -1432,7 +1432,12 @@ private final class StreamAudioEnginePlayer {
         self.flushDrains()
       }
     }
-    if !player.isPlaying { player.play() }
+    // Always kick playback: after a buffer underrun AVAudioPlayerNode can
+    // report isPlaying == true while it has nothing scheduled/rendering, so
+    // an `if !isPlaying` guard left later chunks silently queued and their
+    // completion handlers never fired (voice stuck in speaking until stop).
+    if let engine = self.engine, !engine.isRunning { try? engine.start() }
+    if !player.isPlaying || pending <= 1 { player.play() }
   }
 
   func drain(_ result: @escaping FlutterResult) {

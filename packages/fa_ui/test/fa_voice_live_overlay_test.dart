@@ -72,8 +72,14 @@ void main() {
     const a = FaVoiceWaveformPainter(level: 0.2, color: Colors.teal);
     const b = FaVoiceWaveformPainter(level: 0.2, color: Colors.teal);
     const c = FaVoiceWaveformPainter(level: 0.9, color: Colors.teal);
+    const d = FaVoiceWaveformPainter(
+      level: 0.2,
+      color: Colors.teal,
+      phase: 0.4,
+    );
     expect(a.shouldRepaint(b), isFalse);
     expect(a.shouldRepaint(c), isTrue);
+    expect(a.shouldRepaint(d), isTrue);
     await tester.pumpWidget(_host(const CustomPaint(painter: a)));
   });
   testWidgets('setup state offers ASR/TTS model pickers', (tester) async {

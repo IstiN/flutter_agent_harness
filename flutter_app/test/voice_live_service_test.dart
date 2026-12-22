@@ -276,6 +276,23 @@ void main() {
     await service.stop();
     service.dispose();
   });
+  test('mic level poll advances the listening waveform phase', () async {
+    final asr = _LevelAsr()..level = 0.6;
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: _FakeChat(),
+      levelPollInterval: const Duration(milliseconds: 10),
+    );
+    await service.start();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(service.meterLevel, closeTo(0.6, 0.001));
+    expect(service.wavePhase, greaterThan(0));
+    await service.stop();
+    service.dispose();
+  });
   test('transcription same as main sends recorded audio directly', () async {
     final asr = _FakeAsr();
     final stt = _FakeStt();

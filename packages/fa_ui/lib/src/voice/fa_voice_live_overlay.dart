@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -34,6 +35,7 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     this.assistantText = '',
     this.error,
     this.meterLevel = 0,
+    this.wavePhase = 0,
     this.muted = false,
     this.onClose,
     this.onMicTap,
@@ -67,6 +69,11 @@ class FaVoiceLiveOverlay extends StatelessWidget {
 
   /// Normalized audio level 0..1 for the waveform.
   final double meterLevel;
+
+  /// Normalized 0..1 animation phase for the listening waveform (the host's
+  /// mic-meter poll advances it — no wall-clock ticker, so tests stay
+  /// deterministic and the wave still travels while listening).
+  final double wavePhase;
 
   /// Whether the microphone is muted.
   final bool muted;
@@ -237,9 +244,10 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                       Expanded(
                         child: CustomPaint(
                           key: const ValueKey('voice-live-waveform'),
-                          size: const Size(double.infinity, 36),
+                          size: const Size(double.infinity, 48),
                           painter: FaVoiceWaveformPainter(
                             level: meterLevel.clamp(0.0, 1.0),
+                            phase: wavePhase,
                             color: active ? scheme.primary : scheme.outline,
                           ),
                         ),
@@ -497,43 +505,137 @@ class _TranscriptChip extends StatelessWidget {
   }
 }
 
-/// Deterministic waveform bars derived from a normalized [level].
+/// Listening waveform in the style of YoLoIT's assistant arms: a stack of
+/// smooth glowing sine curves fading to transparent at the edges, amplitude
+/// driven by the normalized mic [level] and travelling with [phase]. Purely
+/// deterministic (no ticker) so goldens stay pixel-stable; the host advances
+/// [phase] from the mic-meter poll.
 class FaVoiceWaveformPainter extends CustomPainter {
   /// Creates a waveform painter.
-  const FaVoiceWaveformPainter({required this.level, required this.color});
+  const FaVoiceWaveformPainter({
+    required this.level,
+    required this.color,
+    this.phase = 0,
+  });
 
   /// Normalized 0..1 audio level.
   final double level;
 
-  /// Bar colour.
+  /// Base colour of the glowing curves.
   final Color color;
+
+  /// Normalized 0..1 animation phase.
+  final double phase;
+
+  /// Catmull-Rom → cubic bezier smooth path through sampled points.
+  static Path _smoothPath(List<Offset> pts) {
+    final path = Path();
+    if (pts.isEmpty) return path;
+    path.moveTo(pts[0].dx, pts[0].dy);
+    for (var i = 0; i < pts.length - 1; i++) {
+      final p0 = pts[i > 0 ? i - 1 : 0];
+      final p1 = pts[i];
+      final p2 = pts[i + 1];
+      final p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+      path.cubicTo(
+        p1.dx + (p2.dx - p0.dx) / 6,
+        p1.dy + (p2.dy - p0.dy) / 6,
+        p2.dx - (p3.dx - p1.dx) / 6,
+        p2.dy - (p3.dy - p1.dy) / 6,
+        p2.dx,
+        p2.dy,
+      );
+    }
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    const bars = 28;
-    final width = size.width / bars;
-    final paint = Paint()
-      ..color = color
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = math.max(2, width * 0.45);
-    final center = size.height / 2;
-    for (var i = 0; i < bars; i++) {
-      final phase = (i / (bars - 1)) * math.pi;
-      final base = (math.sin(phase) * 0.75 + 0.25).clamp(0.0, 1.0);
-      final flutter = 0.55 + 0.45 * math.sin(i * 1.7 + level * 6.0);
-      final h = math.max(3.0, base * flutter * size.height * (0.35 + level));
-      final x = width * (i + 0.5);
-      canvas.drawLine(
-        Offset(x, center - h / 2),
-        Offset(x, center + h / 2),
-        paint,
+    if (size.width <= 0 || size.height <= 0) return;
+    final cy = size.height / 2;
+    final t = phase * 2 * math.pi;
+    // Never fully silent: yoloit-style idle floor keeps the arms alive.
+    final amplitude = 0.15 + level.clamp(0.0, 1.0) * 0.85;
+    final scale = math.max(0.55, size.height / 80);
+    final light = Color.lerp(color, Colors.white, 0.35)!;
+    final accent = Color.lerp(color, Colors.lightBlueAccent, 0.5)!;
+    final warm = Color.lerp(color, Colors.deepPurpleAccent, 0.35)!;
+    final defs = <(double, Color, double, double, double, double)>[
+      (1.00, color, 1.6, 14.0, 0.65, 0.00),
+      (0.90, light, 1.2, 11.0, 0.55, 0.90),
+      (0.78, accent, 1.0, 9.0, 0.50, 1.80),
+      (0.65, Color.lerp(light, color, 0.45)!, 0.9, 8.0, 0.45, 2.75),
+      (0.52, Color.lerp(light, warm, 0.18)!, 0.8, 7.0, 0.40, 3.70),
+      (0.40, Color.lerp(accent, light, 0.10)!, 0.7, 6.0, 0.35, 4.70),
+      (0.28, Color.lerp(light, accent, 0.55)!, 0.6, 5.0, 0.28, 5.60),
+    ];
+    const steps = 64;
+    for (final (coeff, waveColor, strokeW, glowW, alpha, offset) in defs) {
+      final pts = <Offset>[];
+      for (var i = 0; i <= steps; i++) {
+        final frac = i / steps;
+        // Bright in the middle, fading to transparent at both edges.
+        final distance = (frac - 0.5).abs() * 2;
+        final env = math.cos(distance * math.pi / 2);
+        final wave =
+            math.sin(t + frac * math.pi * 2.5 + offset) * 0.65 +
+            math.sin(t * 2.0 + frac * math.pi * 4.5 + offset * 1.3) * 0.35;
+        final yOff = wave * size.height * 0.42 * amplitude * coeff * env;
+        pts.add(Offset(frac * size.width, cy + yOff));
+      }
+      final path = _smoothPath(pts);
+      final sw = strokeW * scale;
+      final gw = glowW * scale;
+      Shader shader(double a) => ui.Gradient.linear(
+        Offset(0, cy),
+        Offset(size.width, cy),
+        [
+          waveColor.withValues(alpha: 0),
+          waveColor.withValues(alpha: a),
+          waveColor.withValues(alpha: 0),
+        ],
+        const [0.0, 0.5, 1.0],
+      );
+      // Wide outer glow.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = gw
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..shader = shader(alpha * 0.20)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+      );
+      // Mid bloom.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = gw * 0.45
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..shader = shader(alpha * 0.45)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+      );
+      // Sharp core line.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(0.8, sw)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..shader = shader(alpha),
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant FaVoiceWaveformPainter oldDelegate) =>
-      oldDelegate.level != level || oldDelegate.color != color;
+      oldDelegate.level != level ||
+      oldDelegate.color != color ||
+      oldDelegate.phase != phase;
 }
 
 /// Setup card shown inside the overlay when ASR/TTS models are missing.

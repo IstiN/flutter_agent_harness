@@ -96,6 +96,7 @@ class VoiceLiveService extends ChangeNotifier {
   Timer? _autoListenTimer;
   var _levelPollInFlight = false;
   var _meterLevel = 0.0;
+  var _wavePhase = 0.0;
   Stopwatch? _recordingWatch;
   DateTime? _callStartedAt;
   Timer? _callTimer;
@@ -143,6 +144,11 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Latest normalized microphone level (0..1) for the waveform.
   double get meterLevel => _meterLevel;
+
+  /// Monotonic 0..1 phase for the listening waveform animation, advanced on
+  /// each microphone-level poll (no wall-clock ticker: deterministic in
+  /// tests, alive while the real mic meter streams).
+  double get wavePhase => _wavePhase;
 
   /// Starts a live session (or stops it when already active).
   Future<void> toggle() => _active ? stop() : start();
@@ -304,6 +310,7 @@ class VoiceLiveService extends ChangeNotifier {
       _state = VoiceTurnState.listening;
       _pauseDetector.reset();
       _meterLevel = 0;
+      _wavePhase = 0;
       _startLevelPolling();
       notifyListeners();
       await _startLiveStt();
@@ -472,8 +479,10 @@ class VoiceLiveService extends ChangeNotifier {
     try {
       final level = await source.recordingLevel();
       if (!_active || !_recording || level == null) return;
-      _meterLevel = level.clamp(0.0, 1.0);
-      if (_pauseDetector.addSample(_meterLevel, levelPollInterval)) {
+      final normalized = level.clamp(0.0, 1.0);
+      _meterLevel = normalized;
+      _wavePhase = (_wavePhase + 0.32) % 1.0;
+      if (_pauseDetector.addSample(normalized, levelPollInterval)) {
         debugPrint(
           '[voice] pause end silence_ms='
           '${_pauseDetector.silenceDuration.inMilliseconds} '
@@ -497,6 +506,7 @@ class VoiceLiveService extends ChangeNotifier {
     _levelTimer = null;
     _levelPollInFlight = false;
     _meterLevel = 0;
+    _wavePhase = 0;
   }
 
   void _scheduleAutoListen() {
