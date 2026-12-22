@@ -146,8 +146,10 @@ final class _FilePcmTap implements AsrLivePcmTap {
     final tap = _FilePcmTap._(path, file, onPcm);
     debugPrint('[voice] AIN STT live pcm tap start path=$path');
     await tap._poll();
+    // 20 ms poll: with the 32 ms wire chunks this streams to the STT
+    // socket at audio cadence instead of bursting once per 80 ms.
     tap._timer = Timer.periodic(
-      const Duration(milliseconds: 80),
+      const Duration(milliseconds: 20),
       (_) => unawaited(tap._poll()),
     );
     return tap;
