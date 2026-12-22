@@ -60,6 +60,19 @@ bool isAiinTranscriptionStreamConfig({
   return isAiinVoiceHost(baseUrl);
 }
 
+/// AIIN's realtime STT model alias streams live audio; the batch
+/// `/audio/transcriptions` endpoint rejects that alias with
+/// `model_not_transcription` and expects `aiin/aiin_transcribe` instead.
+String aiinBatchTranscriptionModelId(String modelId) {
+  final id = modelId.trim();
+  final lower = id.toLowerCase();
+  if (lower.contains('aiin_transcribe_stream') ||
+      lower.contains('ain_transcribe_stream')) {
+    return 'aiin/aiin_transcribe';
+  }
+  return id;
+}
+
 /// True when an `audioTts` endpoint speaks AIIN's streaming TTS protocol.
 /// Covers the settings alias (`ain/aiin_speech`) and docs name
 /// (`ain/ain_tts`).
@@ -504,6 +517,11 @@ final class AiinRealtimeStSession {
       watch,
       onPartial,
     );
+    // A protocol error can arrive before `finish()` attaches its awaiter
+    // (e.g. the server rejects the second concurrent stream with model
+    // busy). Mark the future handled now so Dart never reports it as an
+    // unhandled async error; `finish()` still awaits the same error.
+    unawaited(session._done.future.then<void>((_) {}, onError: (Object _) {}));
     session._sub = connection.stream.listen(
       session._onFrame,
       onError: (Object error, StackTrace stack) {

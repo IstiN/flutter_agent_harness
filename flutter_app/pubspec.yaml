@@ -48,6 +48,10 @@ dependencies:
   fa_voice:
     path: ../packages/fa_voice
 
+  # Streaming PCM player for the live voice path (fah/stream_audio channel).
+  fa_stream_audio:
+    path: ../packages/fa_stream_audio
+
   # The DAP/1 hub client (hosted): powers the settings DAP-hub section —
   # the machine-shared `~/.dap` config, identity, and the connection probe.
   # IO-bound (dart:io WebSocket + files); web gets the honest stub.

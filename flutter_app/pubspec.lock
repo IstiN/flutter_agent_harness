@@ -461,6 +461,13 @@ packages:
       relative: true
     source: path
     version: "0.2.0"
+  fa_stream_audio:
+    dependency: "direct main"
+    description:
+      path: "../packages/fa_stream_audio"
+      relative: true
+    source: path
+    version: "0.1.0"
   fa_ui:
     dependency: "direct main"
     description:

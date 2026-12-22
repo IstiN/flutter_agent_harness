@@ -327,3 +327,18 @@ issue: 2813
   previous chunk ended naturally (was ~130–200 ms per boundary), the first
   AIN TTS batch yields at 48 KB for faster first audio while later batches
   stay 144 KB — smooths the remaining stream gaps.
+- feat(voice): new `packages/fa_stream_audio` package (`fah/stream_audio`
+  method channel): one continuous PCM16 player per utterance —
+  macOS/iOS `AVAudioEngine` + `AVAudioPlayerNode` + `AVAudioUnitTimePitch`
+  (pitch-preserving speed), Android `AudioTrack` `MODE_STREAM`; `push`
+  enqueues frames without restarting playback, `drain` waits for all queued
+  frames, `stop` is barge-in; `VoiceStreamingAudioSink` in `fa_voice` lets
+  `VoiceLiveSession` enqueue every TTS chunk then drain once; hosts without
+  the channel (web/older) fall back to the chunked `FaChatHost` path.
+- fix(voice): AIIN STT live interruption hang — the batch fallback maps the
+  streaming alias (`ain/ain_transcribe_stream`, `aiin/aiin_transcribe_stream`)
+  to `aiin/aiin_transcribe` (the batch endpoint rejects `*_transcribe_stream`
+  with `model_not_transcription`), a live STT error before `finish()` is
+  marked handled instead of surfacing as an unhandled async exception, and an
+  interrupted turn cancels its in-flight live STT socket before the next
+  recording connects (avoids server `model busy: a stream is already active`).

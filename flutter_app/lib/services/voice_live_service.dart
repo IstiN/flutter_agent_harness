@@ -8,6 +8,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
+import 'package:fa_stream_audio/fa_stream_audio.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -103,6 +104,7 @@ class VoiceLiveService extends ChangeNotifier {
   var _audioFallbackAttempted = false;
   AiinRealtimeStSession? _liveStt;
   AsrLivePcmTap? _livePcmTap;
+  var _turnGeneration = 0;
 
   /// Elapsed time of the active live call (zero when idle).
   Duration get callElapsed => _callStartedAt == null
@@ -289,6 +291,7 @@ class VoiceLiveService extends ChangeNotifier {
       // still recording, so the voice turn does not walk the main
       // transcript after STT.
       _ownedVoiceSubagent?.prepareTurnContext();
+      _turnGeneration++;
       _recording = true;
       _recordingWatch = Stopwatch()..start();
       _transcript = '';
@@ -344,6 +347,11 @@ class VoiceLiveService extends ChangeNotifier {
     debugPrint('[voice] live transcript partial="$partial"');
   }
 
+  void _clearLiveHandles(AiinRealtimeStSession? stt, AsrLivePcmTap? tap) {
+    if (identical(_liveStt, stt)) _liveStt = null;
+    if (identical(_livePcmTap, tap)) _livePcmTap = null;
+  }
+
   Future<void> _cancelLiveStt() async {
     final tap = _livePcmTap;
     final stt = _liveStt;
@@ -367,6 +375,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   Future<void> _finishRecording() async {
     if (!_recording) return;
+    final generation = _turnGeneration;
     final recordWatch = Stopwatch()..start();
     _recording = false;
     _autoListenTimer?.cancel();
@@ -388,19 +397,19 @@ class VoiceLiveService extends ChangeNotifier {
       if (session == null || !_active) return;
       final liveStt = _liveStt;
       final liveTap = _livePcmTap;
-      _liveStt = null;
-      _livePcmTap = null;
       if (!_sendsAudioDirectly && liveStt != null && liveTap != null) {
         _state = VoiceTurnState.thinking;
         notifyListeners();
         try {
           await liveTap.finish();
           final text = await liveStt.finish();
-          if (!_active) return;
+          _clearLiveHandles(liveStt, liveTap);
+          if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
           await session.submitTranscript(text);
           return;
         } on Object catch (error) {
+          _clearLiveHandles(liveStt, liveTap);
           debugPrint(
             '[voice] AIN STT live failed ($error); falling back to batch',
           );
@@ -409,9 +418,11 @@ class VoiceLiveService extends ChangeNotifier {
           } on Object {
             // Already closed.
           }
+          if (!_active || generation != _turnGeneration) return;
         }
       } else {
         await _cancelLiveStt();
+        if (!_active || generation != _turnGeneration) return;
       }
       _state = VoiceTurnState.thinking;
       notifyListeners();
@@ -526,6 +537,7 @@ class VoiceLiveService extends ChangeNotifier {
     }
     if (_state == VoiceTurnState.speaking ||
         _state == VoiceTurnState.thinking) {
+      _turnGeneration++;
       _session?.interrupt();
       _assistant = '';
       notifyListeners();
@@ -887,27 +899,106 @@ final class _GatewayVoiceTts
   }
 }
 
-/// Sink that serializes sentence playback through [FaChatHost].
-final class _FlutterVoiceAudioSink implements VoiceAudioSink {
+/// Streaming PCM sink: pushes frames into one native graph
+/// (`fah/stream_audio`: AVAudioEngine/AudioTrack) and falls back to the
+/// chunked [FaChatHost] playback on hosts without the channel (web/older
+/// builds).
+final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   _FlutterVoiceAudioSink({this.speed});
 
   /// Live TTS speaking-rate getter (audioTts slot's `voiceSpeed`, 1.0 default).
   final double Function()? speed;
 
-  @override
-  Future<void> play(Uint8List pcm16) async {
-    final watch = Stopwatch()..start();
-    final rate = speed?.call() ?? 1.0;
-    debugPrint(
-      '[voice] audio play bytes=${pcm16.length} speed=${rate.toStringAsFixed(1)}',
-    );
-    await FaChatHost.playSpeechAndWait(pcm16, owner: this, speed: rate);
-    debugPrint(
-      '[voice] audio done ms=${watch.elapsedMilliseconds} '
-      'bytes=${pcm16.length}',
-    );
+  final PcmStreamPlayer _player = PcmStreamPlayer();
+  var _nativeUnavailable = false;
+  double? _appliedSpeed;
+  Future<void> _legacyChain = Future<void>.value();
+
+  double get _rate => (speed?.call() ?? 1.0).clamp(0.5, 2.0).toDouble();
+
+  Future<bool> _ensureNative(double rate) async {
+    if (_nativeUnavailable) return false;
+    try {
+      if (!_player.isStarted) {
+        await _player.start(sampleRate: 24000, channels: 1, speed: rate);
+        _appliedSpeed = rate;
+        debugPrint(
+          '[voice] stream audio start speed=${rate.toStringAsFixed(1)}',
+        );
+      } else if (_appliedSpeed != rate) {
+        await _player.setSpeed(rate);
+        _appliedSpeed = rate;
+      }
+      return true;
+    } on StreamAudioUnavailableException catch (error) {
+      _nativeUnavailable = true;
+      debugPrint('[voice] stream audio unavailable ($error); using chunks');
+      return false;
+    } on Object catch (error) {
+      _nativeUnavailable = true;
+      debugPrint('[voice] stream audio start failed ($error); using chunks');
+      return false;
+    }
   }
 
   @override
-  Future<void> clear() => FaChatHost.stopSpeech();
+  Future<void> enqueue(Uint8List pcm16) async {
+    final rate = _rate;
+    if (await _ensureNative(rate)) {
+      try {
+        await _player.push(pcm16);
+        debugPrint(
+          '[voice] stream push bytes=${pcm16.length} '
+          'speed=${rate.toStringAsFixed(1)}',
+        );
+        return;
+      } on StreamAudioUnavailableException catch (error) {
+        _nativeUnavailable = true;
+        debugPrint('[voice] stream push unavailable ($error); using chunks');
+      }
+    }
+    _legacyChain = _legacyChain.then((_) async {
+      final watch = Stopwatch()..start();
+      debugPrint(
+        '[voice] audio play bytes=${pcm16.length} '
+        'speed=${rate.toStringAsFixed(1)}',
+      );
+      await FaChatHost.playSpeechAndWait(pcm16, owner: this, speed: rate);
+      debugPrint(
+        '[voice] audio done ms=${watch.elapsedMilliseconds} '
+        'bytes=${pcm16.length}',
+      );
+    });
+  }
+
+  @override
+  Future<void> play(Uint8List pcm16) async {
+    await enqueue(pcm16);
+    await drain();
+  }
+
+  @override
+  Future<void> drain() async {
+    if (!_nativeUnavailable && _player.isStarted) {
+      final watch = Stopwatch()..start();
+      await _player.drain();
+      debugPrint('[voice] stream drain ms=${watch.elapsedMilliseconds}');
+      return;
+    }
+    await _legacyChain;
+  }
+
+  @override
+  Future<void> clear() async {
+    _appliedSpeed = null;
+    if (!_nativeUnavailable && _player.isStarted) {
+      try {
+        await _player.stop();
+      } on Object {
+        // Best effort.
+      }
+    }
+    await FaChatHost.stopSpeech();
+    _legacyChain = Future<void>.value();
+  }
 }

@@ -49,6 +49,29 @@ final class FakeSink implements VoiceAudioSink {
   Future<void> clear() async => clears++;
 }
 
+final class FakeStreamingSink implements VoiceStreamingAudioSink {
+  final enqueued = <Uint8List>[];
+  var drains = 0;
+  var clears = 0;
+  Completer<void>? drainGate;
+
+  @override
+  Future<void> enqueue(Uint8List pcm16) async => enqueued.add(pcm16);
+
+  @override
+  Future<void> drain() async {
+    drains++;
+    final gate = drainGate;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<void> play(Uint8List pcm16) async => enqueue(pcm16);
+
+  @override
+  Future<void> clear() async => clears++;
+}
+
 final class FakeStt implements VoiceSttClient {
   final calls = <Uint8List>[];
   final languages = <String?>[];
@@ -574,6 +597,34 @@ void main() {
     await fresh.close();
     await _flush();
     expect(sink.played.any((b) => b.length == 4 && b.first == 9), isTrue);
+    await session.stop();
+  });
+
+  test('streaming sink enqueues every chunk then drains once', () async {
+    final streaming = FakeStreamingSink();
+    final session = VoiceLiveSession(
+      source: source,
+      sink: streaming,
+      stt: stt,
+      tts: tts,
+      chat: chat,
+    );
+    await session.start();
+    feedUtterance(source);
+    await _flush();
+    chat.controller.add('Hi there.');
+    await _flush();
+    final ttsController = tts.controllers.single;
+    ttsController.add(Uint8List.fromList([1, 2]));
+    await _flush();
+    ttsController.add(Uint8List.fromList([3, 4]));
+    await ttsController.close();
+    await _flush();
+    expect(streaming.enqueued, [
+      [1, 2],
+      [3, 4],
+    ]);
+    expect(streaming.drains, 1);
     await session.stop();
   });
 }

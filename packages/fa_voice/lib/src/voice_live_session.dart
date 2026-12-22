@@ -43,6 +43,18 @@ abstract interface class VoiceAudioSink {
   Future<void> clear();
 }
 
+/// Optional streaming edge for sinks that keep one live PCM graph: [enqueue]
+/// hands a frame over without waiting for it to play, and [drain] resolves
+/// once every enqueued frame has finished. The session uses this path when
+/// the sink implements it; legacy chunk-at-a-time sinks keep [play].
+abstract interface class VoiceStreamingAudioSink implements VoiceAudioSink {
+  /// Enqueues one PCM16 frame (returns before it is played).
+  Future<void> enqueue(Uint8List pcm16);
+
+  /// Resolves when all frames enqueued so far finished playing.
+  Future<void> drain();
+}
+
 /// Speech-to-text adapter.
 abstract interface class VoiceSttClient {
   /// Transcribes [wav] bytes; [filename] carries the container hint for
@@ -765,27 +777,58 @@ final class VoiceLiveSession {
           'play start #$seq queue_wait_ms='
           '${playStarted.difference(enqueuedAt).inMilliseconds}',
         );
-        final chunkWatch = Stopwatch()..start();
-        await sink.play(iterator.current);
-        _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-        _speechPlayStartedAt = null;
-        _log(
-          'play done #$seq ms='
-          '${DateTime.now().difference(playStarted).inMilliseconds}',
-        );
-        while (true) {
-          final next = await _nextChunk(iterator);
-          if (!_isActive(generation)) break;
-          if (next is! bool) {
-            _emitTtsError(generation, next);
-            break;
+        final streamingSink = sink is VoiceStreamingAudioSink
+            ? sink as VoiceStreamingAudioSink
+            : null;
+        if (streamingSink != null) {
+          // One continuous native PCM graph: enqueue every chunk as soon as
+          // TTS emits it, then drain once at the end of this utterance.
+          await streamingSink.enqueue(iterator.current);
+          while (true) {
+            final next = await _nextChunk(iterator);
+            if (!_isActive(generation)) break;
+            if (next is! bool) {
+              _emitTtsError(generation, next);
+              break;
+            }
+            if (!next) break;
+            await streamingSink.enqueue(iterator.current);
           }
-          if (!next) break;
-          chunkWatch.reset();
-          _speechPlayStartedAt = DateTime.now();
+          await streamingSink.drain();
+          if (_speechPlayStartedAt != null) {
+            _speechPlayedMs += DateTime.now()
+                .difference(_speechPlayStartedAt!)
+                .inMilliseconds;
+            _speechPlayStartedAt = null;
+          }
+          _log(
+            'play done #$seq ms='
+            '${DateTime.now().difference(playStarted).inMilliseconds} '
+            'streamed=true',
+          );
+        } else {
+          final chunkWatch = Stopwatch()..start();
           await sink.play(iterator.current);
           _speechPlayedMs += chunkWatch.elapsedMilliseconds;
           _speechPlayStartedAt = null;
+          _log(
+            'play done #$seq ms='
+            '${DateTime.now().difference(playStarted).inMilliseconds}',
+          );
+          while (true) {
+            final next = await _nextChunk(iterator);
+            if (!_isActive(generation)) break;
+            if (next is! bool) {
+              _emitTtsError(generation, next);
+              break;
+            }
+            if (!next) break;
+            chunkWatch.reset();
+            _speechPlayStartedAt = DateTime.now();
+            await sink.play(iterator.current);
+            _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+            _speechPlayStartedAt = null;
+          }
         }
       } on Object catch (error) {
         _emitTtsError(generation, error);

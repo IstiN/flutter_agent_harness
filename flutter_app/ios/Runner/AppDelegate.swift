@@ -35,6 +35,7 @@ import AuthenticationServices
     registerClipboardFilesChannel(messenger: engineBridge.applicationRegistrar.messenger())
     registerProjectFolderChannel(messenger: engineBridge.applicationRegistrar.messenger())
     registerDuoLayoutChannel(messenger: engineBridge.applicationRegistrar.messenger())
+    registerStreamAudioChannel(messenger: engineBridge.applicationRegistrar.messenger())
   }
 }
 
@@ -2509,5 +2510,158 @@ private enum FaClipboardFilesReader {
       "name": fileURL.lastPathComponent,
       "bytes": data,
     ]
+  }
+}
+
+
+// ── Streaming PCM player (`fah/stream_audio`) ─────────────────────────────
+// One AVAudioEngine graph per utterance: PCM16 LE 24 kHz mono frames are
+// scheduled on an AVAudioPlayerNode and play back-to-back; `drain` resolves
+// when every scheduled buffer finished; `AVAudioUnitTimePitch` applies the
+// live speed slider without restarting playback (pitch-preserving).
+private final class StreamAudioEnginePlayer {
+  private var engine: AVAudioEngine?
+  private var player: AVAudioPlayerNode?
+  private var varispeed: AVAudioUnitTimePitch?
+  private var format: AVAudioFormat?
+  private var pending = 0
+  private var generation = 0
+  private var drainResults: [FlutterResult] = []
+
+  func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
+    stop()
+    generation += 1
+    guard let format = AVAudioFormat(
+      commonFormat: .pcmFormatFloat32,
+      sampleRate: sampleRate,
+      channels: channels,
+      interleaved: false,
+    ) else {
+      throw NSError(domain: "fah/stream_audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "invalid PCM format"])
+    }
+    #if os(iOS)
+    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    try? AVAudioSession.sharedInstance().setActive(true)
+    #endif
+    let engine = AVAudioEngine()
+    let player = AVAudioPlayerNode()
+    let varispeed = AVAudioUnitTimePitch()
+    engine.attach(player)
+    engine.attach(varispeed)
+    engine.connect(player, to: varispeed, format: format)
+    engine.connect(varispeed, to: engine.mainMixerNode, format: format)
+    varispeed.rate = Float(max(0.5, min(2.0, speed)))
+    engine.prepare()
+    try engine.start()
+    player.play()
+    self.engine = engine
+    self.player = player
+    self.varispeed = varispeed
+    self.format = format
+    self.pending = 0
+  }
+
+  func push(_ data: Data) {
+    guard let player = player, let format = format else { return }
+    let frameCount = data.count / 2
+    guard frameCount > 0,
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format,
+        frameCapacity: AVAudioFrameCount(frameCount),
+      )
+    else { return }
+    buffer.frameLength = AVAudioFrameCount(frameCount)
+    data.withUnsafeBytes { raw in
+      guard let src = raw.bindMemory(to: Int16.self).baseAddress else { return }
+      guard let dst = buffer.floatChannelData?[0] else { return }
+      for i in 0..<frameCount {
+        dst[i] = Float(Int16(littleEndian: src[i])) / 32768.0
+      }
+    }
+    pending += 1
+    let gen = generation
+    player.scheduleBuffer(buffer) { [weak self] in
+      DispatchQueue.main.async {
+        guard let self = self, self.generation == gen else { return }
+        if self.pending > 0 { self.pending -= 1 }
+        self.flushDrains()
+      }
+    }
+    if !player.isPlaying { player.play() }
+  }
+
+  func drain(_ result: @escaping FlutterResult) {
+    if pending == 0 || player == nil {
+      result(nil)
+      return
+    }
+    drainResults.append(result)
+  }
+
+  private func flushDrains() {
+    guard pending == 0 else { return }
+    let results = drainResults
+    drainResults.removeAll()
+    for result in results { result(nil) }
+  }
+
+  func setSpeed(_ speed: Double) {
+    varispeed?.rate = Float(max(0.5, min(2.0, speed)))
+  }
+
+  func stop() {
+    generation += 1
+    pending = 0
+    player?.stop()
+    engine?.stop()
+    engine = nil
+    player = nil
+    varispeed = nil
+    format = nil
+    let results = drainResults
+    drainResults.removeAll()
+    for result in results { result(nil) }
+  }
+}
+
+private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
+  let audio = StreamAudioEnginePlayer()
+  let channel = FlutterMethodChannel(
+    name: "fah/stream_audio",
+    binaryMessenger: messenger,
+  )
+  channel.setMethodCallHandler { call, result in
+    switch call.method {
+    case "start":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let sampleRate = (args["sampleRate"] as? NSNumber)?.doubleValue ?? 24000
+      let channels = AVAudioChannelCount((args["channels"] as? NSNumber)?.intValue ?? 1)
+      let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+      do {
+        try audio.start(sampleRate: sampleRate, channels: channels, speed: speed)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "start_failed", message: "\(error)", details: nil))
+      }
+    case "push":
+      guard let typed = call.arguments as? FlutterStandardTypedData else {
+        result(FlutterError(code: "bad_args", message: "push expects bytes", details: nil))
+        return
+      }
+      audio.push(typed.data)
+      result(nil)
+    case "drain":
+      audio.drain(result)
+    case "setSpeed":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+      audio.setSpeed(speed)
+      result(nil)
+    case "stop":
+      audio.stop()
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 }

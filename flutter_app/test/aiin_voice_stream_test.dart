@@ -534,4 +534,19 @@ void main() {
       expect(socket.closed, isTrue);
     },
   );
+
+  test('batch transcription maps the streaming alias to the batch model', () {
+    expect(
+      aiinBatchTranscriptionModelId('ain/ain_transcribe_stream'),
+      'aiin/aiin_transcribe',
+    );
+    expect(
+      aiinBatchTranscriptionModelId('aiin/aiin_transcribe_stream'),
+      'aiin/aiin_transcribe',
+    );
+    expect(
+      aiinBatchTranscriptionModelId('aiin/aiin_transcribe'),
+      'aiin/aiin_transcribe',
+    );
+  });
 }

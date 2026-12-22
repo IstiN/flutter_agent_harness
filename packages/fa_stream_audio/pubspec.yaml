@@ -1,0 +1,18 @@
+name: fa_stream_audio
+description: >-
+  Streaming PCM playback primitives for the Flutter Agent Harness live voice
+  path: a method-channel sink that pushes PCM16 frames to one continuous
+  native audio graph (AVAudioEngine / AudioTrack) instead of restarting a
+  file player per chunk.
+version: 0.1.0
+repository: https://github.com/IstiN/flutter_agent_harness
+homepage: https://github.com/IstiN/flutter_agent_harness/tree/main/packages/fa_stream_audio
+issue_tracker: https://github.com/IstiN/flutter_agent_harness/issues
+environment:
+  sdk: ^3.12.0
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

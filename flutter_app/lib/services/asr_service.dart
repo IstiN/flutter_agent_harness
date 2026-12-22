@@ -272,11 +272,12 @@ final class WhisperTranscriber implements AsrTranscriber {
   ) {
     final client = httpClient;
     final sameClient = client == null || identical(client, config.httpClient);
+    final modelId = aiinBatchTranscriptionModelId(config.modelId);
     return transcribeAudioWithConfig(
-      sameClient
+      sameClient && modelId == config.modelId
           ? config
           : TranscribeAudioConfig(
-              modelId: config.modelId,
+              modelId: modelId,
               apiKey: config.apiKey,
               baseUrl: config.baseUrl,
               language: config.language,
@@ -301,7 +302,7 @@ final class WhisperTranscriber implements AsrTranscriber {
             Uri.parse('$baseUrl/audio/transcriptions'),
           )
           ..headers['authorization'] = 'Bearer ${config.apiKey}'
-          ..fields['model'] = config.modelId
+          ..fields['model'] = aiinBatchTranscriptionModelId(config.modelId)
           ..fields['response_format'] = 'json'
           ..files.add(
             // The file part's content type stays application/octet-stream;
