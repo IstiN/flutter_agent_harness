@@ -217,6 +217,14 @@ final class WhisperTranscriber implements AsrTranscriber {
           '[voice] ASR AIIN realtime-stream skipped (${error.message}); '
           'using batch endpoint',
         );
+      } on Object catch (error, stack) {
+        // Never freeze the live call on a streaming-protocol failure: log
+        // the exact error and use the batch endpoint.
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream failed ($error); '
+          'using batch endpoint',
+        );
+        debugPrint('[voice] ASR AIIN stack $stack');
       }
     }
     if (config.wire == TranscriptionWire.chatCompletionsAudio) {

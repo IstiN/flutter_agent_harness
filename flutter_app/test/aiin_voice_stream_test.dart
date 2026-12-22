@@ -172,7 +172,8 @@ void main() {
         seenHeaders = headers;
         socket = _FakeWs((ws, message) {
           final json = jsonDecode(message) as Map<String, dynamic>;
-          if (json['type'] == 'input_audio_chunk' && json['commit'] == true) {
+          if ((json['message_type'] ?? json['type']) == 'input_audio_chunk' &&
+              json['commit'] == true) {
             ws.emit(jsonEncode({'type': 'partial_transcript', 'text': 'при'}));
             ws.emit(
               jsonEncode({'type': 'committed_transcript', 'text': 'привет'}),
@@ -202,7 +203,7 @@ void main() {
       expect(socket.added, isNotEmpty);
       final chunks = socket.added
           .map((m) => jsonDecode(m) as Map<String, dynamic>)
-          .where((m) => m['type'] == 'input_audio_chunk')
+          .where((m) => (m['message_type'] ?? m['type']) == 'input_audio_chunk')
           .toList();
       expect(chunks.last['commit'], isTrue);
       final binary = BytesBuilder();
@@ -221,7 +222,8 @@ void main() {
       final connector = (Uri uri, {Map<String, String>? headers}) async {
         socket = _FakeWs((ws, message) {
           final json = jsonDecode(message) as Map<String, dynamic>;
-          if (json['type'] == 'input_audio_chunk' && json['commit'] == true) {
+          if ((json['message_type'] ?? json['type']) == 'input_audio_chunk' &&
+              json['commit'] == true) {
             ws.emit(
               jsonEncode({'type': 'committed_transcript', 'text': 'стрим ок'}),
             );

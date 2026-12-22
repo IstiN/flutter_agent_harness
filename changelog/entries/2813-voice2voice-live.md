@@ -233,3 +233,9 @@ issue: 2813
   settings aliases are the double-i provider/model ids
   (`aiin/aiin_speech`, `aiin/aiin_transcribe`). Streaming forces WS,
   Non-streaming forces HTTP.
+- fix(voice): AIIN realtime STT is ElevenLabs-compatible — client sends
+  `message_type: input_audio_chunk` (not `type`), server events accept
+  `message_type`/`type`/`event`, raw event frames are logged (bounded),
+  error frames without a type are detected, and any streaming failure logs
+  the exact error and falls back to the batch `/audio/transcriptions`
+  endpoint instead of freezing the call.

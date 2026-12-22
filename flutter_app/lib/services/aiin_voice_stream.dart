@@ -260,7 +260,7 @@ Map<String, String> _aiinAuthHeaders(String apiKey) => {
 };
 
 String _eventType(Map<String, dynamic> json) =>
-    (json['type'] ?? json['event'] ?? '').toString();
+    (json['type'] ?? json['message_type'] ?? json['event'] ?? '').toString();
 
 String? _eventText(Map<String, dynamic> json) {
   for (final key in const ['text', 'transcript', 'delta']) {
@@ -337,9 +337,12 @@ Future<String> aiinTranscribeStream({
       final json = Map<String, dynamic>.from(decoded);
       final type = _eventType(json);
       final text = _eventText(json);
+      final rawPreview = frame.length > 400
+          ? '${frame.substring(0, 400)}…'
+          : frame;
       debugPrint(
         '[voice] AIIN STT ws event type=$type '
-        'text_chars=${text?.length ?? 0}',
+        'text_chars=${text?.length ?? 0} raw=$rawPreview',
       );
       if (type == 'partial_transcript' ||
           type == 'transcript.delta' ||
@@ -358,7 +361,8 @@ Future<String> aiinTranscribeStream({
       }
       if (type == 'error' ||
           type == 'session_error' ||
-          type == 'invalid_request_error') {
+          type == 'invalid_request_error' ||
+          json['error'] != null) {
         final message = _eventError(json) ?? frame;
         debugPrint('[voice] AIIN STT ws error event type=$type $message');
         done.completeError(StateError('AIIN STT error: $message'));
@@ -388,7 +392,7 @@ Future<String> aiinTranscribeStream({
     if (pcm.isEmpty) {
       connection.add(
         jsonEncode({
-          'type': 'input_audio_chunk',
+          'message_type': 'input_audio_chunk',
           'audio_base_64': '',
           'commit': true,
           'sample_rate': voicePcmSampleRate,
@@ -401,7 +405,7 @@ Future<String> aiinTranscribeStream({
         final isLast = end >= pcm.length;
         connection.add(
           jsonEncode({
-            'type': 'input_audio_chunk',
+            'message_type': 'input_audio_chunk',
             'audio_base_64': base64Encode(pcm.sublist(offset, end)),
             'commit': isLast,
             'sample_rate': voicePcmSampleRate,
