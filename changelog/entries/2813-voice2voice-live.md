@@ -320,3 +320,10 @@ issue: 2813
   provider-phase steering interrupts are logged (`[Fa] steering interrupt …`)
   to explain `finalizeAssistant … aborted, contentBlocks=0` from mid-stream
   voice/mail steering.
+- fix(voice): honour the live-call speed slider — `voiceSpeed` now reaches
+  playback via `FaChatHost.playSpeechAndWait(..., speed:)` /
+  `FaSpeechPlayback.setPlaybackRate` (0.5×–2.0×; audioplayers requires the
+  rate after resume). Chunk playback skips the redundant `stop()` when the
+  previous chunk ended naturally (was ~130–200 ms per boundary), the first
+  AIN TTS batch yields at 48 KB for faster first audio while later batches
+  stay 144 KB — smooths the remaining stream gaps.

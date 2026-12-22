@@ -213,7 +213,15 @@ class VoiceLiveService extends ChangeNotifier {
       streamingTts = endpoint != null && useAiinTtsStreamEndpoint(endpoint);
     }
     final session = VoiceLiveSession(
-      sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
+      sink:
+          _sinkOverride ??
+          _FlutterVoiceAudioSink(
+            speed: () =>
+                service?.mediaModelsStore
+                    ?.overrideFor(MediaSlot.audioTts)
+                    ?.voiceSpeed ??
+                1.0,
+          ),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts:
           _ttsOverride ??
@@ -881,11 +889,19 @@ final class _GatewayVoiceTts
 
 /// Sink that serializes sentence playback through [FaChatHost].
 final class _FlutterVoiceAudioSink implements VoiceAudioSink {
+  _FlutterVoiceAudioSink({this.speed});
+
+  /// Live TTS speaking-rate getter (audioTts slot's `voiceSpeed`, 1.0 default).
+  final double Function()? speed;
+
   @override
   Future<void> play(Uint8List pcm16) async {
     final watch = Stopwatch()..start();
-    debugPrint('[voice] audio play bytes=${pcm16.length}');
-    await FaChatHost.playSpeechAndWait(pcm16, owner: this);
+    final rate = speed?.call() ?? 1.0;
+    debugPrint(
+      '[voice] audio play bytes=${pcm16.length} speed=${rate.toStringAsFixed(1)}',
+    );
+    await FaChatHost.playSpeechAndWait(pcm16, owner: this, speed: rate);
     debugPrint(
       '[voice] audio done ms=${watch.elapsedMilliseconds} '
       'bytes=${pcm16.length}',

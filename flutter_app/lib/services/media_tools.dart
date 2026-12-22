@@ -413,6 +413,7 @@ final class MediaGateway {
         // sentence-sized batches (immediate yield only for the old large
         // frames) while keeping the first batch latency low.
         const immediateChunkBytes = 48 * 1024;
+        const firstBatchBytes = 48 * 1024;
         const batchBytes = 144 * 1024;
         final pendingPcm = BytesBuilder(copy: false);
         var pendingBytes = 0;
@@ -429,7 +430,8 @@ final class MediaGateway {
           }
           pendingPcm.add(pcm);
           pendingBytes += pcm.length;
-          if (pendingBytes >= batchBytes) {
+          final threshold = chunks == 0 ? firstBatchBytes : batchBytes;
+          if (pendingBytes >= threshold) {
             final batch = pendingPcm.takeBytes();
             pendingBytes = 0;
             chunks++;

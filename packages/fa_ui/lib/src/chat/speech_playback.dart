@@ -68,6 +68,7 @@ final class FaSpeechPlayback {
 
   static StreamSubscription<void>? _completeSub;
   static Completer<void>? _playDone;
+  static var _playing = false;
 
   static void _completePlayback() {
     final done = _playDone;
@@ -77,6 +78,7 @@ final class FaSpeechPlayback {
 
   static void _ensureListener() {
     _completeSub ??= _player.onPlayerComplete.listen((_) {
+      _playing = false;
       _completePlayback();
       activeOwner.value = null;
     });
@@ -86,14 +88,21 @@ final class FaSpeechPlayback {
   static Future<void> playBytes(Uint8List bytes, {Object? owner}) async {
     _ensureListener();
     _completePlayback();
-    await _player.stop();
+    if (_playing) await _player.stop();
+    _playing = true;
     activeOwner.value = owner;
     try {
       await _player.setSource(
         BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
       );
       await _player.resume();
+      try {
+        await _player.setPlaybackRate(1.0);
+      } on Object {
+        // Best effort — some backends reject rate changes.
+      }
     } on Object {
+      _playing = false;
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
     }
@@ -103,10 +112,18 @@ final class FaSpeechPlayback {
   ///
   /// Voice2Voice uses this to serialize sentence playback; [stop] completes
   /// the wait so barge-in never hangs the speaker queue.
-  static Future<void> playBytesAndWait(Uint8List bytes, {Object? owner}) async {
+  static Future<void> playBytesAndWait(
+    Uint8List bytes, {
+    Object? owner,
+    double speed = 1.0,
+  }) async {
     _ensureListener();
     _completePlayback();
-    await _player.stop();
+    // The previous chunk normally ended naturally: skip the costly stop()
+    // round-trip so consecutive voice chunks butt up against each other.
+    // Only an actually playing owner is interrupted (barge-in/new source).
+    if (_playing) await _player.stop();
+    _playing = true;
     final done = Completer<void>();
     _playDone = done;
     activeOwner.value = owner;
@@ -116,6 +133,7 @@ final class FaSpeechPlayback {
         BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
       );
     } on Object {
+      _playing = false;
       _completePlayback();
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
@@ -123,7 +141,16 @@ final class FaSpeechPlayback {
     final setMs = sw.elapsedMilliseconds;
     try {
       await _player.resume();
+      // audioplayers requires setPlaybackRate after resume(); this is the
+      // live-voice speed slider (0.5x–2.0x). Best effort on backends that
+      // reject rate changes.
+      try {
+        await _player.setPlaybackRate(speed.clamp(0.5, 2.0));
+      } on Object {
+        // Keep normal-speed playback rather than failing the turn.
+      }
     } on Object {
+      _playing = false;
       _completePlayback();
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
@@ -131,7 +158,7 @@ final class FaSpeechPlayback {
     debugPrint(
       '[speech] audio_start set_source_ms=$setMs '
       'resume_ms=${sw.elapsedMilliseconds - setMs} '
-      'bytes=${bytes.length}',
+      'speed=${speed.toStringAsFixed(1)} bytes=${bytes.length}',
     );
     await done.future;
     debugPrint(
@@ -142,6 +169,7 @@ final class FaSpeechPlayback {
   /// Stops the current speech utterance (no-op when idle) and clears the
   /// active owner so the speaker icon returns to idle.
   static Future<void> stop() async {
+    _playing = false;
     await _player.stop();
     _completePlayback();
     activeOwner.value = null;

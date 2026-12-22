@@ -243,6 +243,7 @@ abstract final class FaChatHost {
   static Future<void> playSpeechAndWait(
     Uint8List bytes, {
     Object? owner,
+    double speed = 1.0,
   }) async {
     final player = speechPlayerAndWait;
     if (player != null) {
@@ -250,7 +251,7 @@ abstract final class FaChatHost {
       await player(bytes, owner: owner);
       return;
     }
-    await FaSpeechPlayback.playBytesAndWait(bytes, owner: owner);
+    await FaSpeechPlayback.playBytesAndWait(bytes, owner: owner, speed: speed);
   }
 
   static Future<void> stopSpeech() async {
