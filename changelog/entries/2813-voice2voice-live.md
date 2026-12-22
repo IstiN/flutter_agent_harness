@@ -239,3 +239,12 @@ issue: 2813
   error frames without a type are detected, and any streaming failure logs
   the exact error and falls back to the batch `/audio/transcriptions`
   endpoint instead of freezing the call.
+- feat(voice): true realtime STT during recording — `MethodChannelAsrApi`
+  exposes `recordingPath` (macOS/iOS) and tails the live WAV PCM16 stream
+  (`AsrLivePcmSource`); the AIIN ElevenLabs-compatible WebSocket
+  (`AiinRealtimeStSession`) opens when recording starts, receives PCM chunks
+  while the user speaks, and commits on stop for a fast final transcript
+  (turn-based WAV upload remains the fallback on error/unsupported
+  platforms). Live TTS (`speakStream(liveChunks: true)` for the voice path)
+  yields one playable WAV per AIIN PCM frame immediately instead of buffering
+  the whole sentence until `audio.done`; frame logs include `at_ms`.

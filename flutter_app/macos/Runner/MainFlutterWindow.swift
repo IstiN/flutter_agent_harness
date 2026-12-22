@@ -1031,6 +1031,8 @@ private func registerMicChannel(messenger: FlutterBinaryMessenger) {
       result(micStopRecording())
     case "recordingLevel":
       result(micRecordingLevel())
+    case "recordingPath":
+      result(micRecorder?.url.path ?? NSNull())
     default:
       result(FlutterMethodNotImplemented)
     }

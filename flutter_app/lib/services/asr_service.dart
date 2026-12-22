@@ -56,6 +56,24 @@ abstract interface class AsrLevelSource {
   Future<double?> recordingLevel();
 }
 
+/// Optional capability: while the native recorder is running, expose the
+/// PCM16 16 kHz mono bytes already written, so a live STT WebSocket can be
+/// fed during the utterance (true realtime instead of post-stop upload).
+abstract interface class AsrLivePcmSource {
+  /// Starts tailing the active recording; [onPcm] receives chunks as they
+  /// are flushed to disk. Returns null when the platform cannot stream.
+  Future<AsrLivePcmTap?> startLivePcm(void Function(Uint8List pcm) onPcm);
+}
+
+/// Handle for a running live PCM tailer.
+abstract interface class AsrLivePcmTap {
+  /// Stops polling and flushes any bytes written since the last poll.
+  Future<void> finish();
+
+  /// Stops polling and releases resources without flushing.
+  Future<void> cancel();
+}
+
 /// Longest single recording in seconds — enforced natively (the recorder
 /// auto-stops) and by the argument clamp [asrRecordSeconds].
 const asrMaxRecordSeconds = 120;

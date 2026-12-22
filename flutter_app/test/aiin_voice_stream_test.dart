@@ -330,4 +330,103 @@ void main() {
       expect(socket.added, isNotEmpty);
     },
   );
+
+  test('liveChunks yields one playable WAV per AIIN PCM frame', () async {
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      return _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList(List<int>.filled(48, 1)));
+          ws.emit(Uint8List.fromList(List<int>.filled(96, 2)));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+    };
+    final env = MemoryExecutionEnv();
+    final store = MediaModelsStore.inMemory();
+    await store.setOverride(
+      MediaSlot.audioTts,
+      const MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_speech',
+        keyless: true,
+      ),
+    );
+    final gateway = MediaGateway(
+      env: env,
+      fallback: () => const MediaFallback(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'gpt-5',
+        apiKey: '',
+      ),
+      store: store,
+      resolveKey: (_) async => 'test-key',
+      ainWsConnector: connector,
+    );
+    final chunks = await gateway
+        .speakStream(text: 'Привет', liveChunks: true)
+        .toList();
+    expect(chunks, hasLength(2));
+    for (final chunk in chunks) {
+      expect(String.fromCharCodes(chunk.sublist(0, 4)), 'RIFF');
+      expect(chunk.length, greaterThan(44));
+    }
+  });
+
+  test(
+    'AIIN live ST session streams PCM while recording and commits',
+    () async {
+      Uri? seenUri;
+      late _FakeWs socket;
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        seenUri = uri;
+        socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['message_type'] == 'input_audio_chunk' &&
+              json['commit'] == true) {
+            ws.emit(
+              jsonEncode({
+                'message_type': 'partial_transcript',
+                'text': 'гото',
+              }),
+            );
+            ws.emit(
+              jsonEncode({
+                'message_type': 'committed_transcript',
+                'text': 'готово',
+              }),
+            );
+          }
+        });
+        return socket;
+      };
+      final session = await AiinRealtimeStSession.connect(
+        baseUrl: 'https://api.aiin.by/v1',
+        apiKey: 'test-key',
+        language: 'ru',
+        modelId: 'aiin/aiin_transcribe',
+        connector: connector,
+      );
+      session.addPcm(Uint8List.fromList(List<int>.filled(4096, 3)));
+      session.addPcm(Uint8List.fromList(List<int>.filled(100, 4)));
+      final text = await session.finish();
+      expect(text, 'готово');
+      expect(seenUri!.queryParameters['audio_format'], 'pcm_16000');
+      expect(seenUri!.queryParameters['language_code'], 'ru');
+      final messages = socket.added
+          .map((m) => jsonDecode(m) as Map<String, dynamic>)
+          .toList();
+      expect(messages, hasLength(2));
+      expect(messages.first['commit'], isFalse);
+      expect(messages.first['message_type'], 'input_audio_chunk');
+      expect(messages.last['commit'], isTrue);
+      expect(
+        base64Decode(messages.last['audio_base_64'] as String).length,
+        100,
+      );
+      expect(socket.closed, isTrue);
+    },
+  );
 }

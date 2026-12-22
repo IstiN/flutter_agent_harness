@@ -322,7 +322,11 @@ final class MediaGateway {
   /// level prefetching keeps consecutive sentences overlapping instead.
   /// Non-PCM responses and cached clips are yielded as one chunk too.
   /// Caches the full WAV under `generated/tts/`.
-  Stream<Uint8List> speakStream({required String text, String? voice}) async* {
+  Stream<Uint8List> speakStream({
+    required String text,
+    String? voice,
+    bool liveChunks = false,
+  }) async* {
     final trimmed = text.trim();
     if (trimmed.isEmpty) throw StateError('text is required');
     final endpoint = await _requireEndpoint(MediaSlot.audioTts);
@@ -345,13 +349,39 @@ final class MediaGateway {
       return;
     }
     if (useAiinTtsStreamEndpoint(endpoint)) {
-      final audio = await _synthesizeAiinSpeech(
-        endpoint,
-        trimmed,
-        (voice != null && voice.trim().isNotEmpty)
-            ? voice.trim()
-            : endpoint.voice,
-      );
+      final usedVoice = (voice != null && voice.trim().isNotEmpty)
+          ? voice.trim()
+          : endpoint.voice;
+      if (liveChunks) {
+        final watch = Stopwatch()..start();
+        var frames = 0;
+        var pcmBytes = 0;
+        debugPrint(
+          '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
+          'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
+        );
+        await for (final pcm in aiinSynthesizeStream(
+          text: trimmed,
+          baseUrl: endpoint.baseUrl,
+          apiKey: endpoint.apiKey,
+          modelId: endpoint.modelId,
+          voice: usedVoice,
+          connector: _ainWsConnector,
+        )) {
+          frames++;
+          pcmBytes += pcm.length;
+          yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
+        }
+        if (frames == 0) {
+          throw StateError('AIIN TTS returned no audio');
+        }
+        debugPrint(
+          '[voice] AIIN TTS live done ms=${watch.elapsedMilliseconds} '
+          'frames=$frames pcm_bytes=$pcmBytes',
+        );
+        return;
+      }
+      final audio = await _synthesizeAiinSpeech(endpoint, trimmed, usedVoice);
       await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
       yield audio.bytes;
       return;

@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -100,6 +101,8 @@ class VoiceLiveService extends ChangeNotifier {
   Uint8List? _pendingAudioBytes;
   String? _pendingAudioFilename;
   var _audioFallbackAttempted = false;
+  AiinRealtimeStSession? _liveStt;
+  AsrLivePcmTap? _livePcmTap;
 
   /// Elapsed time of the active live call (zero when idle).
   Duration get callElapsed => _callStartedAt == null
@@ -277,10 +280,63 @@ class VoiceLiveService extends ChangeNotifier {
       _meterLevel = 0;
       _startLevelPolling();
       notifyListeners();
+      await _startLiveStt();
     } on Object catch (error) {
       _stopLevelPolling();
       _error = 'Microphone unavailable: $error';
       notifyListeners();
+    }
+  }
+
+  Future<void> _startLiveStt() async {
+    await _cancelLiveStt();
+    final asr = _asr;
+    final stt = _session?.stt;
+    if (asr is! AsrLivePcmSource || stt is! _GatewayVoiceStt) return;
+    try {
+      final realtime = await stt.startStreaming();
+      if (realtime == null) return;
+      if (!_recording) {
+        await realtime.cancel();
+        return;
+      }
+      final tap = await (asr as AsrLivePcmSource).startLivePcm(realtime.addPcm);
+      if (tap == null) {
+        await realtime.cancel();
+        return;
+      }
+      if (!_recording) {
+        await tap.cancel();
+        await realtime.cancel();
+        return;
+      }
+      _liveStt = realtime;
+      _livePcmTap = tap;
+      debugPrint('[voice] AIN STT live ready');
+    } on Object catch (error) {
+      debugPrint('[voice] AIN STT live start failed: $error');
+      await _cancelLiveStt();
+    }
+  }
+
+  Future<void> _cancelLiveStt() async {
+    final tap = _livePcmTap;
+    final stt = _liveStt;
+    _livePcmTap = null;
+    _liveStt = null;
+    if (tap != null) {
+      try {
+        await tap.cancel();
+      } on Object {
+        // Best effort.
+      }
+    }
+    if (stt != null) {
+      try {
+        await stt.cancel();
+      } on Object {
+        // Best effort.
+      }
     }
   }
 
@@ -305,6 +361,33 @@ class VoiceLiveService extends ChangeNotifier {
       );
       final session = _session;
       if (session == null || !_active) return;
+      final liveStt = _liveStt;
+      final liveTap = _livePcmTap;
+      _liveStt = null;
+      _livePcmTap = null;
+      if (!_sendsAudioDirectly && liveStt != null && liveTap != null) {
+        _state = VoiceTurnState.thinking;
+        notifyListeners();
+        try {
+          await liveTap.finish();
+          final text = await liveStt.finish();
+          if (!_active) return;
+          debugPrint('[voice] AIN STT live transcript="$text"');
+          await session.submitTranscript(text);
+          return;
+        } on Object catch (error) {
+          debugPrint(
+            '[voice] AIN STT live failed ($error); falling back to batch',
+          );
+          try {
+            await liveStt.cancel();
+          } on Object {
+            // Already closed.
+          }
+        }
+      } else {
+        await _cancelLiveStt();
+      }
       _state = VoiceTurnState.thinking;
       notifyListeners();
       if (_sendsAudioDirectly) {
@@ -442,6 +525,7 @@ class VoiceLiveService extends ChangeNotifier {
     if (_muted && _recording) {
       _recording = false;
       _stopLevelPolling();
+      unawaited(_cancelLiveStt());
       unawaited(
         _asr.stopRecording().then<void>((_) {}, onError: (Object _) {}),
       );
@@ -537,6 +621,7 @@ class VoiceLiveService extends ChangeNotifier {
     // The overlay leaves immediately; the audio cleanup below is awaited by
     // callers that care (tests/host shutdown) but never blocks the close UX.
     notifyListeners();
+    await _cancelLiveStt();
     if (wasRecording) {
       try {
         await _asr.stopRecording();
@@ -660,6 +745,38 @@ final class _GatewayVoiceStt implements VoiceSttClient {
 
   final AgentService service;
 
+  /// Starts the live realtime STT WebSocket when the transcription slot is
+  /// configured for the AIIN streaming protocol; null keeps the turn-based
+  /// post-stop path.
+  Future<AiinRealtimeStSession?> startStreaming() async {
+    final transcriber = await service.resolveAsrTranscriber();
+    if (transcriber is! WhisperTranscriber) return null;
+    final config = transcriber.config;
+    if (!useAiinTranscriptionStreamConfig(
+      baseUrl: config.baseUrl,
+      modelId: config.modelId,
+      streaming: transcriber.streaming,
+    )) {
+      return null;
+    }
+    final base = (config.baseUrl ?? '').trim();
+    final language = service.mediaModelsStore
+        ?.overrideFor(MediaSlot.transcription)
+        ?.voiceLanguage;
+    debugPrint(
+      '[voice] ASR AIIN live start model=${config.modelId} '
+      'baseUrl=${base.isEmpty ? 'https://api.aiin.by/v1' : base} '
+      'language=${language ?? 'auto'}',
+    );
+    return AiinRealtimeStSession.connect(
+      baseUrl: base.isEmpty ? 'https://api.aiin.by/v1' : base,
+      apiKey: config.apiKey,
+      language: language,
+      modelId: config.modelId,
+      connector: transcriber.ainWsConnector,
+    );
+  }
+
   @override
   Future<String> transcribe(
     Uint8List wav, {
@@ -706,7 +823,11 @@ final class _GatewayVoiceTts implements VoiceTtsClient {
     var first = true;
     var chunks = 0;
     var bytes = 0;
-    await for (final chunk in gateway.speakStream(text: text, voice: voice)) {
+    await for (final chunk in gateway.speakStream(
+      text: text,
+      voice: voice,
+      liveChunks: true,
+    )) {
       if (first) {
         first = false;
         debugPrint(

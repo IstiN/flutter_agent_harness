@@ -435,6 +435,213 @@ Future<String> aiinTranscribeStream({
   }
 }
 
+/// Live realtime STT session kept open while the microphone is recording.
+///
+/// Unlike [aiinTranscribeStream] (which sends one finished WAV), the caller
+/// feeds PCM16 16 kHz chunks as they arrive; the server streams partial
+/// transcripts and [finish] commits the last chunk and waits for the
+/// committed transcript.
+final class AiinRealtimeStSession {
+  AiinRealtimeStSession._(this._connection, this._timeout, this._watch);
+
+  final AiinWsConnection _connection;
+  final Duration _timeout;
+  final Stopwatch _watch;
+  late final StreamSubscription<dynamic> _sub;
+  final Completer<String> _done = Completer<String>();
+  final List<int> _pending = <int>[];
+  String _partial = '';
+  var _chunksSent = 0;
+  var _bytesSent = 0;
+  var _finished = false;
+  var _closed = false;
+
+  /// Opens the ElevenLabs-compatible realtime STT WebSocket.
+  static Future<AiinRealtimeStSession> connect({
+    required String baseUrl,
+    required String apiKey,
+    String? language,
+    String? modelId,
+    AiinWsConnector? connector,
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
+    final lang = (language ?? '').trim();
+    final uri = _aiinWsUri(
+      baseUrl: baseUrl,
+      path: aiinSttRealtimePath,
+      apiKey: apiKey,
+      query: {
+        'audio_format': 'pcm_16000',
+        'commit_strategy': 'manual',
+        if (lang.isNotEmpty) 'language_code': lang,
+      },
+    );
+    final watch = Stopwatch()..start();
+    debugPrint(
+      '[voice] AIIN STT live connect host=${uri.host} path=${uri.path} '
+      'configured_model=${modelId ?? '-'} lang=${lang.isEmpty ? 'auto' : lang} '
+      'auth=${apiKey.isEmpty ? 'none' : 'key'}',
+    );
+    final connection = await (connector ?? ws.connectAiinWs)(
+      uri,
+      headers: _aiinAuthHeaders(apiKey),
+    );
+    debugPrint('[voice] AIIN STT live connected host=${uri.host}');
+    final session = AiinRealtimeStSession._(connection, timeout, watch);
+    session._sub = connection.stream.listen(
+      session._onFrame,
+      onError: (Object error, StackTrace stack) {
+        debugPrint('[voice] AIIN STT live socket error $error');
+        if (!session._done.isCompleted) {
+          session._done.completeError(error, stack);
+        }
+      },
+      onDone: () {
+        debugPrint(
+          '[voice] AIIN STT live socket closed '
+          'committed=${session._done.isCompleted}',
+        );
+        if (session._done.isCompleted) return;
+        if (session._partial.trim().isNotEmpty) {
+          session._done.complete(session._partial);
+        } else {
+          session._done.completeError(
+            StateError(
+              'AIIN STT live stream closed before committed transcript',
+            ),
+          );
+        }
+      },
+    );
+    return session;
+  }
+
+  void _onFrame(dynamic frame) {
+    if (_done.isCompleted) return;
+    if (frame is! String) return;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(frame);
+    } on Object {
+      return;
+    }
+    if (decoded is! Map) return;
+    final json = Map<String, dynamic>.from(decoded);
+    final type = _eventType(json);
+    final text = _eventText(json);
+    final rawPreview = frame.length > 400
+        ? '${frame.substring(0, 400)}…'
+        : frame;
+    debugPrint(
+      '[voice] AIIN STT live event type=$type '
+      'text_chars=${text?.length ?? 0} raw=$rawPreview',
+    );
+    if (type == 'partial_transcript' ||
+        type == 'transcript.delta' ||
+        type == 'response.audio_transcript.delta') {
+      if (text != null) {
+        _partial = text;
+        debugPrint('[voice] AIIN STT live partial="$text"');
+      }
+      return;
+    }
+    if (type == 'committed_transcript' ||
+        type == 'committed_transcript_with_timestamps' ||
+        type == 'final_transcript' ||
+        type == 'transcript.completed' ||
+        type == 'conversation.item.input_audio_transcription.completed' ||
+        type == 'response.audio_transcript.done') {
+      _done.complete(text ?? _partial);
+      return;
+    }
+    if (type == 'error' ||
+        type == 'session_error' ||
+        type == 'invalid_request_error' ||
+        json['error'] != null) {
+      final message = _eventError(json) ?? frame;
+      debugPrint('[voice] AIIN STT live error event type=$type $message');
+      _done.completeError(StateError('AIIN STT error: $message'));
+    }
+  }
+
+  void _send(List<int> bytes, {required bool commit}) {
+    if (_closed) return;
+    _chunksSent++;
+    _bytesSent += bytes.length;
+    _connection.add(
+      jsonEncode({
+        'message_type': 'input_audio_chunk',
+        'audio_base_64': base64Encode(bytes),
+        'commit': commit,
+        'sample_rate': voicePcmSampleRate,
+      }),
+    );
+    debugPrint(
+      '[voice] AIIN STT live send #$_chunksSent bytes=${bytes.length} '
+      'commit=$commit at_ms=${_watch.elapsedMilliseconds}',
+    );
+  }
+
+  /// Feeds another PCM16 16 kHz mono chunk captured from the microphone.
+  void addPcm(Uint8List pcm) {
+    if (_finished || _closed || pcm.isEmpty) return;
+    _pending.addAll(pcm);
+    const chunkSize = 4096;
+    while (_pending.length >= chunkSize) {
+      final chunk = _pending.sublist(0, chunkSize);
+      _pending.removeRange(0, chunkSize);
+      _send(chunk, commit: false);
+    }
+  }
+
+  /// Commits the last chunk and resolves with the committed transcript.
+  Future<String> finish() async {
+    if (_finished) {
+      throw StateError('AIIN STT live session already finished');
+    }
+    _finished = true;
+    final remainder = List<int>.from(_pending);
+    _pending.clear();
+    _send(remainder, commit: true);
+    try {
+      final text = await _done.future.timeout(
+        _timeout,
+        onTimeout: () =>
+            throw TimeoutException('AIIN STT live stream timed out', _timeout),
+      );
+      debugPrint(
+        '[voice] AIIN STT live done ms=${_watch.elapsedMilliseconds} '
+        'chunks=$_chunksSent bytes=$_bytesSent chars=${text.length}',
+      );
+      return text;
+    } finally {
+      await _close();
+    }
+  }
+
+  /// Aborts the session without committing (barge-in / teardown).
+  Future<void> cancel() async {
+    _finished = true;
+    _pending.clear();
+    if (!_done.isCompleted) {
+      _done.completeError(StateError('AIIN STT live cancelled'));
+    }
+    await _close();
+  }
+
+  Future<void> _close() async {
+    if (_closed) return;
+    _closed = true;
+    await _sub.cancel();
+    try {
+      await _connection.close();
+    } on Object {
+      // Best effort.
+    }
+    debugPrint('[voice] AIIN STT live closed ms=${_watch.elapsedMilliseconds}');
+  }
+}
+
 /// Streams raw PCM16 24 kHz mono chunks from AIIN's TTS WebSocket
 /// (`session.update` → `text.delta` → `text.done`; binary frames and
 /// `audio.done`). Callers wrap the chunks in WAV for playback.
@@ -497,7 +704,8 @@ Stream<Uint8List> aiinSynthesizeStream({
           frameCount++;
           byteCount += frame.length;
           debugPrint(
-            '[voice] AIIN TTS ws frame #$frameCount bytes=${frame.length}',
+            '[voice] AIIN TTS ws frame #$frameCount bytes=${frame.length} '
+            'at_ms=${watch.elapsedMilliseconds}',
           );
           yield Uint8List.fromList(frame);
         }

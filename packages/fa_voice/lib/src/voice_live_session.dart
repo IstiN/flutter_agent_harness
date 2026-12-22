@@ -403,6 +403,31 @@ final class VoiceLiveSession {
     }
   }
 
+  /// Submits an already-transcribed user utterance (used by the live
+  /// streaming-STT edge while the user is still finishing the phrase).
+  Future<void> submitTranscript(String raw) async {
+    if (!_started) return;
+    turn.markThinking();
+    final generation = _generation;
+    final text = sanitizeVoiceTranscript(raw);
+    _log('stt transcript rawLen=${raw.length} textLen=${text.length}');
+    if (!_isActive(generation)) return;
+    if (text.isEmpty) {
+      _emit(const VoiceLiveTranscriptEvent(''));
+      turn.startListening();
+      return;
+    }
+    _emit(VoiceLiveTranscriptEvent(text));
+    _resetControlState();
+    _turnWatch
+      ..reset()
+      ..start();
+    _sawDelta = false;
+    _log('steer text="$text"');
+    _muteAssistantDeltas = false;
+    chat.steerUserText(text);
+  }
+
   Future<void> _transcribeAndSteer(
     Uint8List wav,
     int generation, {
@@ -417,11 +442,8 @@ final class VoiceLiveSession {
         filename: filename,
       );
       if (!_isActive(generation)) return;
+      _log('stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length}');
       final text = sanitizeVoiceTranscript(raw);
-      _log(
-        'stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length} '
-        'textLen=${text.length}',
-      );
       if (text.isEmpty) {
         _emit(const VoiceLiveTranscriptEvent(''));
         turn.startListening();
