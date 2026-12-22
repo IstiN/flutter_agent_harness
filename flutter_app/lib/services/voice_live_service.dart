@@ -406,6 +406,9 @@ class VoiceLiveService extends ChangeNotifier {
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
+          if (text.trim().isEmpty) {
+            debugPrint('[voice] AIN STT live transcript empty — listening');
+          }
           await session.submitTranscript(text);
           return;
         } on Object catch (error) {
@@ -946,9 +949,13 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
     final rate = _rate;
     if (await _ensureNative(rate)) {
       try {
-        await _player.push(pcm16);
+        // The gateway wraps live chunks in a 44-byte WAV header for the
+        // chunked fallback; the native PCM graph must get payload only
+        // (headers played as samples are a click at every boundary).
+        final pcm = pcmPayloadFromChunk(pcm16);
+        await _player.push(pcm);
         debugPrint(
-          '[voice] stream push bytes=${pcm16.length} '
+          '[voice] stream push bytes=${pcm.length} '
           'speed=${rate.toStringAsFixed(1)}',
         );
         return;

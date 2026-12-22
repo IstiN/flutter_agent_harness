@@ -60,4 +60,17 @@ void main() {
       );
     },
   );
+
+  test('pcmPayloadFromChunk strips the WAV header from streamed chunks', () {
+    final raw = Uint8List.fromList(List<int>.generate(64, (i) => i));
+    final wav = BytesBuilder()
+      ..add([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0])
+      ..add([0x57, 0x41, 0x56, 0x45])
+      ..add([0x66, 0x6D, 0x74, 0x20, 16, 0, 0, 0])
+      ..add(List<int>.filled(16, 0))
+      ..add([0x64, 0x61, 0x74, 0x61, 64, 0, 0, 0])
+      ..add(raw);
+    expect(pcmPayloadFromChunk(wav.takeBytes()), raw);
+    expect(pcmPayloadFromChunk(raw), raw);
+  });
 }

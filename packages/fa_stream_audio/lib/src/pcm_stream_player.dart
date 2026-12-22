@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
@@ -13,6 +15,41 @@ class StreamAudioUnavailableException implements Exception {
 
   @override
   String toString() => 'StreamAudioUnavailableException: $message';
+}
+
+/// Returns the raw PCM16 payload of a streamed chunk.
+///
+/// Live TTS chunks still arrive as RIFF/WAVE files (the chunked fallback
+/// needs the 44-byte header); streaming native graphs must receive only the
+/// `data` payload — a header fed as PCM samples is an audible click at every
+/// chunk boundary. Raw PCM chunks pass through unchanged.
+Uint8List pcmPayloadFromChunk(Uint8List bytes) {
+  if (bytes.length < 44 ||
+      bytes[0] != 0x52 ||
+      bytes[1] != 0x49 ||
+      bytes[2] != 0x46 ||
+      bytes[3] != 0x46 ||
+      bytes[8] != 0x57 ||
+      bytes[9] != 0x41 ||
+      bytes[10] != 0x56 ||
+      bytes[11] != 0x45) {
+    return bytes;
+  }
+  final view = ByteData.sublistView(bytes);
+  var offset = 12;
+  while (offset + 8 <= bytes.length) {
+    final id = String.fromCharCodes(bytes, offset, offset + 4);
+    final size = view.getUint32(offset + 4, Endian.little);
+    final start = offset + 8;
+    if (id == 'data') {
+      final end = size == 0xFFFFFFFF || start + size > bytes.length
+          ? bytes.length
+          : start + size;
+      return Uint8List.sublistView(bytes, start, end);
+    }
+    offset = start + size + (size.isOdd ? 1 : 0);
+  }
+  return bytes;
 }
 
 /// One continuous streaming PCM16 player backed by the host's native audio

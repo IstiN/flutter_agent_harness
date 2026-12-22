@@ -342,3 +342,11 @@ issue: 2813
   marked handled instead of surfacing as an unhandled async exception, and an
   interrupted turn cancels its in-flight live STT socket before the next
   recording connects (avoids server `model busy: a stream is already active`).
+- fix(voice): streaming PCM clicks — live chunks arrive RIFF/WAVE-wrapped
+  (the chunked fallback needs the header); `pcmPayloadFromChunk` strips the
+  44-byte header before `PcmStreamPlayer.push`, so the native graph no longer
+  plays header bytes as PCM at every boundary (raw PCM passes through).
+- fix(voice): live STT silence/empty stalls — the realtime STT commit waits
+  at most 8 s (was 45 s) before falling back to the batch transcript;
+  empty/whitespace live transcripts log and return to listening instead of
+  leaving the call in `thinking`.
