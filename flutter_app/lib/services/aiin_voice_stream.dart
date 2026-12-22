@@ -113,36 +113,17 @@ bool useAiinTranscriptionStreamConfig({
   return isAiinTranscriptionStreamConfig(baseUrl: baseUrl, modelId: modelId);
 }
 
-/// AIIN BlueV3 TTS speaker names published by
-/// `GET /v1/audio/speech/models/aiin/aiin_tts` (`auto` + 15 voices).
-const Set<String> aiinTtsVoiceNames = {
-  'auto',
-  'maya',
-  'noa',
-  'lily',
-  'tamar',
-  'shira',
-  'yael',
-  'emma',
-  'sara',
-  'adam',
-  'daniel',
-  'david',
-  'jonathan',
-  'ethan',
-  'michael',
-  'ariel',
-};
-
-/// Maps a configured TTS voice to AIIN's accepted voice values:
-/// `auto`, the 15 BlueV3 speaker names, or the `ru`/`en` language-forcing
-/// values. Unknown/legacy voices (e.g. OpenAI `alloy`) fall back to `auto`.
+/// Maps a configured TTS voice to the AIIN wire value: empty → `auto`,
+/// `ru`/`en` prefixes force the language, every other voice name is passed
+/// through as configured (the endpoint's `/audio/speech/models` catalog is
+/// the source of truth for the speaker enum — no hardcoded voice list here).
 String aiinVoiceName(String? voice) {
   final v = (voice ?? '').trim().toLowerCase();
-  if (aiinTtsVoiceNames.contains(v) || v == 'ru' || v == 'en') return v;
-  if (v.startsWith('ru')) return 'ru';
-  if (v.startsWith('en')) return 'en';
-  return 'auto';
+  if (v.isEmpty) return 'auto';
+  if (v == 'ru' || v == 'en') return v;
+  if (v.startsWith('ru-') || v.startsWith('ru_')) return 'ru';
+  if (v.startsWith('en-') || v.startsWith('en_')) return 'en';
+  return v;
 }
 
 /// Thrown when the input audio is not PCM16 WAV (the streaming STT wire
@@ -886,10 +867,12 @@ final class AiinTtsSession {
       if (request == null || frame.isEmpty || request.cancelled) return;
       request.frames++;
       request.bytes += frame.length;
-      debugPrint(
-        '[voice] AIIN TTS ws frame #${request.frames} '
-        'bytes=${frame.length} at_ms=${request.watch.elapsedMilliseconds}',
-      );
+      if (request.frames <= 2 || request.frames % 25 == 0) {
+        debugPrint(
+          '[voice] AIIN TTS ws frame #${request.frames} '
+          'bytes=${frame.length} at_ms=${request.watch.elapsedMilliseconds}',
+        );
+      }
       if (!request.controller.isClosed) {
         request.controller.add(Uint8List.fromList(frame));
       }

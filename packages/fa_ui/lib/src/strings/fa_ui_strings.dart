@@ -513,7 +513,7 @@ class FaUiStringsEn extends FaUiStrings {
   @override
   String get mediaModelsVoiceLabel => 'Voice (optional)';
   @override
-  String get mediaModelsVoiceHint => 'alloy / af_heart / nova';
+  String get mediaModelsVoiceHint => 'provider voice name';
   @override
   String get mediaModelsSlotImageGeneration => 'Image generation';
   @override
@@ -771,7 +771,7 @@ class FaUiStringsRu extends FaUiStrings {
   @override
   String get mediaModelsVoiceLabel => 'Голос (необязательно)';
   @override
-  String get mediaModelsVoiceHint => 'alloy / af_heart / nova';
+  String get mediaModelsVoiceHint => 'provider voice name';
   @override
   String get mediaModelsSlotImageGeneration => 'Генерация изображений';
   @override

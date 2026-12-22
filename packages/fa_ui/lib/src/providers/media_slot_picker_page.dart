@@ -611,6 +611,12 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   /// endpoint reports no price metadata (most third-party endpoints).
   var _priceLabels = const <String, String>{};
 
+  /// Live voice enum fetched from `GET {base}/audio/speech/models` for the
+  /// current model (null until the fetch lands; no hardcoded voice list).
+  List<FaVoicePreset>? _remoteVoicePresets;
+  String? _remoteVoicePresetsKey;
+  Timer? _voiceFetchDebounce;
+
   /// Whether the list answered from the bundled offline catalog (the live
   /// fetch failed) — drives the picker's provenance note.
   var _fromBundledCatalog = false;
@@ -671,14 +677,83 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     _ => null,
   };
 
-  void _onModelChanged() => setState(() {});
+  String get _voiceKey =>
+      '$_baseUrl|${_modelController.text.trim().toLowerCase()}';
+
+  void _onModelChanged() {
+    setState(() {});
+    _scheduleVoicePresetsFetch();
+  }
 
   /// The voice presets matching the currently typed model id (empty → the
-  /// free-text voice field stays).
-  List<FaVoicePreset> get _voicePresets => faVoicePresetsFor(
-    baseUrl: _baseUrl.isEmpty ? null : _baseUrl,
-    modelId: _modelController.text,
-  );
+  /// free-text voice field stays). Known static presets win; AIIN models
+  /// use the endpoint's fetched enum.
+  List<FaVoicePreset> get _voicePresets {
+    final local = faVoicePresetsFor(
+      baseUrl: _baseUrl.isEmpty ? null : _baseUrl,
+      modelId: _modelController.text,
+    );
+    if (local.isNotEmpty) return local;
+    if (_remoteVoicePresetsKey == _voiceKey) {
+      return _remoteVoicePresets ?? const [];
+    }
+    return const [];
+  }
+
+  void _scheduleVoicePresetsFetch() {
+    final model = _modelController.text.trim();
+    if (!isAiinSpeechModelId(model)) return;
+    if (_remoteVoicePresetsKey == _voiceKey && _remoteVoicePresets != null) {
+      return;
+    }
+    _voiceFetchDebounce?.cancel();
+    _voiceFetchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) unawaited(_fetchVoicePresets());
+    });
+  }
+
+  Future<void> _fetchVoicePresets() async {
+    final base = _baseUrl.trim();
+    final model = _modelController.text.trim();
+    if (base.isEmpty || !isAiinSpeechModelId(model)) return;
+    final key = _voiceKey;
+    if (_remoteVoicePresetsKey == key && _remoteVoicePresets != null) return;
+    final client = widget.priceClient ?? http.Client();
+    try {
+      final uri = Uri.parse(
+        '${base.replaceAll(RegExp(r'/+$'), '')}/audio/speech/models',
+      );
+      final response = await client
+          .get(uri, headers: {'accept': 'application/json'})
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return;
+      final presets = faVoicePresetsFromSpeechModelsJson(
+        jsonDecode(response.body),
+        modelId: model,
+      );
+      if (!mounted || key != _voiceKey) return;
+      setState(() {
+        _remoteVoicePresetsKey = key;
+        _remoteVoicePresets = presets;
+        // A legacy voice from another provider (e.g. OpenAI `alloy`) is
+        // not valid for this model: clear it instead of keeping a raw
+        // stale entry in the picker.
+        final current = _voiceController.text.trim();
+        final lower = current.toLowerCase();
+        if (presets.isNotEmpty &&
+            current.isNotEmpty &&
+            lower != 'ru' &&
+            lower != 'en' &&
+            !presets.any((preset) => preset.id.toLowerCase() == lower)) {
+          _voiceController.text = '';
+        }
+      });
+    } on Object {
+      // Best effort — the free-text voice field remains available.
+    } finally {
+      if (widget.priceClient == null) client.close();
+    }
+  }
 
   @override
   void initState() {
@@ -696,12 +771,14 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       if (mounted) {
         unawaited(_fetchEndpointModels());
         unawaited(_fetchPriceLabels());
+        unawaited(_fetchVoicePresets());
       }
     });
   }
 
   @override
   void dispose() {
+    _voiceFetchDebounce?.cancel();
     _modelController.dispose();
     _voiceController.dispose();
     super.dispose();

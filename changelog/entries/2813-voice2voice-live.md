@@ -304,3 +304,19 @@ issue: 2813
   `api.aiin.by`; the live session closes the pool on dispose via
   `VoiceTtsLifecycle`. Tests cover same-socket phrase reuse, gateway pool
   reuse/close, and protocol ordering.
+- fix(voice): remove hardcoded AIIN voice lists — the media picker now fetches
+  the voice enum from the endpoint's public `GET /audio/speech/models` and
+  clears legacy out-of-provider values (e.g. `alloy`); `aiinVoiceName` passes
+  the configured name through (no speaker set in code). The generic TTS hint no
+  longer suggests `alloy`.
+- fix(voice): coalesce small AIIN TTS PCM frames (the server now streams ~8 KB
+  frames) into ~3 s WAV batches before playback — one `audioplayers`
+  `setSource` per 0.17 s frame caused ~300 ms stutters; large legacy frames
+  still play immediately (first audio stays ~0.4–0.7 s with the reused WS).
+- fix(voice): end-of-call voice-child digest is a `branch_summary` instead of
+  classic compaction, so reopening a call still shows the full transcript and
+  past messages under the digest card; prompt now explicitly forbids Markdown
+  in voice mode and asks for one consolidated main-agent message per task;
+  provider-phase steering interrupts are logged (`[Fa] steering interrupt …`)
+  to explain `finalizeAssistant … aborted, contentBlocks=0` from mid-stream
+  voice/mail steering.

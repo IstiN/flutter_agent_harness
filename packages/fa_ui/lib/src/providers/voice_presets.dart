@@ -96,29 +96,6 @@ const List<FaVoicePreset> _kokoroVoices = [
   FaVoicePreset(id: 'bm_lewis'),
 ];
 
-/// The AIIN self-hosted TTS voices (BlueV3 ONNX): `auto` plus the 15
-/// speaker names from `GET /v1/audio/speech/models/aiin/aiin_tts`
-/// (`maya, noa, lily, tamar, shira, yael, emma, sara` female;
-/// `adam, daniel, david, jonathan, ethan, michael, ariel` male).
-const List<FaVoicePreset> _aiinTtsVoices = [
-  FaVoicePreset(id: 'auto', label: 'Auto', trait: 'Auto language'),
-  FaVoicePreset(id: 'maya', label: 'Maya', trait: 'Female'),
-  FaVoicePreset(id: 'noa', label: 'Noa', trait: 'Female'),
-  FaVoicePreset(id: 'lily', label: 'Lily', trait: 'Female'),
-  FaVoicePreset(id: 'tamar', label: 'Tamar', trait: 'Female'),
-  FaVoicePreset(id: 'shira', label: 'Shira', trait: 'Female'),
-  FaVoicePreset(id: 'yael', label: 'Yael', trait: 'Female'),
-  FaVoicePreset(id: 'emma', label: 'Emma', trait: 'Female'),
-  FaVoicePreset(id: 'sara', label: 'Sara', trait: 'Female'),
-  FaVoicePreset(id: 'adam', label: 'Adam', trait: 'Male'),
-  FaVoicePreset(id: 'daniel', label: 'Daniel', trait: 'Male'),
-  FaVoicePreset(id: 'david', label: 'David', trait: 'Male'),
-  FaVoicePreset(id: 'jonathan', label: 'Jonathan', trait: 'Male'),
-  FaVoicePreset(id: 'ethan', label: 'Ethan', trait: 'Male'),
-  FaVoicePreset(id: 'michael', label: 'Michael', trait: 'Male'),
-  FaVoicePreset(id: 'ariel', label: 'Ariel', trait: 'Male'),
-];
-
 /// The OpenAI TTS voices (no published sample clips).
 const List<FaVoicePreset> _openAiTtsVoices = [
   FaVoicePreset(id: 'alloy'),
@@ -145,6 +122,80 @@ const List<FaVoicePreset> _elevenLabsVoices = [
   FaVoicePreset(id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam', trait: 'Narrator'),
 ];
 
+/// True when [modelId] names an AIIN self-hosted speech model/alias
+/// (`ain/aiin_speech`, `aiin/aiin_tts`, `ain/ain_tts`, …).
+bool isAiinSpeechModelId(String modelId) {
+  final id = modelId.toLowerCase();
+  return id.contains('aiin_tts') ||
+      id.contains('ain_tts') ||
+      id.contains('aiin_speech') ||
+      id.contains('ain_speech');
+}
+
+/// Parses the voice enum of [modelId] out of an endpoint's public
+/// `GET /audio/speech/models` catalog (`data[].output_modalities[].`
+/// `supported_parameters.voice.values`, OpenRouter-shaped). No provider
+/// voice names are hardcoded here.
+List<FaVoicePreset> faVoicePresetsFromSpeechModelsJson(
+  Object? decoded, {
+  required String modelId,
+}) {
+  final rawData = decoded is Map ? decoded['data'] : decoded;
+  if (rawData is! List) return const [];
+  final wanted = modelId.trim().toLowerCase();
+  for (final item in rawData) {
+    if (item is! Map) continue;
+    final id = (item['id'] ?? '').toString().trim().toLowerCase();
+    final matches =
+        id == wanted ||
+        (isAiinSpeechModelId(wanted) && id.contains('aiin_tts'));
+    if (!matches) continue;
+    final voices = _voicesOfSpeechModel(item);
+    if (voices.isEmpty) continue;
+    return [
+      for (final voice in voices)
+        FaVoicePreset(
+          id: voice,
+          label: voice.isEmpty
+              ? voice
+              : '${voice[0].toUpperCase()}${voice.substring(1)}',
+        ),
+    ];
+  }
+  return const [];
+}
+
+List<String> _voicesOfSpeechModel(Map<Object?, Object?> item) {
+  final candidates = <Object?>[];
+  void collect(Object? modalities) {
+    if (modalities is! List) return;
+    for (final modality in modalities) {
+      if (modality is! Map) continue;
+      candidates.add(modality);
+      collect(modality['endpoints']);
+    }
+  }
+
+  collect(item['output_modalities']);
+  collect(item['endpoints']);
+  for (final candidate in candidates) {
+    if (candidate is! Map) continue;
+    final params = candidate['supported_parameters'];
+    if (params is! Map) continue;
+    final voice = params['voice'];
+    if (voice is! Map) continue;
+    final values = voice['values'];
+    if (values is! List) continue;
+    final out = <String>[];
+    for (final value in values) {
+      final text = value.toString().trim();
+      if (text.isNotEmpty && !out.contains(text)) out.add(text);
+    }
+    if (out.isNotEmpty) return out;
+  }
+  return const [];
+}
+
 /// The known voice presets for a media model, matched by its provider
 /// [baseUrl] (may be null — e.g. "same as main connection") and [modelId],
 /// both case-insensitively:
@@ -152,8 +203,9 @@ const List<FaVoicePreset> _elevenLabsVoices = [
 /// - Gemini TTS: [baseUrl] contains `generativelanguage`, or [modelId]
 ///   contains both `gemini` and `tts` → the 30 Gemini voices, each with a
 ///   sample clip on Google's public CDN.
-/// - AIIN TTS (`aiin/aiin_tts`, `ain/ain_tts`, `ain/aiin_speech`) → `auto`
-///   plus the 15 BlueV3 speaker names.
+/// - AIIN TTS (`aiin/aiin_tts`, `ain/ain_tts`, `ain/aiin_speech`) → empty:
+///   its speaker enum is model-specific and comes from the endpoint's public
+///   `GET /audio/speech/models` catalog (no hardcoded voice list).
 /// - Kokoro: [modelId] contains `kokoro` → the 12 stock Kokoro voices.
 /// - OpenAI-compatible TTS: [modelId] contains `tts` → the 9 OpenAI voices.
 ///
@@ -169,12 +221,7 @@ List<FaVoicePreset> faVoicePresetsFor({
       (id.contains('gemini') && id.contains('tts'))) {
     return _geminiTtsVoices;
   }
-  if (id.contains('aiin_tts') ||
-      id.contains('ain_tts') ||
-      id.contains('aiin_speech') ||
-      id.contains('ain_speech')) {
-    return _aiinTtsVoices;
-  }
+  if (isAiinSpeechModelId(id)) return const [];
   if (id.contains('kokoro')) return _kokoroVoices;
   if (id.contains('eleven') || url.contains('eleven')) {
     return _elevenLabsVoices;

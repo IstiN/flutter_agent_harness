@@ -248,41 +248,30 @@ class VoiceChatSubagent {
     }
   }
 
-  /// End-of-call pass: flush the raw transcript, then ALWAYS compact the
-  /// child session (final conversation digest persists after the call).
+  /// End-of-call pass: flush the raw transcript, then ALWAYS append a final
+  /// conversation digest as a `branch_summary` record. The digest renders as
+  /// a summary card above the call; unlike classic compaction it does NOT
+  /// drop the raw transcript, so reopening the child session still shows
+  /// every past voice message.
   Future<void> compactOnClose() async {
     await flushSession();
     final session = _voiceSession;
     if (session == null) return;
     final model = agent.state.model;
-    final window = model.contextWindow;
-    if (window <= 0) return;
+    if (model.contextWindow <= 0) return;
     try {
-      await AutoCompactorFactory(
-        session: session,
-        state: agent.state,
-        window: window,
-        // Always produce a final digest even for a short call: a normal
-        // keepRecent floor would see a small transcript as "nothing to
-        // fold" and write no summary at all.
-        settings: const CompactionSettings(
-          enabled: true,
-          reserveTokens: 1024,
-          keepRecentTokens: 1,
-        ),
-        sources: AutoCompactorSources(
-          smolStream: agent.streamFunction,
-          smolModel: model,
-          mainStream: agent.streamFunction,
-          mainModel: model,
-        ),
-        hooks: const _SilentVoiceCompactionHooks(),
-        engine: service.appCompactionEngine,
-        force: true,
-      ).run();
-      AppLog.i('voice', 'end-of-call compaction finished id=$_voiceSessionId');
+      final messages = List<Message>.of(agent.state.messages);
+      if (messages.isEmpty) return;
+      final summary = await generateSummary(
+        messages,
+        summarize: streamFunctionSummarizer(agent.streamFunction, model),
+      );
+      if (summary.trim().isEmpty) return;
+      final leaf = await session.getLeafId();
+      await session.moveTo(leaf, summary: summary);
+      AppLog.i('voice', 'end-of-call digest finished id=$_voiceSessionId');
     } on Object catch (error) {
-      AppLog.i('voice', 'end-of-call compaction failed: $error');
+      AppLog.i('voice', 'end-of-call digest failed: $error');
     }
   }
 
@@ -665,8 +654,11 @@ Rules:
   pretend you sent/asked anything unless the tool actually ran.
 - The compact main-session context below is your window into what the user
   is working on; use it instead of saying you have no context.
-- Keep replies short, natural, and speakable: no markdown, no code blocks,
-  no long lists. You are being read aloud through TTS.
+- Keep replies short, natural, and speakable. NEVER use Markdown in voice
+  mode: no **bold**, no *italics*, no `code`, no bullet or numbered lists,
+  no headings, no links, no tables, no code blocks — plain spoken text
+  only. You are being read aloud through TTS; formatting is never spoken
+  and clutters the transcript.
 - Use natural linking words and connectors between thoughts in whatever
   language you speak (for example in English: "well", "look", "by the way",
   "so", "let's see", "you know", "I mean"; use the equivalent natural
@@ -699,31 +691,12 @@ Rules:
   works; never leave a long tool call in silence.
 - Keep using `send_to_main_agent` for heavy project work that should land in
   the main chat session; tell the user you passed it to the main agent.
+- Send the main agent ONE self-contained message per task. Do not send
+  repeated follow-up `agent_message`/`send_to_main_agent` calls while it is
+  working — each new mail steers/interrupts its in-flight request; wait for
+  its reply before sending another update.
 - Simple conversation, clarification, and short answers you handle directly.
 - The user is in a live voice call. If the user asks to end or hang up the
   call, include the exact marker [[END_VOICE_CALL]] in your reply and nothing
   else.
 ''';
-
-/// Silent compaction hooks for the end-of-call voice digest pass.
-class _SilentVoiceCompactionHooks implements AutoCompactorHooks {
-  const _SilentVoiceCompactionHooks();
-
-  @override
-  void onDelta(String delta) {}
-
-  @override
-  void onAttemptStart(String label, int attempt, Duration budget) {}
-
-  @override
-  void onPass(AutoCompactorPass pass) {}
-
-  @override
-  void onRetry(int attempt, int maxAttempts, Duration backoff, Object error) {}
-
-  @override
-  void onDone(int passes, int tokens, {String? reason}) {}
-
-  @override
-  void onBothRolesFailed(Object lastError) {}
-}

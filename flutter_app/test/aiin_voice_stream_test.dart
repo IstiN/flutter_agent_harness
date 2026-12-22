@@ -96,8 +96,7 @@ void main() {
     expect(aiinVoiceName('ru'), 'ru');
     expect(aiinVoiceName('en'), 'en');
     expect(aiinVoiceName('ru-RU'), 'ru');
-    expect(aiinVoiceName('alloy'), 'auto');
-    expect(aiinVoiceName('nova'), 'auto');
+    expect(aiinVoiceName('custom'), 'custom');
     expect(aiinVoiceName(null), 'auto');
 
     expect(aiinTtsModelFor('aiin/aiin_speech'), 'ain/ain_tts');
@@ -429,7 +428,7 @@ void main() {
     },
   );
 
-  test('liveChunks yields one playable WAV per AIIN PCM frame', () async {
+  test('liveChunks coalesces small AIIN PCM frames into a WAV batch', () async {
     final connector = (Uri uri, {Map<String, String>? headers}) async {
       return _FakeWs((ws, message) {
         final json = jsonDecode(message) as Map<String, dynamic>;
@@ -466,11 +465,12 @@ void main() {
     final chunks = await gateway
         .speakStream(text: 'Привет', liveChunks: true)
         .toList();
-    expect(chunks, hasLength(2));
-    for (final chunk in chunks) {
-      expect(String.fromCharCodes(chunk.sublist(0, 4)), 'RIFF');
-      expect(chunk.length, greaterThan(44));
-    }
+    // 48 + 96 bytes is far below the 144 KB batch threshold — one WAV,
+    // not one audioplayers setSource per server frame.
+    expect(chunks, hasLength(1));
+    final wav = chunks.single;
+    expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+    expect(wav.length, greaterThanOrEqualTo(44 + 48 + 96));
   });
 
   test(

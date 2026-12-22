@@ -1076,6 +1076,11 @@ class AgentService extends ChangeNotifier
     );
     _toolRegistry = stack.registry;
     agent = stack.agent;
+    // Surface provider-phase steering interrupts in the app log: a
+    // mid-stream voice/agent mail steering can cancel a zero-byte request
+    // (finalizeAssistant shows "Request was aborted" with 0 content blocks)
+    // and resubmit with the steering message — this line names that cause.
+    agent.onSteeringInterruptNotice = (line) => debugPrint('[Fa] $line');
     // GOAL #2394 (D6/E37): record tags on the wire only under the
     // structured engine; re-synced at every auto-compaction run.
     agent.recordTagsEnabled =

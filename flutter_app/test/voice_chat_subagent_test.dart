@@ -297,16 +297,31 @@ void main() {
     final reopened = await service.repo.open(child);
     final after = await reopened.getBranch();
     expect(after.length, greaterThanOrEqualTo(before.length));
-    // The end-of-call pass always leaves a compaction/digest record.
+    // The end-of-call pass always leaves a digest record, but it must not
+    // hide the raw conversation: reopening the call still shows it.
     expect(
-      after.any(
-        (record) =>
-            record.type == 'compact_checkpoint' ||
-            record.type == 'compaction' ||
-            record.type == 'custom',
-      ),
+      after.any((record) => record.type == 'branch_summary'),
       isTrue,
       reason: 'after=${after.map((r) => r.type).toList()}',
+    );
+    expect(
+      after.whereType<MessageRecord>().any(
+        (record) =>
+            record.message is UserMessage &&
+            (record.message as UserMessage).content.toString().contains(
+              'привет',
+            ),
+      ),
+      isTrue,
+    );
+    final rows = await reopened.buildChatTranscriptRows();
+    expect(
+      rows.any(
+        (row) =>
+            row.message is UserMessage &&
+            (row.message as UserMessage).content.toString().contains('привет'),
+      ),
+      isTrue,
     );
     sub.dispose();
   });
