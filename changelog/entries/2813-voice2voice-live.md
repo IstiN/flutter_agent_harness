@@ -421,3 +421,10 @@ issue: 2813
   skipped `play()`, leaving queued buffers unrendered and `drain` pending
   until the call was closed (70 s stall observed); `push` now restarts the
   engine/player when starved.
+- feat(voice): Grok-style session voice UX — the live voice bar stays lean
+  (no inline Voice/Speed fields); the gear opens a floating popover above
+  the bar with the Speed slider, a two-column scrollable voice-card grid
+  (selected card highlighted with check badge, per-voice sample preview
+  when published), a Language selector and compact Voice models / Reset
+  links. All values are session-scoped (`VoiceSessionSettings`), including
+  `auto` language override handling; goldens: `voice_live_voice_settings_popover`.

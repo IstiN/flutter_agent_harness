@@ -17,7 +17,7 @@ import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
-import 'package:flutter/material.dart' show Center, SizedBox;
+import 'package:flutter/material.dart' show Center, SizedBox, ValueKey;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -205,5 +205,59 @@ void main() {
       wrap: (child) => child,
     );
     await expectGolden(tester, 'voice_live_wave_arms');
+  });
+
+  testWidgets('voice settings popover — Grok-style session controls', (
+    tester,
+  ) async {
+    await pumpGolden(
+      tester,
+      Center(
+        child: SizedBox(
+          width: 560,
+          child: fa_ui.FaVoiceLiveOverlay(
+            state: VoiceTurnState.listening,
+            meterLevel: 0.65,
+            wavePhase: 0.3,
+            voicePresets: const [
+              fa_ui.FaVoicePreset(
+                id: 'maya',
+                label: 'Maya',
+                trait: 'Warm & friendly',
+              ),
+              fa_ui.FaVoicePreset(
+                id: 'atlas',
+                label: 'Atlas',
+                trait: 'Firm & reassuring',
+              ),
+              fa_ui.FaVoicePreset(
+                id: 'aurora',
+                label: 'Aurora',
+                trait: 'Serene & steady',
+              ),
+              fa_ui.FaVoicePreset(
+                id: 'castor',
+                label: 'Castor',
+                trait: 'Easygoing & real',
+              ),
+            ],
+            voice: 'atlas',
+            voiceSpeed: 1.6,
+            voiceLanguage: 'auto',
+            onChooseModels: () {},
+            onVoiceChanged: (_) {},
+            onVoiceSpeedChanged: (_) {},
+            onVoiceLanguageChanged: (_) {},
+            onResetVoiceSettings: () {},
+          ),
+        ),
+      ),
+      size: goldenSizeDesktop,
+      theme: buildFahTheme(),
+      wrap: (child) => child,
+    );
+    await tester.tap(find.byKey(const ValueKey('voice-live-models')));
+    await tester.pumpAndSettle();
+    await expectGolden(tester, 'voice_live_voice_settings_popover');
   });
 }

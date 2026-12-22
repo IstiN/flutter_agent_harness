@@ -12,6 +12,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show VoiceTurnState;
 
 import '../providers/voice_presets.dart';
+import 'fa_voice_settings_popover.dart';
 
 /// What a [FaVoiceLiveOverlay] header says for each [VoiceTurnState].
 String faVoiceLiveStateLabel(VoiceTurnState state) => switch (state) {
@@ -50,8 +51,10 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     this.voicePresets = const [],
     this.voice,
     this.voiceSpeed = 1.0,
+    this.voiceLanguage = 'auto',
     this.onVoiceChanged,
     this.onVoiceSpeedChanged,
+    this.onVoiceLanguageChanged,
     this.onResetVoiceSettings,
   });
 
@@ -126,9 +129,66 @@ class FaVoiceLiveOverlay extends StatelessWidget {
   /// Saves the picked speed as THIS session's override.
   final ValueChanged<double>? onVoiceSpeedChanged;
 
+  /// Currently effective language hint for this session (`auto` default).
+  final String voiceLanguage;
+
+  /// Saves the picked language as THIS session's override.
+  final ValueChanged<String>? onVoiceLanguageChanged;
+
   /// Clears this session's voice overrides (back to global defaults). Null
   /// hides the reset affordance (no session override active).
   final VoidCallback? onResetVoiceSettings;
+
+  @override
+  Widget build(BuildContext context) => _FaVoiceLiveOverlayBody(overlay: this);
+}
+
+class _FaVoiceLiveOverlayBody extends StatefulWidget {
+  const _FaVoiceLiveOverlayBody({required this.overlay});
+
+  final FaVoiceLiveOverlay overlay;
+
+  @override
+  State<_FaVoiceLiveOverlayBody> createState() =>
+      _FaVoiceLiveOverlayBodyState();
+}
+
+class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
+  FaVoiceLiveOverlay get _o => widget.overlay;
+
+  VoiceTurnState get state => _o.state;
+  String get transcript => _o.transcript;
+  String get assistantText => _o.assistantText;
+  String? get error => _o.error;
+  double get meterLevel => _o.meterLevel;
+  double get wavePhase => _o.wavePhase;
+  bool get muted => _o.muted;
+  VoidCallback? get onClose => _o.onClose;
+  VoidCallback? get onMicTap => _o.onMicTap;
+  VoidCallback? get onMute => _o.onMute;
+  VoidCallback? get onChooseAsrModel => _o.onChooseAsrModel;
+  VoidCallback? get onChooseTtsModel => _o.onChooseTtsModel;
+  VoidCallback? get onChooseModels => _o.onChooseModels;
+  bool get needsAsrModel => _o.needsAsrModel;
+  bool get needsTtsModel => _o.needsTtsModel;
+  bool get compact => _o.compact;
+  Duration get elapsed => _o.elapsed;
+  List<FaVoicePreset> get voicePresets => _o.voicePresets;
+  String? get voice => _o.voice;
+  double get voiceSpeed => _o.voiceSpeed;
+  String get voiceLanguage => _o.voiceLanguage;
+  ValueChanged<String>? get onVoiceChanged => _o.onVoiceChanged;
+  ValueChanged<double>? get onVoiceSpeedChanged => _o.onVoiceSpeedChanged;
+  ValueChanged<String>? get onVoiceLanguageChanged => _o.onVoiceLanguageChanged;
+  VoidCallback? get onResetVoiceSettings => _o.onResetVoiceSettings;
+
+  bool _showSettings = false;
+
+  bool get _hasVoiceSettings =>
+      voicePresets.isNotEmpty ||
+      onVoiceChanged != null ||
+      onVoiceSpeedChanged != null ||
+      onVoiceLanguageChanged != null;
 
   @override
   Widget build(BuildContext context) {
@@ -138,295 +198,281 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     final active =
         !setupNeeded &&
         (state == VoiceTurnState.listening || state == VoiceTurnState.speaking);
-    return Semantics(
-      label: 'Voice live session',
-      child: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                scheme.surfaceContainerHighest.withValues(alpha: 0.96),
-                scheme.primaryContainer.withValues(alpha: 0.92),
-              ],
-            ),
-            border: Border.all(
-              color: active
-                  ? scheme.primary.withValues(alpha: 0.7)
-                  : scheme.outlineVariant,
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.primary.withValues(alpha: active ? 0.28 : 0.10),
-                blurRadius: active ? 28 : 16,
-                spreadRadius: active ? 2 : 0,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!compact && _showSettings) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: FaVoiceSettingsPopover(
+                  presets: voicePresets,
+                  voice: voice,
+                  voiceSpeed: voiceSpeed,
+                  voiceLanguage: voiceLanguage,
+                  onVoiceChanged: onVoiceChanged,
+                  onVoiceSpeedChanged: onVoiceSpeedChanged,
+                  onVoiceLanguageChanged: onVoiceLanguageChanged,
+                  onReset: onResetVoiceSettings,
+                  onOpenModels: onChooseModels == null
+                      ? null
+                      : () {
+                          setState(() => _showSettings = false);
+                          onChooseModels!();
+                        },
+                ),
               ),
-            ],
+            ),
           ),
-          padding: EdgeInsets.all(compact ? 12 : 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const FaAiAvatar(size: 26),
-                  const SizedBox(width: 8),
-                  _LivePill(active: active, theme: theme),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      setupNeeded
-                          ? 'Choose voice models'
-                          : faVoiceLiveStateLabel(state),
-                      key: const ValueKey('voice-live-state'),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
+        ],
+        Semantics(
+          label: 'Voice live session',
+          child: Material(
+            type: MaterialType.transparency,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    scheme.surfaceContainerHighest.withValues(alpha: 0.96),
+                    scheme.primaryContainer.withValues(alpha: 0.92),
+                  ],
+                ),
+                border: Border.all(
+                  color: active
+                      ? scheme.primary.withValues(alpha: 0.7)
+                      : scheme.outlineVariant,
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: scheme.primary.withValues(
+                      alpha: active ? 0.28 : 0.10,
                     ),
+                    blurRadius: active ? 28 : 16,
+                    spreadRadius: active ? 2 : 0,
                   ),
-                  Text(
-                    _formatElapsed(elapsed),
-                    key: const ValueKey('voice-live-duration'),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  if (onChooseModels != null)
-                    IconButton(
-                      tooltip: 'Voice chat settings',
-                      key: const ValueKey('voice-live-models'),
-                      onPressed: onChooseModels,
-                      icon: const Icon(Icons.settings_outlined, size: 20),
-                    ),
-                  if (onMute != null)
-                    IconButton(
-                      tooltip: muted ? 'Unmute' : 'Mute',
-                      key: const ValueKey('voice-live-mute'),
-                      onPressed: onMute,
-                      icon: Icon(
-                        muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                        size: 20,
-                      ),
-                    ),
-                  if (onClose != null)
-                    IconButton(
-                      tooltip: 'End voice chat',
-                      key: const ValueKey('voice-live-close'),
-                      onPressed: onClose,
-                      icon: Icon(
-                        Icons.call_end_rounded,
-                        size: 20,
-                        color: scheme.error,
-                      ),
-                    ),
                 ],
               ),
-              if (!compact) ...[
-                const SizedBox(height: 8),
-                if (setupNeeded)
-                  _VoiceSetupCard(
-                    theme: theme,
-                    needsAsrModel: needsAsrModel,
-                    needsTtsModel: needsTtsModel,
-                    onChooseAsrModel: onChooseAsrModel,
-                    onChooseTtsModel: onChooseTtsModel,
-                  )
-                else
+              padding: EdgeInsets.all(compact ? 12 : 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Row(
                     children: [
+                      const FaAiAvatar(size: 26),
+                      const SizedBox(width: 8),
+                      _LivePill(active: active, theme: theme),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: CustomPaint(
-                          key: const ValueKey('voice-live-waveform'),
-                          size: const Size(double.infinity, 48),
-                          painter: FaVoiceWaveformPainter(
-                            level: meterLevel.clamp(0.0, 1.0),
-                            phase: wavePhase,
-                            color: active ? scheme.primary : scheme.outline,
+                        child: Text(
+                          setupNeeded
+                              ? 'Choose voice models'
+                              : faVoiceLiveStateLabel(state),
+                          key: const ValueKey('voice-live-state'),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: scheme.onSurface,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                      if (onMicTap != null) ...[
-                        const SizedBox(width: 10),
-                        Semantics(
-                          button: true,
-                          label: 'Voice input',
-                          child: InkWell(
-                            key: const ValueKey('voice-live-mic'),
-                            customBorder: const CircleBorder(),
-                            onTap: onMicTap,
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: active
-                                    ? scheme.primary
-                                    : scheme.surfaceContainerHighest,
-                                border: Border.all(
-                                  color: scheme.primary.withValues(alpha: 0.55),
-                                  width: 2,
-                                ),
-                              ),
-                              child: Icon(
-                                muted
-                                    ? Icons.mic_off_rounded
-                                    : Icons.mic_rounded,
-                                size: 20,
-                                color: active
-                                    ? scheme.onPrimary
-                                    : scheme.onSurfaceVariant,
+                      Text(
+                        _formatElapsed(elapsed),
+                        key: const ValueKey('voice-live-duration'),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      if (onChooseModels != null || _hasVoiceSettings)
+                        IconButton(
+                          tooltip: 'Voice chat settings',
+                          key: const ValueKey('voice-live-models'),
+                          onPressed: () {
+                            if (_hasVoiceSettings && !compact) {
+                              setState(() => _showSettings = !_showSettings);
+                            } else {
+                              onChooseModels?.call();
+                            }
+                          },
+                          icon: Icon(
+                            _showSettings
+                                ? Icons.tune_rounded
+                                : Icons.settings_outlined,
+                            size: 20,
+                          ),
+                        ),
+                      if (onMute != null)
+                        IconButton(
+                          tooltip: muted ? 'Unmute' : 'Mute',
+                          key: const ValueKey('voice-live-mute'),
+                          onPressed: onMute,
+                          icon: Icon(
+                            muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                            size: 20,
+                          ),
+                        ),
+                      if (onClose != null)
+                        IconButton(
+                          tooltip: 'End voice chat',
+                          key: const ValueKey('voice-live-close'),
+                          onPressed: onClose,
+                          icon: Icon(
+                            Icons.call_end_rounded,
+                            size: 20,
+                            color: scheme.error,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(height: 8),
+                    if (setupNeeded)
+                      _VoiceSetupCard(
+                        theme: theme,
+                        needsAsrModel: needsAsrModel,
+                        needsTtsModel: needsTtsModel,
+                        onChooseAsrModel: onChooseAsrModel,
+                        onChooseTtsModel: onChooseTtsModel,
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CustomPaint(
+                              key: const ValueKey('voice-live-waveform'),
+                              size: const Size(double.infinity, 48),
+                              painter: FaVoiceWaveformPainter(
+                                level: meterLevel.clamp(0.0, 1.0),
+                                phase: wavePhase,
+                                color: active ? scheme.primary : scheme.outline,
                               ),
                             ),
                           ),
+                          if (onMicTap != null) ...[
+                            const SizedBox(width: 10),
+                            Semantics(
+                              button: true,
+                              label: 'Voice input',
+                              child: InkWell(
+                                key: const ValueKey('voice-live-mic'),
+                                customBorder: const CircleBorder(),
+                                onTap: onMicTap,
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: active
+                                        ? scheme.primary
+                                        : scheme.surfaceContainerHighest,
+                                    border: Border.all(
+                                      color: scheme.primary.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    muted
+                                        ? Icons.mic_off_rounded
+                                        : Icons.mic_rounded,
+                                    size: 20,
+                                    color: active
+                                        ? scheme.onPrimary
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                  ],
+                  if (transcript.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _TranscriptChip(
+                      key: const ValueKey('voice-live-transcript'),
+                      text: transcript.trim(),
+                      theme: theme,
+                    ),
+                  ],
+                  if (assistantText.trim().isNotEmpty && !compact) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      assistantText.trim(),
+                      key: const ValueKey('voice-live-answer'),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurface,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                  if (error != null && error!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: scheme.error.withValues(alpha: 0.35),
                         ),
-                      ],
-                    ],
-                  ),
-              ],
-              if (!compact &&
-                  voicePresets.isNotEmpty &&
-                  onVoiceChanged != null) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Text(
-                      'Voice',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FaVoicePresetPicker(
-                        key: const ValueKey('voice-live-voice-picker'),
-                        presets: voicePresets,
-                        value: voice,
-                        onChanged: onVoiceChanged!,
-                      ),
-                    ),
-                    if (onResetVoiceSettings != null)
-                      IconButton(
-                        tooltip: 'Use global voice defaults',
-                        key: const ValueKey('voice-live-voice-reset'),
-                        onPressed: onResetVoiceSettings,
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                      ),
-                  ],
-                ),
-              ],
-              if (!compact && onVoiceSpeedChanged != null) ...[
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Text(
-                      'Speed',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        key: const ValueKey('voice-live-voice-speed'),
-                        value: voiceSpeed.clamp(0.5, 2.0),
-                        min: 0.5,
-                        max: 2.0,
-                        divisions: 30,
-                        onChanged: onVoiceSpeedChanged,
-                      ),
-                    ),
-                    Text(
-                      '${voiceSpeed.clamp(0.5, 2.0).toStringAsFixed(1)}x',
-                      key: const ValueKey('voice-live-voice-speed-value'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              if (transcript.trim().isNotEmpty) ...[
-                const SizedBox(height: 10),
-                _TranscriptChip(
-                  key: const ValueKey('voice-live-transcript'),
-                  text: transcript.trim(),
-                  theme: theme,
-                ),
-              ],
-              if (assistantText.trim().isNotEmpty && !compact) ...[
-                const SizedBox(height: 8),
-                Text(
-                  assistantText.trim(),
-                  key: const ValueKey('voice-live-answer'),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurface,
-                    height: 1.25,
-                  ),
-                ),
-              ],
-              if (error != null && error!.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: scheme.error.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 18,
-                        color: scheme.error,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          error!,
-                          key: const ValueKey('voice-live-error'),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onErrorContainer,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 18,
+                            color: scheme.error,
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              error!,
+                              key: const ValueKey('voice-live-error'),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              ],
-              if (!compact) ...[
-                const SizedBox(height: 8),
-                Text(
-                  setupNeeded
-                      ? 'Choose ASR and TTS models to go live — voice is '
-                            'steered into the active chat session'
-                      : 'Voice chat subagent is listening — heavy tasks go '
-                            'to the main agent',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ],
+                    ),
+                  ],
+                  if (!compact) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      setupNeeded
+                          ? 'Choose ASR and TTS models to go live — voice is '
+                                'steered into the active chat session'
+                          : 'Voice chat subagent is listening — heavy tasks go '
+                                'to the main agent',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -613,6 +613,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   : ttsSlot?.voice;
               final effectiveSpeed =
                   sessionSettings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
+              final sessionLanguage = sessionSettings?.voiceLanguage;
+              final globalLanguage = ttsSlot?.voiceLanguage;
+              final effectiveLanguage =
+                  (sessionLanguage != null && sessionLanguage.isNotEmpty)
+                  ? sessionLanguage
+                  : (globalLanguage != null && globalLanguage.isNotEmpty)
+                  ? globalLanguage
+                  : 'auto';
               final editable = store != null && sessionId != null;
               return fa_ui.FaVoiceLiveOverlay(
                 state: _voiceLive.state,
@@ -637,6 +645,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 voicePresets: _voicePresets,
                 voice: effectiveVoice,
                 voiceSpeed: effectiveSpeed,
+                voiceLanguage: effectiveLanguage,
                 onVoiceChanged: editable && _voicePresets.isNotEmpty
                     ? (voice) {
                         final current =
@@ -659,6 +668,19 @@ class _ChatScreenState extends State<ChatScreen> {
                           store.setVoiceSessionSettings(
                             sessionId,
                             current.copyWith(voiceSpeed: speed),
+                          ),
+                        );
+                      }
+                    : null,
+                onVoiceLanguageChanged: editable
+                    ? (language) {
+                        final current =
+                            store.voiceSessionSettings(sessionId) ??
+                            const fa_ui.VoiceSessionSettings();
+                        unawaited(
+                          store.setVoiceSessionSettings(
+                            sessionId,
+                            current.copyWith(voiceLanguage: language),
                           ),
                         );
                       }

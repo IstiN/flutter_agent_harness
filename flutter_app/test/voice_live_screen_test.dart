@@ -233,19 +233,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('voice-live-toggle')));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('voice-live-voice-picker')),
-        findsOneWidget,
-      );
+      // Voice/speed are hidden behind the gear popover (Grok-style bar).
       expect(
         find.byKey(const ValueKey('voice-live-voice-speed')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('voice-live-models')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('voice-live-voice-settings')),
         findsOneWidget,
       );
-      final picker = tester.widget<fa_ui.FaVoicePresetPicker>(
-        find.byKey(const ValueKey('voice-live-voice-picker')),
-      );
-      expect(picker.value, 'af_heart');
-      picker.onChanged('af_bella');
+      await tester.tap(find.byKey(const ValueKey('voice-live-voice-af_bella')));
       await tester.pump();
       expect(store.voiceSessionSettings('fake-session')!.voice, 'af_bella');
       tester

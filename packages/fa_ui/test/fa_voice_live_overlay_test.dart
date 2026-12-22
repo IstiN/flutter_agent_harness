@@ -111,33 +111,41 @@ void main() {
     expect(models, 1);
   });
 
-  testWidgets('per-session voice and speed controls emit callbacks', (
+  testWidgets('per-session voice and speed controls live in the gear popover', (
     tester,
   ) async {
     var pickedVoice = '';
     var pickedSpeed = 0.0;
+    var pickedLanguage = '';
     var reset = 0;
     await tester.pumpWidget(
       _host(
         FaVoiceLiveOverlay(
           state: VoiceTurnState.listening,
           voicePresets: const [
-            FaVoicePreset(id: 'auto', label: 'Auto'),
-            FaVoicePreset(id: 'maya', label: 'Maya'),
+            FaVoicePreset(id: 'auto', label: 'Auto', trait: 'Automatic'),
+            FaVoicePreset(id: 'maya', label: 'Maya', trait: 'Warm & friendly'),
           ],
           voice: 'auto',
           voiceSpeed: 1.0,
+          voiceLanguage: 'auto',
+          onChooseModels: () {},
           onVoiceChanged: (voice) => pickedVoice = voice,
           onVoiceSpeedChanged: (speed) => pickedSpeed = speed,
+          onVoiceLanguageChanged: (language) => pickedLanguage = language,
           onResetVoiceSettings: () => reset++,
         ),
       ),
     );
-    final picker = tester.widget<FaVoicePresetPicker>(
-      find.byKey(const ValueKey('voice-live-voice-picker')),
+    // Nothing inline: the bar stays lean until the gear opens the popover.
+    expect(find.byKey(const ValueKey('voice-live-voice-speed')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('voice-live-models')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('voice-live-voice-settings')),
+      findsOneWidget,
     );
-    expect(picker.value, 'auto');
-    picker.onChanged('maya');
+    await tester.tap(find.byKey(const ValueKey('voice-live-voice-maya')));
     expect(pickedVoice, 'maya');
     final slider = tester.widget<Slider>(
       find.byKey(const ValueKey('voice-live-voice-speed')),
@@ -145,6 +153,11 @@ void main() {
     slider.onChanged!(1.5);
     expect(pickedSpeed, 1.5);
     expect(find.text('1.0x'), findsOneWidget);
+    final language = tester.widget<DropdownButton<String>>(
+      find.byKey(const ValueKey('voice-live-voice-language')),
+    );
+    language.onChanged!('ru');
+    expect(pickedLanguage, 'ru');
     await tester.tap(find.byKey(const ValueKey('voice-live-voice-reset')));
     expect(reset, 1);
   });

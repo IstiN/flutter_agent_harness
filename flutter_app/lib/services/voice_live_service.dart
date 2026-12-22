@@ -749,7 +749,7 @@ class VoiceLiveService extends ChangeNotifier {
   ) {
     final sessionLanguage = sessionVoice?.voiceLanguage;
     if (sessionLanguage != null && sessionLanguage.isNotEmpty) {
-      return sessionLanguage;
+      return sessionLanguage.toLowerCase() == 'auto' ? null : sessionLanguage;
     }
     final globalLanguage = globalSlot?.voiceLanguage;
     if (globalLanguage == null || globalLanguage.isEmpty) return null;
