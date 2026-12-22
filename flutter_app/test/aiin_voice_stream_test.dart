@@ -402,17 +402,20 @@ void main() {
         });
         return socket;
       };
+      final partials = <String>[];
       final session = await AiinRealtimeStSession.connect(
         baseUrl: 'https://api.aiin.by/v1',
         apiKey: 'test-key',
         language: 'ru',
         modelId: 'aiin/aiin_transcribe',
         connector: connector,
+        onPartial: partials.add,
       );
       session.addPcm(Uint8List.fromList(List<int>.filled(4096, 3)));
       session.addPcm(Uint8List.fromList(List<int>.filled(100, 4)));
       final text = await session.finish();
       expect(text, 'готово');
+      expect(partials, ['гото']);
       expect(seenUri!.queryParameters['audio_format'], 'pcm_16000');
       expect(seenUri!.queryParameters['language_code'], 'ru');
       final messages = socket.added

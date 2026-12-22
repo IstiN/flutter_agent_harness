@@ -442,11 +442,17 @@ Future<String> aiinTranscribeStream({
 /// transcripts and [finish] commits the last chunk and waits for the
 /// committed transcript.
 final class AiinRealtimeStSession {
-  AiinRealtimeStSession._(this._connection, this._timeout, this._watch);
+  AiinRealtimeStSession._(
+    this._connection,
+    this._timeout,
+    this._watch,
+    this._onPartial,
+  );
 
   final AiinWsConnection _connection;
   final Duration _timeout;
   final Stopwatch _watch;
+  final void Function(String partial)? _onPartial;
   late final StreamSubscription<dynamic> _sub;
   final Completer<String> _done = Completer<String>();
   final List<int> _pending = <int>[];
@@ -464,6 +470,7 @@ final class AiinRealtimeStSession {
     String? modelId,
     AiinWsConnector? connector,
     Duration timeout = const Duration(seconds: 45),
+    void Function(String partial)? onPartial,
   }) async {
     final lang = (language ?? '').trim();
     final uri = _aiinWsUri(
@@ -487,7 +494,12 @@ final class AiinRealtimeStSession {
       headers: _aiinAuthHeaders(apiKey),
     );
     debugPrint('[voice] AIIN STT live connected host=${uri.host}');
-    final session = AiinRealtimeStSession._(connection, timeout, watch);
+    final session = AiinRealtimeStSession._(
+      connection,
+      timeout,
+      watch,
+      onPartial,
+    );
     session._sub = connection.stream.listen(
       session._onFrame,
       onError: (Object error, StackTrace stack) {
@@ -542,6 +554,7 @@ final class AiinRealtimeStSession {
       if (text != null) {
         _partial = text;
         debugPrint('[voice] AIIN STT live partial="$text"');
+        _onPartial?.call(text);
       }
       return;
     }

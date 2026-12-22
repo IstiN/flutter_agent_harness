@@ -248,3 +248,10 @@ issue: 2813
   platforms). Live TTS (`speakStream(liveChunks: true)` for the voice path)
   yields one playable WAV per AIIN PCM frame immediately instead of buffering
   the whole sentence until `audio.done`; frame logs include `at_ms`.
+- feat(voice): Handy-style 32 ms live STT framing — `AiinRealtimeStSession`
+  sends 1024-byte PCM16 chunks (512 samples = 32 ms, matching Handy's
+  default Silero VAD frame; Earshot uses 16 ms) with a 20 ms file poll so
+  chunks stream at audio cadence; AIIN `partial_transcript` is surfaced live
+  in the voice overlay transcript chip via `onPartial` → `_onLivePartial`
+  (cleared when a new recording starts), then replaced by the committed
+  transcript on stop.

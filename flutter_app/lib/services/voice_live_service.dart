@@ -274,6 +274,7 @@ class VoiceLiveService extends ChangeNotifier {
       _ownedVoiceSubagent?.prepareTurnContext();
       _recording = true;
       _recordingWatch = Stopwatch()..start();
+      _transcript = '';
       _error = null;
       _state = VoiceTurnState.listening;
       _pauseDetector.reset();
@@ -294,7 +295,7 @@ class VoiceLiveService extends ChangeNotifier {
     final stt = _session?.stt;
     if (asr is! AsrLivePcmSource || stt is! _GatewayVoiceStt) return;
     try {
-      final realtime = await stt.startStreaming();
+      final realtime = await stt.startStreaming(onPartial: _onLivePartial);
       if (realtime == null) return;
       if (!_recording) {
         await realtime.cancel();
@@ -317,6 +318,13 @@ class VoiceLiveService extends ChangeNotifier {
       debugPrint('[voice] AIN STT live start failed: $error');
       await _cancelLiveStt();
     }
+  }
+
+  void _onLivePartial(String partial) {
+    if (!_active || !_recording) return;
+    _transcript = partial;
+    notifyListeners();
+    debugPrint('[voice] live transcript partial="$partial"');
   }
 
   Future<void> _cancelLiveStt() async {
@@ -748,7 +756,9 @@ final class _GatewayVoiceStt implements VoiceSttClient {
   /// Starts the live realtime STT WebSocket when the transcription slot is
   /// configured for the AIIN streaming protocol; null keeps the turn-based
   /// post-stop path.
-  Future<AiinRealtimeStSession?> startStreaming() async {
+  Future<AiinRealtimeStSession?> startStreaming({
+    void Function(String partial)? onPartial,
+  }) async {
     final transcriber = await service.resolveAsrTranscriber();
     if (transcriber is! WhisperTranscriber) return null;
     final config = transcriber.config;
@@ -774,6 +784,7 @@ final class _GatewayVoiceStt implements VoiceSttClient {
       language: language,
       modelId: config.modelId,
       connector: transcriber.ainWsConnector,
+      onPartial: onPartial,
     );
   }
 
