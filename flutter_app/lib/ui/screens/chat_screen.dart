@@ -247,6 +247,9 @@ class _ChatScreenState extends State<ChatScreen> {
   late final fa_ui.FaChatSpeech _chatSpeech;
   late VoiceLiveService _voiceLive;
   String? _voiceBoundSessionId;
+  List<fa_ui.FaVoicePreset> _voicePresets = const [];
+  String? _voicePresetsKey;
+  String? _voicePresetsPendingKey;
 
   @override
   void initState() {
@@ -257,6 +260,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _voiceBoundSessionId = widget.manager.activeId;
     widget.manager.addListener(_onManagerChanged);
     widget.service.chatImageNotice.addListener(_onImageNoticeChanged);
+    widget.service.mediaModelsStore?.addListener(_onMediaModelsChanged);
+    _syncVoicePresets();
     _installAppLauncher();
     _installDynamicHosts();
     _installSpeech();
@@ -288,6 +293,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     widget.manager.removeListener(_onManagerChanged);
     widget.service.chatImageNotice.removeListener(_onImageNoticeChanged);
+    widget.service.mediaModelsStore?.removeListener(_onMediaModelsChanged);
     _uninstallAppLauncher();
     _uninstallDynamicHosts();
     _uninstallSpeech();
@@ -300,6 +306,50 @@ class _ChatScreenState extends State<ChatScreen> {
   // user dismisses it.
   void _onImageNoticeChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _onMediaModelsChanged() {
+    _syncVoicePresets();
+    if (mounted) setState(() {});
+  }
+
+  /// Loads the global TTS slot's voice catalog for the per-session overlay
+  /// controls (local presets synchronously; AIIN catalog asynchronously).
+  void _syncVoicePresets() {
+    final slot = widget.service.mediaModelsStore?.overrideFor(
+      fa_ui.MediaSlot.audioTts,
+    );
+    if (slot == null || slot.useMainConnection || slot.unsupported) {
+      _voicePresetsKey = null;
+      _voicePresets = const [];
+      return;
+    }
+    final baseUrl = slot.baseUrl.isEmpty
+        ? widget.service.activeBaseUrl
+        : slot.baseUrl;
+    final key = '$baseUrl|${slot.modelId}';
+    if (_voicePresetsKey == key) return;
+    _voicePresetsKey = key;
+    final local = fa_ui.faVoicePresetsFor(
+      baseUrl: baseUrl,
+      modelId: slot.modelId,
+    );
+    if (local.isNotEmpty) {
+      _voicePresets = local;
+      return;
+    }
+    _voicePresets = const [];
+    if (!fa_ui.isAiinSpeechModelId(slot.modelId)) return;
+    _voicePresetsPendingKey = key;
+    unawaited(
+      fa_ui
+          .faFetchAiinVoicePresets(baseUrl: baseUrl, modelId: slot.modelId)
+          .then((presets) {
+            if (!mounted || _voicePresetsPendingKey != key) return;
+            _voicePresetsPendingKey = null;
+            setState(() => _voicePresets = presets);
+          }),
+    );
   }
 
   /// The docked image-drop chip for the CURRENT notice, or null.
@@ -515,6 +565,8 @@ class _ChatScreenState extends State<ChatScreen> {
       lastConnectionStore: widget.lastConnectionStore,
     );
     if (!mounted) return;
+    _syncVoicePresets();
+    setState(() {});
     await _voiceLive.refreshModelSetup();
   }
 
@@ -532,7 +584,95 @@ class _ChatScreenState extends State<ChatScreen> {
       dialogMaxWidth: 840,
     );
     if (!mounted) return;
+    _syncVoicePresets();
+    setState(() {});
     await _voiceLive.refreshModelSetup();
+  }
+
+  /// The live overlay with THIS session's voice controls: the voice picker
+  /// and speed slider write `VoiceSessionSettings` for the session directly
+  /// (session overrides apply live; global TTS settings stay the defaults).
+  Widget _buildVoiceLiveOverlay() {
+    final service = widget.service;
+    final store = service.mediaModelsStore;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListenableBuilder(
+            listenable: store ?? _voiceLive,
+            builder: (context, _) {
+              final sessionId = service.sessionId;
+              final ttsSlot = store?.overrideFor(fa_ui.MediaSlot.audioTts);
+              final sessionSettings = store?.voiceSessionSettings(sessionId);
+              final sessionVoice = sessionSettings?.voice;
+              final effectiveVoice =
+                  (sessionVoice != null && sessionVoice.isNotEmpty)
+                  ? sessionVoice
+                  : ttsSlot?.voice;
+              final effectiveSpeed =
+                  sessionSettings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
+              final editable = store != null && sessionId != null;
+              return fa_ui.FaVoiceLiveOverlay(
+                state: _voiceLive.state,
+                transcript: _voiceLive.transcript,
+                assistantText: _voiceLive.assistantText,
+                error: _voiceLive.error,
+                muted: _voiceLive.muted,
+                meterLevel: _voiceLive.meterLevel,
+                elapsed: _voiceLive.callElapsed,
+                needsAsrModel: _voiceLive.needsAsrModel,
+                needsTtsModel: _voiceLive.needsTtsModel,
+                onClose: () => unawaited(_voiceLive.stop()),
+                onMicTap: () => unawaited(_voiceLive.onMicTap()),
+                onMute: _voiceLive.toggleMute,
+                onChooseAsrModel: () => unawaited(
+                  _openVoiceSlotSettings(fa_ui.MediaSlot.transcription),
+                ),
+                onChooseTtsModel: () =>
+                    unawaited(_openVoiceSlotSettings(fa_ui.MediaSlot.audioTts)),
+                onChooseModels: () => unawaited(_openVoiceModelsSettings()),
+                voicePresets: _voicePresets,
+                voice: effectiveVoice,
+                voiceSpeed: effectiveSpeed,
+                onVoiceChanged: editable && _voicePresets.isNotEmpty
+                    ? (voice) {
+                        final current =
+                            store.voiceSessionSettings(sessionId) ??
+                            const fa_ui.VoiceSessionSettings();
+                        unawaited(
+                          store.setVoiceSessionSettings(
+                            sessionId,
+                            current.copyWith(voice: voice),
+                          ),
+                        );
+                      }
+                    : null,
+                onVoiceSpeedChanged: editable
+                    ? (speed) {
+                        final current =
+                            store.voiceSessionSettings(sessionId) ??
+                            const fa_ui.VoiceSessionSettings();
+                        unawaited(
+                          store.setVoiceSessionSettings(
+                            sessionId,
+                            current.copyWith(voiceSpeed: speed),
+                          ),
+                        );
+                      }
+                    : null,
+                onResetVoiceSettings: editable && sessionSettings != null
+                    ? () => unawaited(
+                        store.setVoiceSessionSettings(sessionId, null),
+                      )
+                    : null,
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -570,39 +710,7 @@ class _ChatScreenState extends State<ChatScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.inputHeader != null) widget.inputHeader!,
-                if (_voiceLive.isActive)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
-                        child: fa_ui.FaVoiceLiveOverlay(
-                          state: _voiceLive.state,
-                          transcript: _voiceLive.transcript,
-                          assistantText: _voiceLive.assistantText,
-                          error: _voiceLive.error,
-                          muted: _voiceLive.muted,
-                          meterLevel: _voiceLive.meterLevel,
-                          elapsed: _voiceLive.callElapsed,
-                          needsAsrModel: _voiceLive.needsAsrModel,
-                          needsTtsModel: _voiceLive.needsTtsModel,
-                          onClose: () => unawaited(_voiceLive.stop()),
-                          onMicTap: () => unawaited(_voiceLive.onMicTap()),
-                          onMute: _voiceLive.toggleMute,
-                          onChooseAsrModel: () => unawaited(
-                            _openVoiceSlotSettings(
-                              fa_ui.MediaSlot.transcription,
-                            ),
-                          ),
-                          onChooseTtsModel: () => unawaited(
-                            _openVoiceSlotSettings(fa_ui.MediaSlot.audioTts),
-                          ),
-                          onChooseModels: () =>
-                              unawaited(_openVoiceModelsSettings()),
-                        ),
-                      ),
-                    ),
-                  ),
+                if (_voiceLive.isActive) _buildVoiceLiveOverlay(),
               ],
             ),
             settingsBuilder: (_) => SettingsScreen(

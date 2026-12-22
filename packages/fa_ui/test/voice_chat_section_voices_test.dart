@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
-    'voice chat section loads AIIN voices and stores per-session pick',
+    'voice chat section shows the AIIN voice catalog outside any session control',
     (tester) async {
       final store = MediaModelsStore.inMemory();
       await store.setOverride(
@@ -21,7 +21,6 @@ void main() {
           home: Scaffold(
             body: VoiceChatSection(
               mediaStore: store,
-              sessionId: 'sess-1',
               voicePresetsFetcher:
                   ({required baseUrl, required modelId}) async => const [
                     FaVoicePreset(id: 'auto', label: 'Auto'),
@@ -33,20 +32,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('voice-card-maya')), findsOneWidget);
-      expect(find.text('This voice agent (session)'), findsOneWidget);
-      expect(store.voiceSessionSettings('sess-1'), isNull);
-
-      final picker = tester.widget<FaVoicePresetPicker>(
-        find.byKey(const ValueKey('voice-session-picker')),
-      );
-      picker.onChanged('maya');
-      await tester.pumpAndSettle();
-      expect(store.voiceSessionSettings('sess-1')!.voice, 'maya');
-      expect(find.text('Use global defaults'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('voice-session-reset')));
-      await tester.pumpAndSettle();
-      expect(store.voiceSessionSettings('sess-1'), isNull);
+      // Per-session voice controls live in the session's voice overlay, never
+      // in the shared settings page.
+      expect(find.text('This voice agent (session)'), findsNothing);
+      expect(find.byKey(const ValueKey('voice-session-picker')), findsNothing);
     },
   );
 }

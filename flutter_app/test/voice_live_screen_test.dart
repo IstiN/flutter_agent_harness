@@ -69,7 +69,10 @@ final class _FakeChat implements VoiceChatBridge {
   void steerUserText(String text) {}
 }
 
-AgentService _fakeService(ExecutionEnv env) => AgentService(
+AgentService _fakeService(
+  ExecutionEnv env, {
+  fa_ui.MediaModelsStore? mediaModelsStore,
+}) => AgentService(
   agent: Agent(
     model: Model(
       id: 'test-model',
@@ -100,6 +103,7 @@ AgentService _fakeService(ExecutionEnv env) => AgentService(
   watchExternalSessions: false,
   env: env,
   sessionsRoot: '/sessions',
+  mediaModelsStore: mediaModelsStore,
   config: AgentConfig(
     providerKind: 'test',
     modelId: 'test-model',
@@ -185,6 +189,77 @@ void main() {
       expect(find.text('Choose ASR model'), findsOneWidget);
       expect(find.text('Choose TTS model'), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-live-waveform')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    "overlay voice and speed controls write this session's overrides",
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1400, 900);
+      addTearDown(tester.view.reset);
+      final env = MemoryExecutionEnv();
+      final store = fa_ui.MediaModelsStore.inMemory();
+      await store.setOverride(
+        fa_ui.MediaSlot.audioTts,
+        const fa_ui.MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://example.com/v1',
+          modelId: 'kokoro-82m',
+          voice: 'af_heart',
+          voiceSpeed: 1.0,
+        ),
+      );
+      final chat = _fakeService(env, mediaModelsStore: store)
+        ..sessionId = 'fake-session';
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', chat);
+      final asr = _FakeAsr();
+      final service = VoiceLiveService(
+        service: chat,
+        asr: asr,
+        stt: _FakeStt(),
+        tts: _FakeTts(),
+        sink: _FakeSink(),
+        chat: _FakeChat(),
+      );
+      addTearDown(service.dispose);
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatScreen(manager: manager, asr: asr, voiceLive: service),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-live-toggle')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('voice-live-voice-picker')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('voice-live-voice-speed')),
+        findsOneWidget,
+      );
+      final picker = tester.widget<fa_ui.FaVoicePresetPicker>(
+        find.byKey(const ValueKey('voice-live-voice-picker')),
+      );
+      expect(picker.value, 'af_heart');
+      picker.onChanged('af_bella');
+      await tester.pump();
+      expect(store.voiceSessionSettings('fake-session')!.voice, 'af_bella');
+      tester
+          .widget<Slider>(find.byKey(const ValueKey('voice-live-voice-speed')))
+          .onChanged!(1.5);
+      await tester.pump();
+      expect(store.voiceSessionSettings('fake-session')!.voiceSpeed, 1.5);
+      expect(
+        find.byKey(const ValueKey('voice-live-voice-reset')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('voice-live-voice-reset')));
+      await tester.pump();
+      expect(store.voiceSessionSettings('fake-session'), isNull);
     },
   );
 }

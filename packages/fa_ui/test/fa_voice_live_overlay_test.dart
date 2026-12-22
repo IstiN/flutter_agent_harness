@@ -104,4 +104,42 @@ void main() {
     expect(tts, 1);
     expect(models, 1);
   });
+
+  testWidgets('per-session voice and speed controls emit callbacks', (
+    tester,
+  ) async {
+    var pickedVoice = '';
+    var pickedSpeed = 0.0;
+    var reset = 0;
+    await tester.pumpWidget(
+      _host(
+        FaVoiceLiveOverlay(
+          state: VoiceTurnState.listening,
+          voicePresets: const [
+            FaVoicePreset(id: 'auto', label: 'Auto'),
+            FaVoicePreset(id: 'maya', label: 'Maya'),
+          ],
+          voice: 'auto',
+          voiceSpeed: 1.0,
+          onVoiceChanged: (voice) => pickedVoice = voice,
+          onVoiceSpeedChanged: (speed) => pickedSpeed = speed,
+          onResetVoiceSettings: () => reset++,
+        ),
+      ),
+    );
+    final picker = tester.widget<FaVoicePresetPicker>(
+      find.byKey(const ValueKey('voice-live-voice-picker')),
+    );
+    expect(picker.value, 'auto');
+    picker.onChanged('maya');
+    expect(pickedVoice, 'maya');
+    final slider = tester.widget<Slider>(
+      find.byKey(const ValueKey('voice-live-voice-speed')),
+    );
+    slider.onChanged!(1.5);
+    expect(pickedSpeed, 1.5);
+    expect(find.text('1.0x'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('voice-live-voice-reset')));
+    expect(reset, 1);
+  });
 }

@@ -401,9 +401,11 @@ issue: 2813
   (`GET /audio/speech/models` → voice cards/picker; previously AIIN showed
   only the fallback `auto` card because no hardcoded list exists).
 - feat(voice): per-session voice override — `MediaModelsStore` persists
-  `voiceSessions` (voice / speed / language per main session); the Voice
-  chat settings section gains a "This voice agent (session)" picker with
-  "Use global defaults" reset; the live service resolves session tuning over
-  the global `audioTts` slot (voice resolved per TTS phrase, speed via the
-  audio sink, language for STT), so two sessions' voice agents can speak
-  with different voices while global settings stay the default.
+  `voiceSessions` (voice / speed / language per main session); the live
+  overlay now carries the session's own Voice picker and Speed slider (with
+  a reset-to-global-defaults affordance once overridden) — NOT the shared
+  settings page, where only the global default voices stay; the live
+  service resolves session tuning over the global `audioTts` slot (voice
+  resolved per TTS phrase, speed via the audio sink, language for STT), so
+  two sessions' voice agents can speak with different voices while global
+  settings stay the default.

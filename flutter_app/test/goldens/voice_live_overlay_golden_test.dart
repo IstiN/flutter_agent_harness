@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show Size;
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
@@ -15,6 +16,7 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
+import 'package:fa_ui/fa_ui.dart' as fa_ui;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,7 +76,10 @@ final class _FakeChat implements VoiceChatBridge {
   void steerUserText(String text) {}
 }
 
-AgentService _fakeService(ExecutionEnv env) => AgentService(
+AgentService _fakeService(
+  ExecutionEnv env, {
+  fa_ui.MediaModelsStore? mediaModelsStore,
+}) => AgentService(
   agent: Agent(
     model: Model(
       id: 'test-model',
@@ -104,6 +109,7 @@ AgentService _fakeService(ExecutionEnv env) => AgentService(
   ),
   env: env,
   sessionsRoot: '/sessions',
+  mediaModelsStore: mediaModelsStore,
   config: AgentConfig(
     providerKind: 'test',
     modelId: 'test-model',
@@ -112,31 +118,60 @@ AgentService _fakeService(ExecutionEnv env) => AgentService(
   ),
 );
 
+Future<void> _pumpVoiceOverlay(
+  WidgetTester tester, {
+  required Size size,
+}) async {
+  final env = MemoryExecutionEnv();
+  final store = fa_ui.MediaModelsStore.inMemory();
+  await store.setOverride(
+    fa_ui.MediaSlot.audioTts,
+    const fa_ui.MediaSlotOverride(
+      providerKind: 'openai-completions',
+      baseUrl: 'https://example.com/v1',
+      modelId: 'kokoro-82m',
+      voice: 'af_heart',
+      voiceSpeed: 1.0,
+    ),
+  );
+  final chat = _fakeService(env, mediaModelsStore: store)
+    ..sessionId = 'fake-session';
+  final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+    ..addSession('fake-session', chat);
+  final asr = _FakeAsr();
+  final service = VoiceLiveService(
+    service: chat,
+    asr: asr,
+    stt: _FakeStt(),
+    tts: _FakeTts(),
+    sink: _FakeSink(),
+    chat: _FakeChat(),
+  );
+  addTearDown(chat.dispose);
+  addTearDown(service.dispose);
+  await tester.runAsync(() => service.start());
+  await pumpGolden(
+    tester,
+    ChatScreen(manager: manager, asr: asr, voiceLive: service),
+    size: size,
+    theme: buildFahTheme(),
+    wrap: (child) => child,
+  );
+  await tester.runAsync(() => service.stop());
+}
+
 void main() {
   setUpAll(ensureGoldenFonts);
 
   testWidgets('voice live overlay over active chat — phone', (tester) async {
-    final env = MemoryExecutionEnv();
-    final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
-      ..addSession('fake-session', _fakeService(env));
-    final asr = _FakeAsr();
-    final service = VoiceLiveService(
-      asr: asr,
-      stt: _FakeStt(),
-      tts: _FakeTts(),
-      sink: _FakeSink(),
-      chat: _FakeChat(),
-    );
-    await tester.runAsync(() => service.start());
-    await pumpGolden(
-      tester,
-      ChatScreen(manager: manager, asr: asr, voiceLive: service),
-      size: goldenSizePhone,
-      theme: buildFahTheme(),
-      wrap: (child) => child,
-    );
+    await _pumpVoiceOverlay(tester, size: goldenSizePhone);
     await expectGolden(tester, 'voice_live_overlay_phone');
-    await tester.runAsync(() => service.stop());
-    service.dispose();
+  });
+
+  testWidgets('voice live overlay session voice controls — desktop', (
+    tester,
+  ) async {
+    await _pumpVoiceOverlay(tester, size: goldenSizeDesktop);
+    await expectGolden(tester, 'voice_live_overlay_session_controls');
   });
 }

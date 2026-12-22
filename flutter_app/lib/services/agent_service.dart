@@ -280,8 +280,13 @@ class AgentService extends ChangeNotifier
     /// config file inside [withEnv].
     @visibleForTesting
     MessagingConfig messagingConfig = const MessagingConfig(),
+
+    /// Test seam for media-model overrides (voice sessions read their
+    /// per-session TTS voice/speed from this store).
+    @visibleForTesting MediaModelsStore? mediaModelsStore,
   }) : resolveSecretName = null,
-       mediaModelsStore = null,
+       // ignore: prefer_initializing_formals
+       mediaModelsStore = mediaModelsStore,
        bootProviderRegistry = null,
        // ignore: prefer_initializing_formals
        watchExternalSessions = watchExternalSessions,

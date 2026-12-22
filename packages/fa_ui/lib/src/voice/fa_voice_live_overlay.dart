@@ -10,6 +10,8 @@ import '../chat/fa_glyphs.dart' show FaAiAvatar;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show VoiceTurnState;
 
+import '../providers/voice_presets.dart';
+
 /// What a [FaVoiceLiveOverlay] header says for each [VoiceTurnState].
 String faVoiceLiveStateLabel(VoiceTurnState state) => switch (state) {
   VoiceTurnState.idle => 'Idle',
@@ -43,6 +45,12 @@ class FaVoiceLiveOverlay extends StatelessWidget {
     this.needsTtsModel = false,
     this.compact = false,
     this.elapsed = Duration.zero,
+    this.voicePresets = const [],
+    this.voice,
+    this.voiceSpeed = 1.0,
+    this.onVoiceChanged,
+    this.onVoiceSpeedChanged,
+    this.onResetVoiceSettings,
   });
 
   /// Current turn state.
@@ -92,6 +100,28 @@ class FaVoiceLiveOverlay extends StatelessWidget {
 
   /// Elapsed call time shown in the call bar (zero when idle/unknown).
   final Duration elapsed;
+
+  /// Voices available for THIS session's voice agent (the global TTS slot's
+  /// catalog). Empty hides the per-session voice picker.
+  final List<FaVoicePreset> voicePresets;
+
+  /// Currently effective voice for this session (session override, else the
+  /// global `audioTts` voice).
+  final String? voice;
+
+  /// Currently effective speaking speed for this session (session override,
+  /// else the global `audioTts` speed, 1.0 default).
+  final double voiceSpeed;
+
+  /// Saves the picked voice as THIS session's override.
+  final ValueChanged<String>? onVoiceChanged;
+
+  /// Saves the picked speed as THIS session's override.
+  final ValueChanged<double>? onVoiceSpeedChanged;
+
+  /// Clears this session's voice overrides (back to global defaults). Null
+  /// hides the reset affordance (no session override active).
+  final VoidCallback? onResetVoiceSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -251,6 +281,68 @@ class FaVoiceLiveOverlay extends StatelessWidget {
                       ],
                     ],
                   ),
+              ],
+              if (!compact &&
+                  voicePresets.isNotEmpty &&
+                  onVoiceChanged != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      'Voice',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FaVoicePresetPicker(
+                        key: const ValueKey('voice-live-voice-picker'),
+                        presets: voicePresets,
+                        value: voice,
+                        onChanged: onVoiceChanged!,
+                      ),
+                    ),
+                    if (onResetVoiceSettings != null)
+                      IconButton(
+                        tooltip: 'Use global voice defaults',
+                        key: const ValueKey('voice-live-voice-reset'),
+                        onPressed: onResetVoiceSettings,
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      ),
+                  ],
+                ),
+              ],
+              if (!compact && onVoiceSpeedChanged != null) ...[
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Text(
+                      'Speed',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        key: const ValueKey('voice-live-voice-speed'),
+                        value: voiceSpeed.clamp(0.5, 2.0),
+                        min: 0.5,
+                        max: 2.0,
+                        divisions: 30,
+                        onChanged: onVoiceSpeedChanged,
+                      ),
+                    ),
+                    Text(
+                      '${voiceSpeed.clamp(0.5, 2.0).toStringAsFixed(1)}x',
+                      key: const ValueKey('voice-live-voice-speed-value'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ],
               if (transcript.trim().isNotEmpty) ...[
                 const SizedBox(height: 10),

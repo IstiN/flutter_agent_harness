@@ -43,7 +43,6 @@ class VoiceChatSection extends StatelessWidget {
     this.modelsFetcher,
     this.onSlotEditorOpened,
     this.onSlotOverrideSaved,
-    this.sessionId,
     this.voicePresetsFetcher,
   });
 
@@ -68,11 +67,6 @@ class VoiceChatSection extends StatelessWidget {
   /// Host hooks forwarded to the media-slot editor.
   final void Function(String slot)? onSlotEditorOpened;
   final void Function(String slot)? onSlotOverrideSaved;
-
-  /// Main-session id when the settings are opened for a concrete voice
-  /// agent: enables per-session voice overrides (global settings stay the
-  /// defaults). Null hides the session section.
-  final String? sessionId;
 
   /// Remote voice-catalog fetch override (tests); null uses the AIIN
   /// `/audio/speech/models` fetch.
@@ -135,7 +129,6 @@ class VoiceChatSection extends StatelessWidget {
             animation: media,
             builder: (_, _) => _VoiceTuningPanel(
               store: media,
-              sessionId: sessionId,
               presetsFetcher: voicePresetsFetcher,
             ),
           ),
@@ -148,14 +141,9 @@ class VoiceChatSection extends StatelessWidget {
 /// two-column voice-card grid with preview play, and the language hint.
 /// Values persist on the `audioTts` slot override.
 class _VoiceTuningPanel extends StatefulWidget {
-  const _VoiceTuningPanel({
-    required this.store,
-    this.sessionId,
-    this.presetsFetcher,
-  });
+  const _VoiceTuningPanel({required this.store, this.presetsFetcher});
 
   final MediaModelsStore store;
-  final String? sessionId;
   final VoicePresetsFetcher? presetsFetcher;
 
   @override
@@ -332,17 +320,7 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
               );
             },
           ),
-          if (widget.sessionId != null && widget.sessionId!.isNotEmpty) ...[
-            const Divider(height: 24),
-            _VoiceSessionOverride(
-              store: widget.store,
-              sessionId: widget.sessionId!,
-              globalOverride: override,
-              presets: presets,
-            ),
-            const SizedBox(height: 12),
-          ] else
-            const SizedBox(height: 12),
+          const SizedBox(height: 12),
           Row(
             children: [
               const Expanded(child: Text('Language')),
@@ -378,83 +356,6 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Per-voice-agent voice selection bound to [sessionId]; the global
-/// `audioTts` voice stays the default until the user picks one here.
-class _VoiceSessionOverride extends StatelessWidget {
-  const _VoiceSessionOverride({
-    required this.store,
-    required this.sessionId,
-    required this.globalOverride,
-    required this.presets,
-  });
-
-  final MediaModelsStore store;
-  final String sessionId;
-  final MediaSlotOverride globalOverride;
-  final List<FaVoicePreset> presets;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final settings = store.voiceSessionSettings(sessionId);
-    final globalVoice = globalOverride.voice;
-    final currentVoice = (settings?.voice?.isNotEmpty ?? false)
-        ? settings!.voice
-        : globalVoice;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'This voice agent (session)',
-                style: theme.textTheme.labelLarge,
-              ),
-            ),
-            if (settings != null)
-              TextButton(
-                key: const ValueKey('voice-session-reset'),
-                onPressed: () =>
-                    unawaited(store.setVoiceSessionSettings(sessionId, null)),
-                child: const Text('Use global defaults'),
-              ),
-          ],
-        ),
-        Text(
-          'Defaults: '
-          '${globalVoice == null || globalVoice.isEmpty ? 'auto' : globalVoice}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            const Text('Voice for this session'),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FaVoicePresetPicker(
-                key: const ValueKey('voice-session-picker'),
-                presets: presets,
-                value: currentVoice,
-                onChanged: (voice) => unawaited(
-                  store.setVoiceSessionSettings(
-                    sessionId,
-                    (settings ?? const VoiceSessionSettings()).copyWith(
-                      voice: voice,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
     );
   }
 }
