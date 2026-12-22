@@ -88,6 +88,30 @@ extension AgentServiceInbox on AgentService {
   /// Internal: shared across the agent_service facade files.
   void onShellJobSettled(ShellJobEntry job) {
     if (disposed || !job.notifyOnSettle) return;
+    final handler = shellJobOwnerSettleHandler;
+    if (job.ownerSubagentId != null && handler != null) {
+      unawaited(_routeOwnedShellJobSettle(job, handler));
+      return;
+    }
+    _sendShellJobSettleNoticeToMain(job);
+  }
+
+  Future<void> _routeOwnedShellJobSettle(
+    ShellJobEntry job,
+    Future<bool> Function(ShellJobEntry job) handler,
+  ) async {
+    var handled = false;
+    try {
+      handled = await handler(job);
+    } on Object catch (error) {
+      debugPrint('[fah][shell-job] owner settle handler failed: $error');
+    }
+    if (!handled && !disposed && job.notifyOnSettle) {
+      _sendShellJobSettleNoticeToMain(job);
+    }
+  }
+
+  void _sendShellJobSettleNoticeToMain(ShellJobEntry job) {
     unawaited(
       sendText(
         '<system-notice>\n'

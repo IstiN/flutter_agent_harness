@@ -672,16 +672,34 @@ void main() {
       expect(_text(result), 'a\nb');
     });
 
-    test('stop terminates a running job', () async {
-      final entry = await registry.start('x');
-      final result = await tool.execute(
-        _args('stop', id: entry.id),
-        null,
-        null,
+    test('start captures the active subagent owner', () async {
+      final owned = await runWithSubagentScope(
+        'voice',
+        () => registry.start('x'),
       );
-      expect(_text(result), 'Stopped ${entry.id}');
-      expect(env.jobs.single.isRunning, isFalse);
+      expect(owned.ownerSubagentId, 'voice');
+      final plain = await registry.start('y');
+      expect(plain.ownerSubagentId, isNull);
     });
+
+    test(
+      'stop terminates a running job and suppresses its settle notice',
+      () async {
+        final entry = await registry.start('x');
+        final result = await tool.execute(
+          _args('stop', id: entry.id),
+          null,
+          null,
+        );
+        expect(_text(result), 'Stopped ${entry.id}');
+        expect(env.jobs.single.isRunning, isFalse);
+        expect(
+          entry.notifyOnSettle,
+          isFalse,
+          reason: 'the stop result already reports the exit inline',
+        );
+      },
+    );
 
     test('stop on a finished job reports its state', () async {
       final entry = await registry.start('x');

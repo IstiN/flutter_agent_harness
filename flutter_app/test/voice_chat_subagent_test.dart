@@ -276,6 +276,7 @@ void main() {
     final sub = VoiceChatSubagent(service: service, contextWindowCap: 100000);
     await sub.start();
     expect(sub.voiceSessionId, isNotNull);
+    expect(service.shellJobOwnerSettleHandler, isNotNull);
     sub.steerUserText('привет');
     await Future<void>.delayed(const Duration(milliseconds: 30));
     await sub.flushSession();
@@ -324,6 +325,7 @@ void main() {
       isTrue,
     );
     sub.dispose();
+    expect(service.shellJobOwnerSettleHandler, isNull);
   });
 
   test('voice child session applies its own context window cap', () {

@@ -350,3 +350,12 @@ issue: 2813
   at most 8 s (was 45 s) before falling back to the batch transcript;
   empty/whitespace live transcripts log and return to listening instead of
   leaving the call in `thinking`.
+- fix(voice): background shell-job settle notices no longer wake the main
+  chat for jobs the live voice agent started/cancelled — `ShellJobEntry`
+  records `ownerSubagentId` from the zone-scoped subagent at start
+  (`runWithSubagentScope` in the voice child run); `AgentService` routes an
+  owned job's settle notice to the voice subagent via
+  `shellJobOwnerSettleHandler` instead of `sendText` (which started a fresh
+  main turn on exit `-15`); `bash_job stop` suppresses the settle notice
+  when the stopping agent owns the job (its inline result already reports
+  the exit), keeping the notice for a different agent's stop.

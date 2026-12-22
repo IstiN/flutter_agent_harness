@@ -214,6 +214,7 @@ class VoiceChatSubagent {
 
   Timer? _inboxTimer;
   var _started = false;
+  Future<bool> Function(ShellJobEntry job)? _installedSettleHandler;
   Session? _voiceSession;
   String? _voiceSessionId;
   var _flushedMessages = 0;
@@ -281,6 +282,9 @@ class VoiceChatSubagent {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    final settleHandler = _handleOwnedShellJobSettled;
+    _installedSettleHandler = settleHandler;
+    service.shellJobOwnerSettleHandler = settleHandler;
     await _ensureVoiceSession();
     final manager = service.subagentManager;
     if (manager == null) return;
@@ -520,13 +524,40 @@ class VoiceChatSubagent {
 
   Future<void> _run(UserMessage message) async {
     try {
-      await agent.promptMessage(message);
+      // Publish the voice scope for the whole run so tools it calls (bash)
+      // tag started shell jobs with ownerSubagentId=voice.
+      await runWithSubagentScope(
+        subagentId,
+        () => agent.promptMessage(message),
+      );
     } on Object catch (error) {
       AppLog.i('voice', 'voice subagent run failed: $error');
     } finally {
       await flushSession();
       _cachedMainContext = null;
     }
+  }
+
+  /// A background shell job the voice agent itself started settled: bring
+  /// the notice into the voice conversation (to tell the user) instead of
+  /// waking the main chat. Jobs the voice agent explicitly stopped are
+  /// already suppressed at the tool layer (inline stop result).
+  Future<bool> _handleOwnedShellJobSettled(ShellJobEntry job) async {
+    if (!_started || job.ownerSubagentId != subagentId) return false;
+    AppLog.i(
+      'voice',
+      'owned shell job settled id=${job.id} exit=${job.exitCode} '
+          'reason=${job.stopReason}',
+    );
+    _submit(
+      UserMessage.text(
+        '[system notice — background shell job you started]\n'
+        '${shellJobSettleNoticeText(job)}\n'
+        'Tell the user the outcome briefly if they are waiting on it; '
+        'otherwise continue the conversation naturally.',
+      ),
+    );
+    return true;
   }
 
   /// `agent_message` for the voice surface: messages to the parent `main`
@@ -631,6 +662,13 @@ class VoiceChatSubagent {
   void dispose() {
     _inboxTimer?.cancel();
     _inboxTimer = null;
+    if (identical(
+      service.shellJobOwnerSettleHandler,
+      _installedSettleHandler,
+    )) {
+      service.shellJobOwnerSettleHandler = null;
+    }
+    _installedSettleHandler = null;
     agent.abort();
     final manager = service.subagentManager;
     if (manager != null && manager[subagentId] != null) {

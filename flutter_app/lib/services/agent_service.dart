@@ -2523,6 +2523,12 @@ class AgentService extends ChangeNotifier
       'reads (offset/limit or :A-B selectors) instead.\n'
       '</system-notice>';
 
+  /// Optional owner-routing hook installed by an active live voice
+  /// subagent: a background shell job tagged with [ownerSubagentId] asks it
+  /// to consume the settle notice (returns true) instead of waking the main
+  /// chat. Cleared by the voice call's dispose.
+  Future<bool> Function(ShellJobEntry job)? shellJobOwnerSettleHandler;
+
   /// Interactive dynamic messages of this session (issue #102): the host
   /// machinery behind the `dynamic_message` tool. UI reads it for the
   /// ✦ list, the inline widget tiles, and save-as-app.
