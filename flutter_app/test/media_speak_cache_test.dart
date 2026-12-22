@@ -110,7 +110,7 @@ void main() {
       MediaSlot.audioTts,
       const MediaSlotOverride(
         providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
+        baseUrl: 'https://api.example.test/v1',
         modelId: 'aiin/aiin_speech',
         keyless: true,
       ),
@@ -119,7 +119,7 @@ void main() {
       env: env,
       fallback: () => const MediaFallback(
         providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
+        baseUrl: 'https://api.example.test/v1',
         modelId: 'gpt-5',
         apiKey: '',
       ),
@@ -151,7 +151,7 @@ void main() {
       MediaSlot.audioTts,
       const MediaSlotOverride(
         providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
+        baseUrl: 'https://api.example.test/v1',
         modelId: 'aiin/aiin_speech',
         keyless: true,
       ),
@@ -160,7 +160,7 @@ void main() {
       env: env,
       fallback: () => const MediaFallback(
         providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
+        baseUrl: 'https://api.example.test/v1',
         modelId: 'gpt-5',
         apiKey: '',
       ),
@@ -205,8 +205,8 @@ void main() {
         MediaSlot.audioTts,
         const MediaSlotOverride(
           providerKind: 'openai-completions',
-          baseUrl: 'https://api.aiin.by/v1',
-          modelId: 'ain/ain_speech',
+          baseUrl: 'https://api.example.test/v1',
+          modelId: 'aiin/ain_speech',
           keyless: true,
         ),
       );
@@ -214,7 +214,7 @@ void main() {
         env: env,
         fallback: () => const MediaFallback(
           providerKind: 'openai-completions',
-          baseUrl: 'https://api.aiin.by/v1',
+          baseUrl: 'https://api.example.test/v1',
           modelId: 'gpt-5',
           apiKey: '',
         ),
@@ -261,8 +261,8 @@ void main() {
         MediaSlot.audioTts,
         const MediaSlotOverride(
           providerKind: 'openai-completions',
-          baseUrl: 'https://api.aiin.by/v1',
-          modelId: 'ain_speech',
+          baseUrl: 'https://api.example.test/v1',
+          modelId: 'aiin/ain_speech',
           voice: 'sarah',
           keyless: true,
         ),
@@ -271,7 +271,7 @@ void main() {
         env: env,
         fallback: () => const MediaFallback(
           providerKind: 'openai-completions',
-          baseUrl: 'https://api.aiin.by/v1',
+          baseUrl: 'https://api.example.test/v1',
           modelId: 'gpt-5',
           apiKey: '',
         ),
