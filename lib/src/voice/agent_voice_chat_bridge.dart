@@ -101,6 +101,20 @@ final class AgentVoiceChatBridge
   }
 
   void _onEvent(AgentEvent event, CancelToken cancelToken) {
+    if (event is MessageEndEvent) {
+      // An assistant message that carries speakable text completes the
+      // current speech segment BEFORE any tool calls run: a linking phrase
+      // said right before a tool must reach TTS while the tool executes,
+      // not after the whole agent run ends.
+      final message = event.message;
+      if (message is AssistantMessage &&
+          message.content.whereType<TextContent>().any(
+            (block) => block.text.trim().isNotEmpty,
+          )) {
+        if (!_turnCompletes.isClosed) _turnCompletes.add(null);
+      }
+      return;
+    }
     if (event is AgentEndEvent) {
       if (!_turnCompletes.isClosed) _turnCompletes.add(null);
       return;

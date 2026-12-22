@@ -120,4 +120,94 @@ void main() {
     expect(calls.single.$3, 'audio/mp4');
     await bridge.dispose();
   });
+
+  test('a linking phrase completes before its tool call runs', () async {
+    var completes = 0;
+    var completesBeforeTool = -1;
+    final tool = AgentTool(
+      name: 'ping',
+      label: 'ping',
+      description: 'ping',
+      execute: (args, cancelToken, onUpdate) async {
+        completesBeforeTool = completes;
+        return ToolExecutionResult.text('pong');
+      },
+    );
+    final agent = Agent(
+      model: Model(
+        id: 'voice-test',
+        api: 'test',
+        provider: 'test',
+        baseUrl: 'https://example.com',
+        contextWindow: 100000,
+        maxTokens: 4096,
+      ),
+      systemPrompt: 'test',
+      toolRegistry: ToolRegistry([tool]),
+      streamFunction: (model, context, {cancelToken}) {
+        final stream = AssistantMessageEventStream();
+        final hasToolResult = context.messages.any(
+          (m) => m is ToolResultMessage,
+        );
+        if (!hasToolResult) {
+          const call = ToolCall(id: 'c1', name: 'ping', arguments: {});
+          final partial = AssistantMessage(
+            content: [
+              TextContent(text: 'Let me check that real quick.'),
+              call,
+            ],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: Usage.zero,
+            stopReason: StopReason.toolUse,
+            timestamp: DateTime.now(),
+          );
+          stream
+            ..push(StartEvent(partial: partial))
+            ..push(
+              TextDeltaEvent(
+                contentIndex: 0,
+                delta: 'Let me check that real quick.',
+                partial: partial,
+              ),
+            )
+            ..push(
+              ToolCallEndEvent(
+                contentIndex: 1,
+                toolCall: call,
+                partial: partial,
+              ),
+            )
+            ..push(DoneEvent(reason: StopReason.toolUse, message: partial));
+        } else {
+          final partial = AssistantMessage(
+            content: [TextContent(text: 'Done.')],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: Usage.zero,
+            stopReason: StopReason.stop,
+            timestamp: DateTime.now(),
+          );
+          stream
+            ..push(StartEvent(partial: partial))
+            ..push(
+              TextDeltaEvent(contentIndex: 0, delta: 'Done.', partial: partial),
+            )
+            ..push(DoneEvent(reason: StopReason.stop, message: partial));
+        }
+        stream.end();
+        return stream;
+      },
+    );
+    final bridge = AgentVoiceChatBridge(agent: agent, steer: (_) {});
+    final sub = bridge.assistantTurnCompletes.listen((_) => completes++);
+    await agent.prompt('go');
+    await Future<void>.delayed(Duration.zero);
+    expect(completesBeforeTool, greaterThanOrEqualTo(1));
+    expect(completes, greaterThanOrEqualTo(2));
+    await sub.cancel();
+    await bridge.dispose();
+  });
 }

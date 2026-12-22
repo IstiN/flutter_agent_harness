@@ -274,3 +274,11 @@ issue: 2813
 - chore(voice): keep the voice-subagent system prompt English-only — linking
   words guidance now uses English examples ("well", "look", "by the way")
   and tells the model to use the natural equivalent in the spoken language.
+- feat(voice): voice subagent gets the main agent's available tools (bash,
+  read/write/edit, web_search, task, …) layered under its voice-specific
+  `send_to_main_agent`/`agent_directory`/`agent_message` tools, with the
+  same approval gate and secret redaction attached. The prompt now allows
+  direct/background tool use and requires a natural linking phrase before a
+  tool call; `AgentVoiceChatBridge` flushes assistant text on MessageEnd (not
+  only AgentEnd) so the linking phrase reaches TTS while the tool runs,
+  including before a multi-step tool batch.

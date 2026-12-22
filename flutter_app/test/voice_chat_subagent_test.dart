@@ -144,6 +144,43 @@ void main() {
     },
   );
 
+  test('voice subagent exposes main tools (bash) and voice tools', () async {
+    final main = Agent(
+      model: Model(
+        id: 'main-model',
+        api: 'test',
+        provider: 'test',
+        baseUrl: 'https://example.com/v1',
+        contextWindow: 100000,
+        maxTokens: 4096,
+      ),
+      systemPrompt: 'test',
+      streamFunction: _textStream('main'),
+      toolRegistry: ToolRegistry([
+        AgentTool(
+          name: 'bash',
+          label: 'bash',
+          description: 'run a shell command',
+          executionMode: null,
+          tier: ApprovalTier.exec,
+          execute: (args, cancelToken, onUpdate) async =>
+              ToolExecutionResult.text('ok'),
+        ),
+      ]),
+    );
+    final service = AgentService(
+      agent: main,
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    final sub = VoiceChatSubagent(service: service);
+    final names = sub.agent.state.tools.map((tool) => tool.name).toList();
+    expect(names, contains('bash'));
+    expect(names, contains('send_to_main_agent'));
+    expect(sub.agent.state.systemPrompt, contains('linking phrase'));
+    sub.dispose();
+  });
+
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

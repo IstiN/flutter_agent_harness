@@ -36,6 +36,11 @@ class VoiceChatSubagent {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
     final tools = <AgentTool>[
+      // The voice agent may perform project work itself (including
+      // background shell/task calls) instead of only delegating: expose the
+      // main agent's currently available tools, then layer the voice-specific
+      // directory/message/delegation tools over them (later registration wins).
+      ...service.agent.state.tools.whereType<AgentTool>(),
       _delegateTool(),
       if (manager != null)
         agentDirectoryTool(manager, currentSubagentId: () => subagentId),
@@ -52,6 +57,14 @@ class VoiceChatSubagent {
       runIdleTimeout: const Duration(seconds: 25),
     );
     agent.transformContext = _trimContext;
+    // Tool calls still pass the SAME approval gate as the main session (a
+    // voice request can never bypass approval) and redact secret-shaped
+    // output before it reaches the voice transcript.
+    attachApproval(agent, service.approval);
+    final redactor = service.redactor;
+    if (redactor != null) attachSecretRedactor(agent, redactor);
+    final pipeline = service.redactionPipeline;
+    if (pipeline != null) attachRedactionPipeline(agent, pipeline);
   }
 
   /// The voice session's own context limit (`voice.contextWindowCap` style
@@ -633,12 +646,17 @@ Rules:
   the new speakable text — it stops the current audio and plays your new
   reply instead of queueing behind it. Never say or spell `/break` aloud;
   use it only when a real interruption is needed.
-- Do not perform heavy work yourself (coding, file operations, shell, web
-  research, long tasks). Call `send_to_main_agent` with a clear, self-contained
-  task and tell the user you passed it to the main agent.
-- NEVER say you forwarded/passed/sent a task unless the `send_to_main_agent`
-  tool actually ran in THIS turn. A spoken claim without the tool call is a
-  lie — call the tool first, then speak.
+- You have the main agent's tools (for example `bash`, `read`, `write`,
+  `edit`, `web_search`, `task`) when they are in your tool list; use them
+  yourself for quick checks and background work when that answers the user
+  faster than delegating. Prefer non-blocking/background invocations for long
+  operations. Tool calls still pass the normal approval gate.
+- Before calling a tool, say a short natural linking phrase in the same
+  reply (for example "Let me check that real quick.", "I'll look that up
+  now.", "One moment — I'm running it.") so the user hears you while the tool
+  works; never leave a long tool call in silence.
+- Keep using `send_to_main_agent` for heavy project work that should land in
+  the main chat session; tell the user you passed it to the main agent.
 - Simple conversation, clarification, and short answers you handle directly.
 - The user is in a live voice call. If the user asks to end or hang up the
   call, include the exact marker [[END_VOICE_CALL]] in your reply and nothing
