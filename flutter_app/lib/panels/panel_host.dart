@@ -6,6 +6,7 @@ import 'package:fa/apps/app_icon.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/ui/apps/presentation_panel_card.dart';
 import 'package:fa/ui/widgets/product_rail.dart';
+import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
@@ -126,6 +127,13 @@ Widget? _panelAppIcon(BuildContext context, PanelApp app) {
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
   }
+  if (app is VoiceChatPanelApp) {
+    return Icon(
+      Icons.graphic_eq_rounded,
+      size: 22,
+      color: Theme.of(context).colorScheme.primary,
+    );
+  }
   return null;
 }
 
@@ -173,8 +181,9 @@ final class _PanelHeader extends StatelessWidget {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
           DecoratedBox(

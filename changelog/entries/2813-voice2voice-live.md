@@ -428,3 +428,15 @@ issue: 2813
   when published), a Language selector and compact Voice models / Reset
   links. All values are session-scoped (`VoiceSessionSettings`), including
   `auto` language override handling; goldens: `voice_live_voice_settings_popover`.
+- feat(voice): Voice Chat is now a native Flutter panel app
+  (`voiceChatPanelAppId` / `VoiceChatPanelApp`, resolved by the shell panel
+  host — no JSR engine). Starting voice from a chat composer opens the
+  right-docked panel instead of pushing chat messages up; the inline overlay
+  is no longer mounted in `ChatScreen`. The panel is a Teams/Zoom-style call
+  surface: a "Voice agents" roster (one agent per main session, live status
+  + roster navigation through `VoiceAgentsHub`), a call stage with avatar,
+  YoLoIT-style waveform, state/timer, transcript/assistant bubbles and
+  start/mute/speak/settings/end controls, and per-agent Grok-style settings
+  popover (voice/speed/language) writing that session's own
+  `VoiceSessionSettings`. Closed panels keep calls alive in the shell hub;
+  panel goldens: `voice_chat_panel`.

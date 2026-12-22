@@ -178,6 +178,31 @@ void main() {
     },
   );
 
+  testWidgets(
+    'voice chat opens the native Voice Chat panel instead of a chat overlay',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      final service = _fakeService(env);
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('voice-a', service);
+      await manager.switchTo('voice-a');
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      state.openVoiceChatPanelFor('voice-a');
+      await tester.pumpAndSettle();
+      expect(find.text('Voice Chat'), findsOneWidget);
+      expect(find.text('VOICE AGENTS'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-agent-voice-a')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('voice-chat-start-voice-a')),
+        findsOneWidget,
+      );
+      addTearDown(service.dispose);
+    },
+  );
+
   testWidgets('the divider drag resizes the sessions sidebar, clamps to '
       'the 220-480 range, and persists on release (issue #426 item 4)', (
     tester,

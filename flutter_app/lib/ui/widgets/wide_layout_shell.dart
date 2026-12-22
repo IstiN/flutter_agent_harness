@@ -31,6 +31,7 @@ import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/voice_live_service.dart';
+import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/project_mount_flow.dart';
@@ -72,6 +73,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         FaProductRailBalance,
         FaProductRailBrand,
         FaProductRailApp,
+        FaProductPanelDock,
         FaProductRailLink,
         FaProductRailSessionFilters,
         SessionMetadata,
@@ -1157,6 +1159,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   final Map<String, FlutterManagedSession> _voiceLiveSessions = {};
   String? _voiceLiveActiveId;
 
+  /// Native Voice Chat panel registry: one voice agent per main session,
+  /// roster navigation and per-agent call state for the docked panel.
+  final VoiceAgentsHub voiceAgentsHub = VoiceAgentsHub();
+
   /// Live voice controller of the ACTIVE session (null when none).
   VoiceLiveService? get voiceLive =>
       _voiceLiveActiveId == null ? null : _voiceLives[_voiceLiveActiveId];
@@ -1174,23 +1180,91 @@ class WideLayoutShellState extends State<WideLayoutShell>
       if (liveIds.contains(id)) continue;
       _voiceLives.remove(id)?.dispose();
       _voiceLiveSessions.remove(id);
+      voiceAgentsHub.remove(id);
     }
     if (session == null) {
       _voiceLiveActiveId = null;
       return;
     }
     _voiceLiveActiveId = session.id;
+    _voiceLiveFor(session);
+  }
+
+  /// The shell-owned live voice controller for [session] (one per main
+  /// session; reused while the session object is unchanged).
+  VoiceLiveService _voiceLiveFor(FlutterManagedSession session) {
     final existing = _voiceLives[session.id];
     if (existing != null &&
         identical(_voiceLiveSessions[session.id], session)) {
-      return;
+      return existing;
     }
     existing?.dispose();
     _voiceLiveSessions[session.id] = session;
-    _voiceLives[session.id] = VoiceLiveService(
-      service: session.service,
-      asr: widget.asr,
+    final live = VoiceLiveService(service: session.service, asr: widget.asr);
+    _voiceLives[session.id] = live;
+    if (voiceAgentsHub.entry(session.id) != null) {
+      voiceAgentsHub.register(
+        sessionId: session.id,
+        title: voiceAgentTitle(session.id),
+        service: live,
+        agentService: session.service,
+      );
+    }
+    return live;
+  }
+
+  /// Display title for a voice agent's main session (same precedence as
+  /// [sessionDisplayTitle], generalized to any local session id).
+  String voiceAgentTitle(String sessionId) {
+    final names = widget.sessionNamesStore ?? namesStore;
+    final custom = names?.titleFor(sessionId)?.trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    final jsonl = _jsonlNames[sessionId]?.trim();
+    if (jsonl != null && jsonl.isNotEmpty) return jsonl;
+    final entry = chatController.localEntryFor(sessionId);
+    if (entry != null) return entry.title;
+    final createdAt = widget.manager.sessions
+        .where((s) => s.id == sessionId)
+        .firstOrNull
+        ?.createdAt;
+    return derivedSessionTitle(context, id: sessionId, createdAt: createdAt);
+  }
+
+  /// Registers/selects the voice agent for [sessionId] and opens the native
+  /// Voice Chat panel on the right dock (Teams/Zoom call surface with the
+  /// voice-agent roster). Chat messages are no longer pushed by an inline
+  /// overlay; the panel is the one home for all voice agents.
+  void openVoiceChatPanelFor(String sessionId) {
+    if (!mounted) return;
+    final session = widget.manager.sessions
+        .where((s) => s.id == sessionId)
+        .firstOrNull;
+    if (session == null) return;
+    final live = _voiceLiveFor(session);
+    voiceAgentsHub.register(
+      sessionId: session.id,
+      title: voiceAgentTitle(session.id),
+      service: live,
+      agentService: session.service,
     );
+    voiceAgentsHub.select(session.id);
+    if (!panelRegistry.isOpen(voiceChatPanelAppId)) {
+      panelRegistry.open(
+        appId: voiceChatPanelAppId,
+        kind: PanelKind.flutter,
+        dock: FaProductPanelDock.right,
+      );
+    }
+  }
+
+  /// Empty-state CTA in the Voice Chat panel: registers the active chat
+  /// session's voice agent, opens the panel and starts its call.
+  void startVoiceForActiveSession() {
+    final active = widget.manager.active;
+    if (active == null) return;
+    final live = _voiceLiveFor(active);
+    openVoiceChatPanelFor(active.id);
+    if (!live.isActive) unawaited(live.toggle());
   }
 
   void _subscribeToActiveService() {
@@ -1434,6 +1508,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
+    voiceAgentsHub.dispose();
     for (final live in _voiceLives.values) {
       live.dispose();
     }

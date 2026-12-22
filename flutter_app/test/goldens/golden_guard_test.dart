@@ -165,6 +165,8 @@ const _coverage = <String, String>{
   'lib/ui/widgets/dap_hub_mark.dart': 'test/goldens/widgets_golden_test.dart',
   'lib/ui/screens/chatgpt_oauth_webview.dart':
       'test/goldens/chatgpt_oauth_webview_golden_test.dart',
+  'lib/voice/voice_chat_panel.dart':
+      'test/goldens/voice_chat_panel_golden_test.dart',
   'lib/ui/screens/oauth_webview_scaffold.dart':
       'test/goldens/chatgpt_oauth_webview_golden_test.dart',
 };

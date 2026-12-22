@@ -109,3 +109,4 @@ export 'src/widgets/fa_route_header.dart';
 
 // ── voice live (#2813) ──
 export 'src/voice/fa_voice_live_overlay.dart';
+export 'src/voice/fa_voice_settings_popover.dart';

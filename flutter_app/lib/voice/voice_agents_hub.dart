@@ -1,0 +1,145 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/voice_live_service.dart';
+import 'package:flutter/foundation.dart';
+
+/// Panel/app id of the built-in native Voice Chat app.
+const String voiceChatPanelAppId = 'voice_chat';
+
+/// One live voice agent: bound to one MAIN session (`sessionId`), with its
+/// own [VoiceLiveService] (its `main` = that session, its own call history,
+/// mailbox `<sessionId>/voice` and per-session voice settings).
+class VoiceAgentEntry {
+  VoiceAgentEntry({
+    required this.sessionId,
+    required this.title,
+    required this.service,
+    required this.agentService,
+  });
+
+  /// Main session this voice agent belongs to.
+  final String sessionId;
+
+  /// Display title of the main session (the agent's call tile label).
+  String title;
+
+  /// Shell-owned live voice controller for this session.
+  final VoiceLiveService service;
+
+  /// The session's [AgentService] (media store, active session binding).
+  final AgentService agentService;
+}
+
+/// The shell's voice-agent registry: one entry per main session whose voice
+/// agent exists, the currently selected agent (the Voice Chat panel's
+/// roster navigation) and change notifications for the panel and rail.
+///
+/// Listens to every [VoiceLiveService] so the panel/rail re-render on
+/// listening/speaking/transcript changes without owning or disposing the
+/// controllers (the shell owns their lifetime).
+class VoiceAgentsHub extends ChangeNotifier {
+  final Map<String, VoiceAgentEntry> _entries = {};
+  final Map<String, VoidCallback> _serviceListeners = {};
+  String? _selectedSessionId;
+
+  /// All known voice agents, in registration order.
+  List<VoiceAgentEntry> get agents => List.unmodifiable(_entries.values);
+
+  /// The selected agent (falls back to the first registered agent).
+  VoiceAgentEntry? get selected {
+    final id = _selectedSessionId;
+    final byId = id == null ? null : _entries[id];
+    if (byId != null) return byId;
+    if (_entries.isEmpty) return null;
+    return _entries.values.first;
+  }
+
+  /// Currently selected main-session id, when set.
+  String? get selectedSessionId => _selectedSessionId;
+
+  /// The agent entry for [sessionId], when it exists.
+  VoiceAgentEntry? entry(String sessionId) => _entries[sessionId];
+
+  /// Registers (or updates) the voice agent for [sessionId]. Returns the
+  /// entry; re-registering a new service disposes the old listener binding
+  /// (the shell owns disposal of the service itself).
+  VoiceAgentEntry register({
+    required String sessionId,
+    required String title,
+    required VoiceLiveService service,
+    required AgentService agentService,
+  }) {
+    final previous = _entries[sessionId];
+    if (previous != null && identical(previous.service, service)) {
+      previous.title = title;
+      notifyListeners();
+      return previous;
+    }
+    final oldListener = _serviceListeners.remove(sessionId);
+    if (previous != null && oldListener != null) {
+      previous.service.removeListener(oldListener);
+    }
+    final entry = VoiceAgentEntry(
+      sessionId: sessionId,
+      title: title,
+      service: service,
+      agentService: agentService,
+    );
+    _entries[sessionId] = entry;
+    void onServiceChanged() => notifyListeners();
+    _serviceListeners[sessionId] = onServiceChanged;
+    service.addListener(onServiceChanged);
+    if (_selectedSessionId == null ||
+        !_entries.containsKey(_selectedSessionId)) {
+      _selectedSessionId = sessionId;
+    }
+    notifyListeners();
+    return entry;
+  }
+
+  /// Selects the agent for [sessionId] (roster navigation).
+  void select(String sessionId) {
+    if (!_entries.containsKey(sessionId)) return;
+    if (_selectedSessionId == sessionId) return;
+    _selectedSessionId = sessionId;
+    notifyListeners();
+  }
+
+  /// Removes the agent for [sessionId] (its main session was closed).
+  void remove(String sessionId) {
+    final entry = _entries.remove(sessionId);
+    if (entry == null) return;
+    _unbindService(sessionId);
+    if (_selectedSessionId == sessionId) {
+      _selectedSessionId = _entries.keys.firstOrNull;
+    }
+    notifyListeners();
+  }
+
+  void _unbindService(String sessionId) {
+    final entry = _entries[sessionId];
+    final listener = _serviceListeners.remove(sessionId);
+    if (entry != null && listener != null) {
+      entry.service.removeListener(listener);
+    }
+  }
+
+  /// Drops listeners without disposing the services (the shell disposes
+  /// them; a hub teardown must not touch the audio graph).
+  void detach() {
+    for (final id in _serviceListeners.keys.toList()) {
+      _unbindService(id);
+    }
+    _entries.clear();
+    _selectedSessionId = null;
+  }
+
+  @override
+  void dispose() {
+    detach();
+    super.dispose();
+  }
+}
