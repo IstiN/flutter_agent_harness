@@ -282,3 +282,10 @@ issue: 2813
   tool call; `AgentVoiceChatBridge` flushes assistant text on MessageEnd (not
   only AgentEnd) so the linking phrase reaches TTS while the tool runs,
   including before a multi-step tool batch.
+- feat(voice): voice-mode `bash` is wrapped background-only — the schema
+  drops the foreground/background choice and every call forces
+  `background: true`, returning a job id immediately (`bash_job` inspects or
+  stops it); synchronous shell runs are unavailable to the voice agent.
+  Prompt also forbids Runglish: speak one clean language, and when combining
+  is needed use a natural Russian sentence plus English technical words
+  verbatim instead of hybrid/transliterated forms.

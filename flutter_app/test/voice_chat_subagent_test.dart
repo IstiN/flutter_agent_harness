@@ -144,42 +144,77 @@ void main() {
     },
   );
 
-  test('voice subagent exposes main tools (bash) and voice tools', () async {
-    final main = Agent(
-      model: Model(
-        id: 'main-model',
-        api: 'test',
-        provider: 'test',
-        baseUrl: 'https://example.com/v1',
-        contextWindow: 100000,
-        maxTokens: 4096,
-      ),
-      systemPrompt: 'test',
-      streamFunction: _textStream('main'),
-      toolRegistry: ToolRegistry([
-        AgentTool(
-          name: 'bash',
-          label: 'bash',
-          description: 'run a shell command',
-          executionMode: null,
-          tier: ApprovalTier.exec,
-          execute: (args, cancelToken, onUpdate) async =>
-              ToolExecutionResult.text('ok'),
+  test(
+    'voice subagent exposes main tools and makes bash background-only',
+    () async {
+      Map<String, dynamic>? seenArgs;
+      final main = Agent(
+        model: Model(
+          id: 'main-model',
+          api: 'test',
+          provider: 'test',
+          baseUrl: 'https://example.com/v1',
+          contextWindow: 100000,
+          maxTokens: 4096,
         ),
-      ]),
-    );
-    final service = AgentService(
-      agent: main,
-      env: MemoryExecutionEnv(),
-      sessionsRoot: '/sessions',
-    );
-    final sub = VoiceChatSubagent(service: service);
-    final names = sub.agent.state.tools.map((tool) => tool.name).toList();
-    expect(names, contains('bash'));
-    expect(names, contains('send_to_main_agent'));
-    expect(sub.agent.state.systemPrompt, contains('linking phrase'));
-    sub.dispose();
-  });
+        systemPrompt: 'test',
+        streamFunction: _textStream('main'),
+        toolRegistry: ToolRegistry([
+          AgentTool(
+            name: 'bash',
+            label: 'bash',
+            description: 'run a shell command',
+            parameters: const {
+              'type': 'object',
+              'properties': {
+                'command': {'type': 'string'},
+                'background': {'type': 'boolean'},
+              },
+              'required': ['command'],
+            },
+            executionMode: null,
+            tier: ApprovalTier.exec,
+            execute: (args, cancelToken, onUpdate) async {
+              seenArgs = args;
+              return ToolExecutionResult.text('Started background job job-1.');
+            },
+          ),
+        ]),
+      );
+      final service = AgentService(
+        agent: main,
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(service: service);
+      final names = sub.agent.state.tools.map((tool) => tool.name).toList();
+      expect(names, contains('bash'));
+      expect(names, contains('send_to_main_agent'));
+      final bash = sub.agent.state.tools.whereType<AgentTool>().singleWhere(
+        (tool) => tool.name == 'bash',
+      );
+      expect(bash.description, contains('VOICE MODE: background-only'));
+      expect(
+        (bash.parameters['properties'] as Map).containsKey('background'),
+        isFalse,
+      );
+      final result = await bash.execute(
+        {'command': 'sleep 99', 'background': false},
+        null,
+        null,
+      );
+      expect(seenArgs, {'command': 'sleep 99', 'background': true});
+      expect(
+        result.content.whereType<TextContent>().single.text,
+        contains('Started background job'),
+      );
+      final prompt = sub.agent.state.systemPrompt;
+      expect(prompt, contains('linking phrase'));
+      expect(prompt, contains('BACKGROUND-ONLY'));
+      expect(prompt, contains('Runglish'));
+      sub.dispose();
+    },
+  );
 
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(

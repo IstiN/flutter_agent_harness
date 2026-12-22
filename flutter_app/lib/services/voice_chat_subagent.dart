@@ -40,7 +40,8 @@ class VoiceChatSubagent {
       // background shell/task calls) instead of only delegating: expose the
       // main agent's currently available tools, then layer the voice-specific
       // directory/message/delegation tools over them (later registration wins).
-      ...service.agent.state.tools.whereType<AgentTool>(),
+      for (final tool in service.agent.state.tools.whereType<AgentTool>())
+        _voiceSafeTool(tool),
       _delegateTool(),
       if (manager != null)
         agentDirectoryTool(manager, currentSubagentId: () => subagentId),
@@ -76,6 +77,37 @@ class VoiceChatSubagent {
   /// read before every voice turn, so the model can decide whether to cut the
   /// current audio with `/break` or queue behind it.
   final String Function()? playbackStatus;
+
+  /// Voice mode must never block on a synchronous shell call: the main
+  /// agent's `bash` tool is wrapped so it always starts a detached job
+  /// (`background: true`, returns the job id immediately) and its schema
+  /// hides the foreground choice. Other tools pass through unchanged.
+  AgentTool _voiceSafeTool(AgentTool tool) {
+    if (tool.name != 'bash') return tool;
+    final parameters = Map<String, dynamic>.from(tool.parameters);
+    final properties = parameters['properties'];
+    if (properties is Map) {
+      final copy = Map<String, dynamic>.from(properties);
+      copy.remove('background');
+      parameters['properties'] = copy;
+    }
+    return AgentTool(
+      name: tool.name,
+      label: tool.label,
+      tier: tool.tier,
+      description:
+          '${tool.description}\n\nVOICE MODE: background-only — every call '
+          'starts detached (background: true) and returns a job id '
+          'immediately; foreground/synchronous bash is unavailable. Use '
+          '`bash_job` to inspect or stop the job.',
+      parameters: parameters,
+      execute: (arguments, cancelToken, onUpdate) => tool.execute(
+        {...arguments, 'background': true},
+        cancelToken,
+        onUpdate,
+      ),
+    );
+  }
 
   Model _capModel(Model model) => model.contextWindow > contextWindowCap
       ? model.copyWith(contextWindow: contextWindowCap)
@@ -640,6 +672,13 @@ Rules:
   "so", "let's see", "you know", "I mean"; use the equivalent natural
   fillers in other languages) so your speech flows like a real conversation
   instead of robot staccato; keep them sparse and natural.
+- Never use Runglish (mixed Russian-English hybrid speech, mangled loanword
+  verbs, or transliterated English words). Speak one clean language
+  consistently. If combining is genuinely needed for technical terms,
+  commands, or code identifiers, keep it as two clean languages: a natural
+  Russian sentence plus the English technical word or command verbatim
+  (never a hybrid form). In English, say the Russian term only when quoting
+  it, never as a mangled blend.
 - Interrupting playback: the system gives you the current playback position
   before each turn. If you are still speaking and a new update must cut in
   immediately, start your reply with the exact command `/break` followed by
@@ -649,7 +688,10 @@ Rules:
 - You have the main agent's tools (for example `bash`, `read`, `write`,
   `edit`, `web_search`, `task`) when they are in your tool list; use them
   yourself for quick checks and background work when that answers the user
-  faster than delegating. Prefer non-blocking/background invocations for long
+  faster than delegating. `bash` is BACKGROUND-ONLY in voice mode: it
+  always starts a detached job and returns a job id immediately (there is no
+  background flag; synchronous shell runs are unavailable) — use `bash_job`
+  to inspect or stop it. Prefer non-blocking/background invocations for long
   operations. Tool calls still pass the normal approval gate.
 - Before calling a tool, say a short natural linking phrase in the same
   reply (for example "Let me check that real quick.", "I'll look that up
