@@ -337,13 +337,16 @@ class _ChatScreenState extends State<ChatScreen> {
     // TTS or close the overlay.
     if (active.id == _voiceBoundSessionId) return;
     _voiceBoundSessionId = active.id;
+    // Shell-owned controllers are per session: the shell keeps each
+    // session's live voice running in the background and this screen is
+    // replaced by the new active session's screen. Only the local fallback
+    // (no shell controller injected) tears the old call down here.
+    if (widget.voiceLive != null) return;
     // Session switch: stop a voice session bound to the old service and
     // rebuild the controller over the new active one.
     unawaited(_voiceLive.stop());
-    if (widget.voiceLive == null) {
-      _voiceLive.dispose();
-      _voiceLive = VoiceLiveService(service: widget.service, asr: widget.asr);
-    }
+    _voiceLive.dispose();
+    _voiceLive = VoiceLiveService(service: widget.service, asr: widget.asr);
     // Session switch: the rebuild below hands the shared screen the new
     // active service; it re-subscribes and re-syncs in place.
     _installAppLauncher();

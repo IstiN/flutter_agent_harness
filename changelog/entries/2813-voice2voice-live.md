@@ -384,3 +384,26 @@ issue: 2813
   instruct the model to reply with exactly the marker and no tool calls; the
   live session strips holds/tag across deltas, suppresses TTS, skips the
   empty-answer error and returns to listening. Tests cover split marker.
+- feat(voice): voices are per MAIN session agents, and can coexist — the
+  shell keeps one `VoiceLiveService` per session (`_voiceLives` map), so a
+  call launched from session A stays bound to A (its `main`, its child call
+  session/history, mailbox `<A>/voice`) while a call from session B runs
+  alongside it; switching sessions no longer stops the background call; a
+  shell-owned chat screen no longer tears down its per-session controller.
+- feat(voice): voice agents are discoverable and can talk to each other —
+  `VoiceChatSubagent.start` registers its `<sessionId>/voice` mailbox in the
+  shared fabric with capability `fa.voice` and heartbeats it on the inbox
+  pump; the voice system prompt/tool description explains that peer voices
+  (`<otherSessionId>/voice`) have their own main sessions/histories and are
+  addressable via `agent_message`; incoming peer mail is no longer labelled
+  as "from the main agent".
+- feat(voice): AIN TTS voice catalog is fetched for the Voice chat settings
+  (`GET /audio/speech/models` → voice cards/picker; previously AIIN showed
+  only the fallback `auto` card because no hardcoded list exists).
+- feat(voice): per-session voice override — `MediaModelsStore` persists
+  `voiceSessions` (voice / speed / language per main session); the Voice
+  chat settings section gains a "This voice agent (session)" picker with
+  "Use global defaults" reset; the live service resolves session tuning over
+  the global `audioTts` slot (voice resolved per TTS phrase, speed via the
+  audio sink, language for STT), so two sessions' voice agents can speak
+  with different voices while global settings stay the default.

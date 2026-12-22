@@ -149,6 +149,35 @@ void main() {
   /// handle hugs — starts after it.
   double railLeading() => MessengerNavRail.width + MessengerNavRail.seam * 2;
 
+  testWidgets(
+    'shell keeps one voice controller per session and survives switches',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      final serviceA = _fakeService(env);
+      final serviceB = _fakeService(env);
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('voice-a', serviceA)
+        ..addSession('voice-b', serviceB);
+      await manager.switchTo('voice-a');
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      final liveA = state.voiceLive;
+      expect(liveA, isNotNull);
+      expect(liveA!.service, same(serviceA));
+      await manager.switchTo('voice-b');
+      await tester.pumpAndSettle();
+      final liveB = state.voiceLive;
+      expect(liveB, isNotNull);
+      expect(liveB!.service, same(serviceB));
+      expect(liveB, isNot(same(liveA)));
+      await manager.switchTo('voice-a');
+      await tester.pumpAndSettle();
+      expect(state.voiceLive, same(liveA));
+    },
+  );
+
   testWidgets('the divider drag resizes the sessions sidebar, clamps to '
       'the 220-480 range, and persists on release (issue #426 item 4)', (
     tester,

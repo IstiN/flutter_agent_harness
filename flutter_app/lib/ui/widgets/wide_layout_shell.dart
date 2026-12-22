@@ -1147,10 +1147,19 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (mounted) setState(() {});
   }
 
-  /// Shell-owned live voice controller: survives section/tab switches while
-  /// remaining bound to the active chat session (disposed on session switch).
-  VoiceLiveService? voiceLive;
-  FlutterManagedSession? _voiceLiveSession;
+  /// Shell-owned live voice controllers, ONE per main session: a voice call
+  /// launched from a session stays bound to that session's [AgentService]
+  /// (its own main agent, mailbox `<sessionId>/voice` and call history) and
+  /// keeps running while another session is active — two sessions' voice
+  /// agents can be live at once and message each other. The overlay renders
+  /// only the active session's controller.
+  final Map<String, VoiceLiveService> _voiceLives = {};
+  final Map<String, FlutterManagedSession> _voiceLiveSessions = {};
+  String? _voiceLiveActiveId;
+
+  /// Live voice controller of the ACTIVE session (null when none).
+  VoiceLiveService? get voiceLive =>
+      _voiceLiveActiveId == null ? null : _voiceLives[_voiceLiveActiveId];
 
   /// The service we're currently listening to (for model-change rebuilds).
   AgentService? _listenedService;
@@ -1159,13 +1168,29 @@ class WideLayoutShellState extends State<WideLayoutShell>
   String? _lastServiceModelKey;
 
   void _bindVoiceLive(FlutterManagedSession? session) {
-    if (identical(session, _voiceLiveSession)) return;
-    _voiceLiveSession = session;
-    final previous = voiceLive;
-    voiceLive = session == null
-        ? null
-        : VoiceLiveService(service: session.service, asr: widget.asr);
-    previous?.dispose();
+    // Dispose controllers whose main session is gone (closed/deleted).
+    final liveIds = {for (final s in widget.manager.sessions) s.id};
+    for (final id in _voiceLives.keys.toList()) {
+      if (liveIds.contains(id)) continue;
+      _voiceLives.remove(id)?.dispose();
+      _voiceLiveSessions.remove(id);
+    }
+    if (session == null) {
+      _voiceLiveActiveId = null;
+      return;
+    }
+    _voiceLiveActiveId = session.id;
+    final existing = _voiceLives[session.id];
+    if (existing != null &&
+        identical(_voiceLiveSessions[session.id], session)) {
+      return;
+    }
+    existing?.dispose();
+    _voiceLiveSessions[session.id] = session;
+    _voiceLives[session.id] = VoiceLiveService(
+      service: session.service,
+      asr: widget.asr,
+    );
   }
 
   void _subscribeToActiveService() {
@@ -1409,9 +1434,12 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
-    voiceLive?.dispose();
-    voiceLive = null;
-    _voiceLiveSession = null;
+    for (final live in _voiceLives.values) {
+      live.dispose();
+    }
+    _voiceLives.clear();
+    _voiceLiveSessions.clear();
+    _voiceLiveActiveId = null;
     _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);

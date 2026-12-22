@@ -16,6 +16,13 @@ import 'package:fa_ui/src/stores/media_models_store.dart';
 import 'package:fa_ui/src/stores/provider_registry.dart';
 import 'package:fa_ui/src/stores/task_models_store.dart';
 
+/// Fetches the remote voice presets for [modelId] (AIIN catalog).
+typedef VoicePresetsFetcher =
+    Future<List<FaVoicePreset>> Function({
+      required String? baseUrl,
+      required String modelId,
+    });
+
 /// The dedicated "Voice chat" settings section: the voice-chat subagent's
 /// routing model, TTS voice model, and ASR transcription model — all chosen
 /// with the SAME provider→model flow the other model settings use.
@@ -36,6 +43,8 @@ class VoiceChatSection extends StatelessWidget {
     this.modelsFetcher,
     this.onSlotEditorOpened,
     this.onSlotOverrideSaved,
+    this.sessionId,
+    this.voicePresetsFetcher,
   });
 
   /// Routing-model store; falls back to the nearest [TaskModelsScope].
@@ -59,6 +68,15 @@ class VoiceChatSection extends StatelessWidget {
   /// Host hooks forwarded to the media-slot editor.
   final void Function(String slot)? onSlotEditorOpened;
   final void Function(String slot)? onSlotOverrideSaved;
+
+  /// Main-session id when the settings are opened for a concrete voice
+  /// agent: enables per-session voice overrides (global settings stay the
+  /// defaults). Null hides the session section.
+  final String? sessionId;
+
+  /// Remote voice-catalog fetch override (tests); null uses the AIIN
+  /// `/audio/speech/models` fetch.
+  final VoicePresetsFetcher? voicePresetsFetcher;
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +133,11 @@ class VoiceChatSection extends StatelessWidget {
         if (media != null)
           AnimatedBuilder(
             animation: media,
-            builder: (_, _) => _VoiceTuningPanel(store: media),
+            builder: (_, _) => _VoiceTuningPanel(
+              store: media,
+              sessionId: sessionId,
+              presetsFetcher: voicePresetsFetcher,
+            ),
           ),
       ],
     );
@@ -126,9 +148,15 @@ class VoiceChatSection extends StatelessWidget {
 /// two-column voice-card grid with preview play, and the language hint.
 /// Values persist on the `audioTts` slot override.
 class _VoiceTuningPanel extends StatefulWidget {
-  const _VoiceTuningPanel({required this.store});
+  const _VoiceTuningPanel({
+    required this.store,
+    this.sessionId,
+    this.presetsFetcher,
+  });
 
   final MediaModelsStore store;
+  final String? sessionId;
+  final VoicePresetsFetcher? presetsFetcher;
 
   @override
   State<_VoiceTuningPanel> createState() => _VoiceTuningPanelState();
@@ -139,6 +167,51 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
   StreamSubscription<void>? _done;
   String? _playing;
   double? _draggingSpeed;
+  String? _remotePresetsKey;
+  List<FaVoicePreset> _remotePresets = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleRemotePresets();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceTuningPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleRemotePresets();
+  }
+
+  void _scheduleRemotePresets() {
+    final override = widget.store.overrideFor(MediaSlot.audioTts);
+    if (override == null) return;
+    if (faVoicePresetsFor(
+      baseUrl: override.baseUrl,
+      modelId: override.modelId,
+    ).isNotEmpty) {
+      return;
+    }
+    if (!isAiinSpeechModelId(override.modelId)) return;
+    final key = '${override.baseUrl}|${override.modelId}';
+    if (_remotePresetsKey == key) return;
+    _remotePresetsKey = key;
+    unawaited(_loadRemotePresets(override, key));
+  }
+
+  Future<void> _loadRemotePresets(
+    MediaSlotOverride override,
+    String key,
+  ) async {
+    final fetcher = widget.presetsFetcher;
+    final presets = fetcher != null
+        ? await fetcher(baseUrl: override.baseUrl, modelId: override.modelId)
+        : await faFetchAiinVoicePresets(
+            baseUrl: override.baseUrl,
+            modelId: override.modelId,
+          );
+    if (!mounted || _remotePresetsKey != key) return;
+    setState(() => _remotePresets = presets);
+  }
 
   @override
   void dispose() {
@@ -177,10 +250,11 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
         override.unsupported) {
       return const SizedBox.shrink();
     }
-    final presets = faVoicePresetsFor(
+    final localPresets = faVoicePresetsFor(
       baseUrl: override.baseUrl,
       modelId: override.modelId,
     );
+    final presets = localPresets.isNotEmpty ? localPresets : _remotePresets;
     final cards = presets.isNotEmpty
         ? presets
         : <FaVoicePreset>[
@@ -258,7 +332,17 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
               );
             },
           ),
-          const SizedBox(height: 12),
+          if (widget.sessionId != null && widget.sessionId!.isNotEmpty) ...[
+            const Divider(height: 24),
+            _VoiceSessionOverride(
+              store: widget.store,
+              sessionId: widget.sessionId!,
+              globalOverride: override,
+              presets: presets,
+            ),
+            const SizedBox(height: 12),
+          ] else
+            const SizedBox(height: 12),
           Row(
             children: [
               const Expanded(child: Text('Language')),
@@ -294,6 +378,83 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Per-voice-agent voice selection bound to [sessionId]; the global
+/// `audioTts` voice stays the default until the user picks one here.
+class _VoiceSessionOverride extends StatelessWidget {
+  const _VoiceSessionOverride({
+    required this.store,
+    required this.sessionId,
+    required this.globalOverride,
+    required this.presets,
+  });
+
+  final MediaModelsStore store;
+  final String sessionId;
+  final MediaSlotOverride globalOverride;
+  final List<FaVoicePreset> presets;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final settings = store.voiceSessionSettings(sessionId);
+    final globalVoice = globalOverride.voice;
+    final currentVoice = (settings?.voice?.isNotEmpty ?? false)
+        ? settings!.voice
+        : globalVoice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'This voice agent (session)',
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
+            if (settings != null)
+              TextButton(
+                key: const ValueKey('voice-session-reset'),
+                onPressed: () =>
+                    unawaited(store.setVoiceSessionSettings(sessionId, null)),
+                child: const Text('Use global defaults'),
+              ),
+          ],
+        ),
+        Text(
+          'Defaults: '
+          '${globalVoice == null || globalVoice.isEmpty ? 'auto' : globalVoice}',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Text('Voice for this session'),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FaVoicePresetPicker(
+                key: const ValueKey('voice-session-picker'),
+                presets: presets,
+                value: currentVoice,
+                onChanged: (voice) => unawaited(
+                  store.setVoiceSessionSettings(
+                    sessionId,
+                    (settings ?? const VoiceSessionSettings()).copyWith(
+                      voice: voice,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

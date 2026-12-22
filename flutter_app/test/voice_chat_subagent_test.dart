@@ -142,6 +142,8 @@ void main() {
       expect(prompt, contains('linking words'));
       expect(prompt, contains('[[IGNORE]]'));
       expect(prompt, contains('not addressed to you'));
+      expect(prompt, contains('main session you were launched from'));
+      expect(prompt, contains('<otherSessionId>/voice'));
       sub.dispose();
     },
   );

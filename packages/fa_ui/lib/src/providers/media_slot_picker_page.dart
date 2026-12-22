@@ -718,18 +718,11 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     if (base.isEmpty || !isAiinSpeechModelId(model)) return;
     final key = _voiceKey;
     if (_remoteVoicePresetsKey == key && _remoteVoicePresets != null) return;
-    final client = widget.priceClient ?? http.Client();
     try {
-      final uri = Uri.parse(
-        '${base.replaceAll(RegExp(r'/+$'), '')}/audio/speech/models',
-      );
-      final response = await client
-          .get(uri, headers: {'accept': 'application/json'})
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) return;
-      final presets = faVoicePresetsFromSpeechModelsJson(
-        jsonDecode(response.body),
+      final presets = await faFetchAiinVoicePresets(
+        baseUrl: base,
         modelId: model,
+        client: widget.priceClient,
       );
       if (!mounted || key != _voiceKey) return;
       setState(() {
@@ -750,8 +743,6 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       });
     } on Object {
       // Best effort — the free-text voice field remains available.
-    } finally {
-      if (widget.priceClient == null) client.close();
     }
   }
 

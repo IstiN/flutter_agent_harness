@@ -3,9 +3,11 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:fa_ui/src/strings/fa_ui_strings.dart';
 
@@ -194,6 +196,39 @@ List<String> _voicesOfSpeechModel(Map<Object?, Object?> item) {
     if (out.isNotEmpty) return out;
   }
   return const [];
+}
+
+/// Fetches the AIIN speech-model catalog (`GET {base}/audio/speech/models`)
+/// and parses [modelId]'s voice enum. Returns an empty list when the host is
+/// not an AIIN speech model, the request fails, or the catalog has no voice
+/// values — callers keep their free-text/fallback voice entry.
+Future<List<FaVoicePreset>> faFetchAiinVoicePresets({
+  required String? baseUrl,
+  required String modelId,
+  http.Client? client,
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  final base = (baseUrl ?? '').trim();
+  final model = modelId.trim();
+  if (base.isEmpty || !isAiinSpeechModelId(model)) return const [];
+  final httpClient = client ?? http.Client();
+  try {
+    final uri = Uri.parse(
+      '${base.replaceAll(RegExp(r'/+$'), '')}/audio/speech/models',
+    );
+    final response = await httpClient
+        .get(uri, headers: {'accept': 'application/json'})
+        .timeout(timeout);
+    if (response.statusCode != 200) return const [];
+    return faVoicePresetsFromSpeechModelsJson(
+      jsonDecode(response.body),
+      modelId: model,
+    );
+  } on Object {
+    return const [];
+  } finally {
+    if (client == null) httpClient.close();
+  }
 }
 
 /// The known voice presets for a media model, matched by its provider

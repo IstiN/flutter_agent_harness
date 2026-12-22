@@ -306,6 +306,23 @@ class VoiceChatSubagent {
           (await _voiceSession!.getMetadata()).path,
         );
       }
+      // Publish this voice agent's own mailbox in the shared fabric (its
+      // address is `<thisMainSessionId>/voice`): the main agent and OTHER
+      // sessions' voice agents can discover it in agent_directory and talk
+      // to it directly, without sharing any session history.
+      try {
+        await manager.messaging?.register(
+          manager.mailboxOf(subagentId),
+          capabilities: const [
+            AgentCapability(
+              name: 'fa.voice',
+              description: 'Live voice agent bound to its main session',
+            ),
+          ],
+        );
+      } on Object catch (error) {
+        AppLog.i('voice', 'voice mailbox registration failed: $error');
+      }
       AppLog.i('voice', 'subagent $subagentId registered in session');
       _inboxTimer = Timer.periodic(
         const Duration(seconds: 1),
@@ -320,6 +337,15 @@ class VoiceChatSubagent {
     final manager = service.subagentManager;
     if (manager == null || agent.state.isStreaming) return;
     try {
+      final mailbox = manager.mailboxOf(subagentId);
+      // Keep this voice agent's liveness fresh in agent_directory so peers
+      // (the main agent or another session's voice agent) see it as live.
+      unawaited(
+        manager.messaging
+                ?.touch(mailbox, busy: agent.state.isStreaming)
+                .catchError((Object _) {}) ??
+            Future<void>.value(),
+      );
       final mail = await manager.drainMessages(subagentId);
       if (mail.isEmpty) return;
       final text = mail
@@ -329,8 +355,11 @@ class VoiceChatSubagent {
       if (text.isEmpty) return;
       _submit(
         UserMessage.text(
-          '[agent message from the main agent]\n$text\n'
-          'Reply to the user briefly about this update.',
+          '[agent message]\n$text\n'
+          'Reply to the user briefly about this update. If the message came '
+          'from another voice agent (an address ending in /voice) and a '
+          'reply to that peer is needed, answer it with agent_message to '
+          'its address.',
         ),
       );
     } on Object catch (error) {
@@ -569,10 +598,12 @@ class VoiceChatSubagent {
     tier: ApprovalTier.write,
     description:
         'Send a message to another agent. Use to: "main" for the parent '
-        'main agent (ask it for heavy work or facts from the project); the '
-        'main agent receives it as an agent message and can reply with '
-        'agent_message to "voice". Other sibling/child ids from '
-        'agent_directory also work.',
+        'main agent of THIS session (ask it for heavy work or facts from '
+        'the project); it receives the message as an agent message and '
+        'replies with agent_message to "voice". Other agents in '
+        'agent_directory also work, including another voice agent (address '
+        '<otherSessionId>/voice) — voice agents belong to their own main '
+        'sessions and may talk to each other directly.',
     parameters: const {
       'type': 'object',
       'properties': {
@@ -690,6 +721,14 @@ Rules:
   `agent_message(to: "main", message: ...)` (or `send_to_main_agent`); main
   replies via agent_message and you receive the reply in your inbox. Never
   pretend you sent/asked anything unless the tool actually ran.
+- You are bound to the main session you were launched from: that session is
+  your `main`, and your own call history is separate from it and from every
+  other voice agent. Other sessions may have their own live voice agents
+  (`agent_directory` lists mailboxes like `<otherSessionId>/voice`); they
+  have their own main sessions and histories. You may talk to another voice
+  agent directly with `agent_message(to: "<otherSessionId>/voice", ...)`;
+  when a peer message arrives, tell the user briefly and reply to the peer
+  with agent_message if a reply is needed.
 - The compact main-session context below is your window into what the user
   is working on; use it instead of saying you have no context.
 - Keep replies short, natural, and speakable. NEVER use Markdown in voice

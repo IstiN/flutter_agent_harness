@@ -207,7 +207,9 @@ class VoiceLiveService extends ChangeNotifier {
       'baseUrl=${model?.baseUrl} '
       'thinking=${model?.thinkingLevel ?? 'off'} reasoning=${model?.reasoning}',
     );
-    final ttsSlot = service?.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
+    final mediaStore = service?.mediaModelsStore;
+    final ttsSlot = mediaStore?.overrideFor(MediaSlot.audioTts);
+    final sessionVoice = mediaStore?.voiceSessionSettings(service?.sessionId);
     var streamingTts = false;
     final gateway = service?.mediaGateway;
     if (_ttsOverride == null && gateway != null) {
@@ -218,11 +220,14 @@ class VoiceLiveService extends ChangeNotifier {
       sink:
           _sinkOverride ??
           _FlutterVoiceAudioSink(
-            speed: () =>
-                service?.mediaModelsStore
-                    ?.overrideFor(MediaSlot.audioTts)
-                    ?.voiceSpeed ??
-                1.0,
+            speed: () {
+              final store = service?.mediaModelsStore;
+              return store
+                      ?.voiceSessionSettings(service?.sessionId)
+                      ?.voiceSpeed ??
+                  store?.overrideFor(MediaSlot.audioTts)?.voiceSpeed ??
+                  1.0;
+            },
           ),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts:
@@ -230,10 +235,10 @@ class VoiceLiveService extends ChangeNotifier {
           _GatewayVoiceTts(service!, wholeTextStreaming: streamingTts),
       chat: chat,
       config: VoiceLiveConfig(
-        language: (ttsSlot?.voiceLanguage?.isEmpty ?? true)
-            ? null
-            : ttsSlot?.voiceLanguage,
-        voice: ttsSlot?.voice,
+        language: _effectiveVoiceLanguage(sessionVoice, ttsSlot),
+        voice: (sessionVoice?.voice?.isNotEmpty ?? false)
+            ? sessionVoice!.voice
+            : ttsSlot?.voice,
         logger: debugPrint,
         minFirstChunkChars: 24,
       ),
@@ -728,6 +733,19 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  static String? _effectiveVoiceLanguage(
+    VoiceSessionSettings? sessionVoice,
+    MediaSlotOverride? globalSlot,
+  ) {
+    final sessionLanguage = sessionVoice?.voiceLanguage;
+    if (sessionLanguage != null && sessionLanguage.isNotEmpty) {
+      return sessionLanguage;
+    }
+    final globalLanguage = globalSlot?.voiceLanguage;
+    if (globalLanguage == null || globalLanguage.isEmpty) return null;
+    return globalLanguage;
+  }
+
   static Duration _callElapsedAt(DateTime startedAt) =>
       DateTime.now().difference(startedAt);
 
@@ -906,13 +924,19 @@ final class _GatewayVoiceTts
       throw StateError('No TTS model is configured for voice mode.');
     }
     final watch = Stopwatch()..start();
+    final sessionVoice = service.mediaModelsStore
+        ?.voiceSessionSettings(service.sessionId)
+        ?.voice;
+    final effectiveVoice = (sessionVoice != null && sessionVoice.isNotEmpty)
+        ? sessionVoice
+        : voice;
     debugPrint('[voice] tts request chars=${text.length}');
     var first = true;
     var chunks = 0;
     var bytes = 0;
     await for (final chunk in gateway.speakStream(
       text: text,
-      voice: voice,
+      voice: effectiveVoice,
       liveChunks: true,
     )) {
       if (first) {

@@ -140,6 +140,7 @@ class _ModelsSettingsPageState extends State<ModelsSettingsPage> {
             mainModelId: widget.service.agentModelId,
             registry: widget.registry,
             modelsFetcher: widget.modelsFetcher,
+            sessionId: widget.service.sessionId,
           ),
           const SizedBox(height: 24),
           const Divider(),
