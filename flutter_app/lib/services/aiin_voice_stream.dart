@@ -54,18 +54,35 @@ bool isAiinTranscriptionStreamConfig({
   required String? modelId,
 }) {
   final model = (modelId ?? '').trim().toLowerCase();
-  if (!model.contains('transcribe_stream') &&
-      !model.contains('ain_transcribe')) {
-    return false;
-  }
+  // Accepts the settings/live-catalog aliases (`ain/aiin_transcribe`) and
+  // the current docs name (`ain/ain_transcribe_stream`).
+  if (!model.contains('transcribe')) return false;
   return isAiinVoiceHost(baseUrl) || model.startsWith('ain/');
 }
 
 /// True when an `audioTts` endpoint speaks AIIN's streaming TTS protocol.
+/// Covers the settings alias (`ain/aiin_speech`) and docs name
+/// (`ain/ain_tts`).
 bool isAiinTtsStreamEndpoint(MediaEndpoint endpoint) {
   final model = endpoint.modelId.trim().toLowerCase();
-  if (!model.contains('ain_tts')) return false;
+  final isAinSpeech =
+      model.contains('ain_tts') ||
+      model.contains('aiin_tts') ||
+      model.contains('ain_speech') ||
+      model.contains('aiin_speech');
+  if (!isAinSpeech) return false;
   return isAiinVoiceHost(endpoint.baseUrl) || model.startsWith('ain/');
+}
+
+/// Canonical AIIN streaming TTS model id for [configured]: the settings
+/// alias (`ain/aiin_speech`) maps to the docs streaming model
+/// (`ain/ain_tts`).
+String aiinTtsModelFor(String? configured) {
+  final model = (configured ?? '').trim();
+  if (model.isEmpty) return 'ain/ain_tts';
+  final lower = model.toLowerCase();
+  if (lower.contains('ain_tts') || lower.contains('aiin_tts')) return model;
+  return 'ain/ain_tts';
 }
 
 /// Maps a configured TTS voice to AIIN's `auto|ru|en` voice names.
@@ -262,19 +279,19 @@ Future<String> aiinTranscribeStream({
       'audio_format': 'pcm_16000',
       'commit_strategy': 'manual',
       if (lang.isNotEmpty) 'language_code': lang,
-      if (modelId != null && modelId.trim().isNotEmpty)
-        'model_id': modelId.trim(),
     },
   );
   final watch = Stopwatch()..start();
   debugPrint(
-    '[voice] AIIN STT ws path=${uri.path} pcm_bytes=${pcm.length} '
-    'lang=${lang.isEmpty ? 'auto' : lang}',
+    '[voice] AIIN STT ws connect host=${uri.host} path=${uri.path} '
+    'configured_model=${modelId ?? '-'} pcm_bytes=${pcm.length} '
+    'lang=${lang.isEmpty ? 'auto' : lang} auth=${apiKey.isEmpty ? 'none' : 'key'}',
   );
   final connection = await (connector ?? ws.connectAiinWs)(
     uri,
     headers: _aiinAuthHeaders(apiKey),
   );
+  debugPrint('[voice] AIIN STT ws connected host=${uri.host}');
   final done = Completer<String>();
   var partial = '';
   late StreamSubscription<dynamic> sub;
@@ -292,6 +309,10 @@ Future<String> aiinTranscribeStream({
       final json = Map<String, dynamic>.from(decoded);
       final type = _eventType(json);
       final text = _eventText(json);
+      debugPrint(
+        '[voice] AIIN STT ws event type=$type '
+        'text_chars=${text?.length ?? 0}',
+      );
       if (type == 'partial_transcript' ||
           type == 'transcript.delta' ||
           type == 'response.audio_transcript.delta') {
@@ -310,15 +331,19 @@ Future<String> aiinTranscribeStream({
       if (type == 'error' ||
           type == 'session_error' ||
           type == 'invalid_request_error') {
-        done.completeError(
-          StateError('AIIN STT error: ${_eventError(json) ?? frame}'),
-        );
+        final message = _eventError(json) ?? frame;
+        debugPrint('[voice] AIIN STT ws error event type=$type $message');
+        done.completeError(StateError('AIIN STT error: $message'));
       }
     },
     onError: (Object error, StackTrace stack) {
+      debugPrint('[voice] AIIN STT ws socket error $error');
       if (!done.isCompleted) done.completeError(error, stack);
     },
     onDone: () {
+      debugPrint(
+        '[voice] AIIN STT ws socket closed committed=${done.isCompleted}',
+      );
       if (done.isCompleted) return;
       if (partial.trim().isNotEmpty) {
         done.complete(partial);
@@ -331,6 +356,7 @@ Future<String> aiinTranscribeStream({
   );
   try {
     const chunkSize = 4096;
+    var sentChunks = 0;
     if (pcm.isEmpty) {
       connection.add(
         jsonEncode({
@@ -340,6 +366,7 @@ Future<String> aiinTranscribeStream({
           'sample_rate': voicePcmSampleRate,
         }),
       );
+      sentChunks = 1;
     } else {
       for (var offset = 0; offset < pcm.length; offset += chunkSize) {
         final end = math.min(offset + chunkSize, pcm.length);
@@ -352,8 +379,13 @@ Future<String> aiinTranscribeStream({
             'sample_rate': voicePcmSampleRate,
           }),
         );
+        sentChunks++;
       }
     }
+    debugPrint(
+      '[voice] AIIN STT ws sent chunks=$sentChunks bytes=${pcm.length} '
+      'commit_strategy=manual',
+    );
     final text = await done.future.timeout(
       timeout,
       onTimeout: () =>
@@ -367,6 +399,7 @@ Future<String> aiinTranscribeStream({
   } finally {
     await sub.cancel();
     await connection.close();
+    debugPrint('[voice] AIIN STT ws closed ms=${watch.elapsedMilliseconds}');
   }
 }
 
@@ -384,9 +417,7 @@ Stream<Uint8List> aiinSynthesizeStream({
 }) async* {
   final trimmed = text.trim();
   if (trimmed.isEmpty) throw StateError('text is required');
-  final usedModel = (modelId == null || modelId.trim().isEmpty)
-      ? 'ain/ain_tts'
-      : modelId.trim();
+  final usedModel = aiinTtsModelFor(modelId);
   final usedVoice = aiinVoiceName(voice);
   final uri = _aiinWsUri(
     baseUrl: baseUrl,
@@ -395,13 +426,15 @@ Stream<Uint8List> aiinSynthesizeStream({
   );
   final watch = Stopwatch()..start();
   debugPrint(
-    '[voice] AIIN TTS ws path=${uri.path} chars=${trimmed.length} '
-    'voice=$usedVoice',
+    '[voice] AIIN TTS ws connect host=${uri.host} path=${uri.path} '
+    'configured_model=${modelId ?? '-'} stream_model=$usedModel '
+    'chars=${trimmed.length} voice=$usedVoice',
   );
   final connection = await (connector ?? ws.connectAiinWs)(
     uri,
     headers: _aiinAuthHeaders(apiKey),
   );
+  debugPrint('[voice] AIIN TTS ws connected host=${uri.host}');
   var frameCount = 0;
   var byteCount = 0;
   try {
@@ -420,6 +453,10 @@ Stream<Uint8List> aiinSynthesizeStream({
       jsonEncode({'type': 'text.delta', 'text': trimmed, 'delta': trimmed}),
     );
     connection.add(jsonEncode({'type': 'text.done'}));
+    debugPrint(
+      '[voice] AIIN TTS ws sent session.update ($usedModel/$usedVoice/pcm24k) '
+      'text.delta chars=${trimmed.length} text.done',
+    );
     var gotAudio = false;
     await for (final frame in connection.stream.timeout(timeout)) {
       if (frame is List<int>) {
@@ -427,6 +464,9 @@ Stream<Uint8List> aiinSynthesizeStream({
           gotAudio = true;
           frameCount++;
           byteCount += frame.length;
+          debugPrint(
+            '[voice] AIIN TTS ws frame #$frameCount bytes=${frame.length}',
+          );
           yield Uint8List.fromList(frame);
         }
         continue;
@@ -441,10 +481,13 @@ Stream<Uint8List> aiinSynthesizeStream({
       if (decoded is! Map) continue;
       final json = Map<String, dynamic>.from(decoded);
       final type = _eventType(json);
+      debugPrint('[voice] AIIN TTS ws event type=$type');
       if (type == 'error' ||
           type == 'session_error' ||
           type == 'invalid_request_error') {
-        throw StateError('AIIN TTS error: ${_eventError(json) ?? frame}');
+        final message = _eventError(json) ?? frame;
+        debugPrint('[voice] AIIN TTS ws error event type=$type $message');
+        throw StateError('AIIN TTS error: $message');
       }
       if (type == 'audio.done' ||
           type == 'response.audio.done' ||
@@ -477,5 +520,9 @@ Stream<Uint8List> aiinSynthesizeStream({
     }
   } finally {
     await connection.close();
+    debugPrint(
+      '[voice] AIIN TTS ws closed ms=${watch.elapsedMilliseconds} '
+      'frames=$frameCount bytes=$byteCount',
+    );
   }
 }

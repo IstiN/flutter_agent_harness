@@ -8,7 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/analytics.dart';
@@ -335,6 +335,12 @@ final class MediaGateway {
       plan.usedVoice,
     );
     if (cached != null) {
+      if (isAiinTtsStreamEndpoint(endpoint)) {
+        debugPrint(
+          '[voice] AIIN TTS stream cache hit model=${endpoint.modelId} '
+          'bytes=${cached.bytes.length}',
+        );
+      }
       yield cached.bytes;
       return;
     }
@@ -610,7 +616,13 @@ final class MediaGateway {
     String text,
     String? voice,
   ) async {
+    debugPrint(
+      '[voice] AIIN TTS stream endpoint model=${endpoint.modelId} '
+      'voice=${voice ?? '-'} chars=${text.length}',
+    );
+    final watch = Stopwatch()..start();
     final builder = BytesBuilder(copy: false);
+    var frames = 0;
     await for (final chunk in aiinSynthesizeStream(
       text: text,
       baseUrl: endpoint.baseUrl,
@@ -619,12 +631,18 @@ final class MediaGateway {
       voice: voice,
       connector: _ainWsConnector,
     )) {
+      frames++;
       builder.add(chunk);
     }
     final pcm = builder.takeBytes();
     if (pcm.isEmpty) {
+      debugPrint('[voice] AIIN TTS stream empty model=${endpoint.modelId}');
       throw StateError('AIIN TTS returned no audio');
     }
+    debugPrint(
+      '[voice] AIIN TTS stream done ms=${watch.elapsedMilliseconds} '
+      'frames=$frames pcm_bytes=${pcm.length}',
+    );
     return (
       bytes: _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1),
       extension: 'wav',

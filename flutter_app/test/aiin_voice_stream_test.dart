@@ -43,6 +43,49 @@ final class _FakeWs implements AiinWsConnection {
 }
 
 void main() {
+  test('settings aliases route to AIN streaming protocol', () {
+    expect(
+      isAiinTranscriptionStreamConfig(
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'ain/aiin_transcribe',
+      ),
+      isTrue,
+    );
+    expect(
+      isAiinTranscriptionStreamConfig(
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'ain/ain_transcribe_stream',
+      ),
+      isTrue,
+    );
+    expect(
+      isAiinTtsStreamEndpoint(
+        const MediaEndpoint(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain/aiin_speech',
+          apiKey: 'test-key',
+          fromOverride: true,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isAiinTtsStreamEndpoint(
+        const MediaEndpoint(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain/ain_tts',
+          apiKey: 'test-key',
+          fromOverride: true,
+        ),
+      ),
+      isTrue,
+    );
+    expect(aiinTtsModelFor('ain/aiin_speech'), 'ain/ain_tts');
+    expect(aiinTtsModelFor('ain/ain_tts'), 'ain/ain_tts');
+  });
+
   test(
     'AIIN STT streams PCM chunks and returns committed transcript',
     () async {

@@ -220,3 +220,8 @@ issue: 2813
   endpoints (wrapped to WAV for playback/cache). Transport is injectable
   (`AiinWsConnector`) with conditional IO/web connectors; tests use an
   in-memory fake.
+- fix(voice): AIIN streaming detection accepts the settings catalog aliases
+  (`ain/aiin_speech` → canonical stream model `ain/ain_tts`,
+  `ain/aiin_transcribe` → realtime STT) as well as the docs names
+  (`ain/ain_tts`, `ain/ain_transcribe_stream`); verbose `[voice] AIIN ...`
+  connect/event/frame/close logs for live verification.

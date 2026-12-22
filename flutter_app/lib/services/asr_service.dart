@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
@@ -182,8 +183,13 @@ final class WhisperTranscriber implements AsrTranscriber {
       baseUrl: config.baseUrl,
       modelId: config.modelId,
     )) {
+      final watch = Stopwatch()..start();
+      debugPrint(
+        '[voice] ASR AIIN realtime-stream endpoint baseUrl=${config.baseUrl} '
+        'model=${config.modelId} bytes=${bytes.length}',
+      );
       try {
-        return await aiinTranscribeStream(
+        final streamed = await aiinTranscribeStream(
           wav: bytes,
           baseUrl: config.baseUrl ?? 'https://api.aiin.by/v1',
           apiKey: config.apiKey,
@@ -193,8 +199,17 @@ final class WhisperTranscriber implements AsrTranscriber {
               : language,
           connector: ainWsConnector,
         );
-      } on AiinUnsupportedAudioException {
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream done '
+          'ms=${watch.elapsedMilliseconds} chars=${streamed.length}',
+        );
+        return streamed;
+      } on AiinUnsupportedAudioException catch (error) {
         // Non-PCM16 container (m4a/webm) — fall back to the batch endpoint.
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream skipped (${error.message}); '
+          'using batch endpoint',
+        );
       }
     }
     if (config.wire == TranscriptionWire.chatCompletionsAudio) {
