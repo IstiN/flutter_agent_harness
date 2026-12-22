@@ -377,3 +377,10 @@ issue: 2813
   still open (tool call finishing after the first sentence), the take is
   cancelled — previously the mic recorded our own TTS and transcribed it back
   as a fake user turn.
+- feat(voice): `[[IGNORE]]` control tag lets the live voice agent stay silent
+  on speech clearly not addressed to it (background chatter, someone talking
+  to another person — e.g. «жду» meant for someone else, or an echo of its
+  own previous speech): the system prompt and `voiceLiveControlInstruction`
+  instruct the model to reply with exactly the marker and no tool calls; the
+  live session strips holds/tag across deltas, suppresses TTS, skips the
+  empty-answer error and returns to listening. Tests cover split marker.

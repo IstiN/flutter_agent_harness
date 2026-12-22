@@ -734,6 +734,13 @@ Rules:
   working — each new mail steers/interrupts its in-flight request; wait for
   its reply before sending another update.
 - Simple conversation, clarification, and short answers you handle directly.
+- Not every transcript is meant for you. If the user was talking to someone
+  else, it is background chatter, or it is just an echo of your own previous
+  speech (for example a phrase like «жду» addressed to another person), do
+  NOT answer and do NOT call a tool: reply with exactly [[IGNORE]] and
+  nothing else. The host strips the marker, stays silent, and keeps
+  listening. Use it only when the utterance is clearly not addressed to you;
+  if the user is talking to you, answer normally.
 - The user is in a live voice call. If the user asks to end or hang up the
   call, include the exact marker [[END_VOICE_CALL]] in your reply and nothing
   else.

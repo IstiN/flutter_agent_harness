@@ -744,6 +744,7 @@ class VoiceLiveService extends ChangeNotifier {
             .replaceAll(RegExp(r'^\[voice from user\]\s*'), '')
             .replaceAll(voiceLiveControlInstruction, '')
             .replaceAll(voiceEndCallTag, '')
+            .replaceAll(voiceIgnoreTag, '')
             .trim();
         if (cleaned.isNotEmpty) turns.add((role: 'user', text: cleaned));
       } else if (message is AssistantMessage) {
@@ -752,6 +753,7 @@ class VoiceLiveService extends ChangeNotifier {
             .map((block) => block.text)
             .join(' ')
             .replaceAll(voiceEndCallTag, '')
+            .replaceAll(voiceIgnoreTag, '')
             .trim();
         if (text.isNotEmpty) turns.add((role: 'assistant', text: text));
       }

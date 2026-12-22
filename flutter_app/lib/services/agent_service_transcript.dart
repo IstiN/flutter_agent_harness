@@ -44,6 +44,7 @@ StringListPair _projectAttachmentText(String text) {
 String _stripVoiceLiveControl(String text) => text
     .replaceAll(voiceLiveControlInstruction, '')
     .replaceAll(voiceEndCallTag, '')
+    .replaceAll(voiceIgnoreTag, '')
     .trim();
 
 /// Projects a persisted context [Message] back into the UI transcript.

@@ -123,15 +123,25 @@ abstract interface class VoiceChatBridge {
 /// hang up; the host strips it from visible text/TTS and stops the session.
 const String voiceEndCallTag = '[[END_VOICE_CALL]]';
 
+/// Control marker a live-voice assistant emits when a transcript is clearly
+/// not addressed to it (background speech, someone talking to another person,
+/// an echo of its own speech). The host suppresses the whole reply — no TTS,
+/// no error — and returns to listening.
+const String voiceIgnoreTag = '[[IGNORE]]';
+
 /// Internal command a live-voice assistant may prefix its reply with to cut
 /// the current playback and speak the rest instead of queueing behind it.
 const String voiceBreakCommand = '/break';
 
 /// Prompt instruction appended to live-voice user turns so the model knows
-/// how to end the call.
+/// how to end the call or stay silent on speech meant for someone else.
 const String voiceLiveControlInstruction =
     'Voice live call mode. If the user asks to end or hang up the call, '
-    'include the exact marker $voiceEndCallTag in your reply and nothing else.';
+    'include the exact marker $voiceEndCallTag in your reply and nothing else. '
+    'If a transcript is clearly not addressed to you (background speech, '
+    'someone talking to another person, an echo of your own previous speech), '
+    'reply with exactly $voiceIgnoreTag and nothing else — the host stays '
+    'silent and keeps listening.';
 
 /// Live voice session settings.
 final class VoiceLiveConfig {
@@ -290,6 +300,7 @@ final class VoiceLiveSession {
   DateTime? _speechPlayStartedAt;
   var _speechPlayedMs = 0;
   var _endCallEmitted = false;
+  var _ignoreEmitted = false;
   bool get _wholeTextTts =>
       tts is VoiceStreamingTtsClient &&
       (tts as VoiceStreamingTtsClient).streamsWholeText;
@@ -300,6 +311,7 @@ final class VoiceLiveSession {
     _deltaBuffer = '';
     _wholeText = '';
     _endCallEmitted = false;
+    _ignoreEmitted = false;
     _resetReplyCommand();
   }
 
@@ -545,16 +557,33 @@ final class VoiceLiveSession {
     }
   }
 
-  /// Removes the end-call marker from streamed assistant text (even when it
-  /// arrives split across deltas) and emits [VoiceLiveEndCallEvent] once.
+  /// Removes the end-call and ignore markers from streamed assistant text
+  /// (even when split across deltas) and emits [VoiceLiveEndCallEvent] once.
+  /// An ignore marker suppresses the whole reply silently.
   String _filterAssistantDelta(String delta) {
     _deltaBuffer += delta;
     final out = StringBuffer();
     while (true) {
-      final index = _deltaBuffer.indexOf(voiceEndCallTag);
-      if (index >= 0) {
+      final endIndex = _deltaBuffer.indexOf(voiceEndCallTag);
+      final ignoreIndex = _deltaBuffer.indexOf(voiceIgnoreTag);
+      String? matched;
+      var index = -1;
+      if (endIndex >= 0 && (ignoreIndex < 0 || endIndex < ignoreIndex)) {
+        matched = voiceEndCallTag;
+        index = endIndex;
+      } else if (ignoreIndex >= 0) {
+        matched = voiceIgnoreTag;
+        index = ignoreIndex;
+      }
+      if (matched != null) {
+        if (matched == voiceIgnoreTag) {
+          _deltaBuffer = '';
+          _ignoreEmitted = true;
+          _muteAssistantDeltas = true;
+          return '';
+        }
         out.write(_deltaBuffer.substring(0, index));
-        _deltaBuffer = _deltaBuffer.substring(index + voiceEndCallTag.length);
+        _deltaBuffer = _deltaBuffer.substring(index + matched.length);
         if (!_endCallEmitted) {
           _endCallEmitted = true;
           _emit(const VoiceLiveEndCallEvent());
@@ -562,9 +591,12 @@ final class VoiceLiveSession {
         continue;
       }
       var hold = 0;
-      final maxHold = math.min(_deltaBuffer.length, voiceEndCallTag.length - 1);
+      final maxTag = math.max(voiceEndCallTag.length, voiceIgnoreTag.length);
+      final maxHold = math.min(_deltaBuffer.length, maxTag - 1);
       for (var n = maxHold; n > 0; n--) {
-        if (_deltaBuffer.endsWith(voiceEndCallTag.substring(0, n))) {
+        final suffix = _deltaBuffer.substring(_deltaBuffer.length - n);
+        if (voiceEndCallTag.startsWith(suffix) ||
+            voiceIgnoreTag.startsWith(suffix)) {
           hold = n;
           break;
         }
@@ -686,7 +718,8 @@ final class VoiceLiveSession {
     if (_deltaBuffer.isNotEmpty) {
       final tail = _deltaBuffer;
       _deltaBuffer = '';
-      if (!voiceEndCallTag.startsWith(tail)) {
+      if (!voiceEndCallTag.startsWith(tail) &&
+          !voiceIgnoreTag.startsWith(tail)) {
         _handleVisible(_filterReplyCommand(tail));
       }
     }
@@ -709,6 +742,10 @@ final class VoiceLiveSession {
     final broke = _breakRequested;
     _resetReplyCommand();
     if (broke && _pendingSpeech == 0) {
+      turn.startListening();
+      return;
+    }
+    if (_ignoreEmitted && _pendingSpeech == 0) {
       turn.startListening();
       return;
     }

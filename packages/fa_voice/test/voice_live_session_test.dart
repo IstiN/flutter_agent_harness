@@ -316,6 +316,26 @@ void main() {
     await session.stop();
   });
 
+  test('assistant ignore tag stays silent and returns to listening', () async {
+    final session = makeSession();
+    final events = <VoiceLiveEvent>[];
+    final sub = session.events.listen(events.add);
+    await session.start();
+    await _flush();
+    chat.controller.add('[[IG');
+    await _flush();
+    expect(tts.calls, isEmpty);
+    chat.controller.add('NORE]]');
+    await _flush();
+    chat.completes.add(null);
+    await _flush();
+    expect(tts.calls, isEmpty);
+    expect(events.whereType<VoiceLiveErrorEvent>(), isEmpty);
+    expect(session.turn.state, VoiceTurnState.listening);
+    await session.stop();
+    await sub.cancel();
+  });
+
   test('stop cancels an in-flight TTS and empty deltas are ignored', () async {
     final session = makeSession();
     await session.start();

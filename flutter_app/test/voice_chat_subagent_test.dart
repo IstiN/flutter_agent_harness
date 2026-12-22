@@ -140,6 +140,8 @@ void main() {
       expect(prompt, contains('speaking=true; elapsed_ms=1234'));
       expect(prompt, contains('/break'));
       expect(prompt, contains('linking words'));
+      expect(prompt, contains('[[IGNORE]]'));
+      expect(prompt, contains('not addressed to you'));
       sub.dispose();
     },
   );
