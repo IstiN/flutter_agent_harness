@@ -582,14 +582,18 @@ final class AiinRealtimeStSession {
     );
   }
 
+  /// Wire chunk size: 1024 bytes = 512 PCM16 samples = 32 ms at 16 kHz.
+  /// Matches Handy's Silero VAD frame (512 samples; Earshot uses 16 ms) and
+  /// keeps the server's partial transcripts fresh without a frame per poll.
+  static const int chunkBytes = 1024;
+
   /// Feeds another PCM16 16 kHz mono chunk captured from the microphone.
   void addPcm(Uint8List pcm) {
     if (_finished || _closed || pcm.isEmpty) return;
     _pending.addAll(pcm);
-    const chunkSize = 4096;
-    while (_pending.length >= chunkSize) {
-      final chunk = _pending.sublist(0, chunkSize);
-      _pending.removeRange(0, chunkSize);
+    while (_pending.length >= chunkBytes) {
+      final chunk = _pending.sublist(0, chunkBytes);
+      _pending.removeRange(0, chunkBytes);
       _send(chunk, commit: false);
     }
   }

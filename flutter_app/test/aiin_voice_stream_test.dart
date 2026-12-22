@@ -418,9 +418,13 @@ void main() {
       final messages = socket.added
           .map((m) => jsonDecode(m) as Map<String, dynamic>)
           .toList();
-      expect(messages, hasLength(2));
-      expect(messages.first['commit'], isFalse);
+      expect(messages, hasLength(5));
+      expect(messages.take(4).every((m) => m['commit'] == false), isTrue);
       expect(messages.first['message_type'], 'input_audio_chunk');
+      expect(
+        base64Decode(messages.first['audio_base_64'] as String).length,
+        AiinRealtimeStSession.chunkBytes,
+      );
       expect(messages.last['commit'], isTrue);
       expect(
         base64Decode(messages.last['audio_base_64'] as String).length,
