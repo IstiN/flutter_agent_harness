@@ -104,6 +104,10 @@ abstract interface class VoiceChatBridge {
 /// hang up; the host strips it from visible text/TTS and stops the session.
 const String voiceEndCallTag = '[[END_VOICE_CALL]]';
 
+/// Internal command a live-voice assistant may prefix its reply with to cut
+/// the current playback and speak the rest instead of queueing behind it.
+const String voiceBreakCommand = '/break';
+
 /// Prompt instruction appended to live-voice user turns so the model knows
 /// how to end the call.
 const String voiceLiveControlInstruction =
@@ -259,6 +263,13 @@ final class VoiceLiveSession {
   var _deltaBuffer = '';
   var _heldFirstChunk = '';
   var _wholeText = '';
+  var _replyPrefix = '';
+  var _replyPrefixDone = false;
+  var _breakRequested = false;
+  var _breakApplied = false;
+  var _currentSpeechText = '';
+  DateTime? _speechPlayStartedAt;
+  var _speechPlayedMs = 0;
   var _endCallEmitted = false;
   bool get _wholeTextTts =>
       tts is VoiceStreamingTtsClient &&
@@ -270,6 +281,39 @@ final class VoiceLiveSession {
     _deltaBuffer = '';
     _wholeText = '';
     _endCallEmitted = false;
+    _resetReplyCommand();
+  }
+
+  void _resetReplyCommand() {
+    _replyPrefix = '';
+    _replyPrefixDone = false;
+    _breakRequested = false;
+    _breakApplied = false;
+  }
+
+  void _clearPlaybackPosition() {
+    _currentSpeechText = '';
+    _speechPlayStartedAt = null;
+    _speechPlayedMs = 0;
+  }
+
+  /// Human/model-readable snapshot of what is being spoken right now: whether
+  /// TTS is active, elapsed ms of the current utterance, and its text. The
+  /// voice subagent receives this before each turn so it can decide whether
+  /// to cut in with [`voiceBreakCommand`] or queue behind the current speech.
+  String playbackStatus() {
+    final speaking =
+        _pendingSpeech > 0 || turn.state == VoiceTurnState.speaking;
+    if (!speaking) return 'idle — nothing is being spoken';
+    final elapsedMs =
+        _speechPlayedMs +
+        (_speechPlayStartedAt == null
+            ? 0
+            : DateTime.now().difference(_speechPlayStartedAt!).inMilliseconds);
+    final flat = _currentSpeechText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final shown = flat.length > 500 ? '${flat.substring(0, 499)}…' : flat;
+    return 'speaking=true; elapsed_ms=$elapsedMs; '
+        'pending_segments=$_pendingSpeech; current_text="$shown"';
   }
 
   /// Broadcast stream of session events.
@@ -370,6 +414,8 @@ final class VoiceLiveSession {
     _chunker.clear();
     _heldFirstChunk = '';
     _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
+    _resetReplyCommand();
     _muteAssistantDeltas = true;
     _interruptAssistant();
     unawaited(_cancelTts());
@@ -395,6 +441,7 @@ final class VoiceLiveSession {
     _turnSub = null;
     _resetControlState();
     _heldFirstChunk = '';
+    _clearPlaybackPosition();
     await _cancelTts();
     turn.stop();
     await sink.clear();
@@ -527,6 +574,12 @@ final class VoiceLiveSession {
         'ms=${_turnWatch.elapsedMilliseconds} chars=${visible.length}',
       );
     }
+    final speakable = _filterReplyCommand(visible);
+    _handleVisible(speakable);
+  }
+
+  void _handleVisible(String visible) {
+    if (visible.isEmpty) return;
     _emit(VoiceLiveAssistantDeltaEvent(visible));
     if (_wholeTextTts) {
       _wholeText += visible;
@@ -536,6 +589,61 @@ final class VoiceLiveSession {
     for (final chunk in chunks) {
       _enqueueOrHoldFirst(chunk);
     }
+  }
+
+  /// Consumes a leading [`voiceBreakCommand`] from the assistant reply (it
+  /// may be split across deltas), strips it from visible text, and applies
+  /// the playback cut once. Returns the speakable remainder.
+  String _filterReplyCommand(String visible) {
+    if (_replyPrefixDone) return visible;
+    _replyPrefix += visible;
+    final trimmed = _replyPrefix.trimLeft();
+    if (trimmed.startsWith(voiceBreakCommand)) {
+      final rest = trimmed
+          .substring(voiceBreakCommand.length)
+          .replaceFirst(RegExp(r'^\s+'), '');
+      _replyPrefix = '';
+      _replyPrefixDone = true;
+      _applyBreakCommand();
+      return rest;
+    }
+    if (voiceBreakCommand.startsWith(trimmed)) return '';
+    final out = _replyPrefix;
+    _replyPrefix = '';
+    _replyPrefixDone = true;
+    return out;
+  }
+
+  void _flushReplyPrefix() {
+    if (_replyPrefixDone) return;
+    final held = _replyPrefix;
+    _replyPrefix = '';
+    _replyPrefixDone = true;
+    if (held.trim() == voiceBreakCommand) {
+      _applyBreakCommand();
+      return;
+    }
+    if (held.isNotEmpty) _handleVisible(held);
+  }
+
+  void _applyBreakCommand() {
+    _breakRequested = true;
+    if (_breakApplied) return;
+    _breakApplied = true;
+    _log('break command: interrupting current playback');
+    _breakPlayback();
+  }
+
+  void _breakPlayback() {
+    _generation++;
+    _pendingSpeech = 0;
+    _chunker.clear();
+    _heldFirstChunk = '';
+    _wholeText = '';
+    _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
   }
 
   void _enqueueOrHoldFirst(String chunk) {
@@ -556,31 +664,21 @@ final class VoiceLiveSession {
   }
 
   void _flushPendingSpeech() {
-    if (_wholeTextTts) {
-      if (_deltaBuffer.isNotEmpty) {
-        final tail = _deltaBuffer;
-        _deltaBuffer = '';
-        if (!voiceEndCallTag.startsWith(tail)) {
-          _emit(VoiceLiveAssistantDeltaEvent(tail));
-          _wholeText += tail;
-        }
+    if (_deltaBuffer.isNotEmpty) {
+      final tail = _deltaBuffer;
+      _deltaBuffer = '';
+      if (!voiceEndCallTag.startsWith(tail)) {
+        _handleVisible(_filterReplyCommand(tail));
       }
+    }
+    _flushReplyPrefix();
+    if (_wholeTextTts) {
       final whole = _wholeText.trim();
       _wholeText = '';
       if (whole.isNotEmpty) _enqueueSpeech(whole);
       _chunker.clear();
       _heldFirstChunk = '';
     } else {
-      if (_deltaBuffer.isNotEmpty) {
-        final tail = _deltaBuffer;
-        _deltaBuffer = '';
-        if (!voiceEndCallTag.startsWith(tail)) {
-          _emit(VoiceLiveAssistantDeltaEvent(tail));
-          for (final chunk in _chunker.add(tail)) {
-            _enqueueOrHoldFirst(chunk);
-          }
-        }
-      }
       final rest = _chunker.flush();
       if (rest != null) _enqueueOrHoldFirst(rest);
       if (_heldFirstChunk.isNotEmpty) {
@@ -588,6 +686,12 @@ final class VoiceLiveSession {
         _heldFirstChunk = '';
         _enqueueSpeech(held);
       }
+    }
+    final broke = _breakRequested;
+    _resetReplyCommand();
+    if (broke && _pendingSpeech == 0) {
+      turn.startListening();
+      return;
     }
     // A run can end with no speakable text — a provider error (for example an
     // audio message sent to a model without audio input) or an empty answer.
@@ -646,12 +750,18 @@ final class VoiceLiveSession {
         }
         _log('tts first chunk #$seq after_ms=$firstMs');
         turn.markSpeaking();
+        _currentSpeechText = text;
+        _speechPlayedMs = 0;
+        _speechPlayStartedAt = DateTime.now();
         final playStarted = DateTime.now();
         _log(
           'play start #$seq queue_wait_ms='
           '${playStarted.difference(enqueuedAt).inMilliseconds}',
         );
+        final chunkWatch = Stopwatch()..start();
         await sink.play(iterator.current);
+        _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+        _speechPlayStartedAt = null;
         _log(
           'play done #$seq ms='
           '${DateTime.now().difference(playStarted).inMilliseconds}',
@@ -664,7 +774,11 @@ final class VoiceLiveSession {
             break;
           }
           if (!next) break;
+          chunkWatch.reset();
+          _speechPlayStartedAt = DateTime.now();
           await sink.play(iterator.current);
+          _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+          _speechPlayStartedAt = null;
         }
       } on Object catch (error) {
         _emitTtsError(generation, error);
@@ -674,7 +788,10 @@ final class VoiceLiveSession {
         // Old-generation jobs must not touch the next turn's pending count.
         if (_isActive(generation)) {
           if (_pendingSpeech > 0) _pendingSpeech--;
-          if (_pendingSpeech == 0) turn.startListening();
+          if (_pendingSpeech == 0) {
+            _clearPlaybackPosition();
+            turn.startListening();
+          }
         }
       }
     });
@@ -725,6 +842,7 @@ final class VoiceLiveSession {
     _wholeText = '';
     _resetControlState();
     _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
     _muteAssistantDeltas = true;
     _interruptAssistant();
     unawaited(_cancelTts());

@@ -253,6 +253,7 @@ class VoiceLiveService extends ChangeNotifier {
     final subagent = VoiceChatSubagent(
       service: chatService,
       contextWindowCap: voiceContextWindowCap,
+      playbackStatus: () => _session?.playbackStatus() ?? 'idle',
     );
     _ownedVoiceSubagent = subagent;
     final bridge = AgentVoiceChatBridge(

@@ -262,3 +262,12 @@ issue: 2813
   marker filtered) and calls `synthesize` once with the whole reply instead
   of per-sentence requests, removing cross-sentence TTS contention and
   choppy joins. Non-streaming TTS keeps sentence splitting.
+- feat(voice): `/break` interrupts current TTS playback and a live playback
+  position is passed to the voice subagent. `VoiceLiveSession.playbackStatus()`
+  reports speaking/elapsed_ms/pending_segments/current_text; the session
+  parses a leading `/break` command from assistant deltas (stripped from
+  visible text, handles split deltas), cancels in-flight TTS, clears the
+  sink and immediately speaks the rest as a new utterance. The voice
+  subagent's system prompt includes `## Current playback position` before
+  every turn, instructs the model to start with `/break` when it wants to
+  cut in, and asks it to use natural linking words/connectors in speech.

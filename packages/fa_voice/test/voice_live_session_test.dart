@@ -534,4 +534,46 @@ void main() {
       await source.close();
     },
   );
+
+  test('assistant /break cuts current playback and speaks the rest', () async {
+    final wholeTts = FakeWholeTts();
+    final session = VoiceLiveSession(
+      source: source,
+      sink: sink,
+      stt: stt,
+      tts: wholeTts,
+      chat: chat,
+    );
+    final deltas = <String>[];
+    session.events.listen((event) {
+      if (event is VoiceLiveAssistantDeltaEvent) deltas.add(event.delta);
+    });
+    await session.start();
+    chat.controller.add('Старый ответ');
+    await _flush();
+    chat.completes.add(null);
+    await _flush();
+    expect(wholeTts.calls, ['Старый ответ']);
+    final old = wholeTts.controllers.single;
+    sink.gate = Completer<void>();
+    old.add(Uint8List.fromList([1, 2, 3, 4]));
+    await _flush();
+    expect(session.playbackStatus(), contains('speaking=true'));
+    expect(session.playbackStatus(), contains('Старый ответ'));
+    chat.controller.add('/break ');
+    chat.controller.add('Новый ответ');
+    await _flush();
+    chat.completes.add(null);
+    await _flush();
+    expect(sink.clears, greaterThan(0));
+    expect(wholeTts.calls, ['Старый ответ', 'Новый ответ']);
+    expect(deltas.join(), 'Старый ответНовый ответ');
+    final fresh = wholeTts.controllers.last;
+    sink.gate = null;
+    fresh.add(Uint8List.fromList([9, 9, 9, 9]));
+    await fresh.close();
+    await _flush();
+    expect(sink.played.any((b) => b.length == 4 && b.first == 9), isTrue);
+    await session.stop();
+  });
 }

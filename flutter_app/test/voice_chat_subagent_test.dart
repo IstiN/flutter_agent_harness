@@ -122,6 +122,28 @@ void main() {
     sub.dispose();
   });
 
+  test(
+    'voice system prompt carries playback position and /break rules',
+    () async {
+      final service = AgentService(
+        agent: _agent(_textStream('main')),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(
+        service: service,
+        playbackStatus: () =>
+            'speaking=true; elapsed_ms=1234; current_text="Старый ответ"',
+      );
+      final prompt = sub.agent.state.systemPrompt;
+      expect(prompt, contains('## Current playback position'));
+      expect(prompt, contains('speaking=true; elapsed_ms=1234'));
+      expect(prompt, contains('/break'));
+      expect(prompt, contains('linking words'));
+      sub.dispose();
+    },
+  );
+
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

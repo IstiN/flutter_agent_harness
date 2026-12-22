@@ -31,6 +31,7 @@ class VoiceChatSubagent {
   VoiceChatSubagent({
     required this.service,
     this.contextWindowCap = defaultContextWindowCap,
+    this.playbackStatus,
   }) {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
@@ -58,6 +59,11 @@ class VoiceChatSubagent {
   /// smaller window so prompts stay fast.
   final int contextWindowCap;
 
+  /// Snapshot of the live TTS playback (speaking / elapsed_ms / current_text)
+  /// read before every voice turn, so the model can decide whether to cut the
+  /// current audio with `/break` or queue behind it.
+  final String Function()? playbackStatus;
+
   Model _capModel(Model model) => model.contextWindow > contextWindowCap
       ? model.copyWith(contextWindow: contextWindowCap)
       : model;
@@ -70,12 +76,22 @@ class VoiceChatSubagent {
         ? 'main'
         : '${manager.mailboxOf(manager.selfId)} (agent_directory: "main")';
     final context = _cachedMainContext ?? _compactMainSessionContext();
+    final playback = playbackStatus?.call() ?? 'idle — nothing is being spoken';
+    final playbackSection =
+        '\n\n## Current playback position\n$playback\n'
+        'If speaking=true and you receive an update that must interrupt the '
+        'current audio instead of waiting behind it, start your reply with '
+        '/break followed by the new speakable text. '
+        'Otherwise reply normally and it will be queued after the current '
+        'speech.\n';
     if (context.isEmpty) {
       return '$voiceChatSubagentSystemPrompt\n\n'
-          'Your parent main agent address: $parent.\n';
+          'Your parent main agent address: $parent.\n'
+          '$playbackSection';
     }
     return '$voiceChatSubagentSystemPrompt\n\n'
-        'Your parent main agent address: $parent.\n\n'
+        'Your parent main agent address: $parent.\n'
+        '$playbackSection\n'
         '## Current main-session context (compact)\n'
         'The user is talking to you by voice while this chat session is open. '
         'Use this compact context to stay in the loop; it may be trimmed.\n'
@@ -606,6 +622,16 @@ Rules:
   is working on; use it instead of saying you have no context.
 - Keep replies short, natural, and speakable: no markdown, no code blocks,
   no long lists. You are being read aloud through TTS.
+- Use natural linking words and connectors between thoughts (for example
+  «ну», «смотри», «кстати», «в общем», «давай так», «вот», «то есть»,
+  «вообще») so your speech flows like a real conversation instead of robot
+  staccato; keep them sparse and natural for the language you speak.
+- Interrupting playback: the system gives you the current playback position
+  before each turn. If you are still speaking and a new update must cut in
+  immediately, start your reply with the exact command `/break` followed by
+  the new speakable text — it stops the current audio and plays your new
+  reply instead of queueing behind it. Never say or spell `/break` aloud;
+  use it only when a real interruption is needed.
 - Do not perform heavy work yourself (coding, file operations, shell, web
   research, long tasks). Call `send_to_main_agent` with a clear, self-contained
   task and tell the user you passed it to the main agent.
