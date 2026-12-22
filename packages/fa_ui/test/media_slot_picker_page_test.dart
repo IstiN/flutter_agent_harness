@@ -459,11 +459,23 @@ void main() {
           'free': false,
           'price': {'unit': 'character', 'unit_price_byn': 0.000001},
         },
+        {
+          'alias': 'audio-model',
+          'free': false,
+          'price': {'unit': 'audio_second', 'unit_price_byn': 0.0018402402},
+        },
+        {
+          'alias': 'utf8-model',
+          'free': false,
+          'price': {'unit': 'utf8_byte', 'unit_price_byn': 0.0000552},
+        },
       ]);
 
       expect(find.text('0.04 BYN/img'), findsOneWidget);
       expect(find.text('1.5 BYN/song'), findsOneWidget);
       expect(find.text('1.0 BYN/1M characters'), findsOneWidget);
+      expect(find.text('0.0018 BYN/audio/s'), findsOneWidget);
+      expect(find.text('55.2 BYN/1M UTF-8 bytes'), findsOneWidget);
     });
 
     testWidgets('Seedance starts from its cheapest positive 480p variant', (
