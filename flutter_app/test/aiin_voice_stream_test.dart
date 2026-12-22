@@ -1,0 +1,213 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:fa/services/aiin_voice_stream.dart';
+import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/media_tools.dart';
+import 'package:fa_voice/fa_voice.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final class _FakeWs implements AiinWsConnection {
+  _FakeWs(this.onMessage);
+
+  final void Function(_FakeWs ws, String message) onMessage;
+  final controller = StreamController<dynamic>();
+  final added = <String>[];
+  var closed = false;
+
+  @override
+  Stream<dynamic> get stream => controller.stream;
+
+  @override
+  void add(String message) {
+    added.add(message);
+    onMessage(this, message);
+  }
+
+  void emit(Object frame) {
+    if (!controller.isClosed) controller.add(frame);
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+    if (!controller.isClosed) await controller.close();
+  }
+}
+
+void main() {
+  test(
+    'AIIN STT streams PCM chunks and returns committed transcript',
+    () async {
+      Uri? seenUri;
+      Map<String, String>? seenHeaders;
+      late _FakeWs socket;
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        seenUri = uri;
+        seenHeaders = headers;
+        socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'input_audio_chunk' && json['commit'] == true) {
+            ws.emit(jsonEncode({'type': 'partial_transcript', 'text': 'при'}));
+            ws.emit(
+              jsonEncode({'type': 'committed_transcript', 'text': 'привет'}),
+            );
+          }
+        });
+        return socket;
+      };
+      final pcm = Uint8List.fromList(List<int>.generate(320, (i) => i % 256));
+      final wav = encodeWavPcm16(pcm);
+      final text = await aiinTranscribeStream(
+        wav: wav,
+        baseUrl: 'https://api.aiin.by/v1',
+        apiKey: 'test-key',
+        modelId: 'ain/ain_transcribe_stream',
+        language: 'ru',
+        connector: connector,
+      );
+      expect(text, 'привет');
+      expect(seenUri!.scheme, 'wss');
+      expect(seenUri!.path, '/v1/speech-to-text/realtime');
+      expect(seenUri!.queryParameters['audio_format'], 'pcm_16000');
+      expect(seenUri!.queryParameters['language_code'], 'ru');
+      expect(seenUri!.queryParameters['commit_strategy'], 'manual');
+      expect(seenUri!.queryParameters['token'], 'test-key');
+      expect(seenHeaders!['xi-api-key'], 'test-key');
+      expect(socket.added, isNotEmpty);
+      final chunks = socket.added
+          .map((m) => jsonDecode(m) as Map<String, dynamic>)
+          .where((m) => m['type'] == 'input_audio_chunk')
+          .toList();
+      expect(chunks.last['commit'], isTrue);
+      final binary = BytesBuilder();
+      for (final chunk in chunks) {
+        binary.add(base64Decode(chunk['audio_base_64'] as String));
+      }
+      expect(binary.takeBytes(), pcm);
+      expect(socket.closed, isTrue);
+    },
+  );
+
+  test(
+    'WhisperTranscriber routes AIIN stream model through WebSocket',
+    () async {
+      late _FakeWs socket;
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'input_audio_chunk' && json['commit'] == true) {
+            ws.emit(
+              jsonEncode({'type': 'committed_transcript', 'text': 'стрим ок'}),
+            );
+          }
+        });
+        return socket;
+      };
+      final transcriber = WhisperTranscriber(
+        config: const TranscribeAudioConfig(
+          modelId: 'ain/ain_transcribe_stream',
+          apiKey: 'test-key',
+          baseUrl: 'https://api.aiin.by/v1',
+        ),
+        ainWsConnector: connector,
+      );
+      final text = await transcriber.transcribe(
+        bytes: encodeWavPcm16(Uint8List(32)),
+        filename: 'u.wav',
+        language: 'ru',
+      );
+      expect(text, 'стрим ок');
+    },
+  );
+
+  test('AIIN TTS streams PCM frames and completes on audio.done', () async {
+    Uri? seenUri;
+    late _FakeWs socket;
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      seenUri = uri;
+      socket = _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList([1, 2, 3, 4]));
+          ws.emit(Uint8List.fromList([5, 6]));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+      return socket;
+    };
+    final chunks = await aiinSynthesizeStream(
+      text: 'Привет',
+      baseUrl: 'https://api.aiin.by/v1',
+      apiKey: 'test-key',
+      modelId: 'ain/ain_tts',
+      voice: 'ru_RU-irina-medium',
+      connector: connector,
+    ).toList();
+    expect(chunks.expand((c) => c).toList(), [1, 2, 3, 4, 5, 6]);
+    expect(seenUri!.path, '/v1/text-to-speech/stream');
+    expect(seenUri!.queryParameters['token'], 'test-key');
+    final types = socket.added
+        .map((m) => (jsonDecode(m) as Map<String, dynamic>)['type'])
+        .toList();
+    expect(types, ['session.update', 'text.delta', 'text.done']);
+    final session = jsonDecode(socket.added.first) as Map<String, dynamic>;
+    expect((session['session'] as Map)['voice'], 'ru');
+    expect((session['session'] as Map)['response_format'], 'pcm');
+    expect(socket.closed, isTrue);
+  });
+
+  test(
+    'MediaGateway speaks AIIN ain/ain_tts through the stream protocol',
+    () async {
+      late _FakeWs socket;
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'text.done') {
+            ws.emit(Uint8List.fromList(List<int>.filled(480, 7)));
+            ws.emit(jsonEncode({'type': 'audio.done'}));
+          }
+        });
+        return socket;
+      };
+      final env = MemoryExecutionEnv();
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain/ain_tts',
+          apiKeyName: 'AIIN_API_KEY',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        resolveKey: (_) async => 'test-key',
+        ainWsConnector: connector,
+      );
+      final chunks = await gateway.speakStream(text: 'Привет').toList();
+      expect(chunks, hasLength(1));
+      final wav = chunks.single;
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(wav.length, greaterThan(44));
+      expect(socket.added, isNotEmpty);
+    },
+  );
+}

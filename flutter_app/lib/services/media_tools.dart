@@ -10,6 +10,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/media_models_store.dart';
 
@@ -98,6 +99,7 @@ final class MediaGateway {
     this._store,
     this._resolveKey,
     this._httpClient,
+    this._ainWsConnector,
     this._videoPollInterval = const Duration(seconds: 3),
     this._videoPollTimeout = const Duration(minutes: 4),
   });
@@ -109,6 +111,9 @@ final class MediaGateway {
   final MediaModelsStore? _store;
   final MediaKeyResolver? _resolveKey;
   final http.Client? _httpClient;
+
+  /// Optional WebSocket connector override for AIIN streaming voice tests.
+  final AiinWsConnector? _ainWsConnector;
 
   /// Shared HTTP override for another media consumer (notably the live
   /// inspect_image resolver). Null retains the standard per-call client.
@@ -197,6 +202,18 @@ final class MediaGateway {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
+    if (isAiinTtsStreamEndpoint(endpoint)) {
+      final usedVoice = aiinVoiceName(
+        (argument != null && argument.isNotEmpty) ? argument : configured,
+      );
+      final audio = await _synthesizeAiinSpeech(endpoint, trimmed, usedVoice);
+      return _save(
+        'speech',
+        audio.extension,
+        audio.bytes,
+        detail: 'voice "$usedVoice"',
+      );
+    }
     if (_isGoogleEndpoint(endpoint)) {
       return _speakGoogle(
         endpoint,
@@ -319,6 +336,18 @@ final class MediaGateway {
     );
     if (cached != null) {
       yield cached.bytes;
+      return;
+    }
+    if (isAiinTtsStreamEndpoint(endpoint)) {
+      final audio = await _synthesizeAiinSpeech(
+        endpoint,
+        trimmed,
+        (voice != null && voice.trim().isNotEmpty)
+            ? voice.trim()
+            : endpoint.voice,
+      );
+      await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+      yield audio.bytes;
       return;
     }
     if (plan.google) {
@@ -574,11 +603,46 @@ final class MediaGateway {
     return null;
   }
 
+  /// AIIN streaming TTS (`/v1/text-to-speech/stream`): `text.delta` /
+  /// `text.done`, binary PCM16 24 kHz frames → one playable WAV.
+  Future<_SpeechAudio> _synthesizeAiinSpeech(
+    MediaEndpoint endpoint,
+    String text,
+    String? voice,
+  ) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in aiinSynthesizeStream(
+      text: text,
+      baseUrl: endpoint.baseUrl,
+      apiKey: endpoint.apiKey,
+      modelId: endpoint.modelId,
+      voice: voice,
+      connector: _ainWsConnector,
+    )) {
+      builder.add(chunk);
+    }
+    final pcm = builder.takeBytes();
+    if (pcm.isEmpty) {
+      throw StateError('AIIN TTS returned no audio');
+    }
+    return (
+      bytes: _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1),
+      extension: 'wav',
+    );
+  }
+
   Future<_SpeechAudio> _synthesizeSpeech(
     MediaEndpoint endpoint,
     String text,
     _SpeechCachePlan plan,
   ) async {
+    if (isAiinTtsStreamEndpoint(endpoint)) {
+      return _synthesizeAiinSpeech(
+        endpoint,
+        text,
+        plan.usedVoice ?? endpoint.voice,
+      );
+    }
     if (plan.google) {
       return (
         bytes: await _speakGoogleBytes(

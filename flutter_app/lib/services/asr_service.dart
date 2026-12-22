@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/media_tools.dart';
 
@@ -154,9 +155,13 @@ Future<AsrTranscriber?> whisperTranscriberForGateway(
 /// endpoint (OpenAI, Groq, or a local whisper.cpp server) — the same wire
 /// shape as the harness's `transcribe_audio` tool.
 final class WhisperTranscriber implements AsrTranscriber {
-  /// Creates a transcriber for [config]; [httpClient] is injectable for
-  /// tests.
-  const WhisperTranscriber({required this.config, this.httpClient});
+  /// Creates a transcriber for [config]; [httpClient] and [ainWsConnector]
+  /// are injectable for tests.
+  const WhisperTranscriber({
+    required this.config,
+    this.httpClient,
+    this.ainWsConnector,
+  });
 
   /// Endpoint configuration (key, base URL, model id).
   final TranscribeAudioConfig config;
@@ -164,12 +169,34 @@ final class WhisperTranscriber implements AsrTranscriber {
   /// Optional HTTP client override (tests).
   final http.Client? httpClient;
 
+  /// Optional WebSocket connector override for the AIIN streaming protocol.
+  final AiinWsConnector? ainWsConnector;
+
   @override
   Future<String> transcribe({
     required Uint8List bytes,
     required String filename,
     String? language,
   }) async {
+    if (isAiinTranscriptionStreamConfig(
+      baseUrl: config.baseUrl,
+      modelId: config.modelId,
+    )) {
+      try {
+        return await aiinTranscribeStream(
+          wav: bytes,
+          baseUrl: config.baseUrl ?? 'https://api.aiin.by/v1',
+          apiKey: config.apiKey,
+          modelId: config.modelId,
+          language: (language == null || language.isEmpty)
+              ? config.language
+              : language,
+          connector: ainWsConnector,
+        );
+      } on AiinUnsupportedAudioException {
+        // Non-PCM16 container (m4a/webm) — fall back to the batch endpoint.
+      }
+    }
     if (config.wire == TranscriptionWire.chatCompletionsAudio) {
       return _transcribeChatCompletions(bytes, filename, language);
     }

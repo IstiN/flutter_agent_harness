@@ -209,3 +209,14 @@ issue: 2813
   model window); the compact main-session snapshot is precomputed while the
   user is still recording; closing a call ALWAYS runs a forced end-of-call
   compaction so the final digest remains in the child session.
+- feat(voice): AIIN streaming speech protocols (docs.aiin.by): STT realtime
+  WebSocket (`/v1/speech-to-text/realtime`, `input_audio_chunk` with
+  base64 PCM16 16k, `commit_strategy=manual`, `partial_transcript` /
+  `committed_transcript`) routed from `WhisperTranscriber` whenever the
+  transcription endpoint is `ain/ain_transcribe_stream` on aiin.by; TTS
+  WebSocket (`/v1/text-to-speech/stream`, `session.update` → `text.delta` →
+  `text.done`, binary PCM24k frames + `audio.done`) used by
+  `MediaGateway.speakStream`/`speakCached`/`speak` for `ain/ain_tts`
+  endpoints (wrapped to WAV for playback/cache). Transport is injectable
+  (`AiinWsConnector`) with conditional IO/web connectors; tests use an
+  in-memory fake.
