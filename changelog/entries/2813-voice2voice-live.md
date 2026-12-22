@@ -255,3 +255,10 @@ issue: 2813
   in the voice overlay transcript chip via `onPartial` → `_onLivePartial`
   (cleared when a new recording starts), then replaced by the committed
   transcript on stop.
+- fix(voice): streaming TTS sends ONE request per assistant turn —
+  `VoiceStreamingTtsClient.streamsWholeText` is implemented by
+  `_GatewayVoiceTts` when the `audioTts` slot uses the AIIN streaming
+  endpoint; `VoiceLiveSession` buffers the assistant turn text (end-call
+  marker filtered) and calls `synthesize` once with the whole reply instead
+  of per-sentence requests, removing cross-sentence TTS contention and
+  choppy joins. Non-streaming TTS keeps sentence splitting.

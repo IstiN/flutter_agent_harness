@@ -60,6 +60,15 @@ abstract interface class VoiceTtsClient {
   Stream<Uint8List> synthesize(String text, {String? voice});
 }
 
+/// Optional TTS capability: the endpoint accepts one request per assistant
+/// turn (streaming audio frames), so the session must send the whole reply
+/// text once instead of splitting it into per-sentence requests.
+abstract interface class VoiceStreamingTtsClient {
+  /// Whether [VoiceLiveSession] should buffer the assistant turn text and
+  /// call [VoiceTtsClient.synthesize] once with the entire reply.
+  bool get streamsWholeText;
+}
+
 /// Optional host capability: abort the active assistant run on barge-in.
 abstract interface class VoiceChatInterrupt {
   /// Cancels the in-flight assistant generation/stream.
@@ -249,12 +258,17 @@ final class VoiceLiveSession {
   var _generation = 0;
   var _deltaBuffer = '';
   var _heldFirstChunk = '';
+  var _wholeText = '';
   var _endCallEmitted = false;
+  bool get _wholeTextTts =>
+      tts is VoiceStreamingTtsClient &&
+      (tts as VoiceStreamingTtsClient).streamsWholeText;
   var _activeTtsStarts = 0;
   final _ttsStartWaiters = <Completer<void>>[];
 
   void _resetControlState() {
     _deltaBuffer = '';
+    _wholeText = '';
     _endCallEmitted = false;
   }
 
@@ -514,6 +528,10 @@ final class VoiceLiveSession {
       );
     }
     _emit(VoiceLiveAssistantDeltaEvent(visible));
+    if (_wholeTextTts) {
+      _wholeText += visible;
+      return;
+    }
     final chunks = _chunker.add(visible);
     for (final chunk in chunks) {
       _enqueueOrHoldFirst(chunk);
@@ -538,22 +556,38 @@ final class VoiceLiveSession {
   }
 
   void _flushPendingSpeech() {
-    if (_deltaBuffer.isNotEmpty) {
-      final tail = _deltaBuffer;
-      _deltaBuffer = '';
-      if (!voiceEndCallTag.startsWith(tail)) {
-        _emit(VoiceLiveAssistantDeltaEvent(tail));
-        for (final chunk in _chunker.add(tail)) {
-          _enqueueOrHoldFirst(chunk);
+    if (_wholeTextTts) {
+      if (_deltaBuffer.isNotEmpty) {
+        final tail = _deltaBuffer;
+        _deltaBuffer = '';
+        if (!voiceEndCallTag.startsWith(tail)) {
+          _emit(VoiceLiveAssistantDeltaEvent(tail));
+          _wholeText += tail;
         }
       }
-    }
-    final rest = _chunker.flush();
-    if (rest != null) _enqueueOrHoldFirst(rest);
-    if (_heldFirstChunk.isNotEmpty) {
-      final held = _heldFirstChunk;
+      final whole = _wholeText.trim();
+      _wholeText = '';
+      if (whole.isNotEmpty) _enqueueSpeech(whole);
+      _chunker.clear();
       _heldFirstChunk = '';
-      _enqueueSpeech(held);
+    } else {
+      if (_deltaBuffer.isNotEmpty) {
+        final tail = _deltaBuffer;
+        _deltaBuffer = '';
+        if (!voiceEndCallTag.startsWith(tail)) {
+          _emit(VoiceLiveAssistantDeltaEvent(tail));
+          for (final chunk in _chunker.add(tail)) {
+            _enqueueOrHoldFirst(chunk);
+          }
+        }
+      }
+      final rest = _chunker.flush();
+      if (rest != null) _enqueueOrHoldFirst(rest);
+      if (_heldFirstChunk.isNotEmpty) {
+        final held = _heldFirstChunk;
+        _heldFirstChunk = '';
+        _enqueueSpeech(held);
+      }
     }
     // A run can end with no speakable text — a provider error (for example an
     // audio message sent to a model without audio input) or an empty answer.
@@ -688,6 +722,7 @@ final class VoiceLiveSession {
     _pendingSpeech = 0;
     _chunker.clear();
     _heldFirstChunk = '';
+    _wholeText = '';
     _resetControlState();
     _speakChain = Future<void>.value();
     _muteAssistantDeltas = true;

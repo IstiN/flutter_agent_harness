@@ -206,10 +206,18 @@ class VoiceLiveService extends ChangeNotifier {
       'thinking=${model?.thinkingLevel ?? 'off'} reasoning=${model?.reasoning}',
     );
     final ttsSlot = service?.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
+    var streamingTts = false;
+    final gateway = service?.mediaGateway;
+    if (_ttsOverride == null && gateway != null) {
+      final endpoint = await gateway.endpointFor(MediaSlot.audioTts);
+      streamingTts = endpoint != null && useAiinTtsStreamEndpoint(endpoint);
+    }
     final session = VoiceLiveSession(
       sink: _sinkOverride ?? _FlutterVoiceAudioSink(),
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
-      tts: _ttsOverride ?? _GatewayVoiceTts(service!),
+      tts:
+          _ttsOverride ??
+          _GatewayVoiceTts(service!, wholeTextStreaming: streamingTts),
       chat: chat,
       config: VoiceLiveConfig(
         language: (ttsSlot?.voiceLanguage?.isEmpty ?? true)
@@ -818,10 +826,18 @@ final class _GatewayVoiceStt implements VoiceSttClient {
 }
 
 /// TTS client over the existing `audioTts` media gateway.
-final class _GatewayVoiceTts implements VoiceTtsClient {
-  _GatewayVoiceTts(this.service);
+final class _GatewayVoiceTts
+    implements VoiceTtsClient, VoiceStreamingTtsClient {
+  _GatewayVoiceTts(this.service, {this.wholeTextStreaming = false});
 
   final AgentService service;
+
+  /// True when the `audioTts` slot uses the AIIN streaming WebSocket: one
+  /// request must carry the whole assistant turn text (no sentence splits).
+  final bool wholeTextStreaming;
+
+  @override
+  bool get streamsWholeText => wholeTextStreaming;
 
   @override
   Stream<Uint8List> synthesize(String text, {String? voice}) async* {

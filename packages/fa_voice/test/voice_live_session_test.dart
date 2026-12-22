@@ -85,6 +85,11 @@ final class FakeTts implements VoiceTtsClient {
   }
 }
 
+final class FakeWholeTts extends FakeTts implements VoiceStreamingTtsClient {
+  @override
+  bool get streamsWholeText => true;
+}
+
 final class FakeChat
     implements VoiceChatBridge, VoiceChatInterrupt, VoiceAudioChatBridge {
   final steered = <String>[];
@@ -501,4 +506,32 @@ void main() {
     expect(session.turn.state, VoiceTurnState.listening);
     await session.stop();
   });
+
+  test(
+    'streaming TTS client receives whole reply text in one request',
+    () async {
+      final wholeTts = FakeWholeTts();
+      final session = VoiceLiveSession(
+        source: source,
+        sink: sink,
+        stt: stt,
+        tts: wholeTts,
+        chat: chat,
+      );
+      await session.start();
+      chat.controller.add('Привет. ');
+      chat.controller.add('Как дела?');
+      await _flush();
+      chat.completes.add(null);
+      await _flush();
+      expect(wholeTts.calls, ['Привет. Как дела?']);
+      expect(wholeTts.controllers, hasLength(1));
+      wholeTts.controllers.single.add(Uint8List.fromList([1, 2, 3, 4]));
+      await wholeTts.controllers.single.close();
+      await _flush();
+      expect(sink.played, hasLength(1));
+      await session.stop();
+      await source.close();
+    },
+  );
 }
