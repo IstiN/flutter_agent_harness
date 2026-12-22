@@ -548,6 +548,16 @@ class VoiceLiveService extends ChangeNotifier {
     await _startRecording();
   }
 
+  void _cancelTakeForAssistantSpeech() {
+    if (!_recording) return;
+    debugPrint('[voice] assistant speech started — cancelling take');
+    _recording = false;
+    _transcript = '';
+    _stopLevelPolling();
+    unawaited(_cancelLiveStt());
+    unawaited(_asr.stopRecording().then<void>((_) {}, onError: (Object _) {}));
+  }
+
   Future<void> _retryTurnThroughStt(Uint8List bytes, String filename) async {
     try {
       debugPrint('[voice] audio rejected — retrying turn through STT');
@@ -577,6 +587,13 @@ class VoiceLiveService extends ChangeNotifier {
     switch (event) {
       case VoiceLiveStateEvent(:final state):
         _state = state;
+        if (state == VoiceTurnState.speaking) {
+          // The assistant started speaking while a listening take was
+          // open (e.g. its tool call finished after the first sentence):
+          // drop that take instead of recording our own TTS and
+          // transcribing it back as a fake user turn.
+          _cancelTakeForAssistantSpeech();
+        }
         if (state == VoiceTurnState.listening &&
             _active &&
             !_recording &&
@@ -816,7 +833,7 @@ final class _GatewayVoiceStt implements VoiceSttClient {
       language: language,
       modelId: config.modelId,
       connector: transcriber.ainWsConnector,
-      timeout: const Duration(seconds: 5),
+      timeout: const Duration(seconds: 4),
       onPartial: onPartial,
     );
   }
@@ -837,11 +854,22 @@ final class _GatewayVoiceStt implements VoiceSttClient {
       );
     }
     debugPrint('[voice] stt request bytes=${wav.length}');
-    final text = await transcriber.transcribe(
-      bytes: wav,
-      filename: filename ?? 'utterance.wav',
-      language: language,
-    );
+    // Voice mode already owns the realtime edge: reaching this fallback
+    // means the live stream failed or timed out, so do not re-open a
+    // one-shot realtime stream (another 45 s stall) — go straight to the
+    // batch endpoint.
+    final text = transcriber is WhisperTranscriber
+        ? await transcriber.transcribe(
+            bytes: wav,
+            filename: filename ?? 'utterance.wav',
+            language: language,
+            preferBatch: true,
+          )
+        : await transcriber.transcribe(
+            bytes: wav,
+            filename: filename ?? 'utterance.wav',
+            language: language,
+          );
     debugPrint(
       '[voice] stt response ms=${watch.elapsedMilliseconds} '
       'chars=${text.length}',

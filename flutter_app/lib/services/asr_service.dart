@@ -202,12 +202,14 @@ final class WhisperTranscriber implements AsrTranscriber {
     required Uint8List bytes,
     required String filename,
     String? language,
+    bool preferBatch = false,
   }) async {
-    if (useAiinTranscriptionStreamConfig(
-      baseUrl: config.baseUrl,
-      modelId: config.modelId,
-      streaming: streaming,
-    )) {
+    if (!preferBatch &&
+        useAiinTranscriptionStreamConfig(
+          baseUrl: config.baseUrl,
+          modelId: config.modelId,
+          streaming: streaming,
+        )) {
       final watch = Stopwatch()..start();
       debugPrint(
         '[voice] ASR AIIN realtime-stream endpoint baseUrl=${config.baseUrl} '

@@ -363,3 +363,17 @@ issue: 2813
   `_GatewayVoiceStt.startStreaming` (5 s; the earlier change missed the
   call site, so a silent/short utterance still waited the 45 s default
   before the batch fallback — the «опять завис» log ended at `commit=true`).
+- fix(voice): the main agent can answer the live voice subagent —
+  `agent_message` keeps an absolute `<ownSessionPrefix>/<child>` mailbox
+  verbatim when the child is not in this process's registry/directory (the
+  Flutter app's `<prefix>/voice` mailbox lives in another process sharing the
+  session repo); previously truncated-prefix matching reported "ambiguous id
+  prefix" and the status reply never reached voice.
+- fix(voice): live-STT fallback no longer re-opens a one-shot realtime stream
+  (another 45 s stall): `_GatewayVoiceStt.transcribe` passes
+  `preferBatch: true` to `WhisperTranscriber` (which maps the streaming alias
+  to `aiin/aiin_transcribe`); live commit timeout lowered to 4 s.
+- fix(voice): when the assistant starts speaking while a listening take is
+  still open (tool call finishing after the first sentence), the take is
+  cancelled — previously the mic recorded our own TTS and transcribed it back
+  as a fake user turn.

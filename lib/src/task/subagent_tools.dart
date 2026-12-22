@@ -1184,6 +1184,14 @@ StringNullableStringPair? _resolvePrefixedTail(
   final named = manager.handles.where((h) => h.name == tail).toList();
   if (named.length == 1) return (manager.mailboxOf(named.single.id), null);
   if (named.length > 1) return (to, _ambiguousChildName(tail, named));
+  // A child mailbox of THIS session family may live in another process
+  // sharing the session repo (the Flutter app's live voice subagent is
+  // `<prefix>/voice`, polled by that process and absent from this
+  // process's local registry/directory until the first delivery). Keep
+  // the absolute mailbox verbatim instead of falling through to
+  // truncated-prefix matching (which saw the many sibling subagents and
+  // reported an ambiguity, breaking the reply to a voice agent).
+  if (tail.isNotEmpty) return (to, null);
   return null;
 }
 

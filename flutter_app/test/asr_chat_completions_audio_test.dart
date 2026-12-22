@@ -63,4 +63,52 @@ void main() {
       'input_audio': {'data': base64Encode(bytes), 'format': 'webm'},
     });
   });
+
+  test('preferBatch skips the realtime stream for a streaming alias', () async {
+    late http.BaseRequest seen;
+    var bodyText = '';
+    var wsCalled = false;
+    final client = http_testing.MockClient.streaming((request, body) async {
+      seen = request;
+      bodyText = await body.bytesToString();
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'status'},
+                },
+              ],
+            }),
+          ),
+        ),
+        200,
+      );
+    });
+    final transcriber = WhisperTranscriber(
+      config: TranscribeAudioConfig(
+        modelId: 'ain/ain_transcribe_stream',
+        apiKey: 'test-key',
+        baseUrl: 'https://api.aiin.by/v1',
+        wire: TranscriptionWire.chatCompletionsAudio,
+      ),
+      httpClient: client,
+      ainWsConnector: (uri, {headers}) async {
+        wsCalled = true;
+        throw StateError('must not open realtime stream');
+      },
+      streaming: true,
+    );
+    final text = await transcriber.transcribe(
+      bytes: Uint8List.fromList(const [4, 3, 2, 1]),
+      filename: 'microphone-1.wav',
+      preferBatch: true,
+    );
+    expect(text, 'status');
+    expect(wsCalled, isFalse);
+    expect(seen.url.toString(), 'https://api.aiin.by/v1/chat/completions');
+    final body = jsonDecode(bodyText) as Map<String, dynamic>;
+    expect(body['model'], 'aiin/aiin_transcribe');
+  });
 }
