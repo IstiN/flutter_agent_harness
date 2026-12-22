@@ -294,6 +294,94 @@ void main() {
     expect(socket.closed, isTrue);
   });
 
+  test('AiinTtsSession reuses one WebSocket across phrases', () async {
+    var connects = 0;
+    late _FakeWs socket;
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      connects++;
+      socket = _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList([1, 2]));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+      return socket;
+    };
+    final session = AiinTtsSession(
+      baseUrl: 'https://api.aiin.by/v1',
+      apiKey: '[REDACTED:Sensitive-Value]',
+      modelId: 'ain/ain_tts',
+      connector: connector,
+    );
+    final first = await session.synthesize('Первая', voice: 'adam').toList();
+    final second = await session.synthesize('Вторая', voice: 'adam').toList();
+    expect(connects, 1);
+    expect(first.expand((chunk) => chunk), [1, 2]);
+    expect(second.expand((chunk) => chunk), [1, 2]);
+    expect(socket.closed, isFalse);
+    final added = socket.added
+        .map((message) => jsonDecode(message) as Map<String, dynamic>)
+        .toList();
+    expect(added.map((json) => json['type']).toList(), [
+      'session.update',
+      'text.delta',
+      'text.done',
+      'text.delta',
+      'text.done',
+    ]);
+    expect((added.first['session'] as Map)['voice'], 'adam');
+    expect(added[1]['text'], 'Первая');
+    expect(added[3]['text'], 'Вторая');
+    await session.close();
+    expect(socket.closed, isTrue);
+  });
+
+  test('MediaGateway reuses AIIN TTS session across live replies', () async {
+    var connects = 0;
+    late _FakeWs socket;
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      connects++;
+      socket = _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList(List<int>.filled(48, 3)));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+      return socket;
+    };
+    final env = MemoryExecutionEnv();
+    final store = MediaModelsStore.inMemory();
+    await store.setOverride(
+      MediaSlot.audioTts,
+      const MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'ain/ain_tts',
+        keyless: true,
+      ),
+    );
+    final gateway = MediaGateway(
+      env: env,
+      fallback: () => const MediaFallback(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'gpt-5',
+        apiKey: '',
+      ),
+      store: store,
+      resolveKey: (_) async => 'test-key',
+      ainWsConnector: connector,
+    );
+    await gateway.speakStream(text: 'Раз', liveChunks: true).toList();
+    await gateway.speakStream(text: 'Два', liveChunks: true).toList();
+    expect(connects, 1);
+    expect(socket.closed, isFalse);
+    await gateway.closeAiinTtsSession();
+    expect(socket.closed, isTrue);
+  });
+
   test(
     'MediaGateway speaks AIIN ain/ain_tts through the stream protocol',
     () async {

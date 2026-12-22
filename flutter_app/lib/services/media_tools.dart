@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -93,7 +94,7 @@ final class MediaGateway {
   /// Creates a gateway over [env]. [_fallback] supplies the main
   /// connection's endpoint details (called per request, so provider
   /// switches are picked up). [_httpClient] is injectable for tests.
-  const MediaGateway({
+  MediaGateway({
     required this.env,
     required this._fallback,
     this._store,
@@ -114,6 +115,52 @@ final class MediaGateway {
 
   /// Optional WebSocket connector override for AIIN streaming voice tests.
   final AiinWsConnector? _ainWsConnector;
+
+  /// Persistent AIIN TTS WebSockets reused across live voice replies.
+  /// Two slots preserve sentence prefetch concurrency while still keeping
+  /// the handshake out of sequential replies.
+  final List<AiinTtsSession> _ainTtsSessions = [];
+  String? _ainTtsSessionKey;
+  int _ainTtsSessionCursor = 0;
+
+  AiinTtsSession _ainTtsSessionFor(MediaEndpoint endpoint) {
+    final key = '${endpoint.baseUrl}\n${endpoint.modelId}\n${endpoint.apiKey}';
+    if (_ainTtsSessionKey != key) {
+      for (final session in _ainTtsSessions) {
+        unawaited(session.close());
+      }
+      _ainTtsSessions.clear();
+      _ainTtsSessionKey = key;
+    }
+    for (final session in _ainTtsSessions) {
+      if (session.isIdle) return session;
+    }
+    if (_ainTtsSessions.length < 2) {
+      final created = AiinTtsSession(
+        baseUrl: endpoint.baseUrl,
+        apiKey: endpoint.apiKey,
+        modelId: endpoint.modelId,
+        connector: _ainWsConnector,
+      );
+      _ainTtsSessions.add(created);
+      return created;
+    }
+    final session =
+        _ainTtsSessions[_ainTtsSessionCursor++ % _ainTtsSessions.length];
+    return session;
+  }
+
+  /// Closes the persistent AIIN TTS WebSockets (voice call end / provider
+  /// switch); the next live synthesis reconnects lazily.
+  Future<void> closeAiinTtsSession() async {
+    final sessions = List<AiinTtsSession>.of(_ainTtsSessions);
+    _ainTtsSessions.clear();
+    _ainTtsSessionKey = null;
+    _ainTtsSessionCursor = 0;
+    for (final session in sessions) {
+      await session.close();
+    }
+  }
 
   /// Shared HTTP override for another media consumer (notably the live
   /// inspect_image resolver). Null retains the standard per-call client.
@@ -360,14 +407,9 @@ final class MediaGateway {
           '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
           'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
         );
-        await for (final pcm in aiinSynthesizeStream(
-          text: trimmed,
-          baseUrl: endpoint.baseUrl,
-          apiKey: endpoint.apiKey,
-          modelId: endpoint.modelId,
-          voice: usedVoice,
-          connector: _ainWsConnector,
-        )) {
+        await for (final pcm in _ainTtsSessionFor(
+          endpoint,
+        ).synthesize(trimmed, voice: usedVoice)) {
           frames++;
           pcmBytes += pcm.length;
           yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);

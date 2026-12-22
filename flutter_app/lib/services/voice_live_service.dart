@@ -828,7 +828,7 @@ final class _GatewayVoiceStt implements VoiceSttClient {
 
 /// TTS client over the existing `audioTts` media gateway.
 final class _GatewayVoiceTts
-    implements VoiceTtsClient, VoiceStreamingTtsClient {
+    implements VoiceTtsClient, VoiceStreamingTtsClient, VoiceTtsLifecycle {
   _GatewayVoiceTts(this.service, {this.wholeTextStreaming = false});
 
   final AgentService service;
@@ -839,6 +839,11 @@ final class _GatewayVoiceTts
 
   @override
   bool get streamsWholeText => wholeTextStreaming;
+
+  @override
+  Future<void> close() async {
+    await service.mediaGateway?.closeAiinTtsSession();
+  }
 
   @override
   Stream<Uint8List> synthesize(String text, {String? voice}) async* {

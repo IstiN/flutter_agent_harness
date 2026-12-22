@@ -60,6 +60,13 @@ abstract interface class VoiceTtsClient {
   Stream<Uint8List> synthesize(String text, {String? voice});
 }
 
+/// Optional TTS lifecycle capability: release persistent transport
+/// resources (e.g. a reused TTS WebSocket) when the live session ends.
+abstract interface class VoiceTtsLifecycle {
+  /// Closes any transport owned by the TTS client.
+  Future<void> close();
+}
+
 /// Optional TTS capability: the endpoint accepts one request per assistant
 /// turn (streaming audio frames), so the session must send the whole reply
 /// text once instead of splitting it into per-sentence requests.
@@ -873,6 +880,10 @@ final class VoiceLiveSession {
   /// Stops the session and closes the event stream.
   Future<void> dispose() async {
     await stop();
+    final ttsClient = tts;
+    if (ttsClient is VoiceTtsLifecycle) {
+      await (ttsClient as VoiceTtsLifecycle).close();
+    }
     await _events.close();
   }
 }

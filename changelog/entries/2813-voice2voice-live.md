@@ -296,3 +296,11 @@ issue: 2813
   instead of OpenAI voices, and `aiinVoiceName` preserves those names
   (plus `ru`/`en` language-forcing values) instead of collapsing them to
   `auto`; unknown legacy voices still fall back to `auto`.
+- feat(voice): reuse persistent AIIN TTS WebSockets across live replies —
+  `AiinTtsSession` keeps the `text.done → audio.done` stream open for the
+  next phrase (with lazy reconnect after cancel/error/close) and
+  `MediaGateway` keeps a 2-slot pool so sentence prefetch concurrency is
+  preserved while sequential replies skip the 0.5–0.8 s handshake to
+  `api.aiin.by`; the live session closes the pool on dispose via
+  `VoiceTtsLifecycle`. Tests cover same-socket phrase reuse, gateway pool
+  reuse/close, and protocol ordering.

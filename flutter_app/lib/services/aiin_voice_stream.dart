@@ -682,6 +682,348 @@ final class AiinRealtimeStSession {
   }
 }
 
+/// Reusable AIIN TTS WebSocket session.
+///
+/// The AIIN streaming protocol keeps one WebSocket alive across phrases:
+/// `session.update` (once per voice) → `text.delta` + `text.done` →
+/// binary PCM frames → `audio.done`, then the next phrase may reuse the
+/// same socket. This class serializes [synthesize] calls (one phrase at a
+/// time), reconnects lazily after an error/close/cancel, and keeps the
+/// handshake (0.5–0.8 s to `api.aiin.by`) out of subsequent replies.
+final class AiinTtsSession {
+  /// Creates a reusable session for one endpoint/model/voice family.
+  AiinTtsSession({
+    required this.baseUrl,
+    required this.apiKey,
+    required this.modelId,
+    this.connector,
+    this.timeout = const Duration(seconds: 45),
+  });
+
+  /// AIIN gateway base URL (`https://api.aiin.by/v1`).
+  final String baseUrl;
+
+  /// Bearer key sent in the auth headers and `?token=`.
+  final String apiKey;
+
+  /// Configured model id (`ain/ain_tts`, `aiin/aiin_speech`, …).
+  final String modelId;
+
+  /// Test/production WebSocket connector override.
+  final AiinWsConnector? connector;
+
+  /// Per-phrase timeout waiting for `audio.done`.
+  final Duration timeout;
+
+  AiinWsConnection? _connection;
+  StreamSubscription<dynamic>? _subscription;
+  int _generation = 0;
+  String? _sessionVoice;
+  Future<void> _queue = Future<void>.value();
+  _AiinTtsRequest? _current;
+  bool _closed = false;
+  int _pending = 0;
+
+  /// True when no phrase is queued or streaming on this session.
+  bool get isIdle => _pending == 0 && !_closed;
+
+  /// Streams PCM16 24 kHz mono chunks for [text].
+  ///
+  /// Multiple calls are queued and processed in order on the same socket;
+  /// a cancelled/interrupted phrase closes the socket so the next call
+  /// starts from a clean protocol state.
+  Stream<Uint8List> synthesize(String text, {String? voice}) {
+    final trimmed = text.trim();
+    final request = _AiinTtsRequest();
+    if (trimmed.isEmpty) {
+      request.controller.addError(StateError('text is required'));
+      request.controller.close();
+      return request.controller.stream;
+    }
+    if (_closed) {
+      request.controller.addError(StateError('AIIN TTS session is closed'));
+      request.controller.close();
+      return request.controller.stream;
+    }
+    _pending++;
+    request.controller.onListen = () =>
+        unawaited(_enqueue(request, trimmed, voice));
+    request.controller.onCancel = () => _cancel(request);
+    return request.controller.stream;
+  }
+
+  Future<void> _enqueue(
+    _AiinTtsRequest request,
+    String text,
+    String? voice,
+  ) async {
+    final previous = _queue;
+    final gate = Completer<void>();
+    _queue = gate.future;
+    try {
+      await previous;
+      if (request.cancelled) {
+        if (!request.controller.isClosed) await request.controller.close();
+        return;
+      }
+      await _runRequest(request, text, voice);
+    } finally {
+      _releaseRequest(request);
+      gate.complete();
+    }
+  }
+
+  void _releaseRequest(_AiinTtsRequest request) {
+    if (request.released) return;
+    request.released = true;
+    if (_pending > 0) _pending--;
+  }
+
+  Future<void> _runRequest(
+    _AiinTtsRequest request,
+    String text,
+    String? voice,
+  ) async {
+    try {
+      final connection = await _ensureConnection();
+      if (request.cancelled) return;
+      final usedVoice = aiinVoiceName(voice);
+      if (_sessionVoice != usedVoice) {
+        _sendSessionUpdate(connection, usedVoice);
+        _sessionVoice = usedVoice;
+      }
+      request.watch.start();
+      _current = request;
+      debugPrint(
+        '[voice] AIIN TTS session phrase chars=${text.length} '
+        'voice=$usedVoice',
+      );
+      connection.add(
+        jsonEncode({'type': 'text.delta', 'text': text, 'delta': text}),
+      );
+      connection.add(jsonEncode({'type': 'text.done'}));
+      try {
+        await request.done.future.timeout(timeout);
+      } on TimeoutException {
+        _failRequest(
+          request,
+          TimeoutException('AIIN TTS stream timed out', timeout),
+          StackTrace.current,
+        );
+        await _dropConnection();
+      }
+      if (request.error != null && !request.controller.isClosed) {
+        // Errors raised by the socket listener were already added there;
+        // errors from the timeout/ensure path are added in the catch below.
+      }
+    } on Object catch (error, stack) {
+      _failRequest(request, error, stack);
+      await _dropConnection();
+    } finally {
+      if (identical(_current, request)) _current = null;
+      _releaseRequest(request);
+      if (!request.controller.isClosed) await request.controller.close();
+    }
+  }
+
+  Future<AiinWsConnection> _ensureConnection() async {
+    if (_closed) throw StateError('AIIN TTS session is closed');
+    final existing = _connection;
+    if (existing != null) return existing;
+    final uri = _aiinWsUri(
+      baseUrl: baseUrl,
+      path: aiinTtsStreamPath,
+      apiKey: apiKey,
+    );
+    final watch = Stopwatch()..start();
+    final connection = await (connector ?? ws.connectAiinWs)(
+      uri,
+      headers: _aiinAuthHeaders(apiKey),
+    );
+    if (_closed) {
+      await connection.close();
+      throw StateError('AIIN TTS session is closed');
+    }
+    final generation = ++_generation;
+    _connection = connection;
+    _sessionVoice = null;
+    debugPrint(
+      '[voice] AIIN TTS session connected host=${uri.host} '
+      'ms=${watch.elapsedMilliseconds}',
+    );
+    _subscription = connection.stream.listen(
+      (frame) => _onFrame(generation, frame),
+      onError: (Object error, StackTrace stack) =>
+          _onSocketError(generation, error, stack),
+      onDone: () => _onSocketDone(generation),
+    );
+    return connection;
+  }
+
+  void _sendSessionUpdate(AiinWsConnection connection, String usedVoice) {
+    final model = aiinTtsModelFor(modelId);
+    final session = <String, Object?>{
+      'model': model,
+      'voice': usedVoice,
+      'response_format': 'pcm',
+      'output_format': 'pcm',
+      'audio_format': 'pcm_24000',
+      'sample_rate': 24000,
+    };
+    connection.add(
+      jsonEncode({'type': 'session.update', ...session, 'session': session}),
+    );
+    debugPrint(
+      '[voice] AIIN TTS ws sent session.update '
+      '($model/$usedVoice/pcm24k)',
+    );
+  }
+
+  void _onFrame(int generation, dynamic frame) {
+    if (generation != _generation) return;
+    final request = _current;
+    if (frame is List<int>) {
+      if (request == null || frame.isEmpty || request.cancelled) return;
+      request.frames++;
+      request.bytes += frame.length;
+      debugPrint(
+        '[voice] AIIN TTS ws frame #${request.frames} '
+        'bytes=${frame.length} at_ms=${request.watch.elapsedMilliseconds}',
+      );
+      if (!request.controller.isClosed) {
+        request.controller.add(Uint8List.fromList(frame));
+      }
+      return;
+    }
+    if (frame is! String) return;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(frame);
+    } on Object {
+      return;
+    }
+    if (decoded is! Map) return;
+    final json = Map<String, dynamic>.from(decoded);
+    final type = _eventType(json);
+    if (type == 'error' ||
+        type == 'session_error' ||
+        type == 'invalid_request_error') {
+      final message = _eventError(json) ?? frame;
+      debugPrint('[voice] AIIN TTS ws error event type=$type $message');
+      if (request != null) {
+        _failRequest(request, StateError('AIIN TTS error: $message'));
+      }
+      unawaited(_dropConnection());
+      return;
+    }
+    if (type == 'audio.done' ||
+        type == 'response.audio.done' ||
+        type == 'text.audio.done' ||
+        type == 'done') {
+      if (request == null) return;
+      debugPrint(
+        '[voice] AIIN TTS done ms=${request.watch.elapsedMilliseconds} '
+        'frames=${request.frames} bytes=${request.bytes}',
+      );
+      request.completedNormally = true;
+      if (!request.done.isCompleted) request.done.complete();
+    }
+  }
+
+  void _onSocketError(int generation, Object error, StackTrace stack) {
+    if (generation != _generation) return;
+    final request = _current;
+    if (request != null) _failRequest(request, error, stack);
+    _connection = null;
+    _subscription = null;
+    _sessionVoice = null;
+  }
+
+  void _onSocketDone(int generation) {
+    if (generation != _generation) return;
+    final request = _current;
+    _connection = null;
+    _subscription = null;
+    _sessionVoice = null;
+    if (request != null && !request.done.isCompleted) {
+      _failRequest(
+        request,
+        StateError('AIIN TTS stream closed before audio.done'),
+      );
+    }
+  }
+
+  void _failRequest(
+    _AiinTtsRequest request,
+    Object error, [
+    StackTrace? stack,
+  ]) {
+    if (request.done.isCompleted) return;
+    request.error = error;
+    request.stack = stack;
+    if (!request.cancelled && !request.controller.isClosed) {
+      request.controller.addError(error, stack);
+    }
+    request.done.complete();
+  }
+
+  void _cancel(_AiinTtsRequest request) {
+    if (request.completedNormally || request.cancelled) return;
+    request.cancelled = true;
+    _releaseRequest(request);
+    if (!request.done.isCompleted) request.done.complete();
+    if (identical(_current, request)) {
+      _current = null;
+      unawaited(_dropConnection());
+    }
+  }
+
+  Future<void> _dropConnection() async {
+    final subscription = _subscription;
+    final connection = _connection;
+    _subscription = null;
+    _connection = null;
+    _sessionVoice = null;
+    _generation++;
+    try {
+      await subscription?.cancel();
+    } on Object {
+      // Best effort.
+    }
+    try {
+      await connection?.close();
+    } on Object {
+      // Best effort.
+    }
+  }
+
+  /// Closes the persistent socket; a later [synthesize] on a closed session
+  /// fails rather than reconnecting.
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    final request = _current;
+    _current = null;
+    if (request != null && !request.done.isCompleted) {
+      request.done.complete();
+    }
+    await _dropConnection();
+  }
+}
+
+final class _AiinTtsRequest {
+  final StreamController<Uint8List> controller = StreamController<Uint8List>();
+  final Completer<void> done = Completer<void>();
+  final Stopwatch watch = Stopwatch();
+  Object? error;
+  StackTrace? stack;
+  int frames = 0;
+  int bytes = 0;
+  bool cancelled = false;
+  bool completedNormally = false;
+  bool released = false;
+}
+
 /// Streams raw PCM16 24 kHz mono chunks from AIIN's TTS WebSocket
 /// (`session.update` → `text.delta` → `text.done`; binary frames and
 /// `audio.done`). Callers wrap the chunks in WAV for playback.
