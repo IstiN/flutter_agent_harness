@@ -535,6 +535,26 @@ void main() {
     },
   );
 
+  test(
+    'live STT finish times out and closes when server never commits',
+    () async {
+      late _FakeWs socket;
+      final session = await AiinRealtimeStSession.connect(
+        baseUrl: 'https://api.aiin.by/v1',
+        apiKey: 'test-key',
+        modelId: 'ain/ain_transcribe_stream',
+        timeout: const Duration(milliseconds: 20),
+        connector: (uri, {headers}) async {
+          socket = _FakeWs((_, __) {});
+          return socket;
+        },
+      );
+      session.addPcm(Uint8List.fromList(List<int>.filled(1024, 1)));
+      await expectLater(session.finish(), throwsA(isA<TimeoutException>()));
+      expect(socket.closed, isTrue);
+    },
+  );
+
   test('batch transcription maps the streaming alias to the batch model', () {
     expect(
       aiinBatchTranscriptionModelId('ain/ain_transcribe_stream'),

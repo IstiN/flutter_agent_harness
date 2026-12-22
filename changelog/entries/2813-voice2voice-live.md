@@ -347,7 +347,7 @@ issue: 2813
   44-byte header before `PcmStreamPlayer.push`, so the native graph no longer
   plays header bytes as PCM at every boundary (raw PCM passes through).
 - fix(voice): live STT silence/empty stalls — the realtime STT commit waits
-  at most 8 s (was 45 s) before falling back to the batch transcript;
+  at most 5 s (was 45 s) before falling back to the batch transcript;
   empty/whitespace live transcripts log and return to listening instead of
   leaving the call in `thinking`.
 - fix(voice): background shell-job settle notices no longer wake the main
@@ -359,3 +359,7 @@ issue: 2813
   main turn on exit `-15`); `bash_job stop` suppresses the settle notice
   when the stopping agent owns the job (its inline result already reports
   the exit), keeping the notice for a different agent's stop.
+- fix(voice): wire the live-STT commit timeout through
+  `_GatewayVoiceStt.startStreaming` (5 s; the earlier change missed the
+  call site, so a silent/short utterance still waited the 45 s default
+  before the batch fallback — the «опять завис» log ended at `commit=true`).

@@ -816,6 +816,7 @@ final class _GatewayVoiceStt implements VoiceSttClient {
       language: language,
       modelId: config.modelId,
       connector: transcriber.ainWsConnector,
+      timeout: const Duration(seconds: 5),
       onPartial: onPartial,
     );
   }
