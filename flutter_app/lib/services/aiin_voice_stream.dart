@@ -113,10 +113,33 @@ bool useAiinTranscriptionStreamConfig({
   return isAiinTranscriptionStreamConfig(baseUrl: baseUrl, modelId: modelId);
 }
 
-/// Maps a configured TTS voice to AIIN's `auto|ru|en` voice names.
+/// AIIN BlueV3 TTS speaker names published by
+/// `GET /v1/audio/speech/models/aiin/aiin_tts` (`auto` + 15 voices).
+const Set<String> aiinTtsVoiceNames = {
+  'auto',
+  'maya',
+  'noa',
+  'lily',
+  'tamar',
+  'shira',
+  'yael',
+  'emma',
+  'sara',
+  'adam',
+  'daniel',
+  'david',
+  'jonathan',
+  'ethan',
+  'michael',
+  'ariel',
+};
+
+/// Maps a configured TTS voice to AIIN's accepted voice values:
+/// `auto`, the 15 BlueV3 speaker names, or the `ru`/`en` language-forcing
+/// values. Unknown/legacy voices (e.g. OpenAI `alloy`) fall back to `auto`.
 String aiinVoiceName(String? voice) {
   final v = (voice ?? '').trim().toLowerCase();
-  if (v == 'auto' || v == 'ru' || v == 'en') return v;
+  if (aiinTtsVoiceNames.contains(v) || v == 'ru' || v == 'en') return v;
   if (v.startsWith('ru')) return 'ru';
   if (v.startsWith('en')) return 'en';
   return 'auto';

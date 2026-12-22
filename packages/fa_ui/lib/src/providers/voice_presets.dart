@@ -96,6 +96,29 @@ const List<FaVoicePreset> _kokoroVoices = [
   FaVoicePreset(id: 'bm_lewis'),
 ];
 
+/// The AIIN self-hosted TTS voices (BlueV3 ONNX): `auto` plus the 15
+/// speaker names from `GET /v1/audio/speech/models/aiin/aiin_tts`
+/// (`maya, noa, lily, tamar, shira, yael, emma, sara` female;
+/// `adam, daniel, david, jonathan, ethan, michael, ariel` male).
+const List<FaVoicePreset> _aiinTtsVoices = [
+  FaVoicePreset(id: 'auto', label: 'Auto', trait: 'Auto language'),
+  FaVoicePreset(id: 'maya', label: 'Maya', trait: 'Female'),
+  FaVoicePreset(id: 'noa', label: 'Noa', trait: 'Female'),
+  FaVoicePreset(id: 'lily', label: 'Lily', trait: 'Female'),
+  FaVoicePreset(id: 'tamar', label: 'Tamar', trait: 'Female'),
+  FaVoicePreset(id: 'shira', label: 'Shira', trait: 'Female'),
+  FaVoicePreset(id: 'yael', label: 'Yael', trait: 'Female'),
+  FaVoicePreset(id: 'emma', label: 'Emma', trait: 'Female'),
+  FaVoicePreset(id: 'sara', label: 'Sara', trait: 'Female'),
+  FaVoicePreset(id: 'adam', label: 'Adam', trait: 'Male'),
+  FaVoicePreset(id: 'daniel', label: 'Daniel', trait: 'Male'),
+  FaVoicePreset(id: 'david', label: 'David', trait: 'Male'),
+  FaVoicePreset(id: 'jonathan', label: 'Jonathan', trait: 'Male'),
+  FaVoicePreset(id: 'ethan', label: 'Ethan', trait: 'Male'),
+  FaVoicePreset(id: 'michael', label: 'Michael', trait: 'Male'),
+  FaVoicePreset(id: 'ariel', label: 'Ariel', trait: 'Male'),
+];
+
 /// The OpenAI TTS voices (no published sample clips).
 const List<FaVoicePreset> _openAiTtsVoices = [
   FaVoicePreset(id: 'alloy'),
@@ -129,6 +152,8 @@ const List<FaVoicePreset> _elevenLabsVoices = [
 /// - Gemini TTS: [baseUrl] contains `generativelanguage`, or [modelId]
 ///   contains both `gemini` and `tts` → the 30 Gemini voices, each with a
 ///   sample clip on Google's public CDN.
+/// - AIIN TTS (`aiin/aiin_tts`, `ain/ain_tts`, `ain/aiin_speech`) → `auto`
+///   plus the 15 BlueV3 speaker names.
 /// - Kokoro: [modelId] contains `kokoro` → the 12 stock Kokoro voices.
 /// - OpenAI-compatible TTS: [modelId] contains `tts` → the 9 OpenAI voices.
 ///
@@ -143,6 +168,12 @@ List<FaVoicePreset> faVoicePresetsFor({
   if (url.contains('generativelanguage') ||
       (id.contains('gemini') && id.contains('tts'))) {
     return _geminiTtsVoices;
+  }
+  if (id.contains('aiin_tts') ||
+      id.contains('ain_tts') ||
+      id.contains('aiin_speech') ||
+      id.contains('ain_speech')) {
+    return _aiinTtsVoices;
   }
   if (id.contains('kokoro')) return _kokoroVoices;
   if (id.contains('eleven') || url.contains('eleven')) {

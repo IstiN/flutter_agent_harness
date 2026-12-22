@@ -90,6 +90,16 @@ void main() {
       isTrue,
     );
     expect(aiinTtsModelFor('ain/aiin_speech'), 'ain/ain_tts');
+    expect(aiinVoiceName('adam'), 'adam');
+    expect(aiinVoiceName('Ariel'), 'ariel');
+    expect(aiinVoiceName('auto'), 'auto');
+    expect(aiinVoiceName('ru'), 'ru');
+    expect(aiinVoiceName('en'), 'en');
+    expect(aiinVoiceName('ru-RU'), 'ru');
+    expect(aiinVoiceName('alloy'), 'auto');
+    expect(aiinVoiceName('nova'), 'auto');
+    expect(aiinVoiceName(null), 'auto');
+
     expect(aiinTtsModelFor('aiin/aiin_speech'), 'ain/ain_tts');
     expect(aiinTtsModelFor('ain/ain_tts'), 'ain/ain_tts');
   });

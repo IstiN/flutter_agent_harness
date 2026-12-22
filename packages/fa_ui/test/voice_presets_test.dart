@@ -192,6 +192,36 @@ void main() {
       expect(presets, hasLength(30));
     });
 
+    test('matches AIIN TTS with auto plus 15 BlueV3 voices', () {
+      for (final modelId in [
+        'aiin/aiin_tts',
+        'ain/aiin_tts',
+        'ain/ain_tts',
+        'ain/aiin_speech',
+      ]) {
+        final presets = faVoicePresetsFor(modelId: modelId);
+        expect(presets.map((preset) => preset.id), [
+          'auto',
+          'maya',
+          'noa',
+          'lily',
+          'tamar',
+          'shira',
+          'yael',
+          'emma',
+          'sara',
+          'adam',
+          'daniel',
+          'david',
+          'jonathan',
+          'ethan',
+          'michael',
+          'ariel',
+        ]);
+        expect(presets.every((preset) => preset.sampleUrl == null), isTrue);
+      }
+    });
+
     test('matches Kokoro by model id (no sample urls)', () {
       final presets = faVoicePresetsFor(modelId: 'kokoro-82m');
       expect(presets.map((preset) => preset.id), [

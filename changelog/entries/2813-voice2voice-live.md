@@ -289,3 +289,10 @@ issue: 2813
   Prompt also forbids Runglish: speak one clean language, and when combining
   is needed use a natural Russian sentence plus English technical words
   verbatim instead of hybrid/transliterated forms.
+- feat(voice): AIIN TTS voices from `GET /v1/audio/speech/models` — the
+  media voice picker now lists `auto` + the 15 BlueV3 speaker names
+  (`maya, noa, lily, tamar, shira, yael, emma, sara, adam, daniel, david,
+  jonathan, ethan, michael, ariel`) for `aiin/aiin_tts`/`ain/aiin_speech`
+  instead of OpenAI voices, and `aiinVoiceName` preserves those names
+  (plus `ru`/`en` language-forcing values) instead of collapsing them to
+  `auto`; unknown legacy voices still fall back to `auto`.
