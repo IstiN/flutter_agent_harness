@@ -271,3 +271,6 @@ issue: 2813
   subagent's system prompt includes `## Current playback position` before
   every turn, instructs the model to start with `/break` when it wants to
   cut in, and asks it to use natural linking words/connectors in speech.
+- chore(voice): keep the voice-subagent system prompt English-only — linking
+  words guidance now uses English examples ("well", "look", "by the way")
+  and tells the model to use the natural equivalent in the spoken language.
