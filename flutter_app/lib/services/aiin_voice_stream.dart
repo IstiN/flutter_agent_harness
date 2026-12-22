@@ -57,7 +57,7 @@ bool isAiinTranscriptionStreamConfig({
   // Accepts the settings/live-catalog aliases (`ain/aiin_transcribe`) and
   // the current docs name (`ain/ain_transcribe_stream`).
   if (!model.contains('transcribe')) return false;
-  return isAiinVoiceHost(baseUrl) || model.startsWith('ain/');
+  return isAiinVoiceHost(baseUrl);
 }
 
 /// True when an `audioTts` endpoint speaks AIIN's streaming TTS protocol.
@@ -83,6 +83,34 @@ String aiinTtsModelFor(String? configured) {
   final lower = model.toLowerCase();
   if (lower.contains('ain_tts') || lower.contains('aiin_tts')) return model;
   return 'ain/ain_tts';
+}
+
+/// Explicit transport decision for an `audioTts` endpoint: `streaming`
+/// false forces HTTP, true forces the AIIN WebSocket, null keeps the
+/// model/host auto-detection.
+bool useAiinTtsStreamEndpoint(MediaEndpoint endpoint) {
+  if (endpoint.streaming == false) return false;
+  if (endpoint.streaming == true) {
+    return isAiinVoiceHost(endpoint.baseUrl) ||
+        isAiinTtsStreamEndpoint(endpoint);
+  }
+  return isAiinTtsStreamEndpoint(endpoint);
+}
+
+/// Explicit transport decision for a transcription endpoint: `streaming`
+/// false forces HTTP batch, true forces the AIIN realtime WebSocket, null
+/// keeps the model/host auto-detection.
+bool useAiinTranscriptionStreamConfig({
+  required String? baseUrl,
+  required String? modelId,
+  bool? streaming,
+}) {
+  if (streaming == false) return false;
+  if (streaming == true) {
+    return isAiinVoiceHost(baseUrl) ||
+        isAiinTranscriptionStreamConfig(baseUrl: baseUrl, modelId: modelId);
+  }
+  return isAiinTranscriptionStreamConfig(baseUrl: baseUrl, modelId: modelId);
 }
 
 /// Maps a configured TTS voice to AIIN's `auto|ru|en` voice names.

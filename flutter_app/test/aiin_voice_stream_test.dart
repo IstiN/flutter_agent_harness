@@ -54,6 +54,13 @@ void main() {
     expect(
       isAiinTranscriptionStreamConfig(
         baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_transcribe',
+      ),
+      isTrue,
+    );
+    expect(
+      isAiinTranscriptionStreamConfig(
+        baseUrl: 'https://api.aiin.by/v1',
         modelId: 'ain/ain_transcribe_stream',
       ),
       isTrue,
@@ -83,7 +90,75 @@ void main() {
       isTrue,
     );
     expect(aiinTtsModelFor('ain/aiin_speech'), 'ain/ain_tts');
+    expect(aiinTtsModelFor('aiin/aiin_speech'), 'ain/ain_tts');
     expect(aiinTtsModelFor('ain/ain_tts'), 'ain/ain_tts');
+  });
+
+  test('voice transport override forces streaming or non-streaming', () {
+    const autoEndpoint = MediaEndpoint(
+      providerKind: 'openai-completions',
+      baseUrl: 'https://api.aiin.by/v1',
+      modelId: 'aiin/aiin_speech',
+      apiKey: 'k',
+      fromOverride: true,
+    );
+    expect(useAiinTtsStreamEndpoint(autoEndpoint), isTrue);
+    expect(
+      useAiinTtsStreamEndpoint(
+        const MediaEndpoint(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'aiin/aiin_speech',
+          apiKey: 'k',
+          fromOverride: true,
+          streaming: false,
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      useAiinTtsStreamEndpoint(
+        const MediaEndpoint(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'aiin/aiin_speech',
+          apiKey: 'k',
+          fromOverride: true,
+          streaming: true,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      useAiinTranscriptionStreamConfig(
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_transcribe',
+        streaming: false,
+      ),
+      isFalse,
+    );
+    expect(
+      useAiinTranscriptionStreamConfig(
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_transcribe',
+        streaming: true,
+      ),
+      isTrue,
+    );
+    const saved = MediaSlotOverride(
+      providerKind: 'openai-completions',
+      baseUrl: 'https://api.aiin.by/v1',
+      modelId: 'aiin/aiin_speech',
+      streaming: true,
+    );
+    expect(MediaSlotOverride.fromJson(saved.toJson()).streaming, isTrue);
+    const savedOff = MediaSlotOverride(
+      providerKind: 'openai-completions',
+      baseUrl: 'https://api.aiin.by/v1',
+      modelId: 'aiin/aiin_speech',
+      streaming: false,
+    );
+    expect(MediaSlotOverride.fromJson(savedOff.toJson()).streaming, isFalse);
   });
 
   test(

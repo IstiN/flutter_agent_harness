@@ -74,6 +74,7 @@ final class MediaSlotOverride {
     this.thinkingLevel,
     this.voiceSpeed = 1.0,
     this.voiceLanguage,
+    this.streaming,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -92,6 +93,7 @@ final class MediaSlotOverride {
         thinkingLevel: json['thinkingLevel']?.toString(),
         voiceSpeed: (json['voiceSpeed'] as num?)?.toDouble() ?? 1.0,
         voiceLanguage: json['voiceLanguage']?.toString(),
+        streaming: json['streaming'] is bool ? json['streaming'] as bool : null,
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -150,6 +152,11 @@ final class MediaSlotOverride {
   /// TTS/ASR language hint (`null`/`auto` = auto-detect).
   final String? voiceLanguage;
 
+  /// Explicit voice transport choice for `audioTts` / `transcription`:
+  /// `true` = streaming WebSocket, `false` = non-streaming HTTP, `null` =
+  /// auto (by model id + provider host).
+  final bool? streaming;
+
   /// Copies the live-voice tuning fields, preserving every endpoint field.
   MediaSlotOverride copyWithVoiceTuning({
     String? voice,
@@ -169,6 +176,7 @@ final class MediaSlotOverride {
     thinkingLevel: thinkingLevel,
     voiceSpeed: voiceSpeed ?? this.voiceSpeed,
     voiceLanguage: voiceLanguage ?? this.voiceLanguage,
+    streaming: streaming,
   );
 
   /// JSON form persisted in the store file; absent fields stay absent.
@@ -187,6 +195,7 @@ final class MediaSlotOverride {
     if (voiceSpeed != 1.0) 'voiceSpeed': voiceSpeed,
     if (voiceLanguage != null && voiceLanguage!.isNotEmpty)
       'voiceLanguage': voiceLanguage,
+    if (streaming != null) 'streaming': streaming,
   };
 
   @override
@@ -211,6 +220,7 @@ final class MediaEndpoint {
     this.wire = TranscriptionWire.whisperMultipart,
     this.voiceSpeed = 1.0,
     this.voiceLanguage,
+    this.streaming,
   });
 
   /// Provider adapter kind (usable media endpoints are
@@ -251,6 +261,10 @@ final class MediaEndpoint {
 
   /// TTS/ASR language hint for the live voice path (null = auto-detect).
   final String? voiceLanguage;
+
+  /// Explicit voice transport choice (`true` stream, `false` HTTP, `null`
+  /// auto) carried from the slot override.
+  final bool? streaming;
 }
 
 /// The main connection's endpoint details, supplied by the caller (built
@@ -443,6 +457,7 @@ class MediaModelsStore extends ChangeNotifier {
         wire: override.wire,
         voiceSpeed: override.voiceSpeed,
         voiceLanguage: override.voiceLanguage,
+        streaming: override.streaming,
       ),
     );
   }

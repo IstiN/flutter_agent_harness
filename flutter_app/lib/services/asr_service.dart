@@ -149,6 +149,7 @@ Future<AsrTranscriber?> whisperTranscriberForGateway(
       wire: endpoint.wire,
     ),
     httpClient: httpClient,
+    streaming: endpoint.streaming,
   );
 }
 
@@ -162,6 +163,7 @@ final class WhisperTranscriber implements AsrTranscriber {
     required this.config,
     this.httpClient,
     this.ainWsConnector,
+    this.streaming,
   });
 
   /// Endpoint configuration (key, base URL, model id).
@@ -173,15 +175,20 @@ final class WhisperTranscriber implements AsrTranscriber {
   /// Optional WebSocket connector override for the AIIN streaming protocol.
   final AiinWsConnector? ainWsConnector;
 
+  /// Explicit transport choice (`true` streaming, `false` HTTP batch,
+  /// `null` auto by model/host).
+  final bool? streaming;
+
   @override
   Future<String> transcribe({
     required Uint8List bytes,
     required String filename,
     String? language,
   }) async {
-    if (isAiinTranscriptionStreamConfig(
+    if (useAiinTranscriptionStreamConfig(
       baseUrl: config.baseUrl,
       modelId: config.modelId,
+      streaming: streaming,
     )) {
       final watch = Stopwatch()..start();
       debugPrint(

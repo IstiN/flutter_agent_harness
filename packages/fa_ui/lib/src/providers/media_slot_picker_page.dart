@@ -441,6 +441,19 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     return null;
   }
 
+  /// The transport choice the model page prefills for [provider]: only
+  /// when the saved override points at the same provider.
+  bool? _initialStreamingFor(Object provider) {
+    final initial = this.initial;
+    final baseUrl = switch (provider) {
+      ProviderPreset preset => preset.baseUrl ?? '',
+      CustomProvider custom => custom.baseUrl,
+      _ => '',
+    };
+    if (initial != null && initial.baseUrl == baseUrl) return initial.streaming;
+    return null;
+  }
+
   Future<void> _openModelPage(
     BuildContext context,
     ProviderRegistry registry,
@@ -454,6 +467,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
         registry: registry,
         initialModel: _initialModelFor(provider),
         initialVoice: _initialVoiceFor(provider),
+        initialStreaming: _initialStreamingFor(provider),
         initialThinkingLevel: _initialThinkingLevelFor(provider),
         modelsFetcher: modelsFetcher,
       ),
@@ -521,6 +535,7 @@ class MediaSlotModelPage extends StatefulWidget {
     this.registry,
     this.initialModel = '',
     this.initialVoice,
+    this.initialStreaming,
     this.initialThinkingLevel,
     this.apiKeyOverride,
     this.modelsFetcher,
@@ -548,6 +563,10 @@ class MediaSlotModelPage extends StatefulWidget {
   /// the field only renders for the [MediaSlot.audioTts] slot.
   final String? initialVoice;
 
+  /// The explicit voice transport choice the page starts with
+  /// (`true` streaming, `false` HTTP, `null` auto).
+  final bool? initialStreaming;
+
   /// Pre-selected thinking rung for generic role/default-chat pickers.
   final String? initialThinkingLevel;
 
@@ -573,6 +592,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   late final TextEditingController _modelController;
   late final TextEditingController _voiceController;
   String? _thinkingLevel;
+  bool? _streaming;
   static const _thinkingLevels = <String?>[
     null,
     'minimal',
@@ -666,6 +686,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     _modelController = TextEditingController(text: widget.initialModel);
     _voiceController = TextEditingController(text: widget.initialVoice);
     _thinkingLevel = widget.initialThinkingLevel;
+    _streaming = widget.initialStreaming;
     // The TTS voice presets derive from the typed model id — rebuild on
     // every edit so the picker appears/disappears live.
     _modelController.addListener(_onModelChanged);
@@ -945,6 +966,11 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
             _ => null,
           },
           thinkingLevel: widget.slot == null ? _thinkingLevel : null,
+          streaming:
+              widget.slot == MediaSlot.audioTts ||
+                  widget.slot == MediaSlot.transcription
+              ? _streaming
+              : null,
         ),
       ),
     );
@@ -1031,6 +1057,46 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                       hintText: strings.mediaModelsVoiceHint,
                     ),
                   ),
+              ],
+              if (widget.slot == MediaSlot.audioTts ||
+                  widget.slot == MediaSlot.transcription) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Voice transport',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Auto'),
+                      selected: _streaming == null,
+                      onSelected: (_) => setState(() => _streaming = null),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Streaming'),
+                      selected: _streaming == true,
+                      onSelected: (_) => setState(() => _streaming = true),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Non-streaming'),
+                      selected: _streaming == false,
+                      onSelected: (_) => setState(() => _streaming = false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Auto picks the AIIN WebSocket for AIIN speech/transcribe '
+                  'models; Streaming forces it; Non-streaming uses HTTP.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
               if (capabilities.isNotEmpty) ...[
                 const SizedBox(height: 16),

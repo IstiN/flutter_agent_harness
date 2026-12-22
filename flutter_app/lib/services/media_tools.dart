@@ -202,7 +202,7 @@ final class MediaGateway {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
-    if (isAiinTtsStreamEndpoint(endpoint)) {
+    if (useAiinTtsStreamEndpoint(endpoint)) {
       final usedVoice = aiinVoiceName(
         (argument != null && argument.isNotEmpty) ? argument : configured,
       );
@@ -335,7 +335,7 @@ final class MediaGateway {
       plan.usedVoice,
     );
     if (cached != null) {
-      if (isAiinTtsStreamEndpoint(endpoint)) {
+      if (useAiinTtsStreamEndpoint(endpoint)) {
         debugPrint(
           '[voice] AIIN TTS stream cache hit model=${endpoint.modelId} '
           'bytes=${cached.bytes.length}',
@@ -344,7 +344,7 @@ final class MediaGateway {
       yield cached.bytes;
       return;
     }
-    if (isAiinTtsStreamEndpoint(endpoint)) {
+    if (useAiinTtsStreamEndpoint(endpoint)) {
       final audio = await _synthesizeAiinSpeech(
         endpoint,
         trimmed,
@@ -654,7 +654,7 @@ final class MediaGateway {
     String text,
     _SpeechCachePlan plan,
   ) async {
-    if (isAiinTtsStreamEndpoint(endpoint)) {
+    if (useAiinTtsStreamEndpoint(endpoint)) {
       return _synthesizeAiinSpeech(
         endpoint,
         text,

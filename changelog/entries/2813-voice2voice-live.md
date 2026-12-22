@@ -225,3 +225,11 @@ issue: 2813
   `ain/aiin_transcribe` → realtime STT) as well as the docs names
   (`ain/ain_tts`, `ain/ain_transcribe_stream`); verbose `[voice] AIIN ...`
   connect/event/frame/close logs for live verification.
+- feat(voice): explicit **Voice transport** choice (`Auto` / `Streaming` /
+  `Non-streaming`) in the TTS and transcription model pages, persisted as
+  opt-in `streaming: true|false` on the slot override (`media_models.json`);
+  null keeps auto-detection. AIN host auto uses the AIIN WebSocket with
+  canonical docs models (`ain/ain_tts`, `ain/ain_transcribe_stream`); the
+  settings aliases are the double-i provider/model ids
+  (`aiin/aiin_speech`, `aiin/aiin_transcribe`). Streaming forces WS,
+  Non-streaming forces HTTP.
