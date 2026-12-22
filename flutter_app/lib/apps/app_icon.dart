@@ -165,6 +165,7 @@ abstract final class AppIconArtwork {
     'map': (_map, Color(0xFFB0594C)),
     'weather': (_weather, Color(0xFF5B7FA6)),
     'voice-notes': (_voiceNotes, Color(0xFF4A6FB3)),
+    'voice_chat': (_voiceNotes, Color(0xFF4A6FB3)),
     'crypto': (_cryptoPrices, Color(0xFFB07A34)),
     'fitness-trainer': (_fitnessTrainer, Color(0xFF5E7386)),
     'english-teacher': (_languageTutor, Color(0xFF4F8A90)),

@@ -4,7 +4,6 @@
 
 import 'dart:async';
 
-import 'package:fa/panels/panel_app.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
@@ -19,52 +18,6 @@ typedef VoiceSlotSettingsOpener =
 
 /// Opens the shared Voice-chat model settings page for a voice agent.
 typedef VoiceModelsSettingsOpener = Future<void> Function(AgentService service);
-
-/// The built-in native (Dart/Flutter) Voice Chat app docked in a panel:
-/// a Teams/Zoom-style call surface listing every voice agent (one per main
-/// session), with roster navigation, per-agent call controls and per-agent
-/// voice settings — no JSR engine involved.
-class VoiceChatPanelApp implements PanelApp {
-  /// Creates the panel app over the shell's [VoiceAgentsHub].
-  VoiceChatPanelApp({
-    required this.hub,
-    this.onOpenSlotSettings,
-    this.onOpenModelsSettings,
-    this.onStartActiveVoice,
-  });
-
-  /// Shell-owned voice agents registry.
-  final VoiceAgentsHub hub;
-
-  /// Opens a media-slot model picker (ASR/TTS) for a service.
-  final VoiceSlotSettingsOpener? onOpenSlotSettings;
-
-  /// Opens the Voice chat model settings page.
-  final VoiceModelsSettingsOpener? onOpenModelsSettings;
-
-  /// Starts/opens voice on the shell's active chat session (empty state).
-  final VoidCallback? onStartActiveVoice;
-
-  @override
-  String get appId => voiceChatPanelAppId;
-
-  @override
-  String get title => 'Voice Chat';
-
-  @override
-  Widget build(BuildContext context) => VoiceChatPanelView(
-    hub: hub,
-    onOpenSlotSettings: onOpenSlotSettings,
-    onOpenModelsSettings: onOpenModelsSettings,
-    onStartActiveVoice: onStartActiveVoice,
-  );
-
-  @override
-  void resize(Size size) {}
-
-  @override
-  void unmount() {}
-}
 
 /// The Voice Chat panel's content: a call roster of voice agents (one per
 /// main session) and the selected agent's Teams/Zoom-style call stage with

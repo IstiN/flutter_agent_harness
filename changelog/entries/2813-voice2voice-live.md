@@ -440,3 +440,14 @@ issue: 2813
   popover (voice/speed/language) writing that session's own
   `VoiceSessionSettings`. Closed panels keep calls alive in the shell hub;
   panel goldens: `voice_chat_panel`.
+- fix(voice): Voice Chat is hosted through the SAME presented-app pipeline
+  and chrome as JSR apps (including 2048) instead of the gh-2620 dock header:
+  `MessengerAppPresentation` gains an optional `nativeBody`, `JsAppView` can
+  mount a native Flutter body under its existing panel chrome (no JSR engine
+  booted), and `JsAppPanelChrome` supports hiding JS-only permission/reload
+  actions plus a host overflow entry. The Voice Chat app now gets the exact
+  1:1 app header/behaviour — leading minimize, icon+title, expand/pin/close
+  + ⋮ overflow, full screen, pin, minimize/restore, running-apps dock and
+  quick-apps chooser. Legacy persisted `voice_chat` dock placements are
+  closed on restore; `VoiceChatPanelApp`/panel-registry wiring removed.
+  New golden `voice_chat_app_chrome` locks the shared header.

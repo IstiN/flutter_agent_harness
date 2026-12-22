@@ -2,21 +2,25 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 //
-/// Golden for the native Voice Chat panel (Teams/Zoom-style call surface
-/// with the voice-agent roster and per-agent settings).
+/// Goldens for the native Voice Chat panel: its Teams/Zoom-style call
+/// surface with roster, and the SAME presented-app chrome as every other app
+/// (minimize / full / pin / close / overflow header band).
 library;
 
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fa/apps/apps_store.dart';
 import 'package:fa/services/agent_service.dart';
-import 'package:fa/ui/app_theme.dart';
 import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/voice_live_service.dart';
+import 'package:fa/ui/app_theme.dart';
+import 'package:fa/ui/apps/messenger_app_panel.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
-import 'package:flutter/material.dart' show SizedBox;
+import 'package:flutter/material.dart' show Icons, SizedBox;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -111,7 +115,14 @@ AgentService _service(
   ),
 )..sessionId = id;
 
-Future<void> _pumpPanel(WidgetTester tester) async {
+typedef _VoiceTeam = ({
+  VoiceAgentsHub hub,
+  FlutterSessionManager manager,
+  AgentService agentA,
+  VoiceLiveService liveA,
+});
+
+Future<_VoiceTeam> _pumpPanel(WidgetTester tester) async {
   final env = MemoryExecutionEnv();
   final storeA = fa_ui.MediaModelsStore.inMemory();
   await storeA.setOverride(
@@ -137,6 +148,9 @@ Future<void> _pumpPanel(WidgetTester tester) async {
   );
   final agentA = _service(env, storeA, 'sess-a');
   final agentB = _service(env, storeB, 'sess-b');
+  final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+    ..addSession('sess-a', agentA)
+    ..addSession('sess-b', agentB);
   final hub = VoiceAgentsHub();
   final asr = _FakeAsr();
   final liveA = VoiceLiveService(
@@ -172,15 +186,7 @@ Future<void> _pumpPanel(WidgetTester tester) async {
     service: liveB,
     agentService: agentB,
   );
-  await tester.runAsync(() => liveA.start());
-  await pumpGolden(
-    tester,
-    SizedBox(width: 640, height: 560, child: VoiceChatPanelView(hub: hub)),
-    size: goldenSizeWide,
-    theme: buildFahTheme(),
-    wrap: (child) => child,
-  );
-  await tester.runAsync(() => liveA.stop());
+  return (hub: hub, manager: manager, agentA: agentA, liveA: liveA);
 }
 
 void main() {
@@ -189,7 +195,66 @@ void main() {
   testWidgets('voice chat panel — teams-style call surface with roster', (
     tester,
   ) async {
-    await _pumpPanel(tester);
+    final team = await _pumpPanel(tester);
+    await tester.runAsync(() => team.liveA.start());
+    await pumpGolden(
+      tester,
+      SizedBox(
+        width: 640,
+        height: 560,
+        child: VoiceChatPanelView(hub: team.hub),
+      ),
+      size: goldenSizeWide,
+      theme: buildFahTheme(),
+      wrap: (child) => child,
+    );
+    await tester.runAsync(() => team.liveA.stop());
     await expectGolden(tester, 'voice_chat_panel');
+  });
+
+  testWidgets('voice chat app chrome — shared presented-app header 1:1', (
+    tester,
+  ) async {
+    final team = await _pumpPanel(tester);
+    await tester.runAsync(() => team.liveA.start());
+    final app = JsAppInfo(
+      id: voiceChatPanelAppId,
+      name: 'Voice Chat',
+      description: 'Voice agents for every main session',
+      icon: '🎙️',
+      declaredPermissions: AppPermissions.fromJson(const {}),
+    );
+    final presentation = MessengerAppPresentation(
+      app: app,
+      service: team.agentA,
+      appService: team.agentA,
+      permissionsStore: AppPermissionsStore(team.agentA.env, const {}),
+      nativeBody: (_) => VoiceChatPanelView(hub: team.hub),
+      panelSecondaryMenuLabel: 'Voice models',
+      panelSecondaryMenuIcon: Icons.tune_rounded,
+      onPanelSecondaryMenu: () {},
+    );
+    await pumpGolden(
+      tester,
+      SizedBox(
+        width: 900,
+        height: 600,
+        child: MessengerAppPanel(
+          presentation: presentation,
+          manager: team.manager,
+          onFullScreen: () {},
+          onPin: () {},
+          onClose: () {},
+          onMinimize: () {},
+          onBack: () {},
+          onQuickApps: () {},
+        ),
+      ),
+      size: goldenSizeWide,
+      theme: buildFahTheme(),
+      wrap: (child) => child,
+    );
+    await tester.runAsync(() => team.liveA.stop());
+    await expectGolden(tester, 'voice_chat_app_chrome');
   });
 }

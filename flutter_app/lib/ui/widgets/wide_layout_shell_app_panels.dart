@@ -17,7 +17,6 @@ import 'package:fa/panels/panel_registry.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/widgets/wide_layout_shell_session_info.dart';
-import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +27,29 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 /// embedded Flutter module). Stock shells never open a panel — the dock
 /// slots render nothing and the rail gains no rows (REG-STOCK-1).
 extension WideLayoutShellAppPanels on WideLayoutShellState {
+  /// Builds the native Voice Chat body hosted in the shared app chrome by
+  /// the app-presentation path (same header/actions as every other app).
+
+  /// Overflow-menu action for the hosted Voice Chat app (open the shared
+  /// voice-model settings for the active session's service).
+  void openVoiceChatModelsSettings() {
+    final service = widget.manager.active?.service;
+    if (service != null) unawaited(openModelSettings(service));
+  }
+
+  Widget buildVoiceChatPanelView() => VoiceChatPanelView(
+    hub: voiceAgentsHub,
+    onOpenSlotSettings: (service, slot) => openMediaSlotSettings(
+      context,
+      service: service,
+      slot: slot,
+      registry: widget.registry,
+      lastConnectionStore: widget.lastConnectionStore,
+    ),
+    onOpenModelsSettings: openModelSettings,
+    onStartActiveVoice: startVoiceForActiveSession,
+  );
+
   /// The placement rendered on [side]. Single-panel mode (I2) renders the
   /// ONE open panel on the LEFT position regardless of its dock request.
   PanelPlacement? panelPlacementForSide(PanelDockSide side) {
@@ -45,20 +67,6 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
   PanelApp? panelAppFor(PanelPlacement placement) {
     final cached = panelApps[placement.appId];
     if (cached != null) return cached;
-    if (placement.appId == voiceChatPanelAppId) {
-      return panelApps[placement.appId] = VoiceChatPanelApp(
-        hub: voiceAgentsHub,
-        onOpenSlotSettings: (service, slot) => openMediaSlotSettings(
-          context,
-          service: service,
-          slot: slot,
-          registry: widget.registry,
-          lastConnectionStore: widget.lastConnectionStore,
-        ),
-        onOpenModelsSettings: openModelSettings,
-        onStartActiveVoice: startVoiceForActiveSession,
-      );
-    }
     return switch (placement.kind) {
       PanelKind.flutter => _flutterPanelApp(placement.appId),
       PanelKind.jsr => _jsrPanelApp(placement),

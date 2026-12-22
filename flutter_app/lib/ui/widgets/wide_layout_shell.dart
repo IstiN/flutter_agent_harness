@@ -73,7 +73,6 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         FaProductRailBalance,
         FaProductRailBrand,
         FaProductRailApp,
-        FaProductPanelDock,
         FaProductRailLink,
         FaProductRailSessionFilters,
         SessionMetadata,
@@ -501,6 +500,12 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (service == null) return;
     panelRegistry.attachStore(PanelStore(service.env));
     await panelRegistry.restore();
+    // Legacy persisted `voice_chat` dock placements are migrated to the
+    // presented-app path (the Voice Chat app now lives in the shared app
+    // presentation pipeline, not the gh-2620 panel registry).
+    if (panelRegistry.placementFor(voiceChatPanelAppId) != null) {
+      panelRegistry.close(voiceChatPanelAppId);
+    }
   }
 
   /// The env-rooted identity the panel caches were built against (null =
@@ -1231,9 +1236,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   }
 
   /// Registers/selects the voice agent for [sessionId] and opens the native
-  /// Voice Chat panel on the right dock (Teams/Zoom call surface with the
-  /// voice-agent roster). Chat messages are no longer pushed by an inline
-  /// overlay; the panel is the one home for all voice agents.
+  /// Voice Chat app as a normal presented app — the SAME app chrome and
+  /// behaviour as every other app (minimize/full/pin/close/overflow in the
+  /// header, Duo rail, running-apps dock, quick apps). It is a native
+  /// Flutter body, not a JSR app.
   void openVoiceChatPanelFor(String sessionId) {
     if (!mounted) return;
     final session = widget.manager.sessions
@@ -1248,13 +1254,60 @@ class WideLayoutShellState extends State<WideLayoutShell>
       agentService: session.service,
     );
     voiceAgentsHub.select(session.id);
-    if (!panelRegistry.isOpen(voiceChatPanelAppId)) {
-      panelRegistry.open(
-        appId: voiceChatPanelAppId,
-        kind: PanelKind.flutter,
-        dock: FaProductPanelDock.right,
-      );
-    }
+    unawaited(_presentVoiceChatApp(session));
+  }
+
+  JsAppInfo get _voiceChatAppInfo => JsAppInfo(
+    id: voiceChatPanelAppId,
+    name: 'Voice Chat',
+    description: 'Voice agents for every main session',
+    icon: '🎙️',
+    declaredPermissions: AppPermissions.fromJson(const {}),
+  );
+
+  /// Presents the native Voice Chat app through the presentation pipeline
+  /// shared with JSR apps, inheriting its chrome and behaviour 1:1.
+  Future<void> _presentVoiceChatApp(FlutterManagedSession session) async {
+    if (!mounted) return;
+    panelRegistry.closeDock(PanelDock.right);
+    final samePanel = panelRegistry.placementFor(voiceChatPanelAppId);
+    if (samePanel != null) panelRegistry.close(voiceChatPanelAppId);
+    final app = _voiceChatAppInfo;
+    setState(() {
+      if (section == WideShellSection.apps &&
+          FaDuoControlRail.widthOf(context) > 0) {
+        section = WideShellSection.chats;
+      }
+      final current = appPresentation;
+      if (current?.app.id == app.id) {
+        current!.fullScreen = isNarrow;
+      } else {
+        current?.fullScreen = false;
+        filesPresentation = null;
+        final existing = runningApps
+            .where((presentation) => presentation.app.id == app.id)
+            .firstOrNull;
+        final presentation =
+            existing ??
+            MessengerAppPresentation(
+              app: app,
+              service: session.service,
+              appService: session.service,
+              permissionsStore: AppPermissionsStore(
+                session.service.env,
+                const {},
+              ),
+              nativeBody: (_) => buildVoiceChatPanelView(),
+              panelSecondaryMenuLabel: 'Voice models',
+              panelSecondaryMenuIcon: Icons.tune_rounded,
+              onPanelSecondaryMenu: openVoiceChatModelsSettings,
+            );
+        if (existing == null) runningApps.add(presentation);
+        presentation.fullScreen = isNarrow;
+        appPresentation = presentation;
+      }
+    });
+    presentSurface();
   }
 
   /// Empty-state CTA in the Voice Chat panel: registers the active chat

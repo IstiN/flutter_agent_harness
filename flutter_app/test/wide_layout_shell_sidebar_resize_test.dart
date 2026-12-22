@@ -199,6 +199,18 @@ void main() {
         find.byKey(const ValueKey('voice-chat-start-voice-a')),
         findsOneWidget,
       );
+      // Hosted in the SAME presented-app chrome as JSR apps: leading
+      // minimize, full/pin/close/overflow header actions, view stays in
+      // the presented apps stack (no gh-2620 panel error slate).
+      expect(
+        find.byKey(const ValueKey('presentedAppMinimizeButton')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('appChromeActions')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appFull')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appPin')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appOverflow')), findsOneWidget);
+      expect(find.byKey(const ValueKey('messengerAppPanel')), findsOneWidget);
       addTearDown(service.dispose);
     },
   );
