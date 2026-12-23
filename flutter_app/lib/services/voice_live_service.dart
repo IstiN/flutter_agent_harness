@@ -9,6 +9,7 @@ import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa/services/voice_room_echo.dart';
+import 'package:fa/services/voice_vad.dart';
 import 'package:fa_stream_audio/fa_stream_audio.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -125,7 +126,9 @@ class VoiceLiveService extends ChangeNotifier {
     this.directAudioInput,
     this.levelPollInterval = const Duration(milliseconds: 80),
     int? voiceContextWindowCap,
-  }) : voiceContextWindowCap =
+    VoiceActivityScorer? vadScorer,
+  }) : _vadScorerOverride = vadScorer,
+       voiceContextWindowCap =
            voiceContextWindowCap ??
            service?.voiceContextWindowCap ??
            defaultVoiceContextWindowCap,
@@ -146,7 +149,15 @@ class VoiceLiveService extends ChangeNotifier {
   final VoiceSttClient? _sttOverride;
   final VoiceTtsClient? _ttsOverride;
   final VoiceChatBridge? _chatOverride;
+  final VoiceActivityScorer? _vadScorerOverride;
   final VoicePauseDetector _pauseDetector;
+  VoiceActivityScorer? _vadScorer;
+  bool _vadInitStarted = false;
+  bool _vadActive = false;
+  final VoiceVadDetector _vadDetector = VoiceVadDetector();
+  final List<int> _vadBytes = [];
+  final List<Uint8List> _vadQueue = [];
+  bool _vadDraining = false;
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
   bool _pausedWhileSpeaking = false;
@@ -735,7 +746,12 @@ class VoiceLiveService extends ChangeNotifier {
       _turnGeneration++;
       _recording = true;
       _bargeInMonitor = bargeIn;
-      if (bargeIn) _setBargeInDucked(true);
+      if (bargeIn) {
+        _vadDetector.reset();
+        _vadBytes.clear();
+        _vadQueue.clear();
+        _setBargeInDucked(false);
+      }
       _continuationMonitor = continuation;
       _continuationInterrupted = false;
       _interruptionDetected = false;
@@ -760,8 +776,113 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  Future<void> _ensureVad() async {
+    if (_vadInitStarted) return;
+    _vadInitStarted = true;
+    if (_vadScorerOverride == null &&
+        defaultTargetPlatform != TargetPlatform.macOS) {
+      // Native AEC is wired for macOS; other platforms keep the text echo
+      // fallback until their AEC capture lands.
+      _vadActive = false;
+      return;
+    }
+    final scorer = _vadScorerOverride ?? SileroVadScorer();
+    try {
+      await scorer.init();
+      _vadScorer = scorer;
+      _vadActive = true;
+      debugPrint('[voice] Silero VAD ready model=${scorer.runtimeType}');
+    } on Object catch (error) {
+      debugPrint('[voice] Silero VAD unavailable ($error); energy VAD fallback');
+      final fallback = EnergyVadScorer();
+      try {
+        await fallback.init();
+      } on Object {
+        // ignore
+      }
+      _vadScorer = fallback;
+      _vadActive = true;
+    }
+  }
+
+  void _onVadPcm(Uint8List pcm) {
+    if (!_bargeInMonitor || !_vadActive || _vadScorer == null) return;
+    _vadBytes.addAll(pcm);
+    const cap = 1024 * 16;
+    if (_vadBytes.length > cap) {
+      _vadBytes.removeRange(0, _vadBytes.length - cap);
+    }
+    while (_vadBytes.length >= 1024) {
+      final frame = Uint8List.fromList(_vadBytes.sublist(0, 1024));
+      _vadBytes.removeRange(0, 1024);
+      if (_vadQueue.length >= 12) _vadQueue.removeAt(0);
+      _vadQueue.add(frame);
+    }
+    if (_vadQueue.isNotEmpty) unawaited(_drainVadQueue());
+  }
+
+  Future<void> _drainVadQueue() async {
+    if (_vadDraining) return;
+    _vadDraining = true;
+    try {
+      while (_vadQueue.isNotEmpty && _bargeInMonitor && _vadScorer != null) {
+        final frame = _vadQueue.removeAt(0);
+        final probability = await _vadScorer!.probability(frame);
+        if (!_bargeInMonitor) break;
+        final volume = pcm16Rms(frame);
+        _onVadFrame(probability, volume);
+      }
+    } on Object catch (error) {
+      debugPrint('[voice] VAD inference failed: $error');
+      _vadActive = false;
+    } finally {
+      _vadDraining = false;
+    }
+  }
+
+  void _onVadFrame(double probability, double volume) {
+    if (!_bargeInMonitor) return;
+    final previous = _vadDetector.state;
+    final state = _vadDetector.addFrame(probability, volume);
+    if (state == VoiceVadState.starting &&
+        previous != VoiceVadState.starting &&
+        !_monitorDucked) {
+      _setBargeInDucked(true);
+      debugPrint(
+        '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
+        'rms=${volume.toStringAsFixed(3)}; ducking playback',
+      );
+    } else if (state == VoiceVadState.quiet &&
+        previous != VoiceVadState.quiet) {
+      _setBargeInDucked(false);
+    } else if (state == VoiceVadState.speaking &&
+        previous != VoiceVadState.speaking) {
+      _triggerVadBargeIn(probability, volume);
+    }
+  }
+
+  void _triggerVadBargeIn(double probability, double volume) {
+    if (!_bargeInMonitor) return;
+    debugPrint(
+      '[voice] VAD barge-in confirmed p=${probability.toStringAsFixed(2)} '
+      'rms=${volume.toStringAsFixed(3)}; stopping playback',
+    );
+    _vadDetector.reset();
+    _vadQueue.clear();
+    _vadBytes.clear();
+    _pendingBargeText = '';
+    _bargeInMonitor = false;
+    _interruptionDetected = true;
+    _setBargeInDucked(false);
+    _rememberInterruptedSpeech();
+    _playbackPaused = false;
+    _pausedWhileSpeaking = false;
+    _session?.interrupt();
+  }
+
   Future<void> _startLiveStt() async {
     await _cancelLiveStt();
+    await _ensureVad();
     final asr = _asr;
     final stt = _session?.stt;
     if (asr is! AsrLivePcmSource || stt is! _GatewayVoiceStt) return;
@@ -772,7 +893,10 @@ class VoiceLiveService extends ChangeNotifier {
         await realtime.cancel();
         return;
       }
-      final tap = await (asr as AsrLivePcmSource).startLivePcm(realtime.addPcm);
+      final tap = await (asr as AsrLivePcmSource).startLivePcm((pcm) {
+        realtime.addPcm(pcm);
+        _onVadPcm(pcm);
+      });
       if (tap == null) {
         await realtime.cancel();
         return;
@@ -797,6 +921,7 @@ class VoiceLiveService extends ChangeNotifier {
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
     if (_bargeInMonitor) {
+      if (_vadActive) return;
       if (compactVoiceSpeech(partial).length < 3) return;
       final userPart = _stripSelfEcho(partial);
       final compactUser = compactVoiceSpeech(userPart);
@@ -1540,6 +1665,9 @@ class VoiceLiveService extends ChangeNotifier {
     _continuationInterrupted = false;
     _interruptionDetected = false;
     _interruptedSpeech = null;
+    _vadBytes.clear();
+    _vadQueue.clear();
+    _vadDetector.reset();
     _monitorTimer?.cancel();
     _monitorTimer = null;
     _recentSelfSpoken.clear();

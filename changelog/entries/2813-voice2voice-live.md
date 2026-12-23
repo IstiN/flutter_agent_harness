@@ -607,3 +607,18 @@ issue: 2813
   listens during speech, TTS playback is ducked to 35% via new
   `PcmStreamPlayer.setVolume` (macOS/iOS `AVAudioPlayerNode.volume`,
   Android `AudioTrack.setVolume`); volume restores on barge-in/stop.
+- feat(voice): **AEC + Silero VAD barge-in (pipecat/livekit model)** —
+  macOS microphone capture now runs through `AVAudioEngine` input with
+  `setVoiceProcessingEnabled(true)` (VoiceProcessingIO acoustic echo
+  cancellation) and writes the same 16 kHz PCM16 WAV stream for batch/live
+  STT; recording level/RMS is computed from captured frames. Live voice
+  barge-in is driven by `VoiceVadDetector` (pipecat 4-state QUIET/STARTING/
+  SPEAKING/STOPPING machine with confidence + RMS volume gates, 64 ms start
+  and 200 ms stop windows) fed by Silero VAD v5 ONNX (`assets/models/
+  silero_vad.onnx`, `onnxruntime` plugin): speech onset ducks playback,
+  confirmed speech stops playback and records the user's utterance; VAD
+  inference failure falls back to energy VAD. Text-echo barge-in heuristics
+  remain only as fallback on platforms without native AEC (iOS/Android get
+  VAD once their AEC capture lands). Tests: VAD state machine, single-frame
+  click rejection, volume gate, energy fallback, RMS (5 pass); existing
+  voice/echo/subagent/service suites green.

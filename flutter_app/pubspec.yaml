@@ -226,6 +226,7 @@ dependencies:
   firebase_crashlytics: 5.2.6
   # WS channel abstraction for the fa_network realtime socket.
   stream_channel: ^2.1.0
+  onnxruntime: ^1.4.1
 
 dev_dependencies:
   # Settled-memory probe (flutter_app/test/memory_probe.dart, issue #1850):
@@ -372,6 +373,7 @@ flutter:
     - assets/wasm/LICENSE.lua
     - assets/wasm/ATTRIBUTION.md
     - assets/fonts/
+    - assets/models/silero_vad.onnx
 
   fonts:
     # Fa 2.0 styleguide presets plus the direction-specific families.

@@ -1033,21 +1033,54 @@ private func registerMicChannel(messenger: FlutterBinaryMessenger) {
     case "recordingLevel":
       result(micRecordingLevel())
     case "recordingPath":
-      result(micRecorder?.url.path ?? NSNull())
+      result(micFileURL?.path ?? NSNull())
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 }
 
-private var micRecorder: AVAudioRecorder?
+private var micEngine: AVAudioEngine?
+private var micFileHandle: FileHandle?
+private var micFileURL: URL?
 private var micStartedAt: Date?
+private var micSampleCount = 0
+private var micLastLevel: Float = 0
+private let micWriteQueue = DispatchQueue(label: "fa.mic.aec.write")
+private let micTargetFormat = AVAudioFormat(
+  commonFormat: .pcmFormatInt16,
+  sampleRate: 16000,
+  channels: 1,
+  interleaved: true,
+)!
 
-/// Longest single take in seconds — the recorder auto-stops there.
+/// Longest single take in seconds — the engine auto-stops there.
 private let micMaxRecordSeconds: TimeInterval = 120
+private var micAutoStopWork: DispatchWorkItem?
+
+private func micWavHeader(dataBytes: UInt32) -> Data {
+  var header = Data()
+  func appendLE<T: FixedWidthInteger>(_ value: T) {
+    var v = value.littleEndian
+    withUnsafeBytes(of: &v) { header.append(contentsOf: $0) }
+  }
+  header.append(contentsOf: Array("RIFF".utf8))
+  appendLE(UInt32(36 + dataBytes))
+  header.append(contentsOf: Array("WAVEfmt ".utf8))
+  appendLE(UInt32(16))
+  appendLE(UInt16(1))
+  appendLE(UInt16(1))
+  appendLE(UInt32(16000))
+  appendLE(UInt32(32000))
+  appendLE(UInt16(2))
+  appendLE(UInt16(16))
+  header.append(contentsOf: Array("data".utf8))
+  appendLE(dataBytes)
+  return header
+}
 
 private func micStartRecording() -> Any {
-  guard micRecorder == nil else {
+  guard micEngine == nil else {
     return FlutterError(
       code: "busy",
       message: "a recording is already in progress",
@@ -1056,31 +1089,57 @@ private func micStartRecording() -> Any {
   }
   let url = FileManager.default.temporaryDirectory
     .appendingPathComponent("fah-mic-\(UUID().uuidString).wav")
-  // PCM16 WAV (not AAC m4a) so the Dart edge can trim leading/trailing
-  // silence before STT: the recorder starts before the user speaks.
-  let settings: [String: Any] = [
-    AVFormatIDKey: Int(kAudioFormatLinearPCM),
-    AVSampleRateKey: 16000,
-    AVNumberOfChannelsKey: 1,
-    AVLinearPCMBitDepthKey: 16,
-    AVLinearPCMIsFloatKey: false,
-    AVLinearPCMIsBigEndianKey: false,
-    AVLinearPCMIsNonInterleaved: false,
-  ]
   do {
-    let recorder = try AVAudioRecorder(url: url, settings: settings)
-    recorder.isMeteringEnabled = true
-    guard recorder.record(forDuration: micMaxRecordSeconds) else {
+    FileManager.default.createFile(atPath: url.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: url)
+    handle.write(micWavHeader(dataBytes: 0))
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    // Apple's VoiceProcessingIO applies acoustic echo cancellation using the
+    // speaker output as the far-end reference, so TTS does not reach VAD/STT
+    // as "user speech". Best-effort: keep capturing without AEC if the
+    // device rejects voice processing.
+    do {
+      try input.setVoiceProcessingEnabled(true)
+    } catch {
+      NSLog("fa.mic voice processing unavailable: \(error)")
+    }
+    let tapFormat = input.outputFormat(forBus: 0)
+    guard tapFormat.sampleRate > 0,
+      let converter = AVAudioConverter(from: tapFormat, to: micTargetFormat)
+    else {
+      try? handle.close()
+      try? FileManager.default.removeItem(at: url)
       return FlutterError(
         code: "record_failed",
-        message: "the microphone could not start (permission denied?)",
+        message: "invalid microphone audio format",
         details: nil,
       )
     }
-    micRecorder = recorder
+    micFileHandle = handle
+    micFileURL = url
+    micEngine = engine
     micStartedAt = Date()
+    micSampleCount = 0
+    micLastLevel = 0
+    input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) {
+      [weak self] buffer, _ in
+      _ = self
+      micConsumeInput(buffer, converter: converter, format: tapFormat)
+    }
+    engine.prepare()
+    try engine.start()
+    let work = DispatchWorkItem { _ = micStopRecording() }
+    micAutoStopWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + micMaxRecordSeconds, execute: work)
     return true
   } catch {
+    micEngine?.stop()
+    micEngine = nil
+    try? micFileHandle?.close()
+    micFileHandle = nil
+    micFileURL = nil
+    try? FileManager.default.removeItem(at: url)
     return FlutterError(
       code: "record_failed",
       message: error.localizedDescription,
@@ -1089,28 +1148,81 @@ private func micStartRecording() -> Any {
   }
 }
 
+private func micConsumeInput(
+  _ buffer: AVAudioPCMBuffer,
+  converter: AVAudioConverter,
+  format: AVAudioFormat
+) {
+  let ratio = micTargetFormat.sampleRate / max(1, format.sampleRate)
+  let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+  guard capacity > 0,
+    let output = AVAudioPCMBuffer(pcmFormat: micTargetFormat, frameCapacity: capacity)
+  else { return }
+  var supplied = false
+  var conversionError: NSError?
+  let status = converter.convert(
+    to: output,
+    error: &conversionError,
+    withInputFrom: { _, outStatus in
+      if supplied {
+        outStatus.pointee = .noDataNow
+        return nil
+      }
+      supplied = true
+      outStatus.pointee = .haveData
+      return buffer
+    },
+  )
+  if status == .error || output.frameLength == 0 { return }
+  let frames = Int(output.frameLength)
+  guard let samples = output.int16ChannelData?[0] else { return }
+  let data = Data(bytes: samples, count: frames * 2)
+  var sum = 0.0
+  for i in 0..<frames {
+    let v = Double(samples[i]) / 32768.0
+    sum += v * v
+  }
+  let rms = Float(min(1.0, sqrt(sum / Double(max(1, frames))) * 4.0))
+  micWriteQueue.async {
+    guard let handle = micFileHandle else { return }
+    handle.write(data)
+    micSampleCount += frames
+    micLastLevel = rms
+  }
+}
+
 private func micRecordingLevel() -> Any {
-  guard let recorder = micRecorder else { return NSNull() }
-  recorder.updateMeters()
-  let power = Double(recorder.averagePower(forChannel: 0))
-  let normalized = max(0.0, min(1.0, (power + 60.0) / 60.0))
-  return normalized
+  guard micEngine != nil else { return NSNull() }
+  return micLastLevel
 }
 
 private func micStopRecording() -> Any {
-  guard let recorder = micRecorder else {
+  micAutoStopWork?.cancel()
+  micAutoStopWork = nil
+  guard let engine = micEngine, let url = micFileURL else {
     return FlutterError(
       code: "not_recording",
       message: "no recording is in progress",
       details: nil,
     )
   }
-  recorder.stop()
+  engine.inputNode.removeTap(onBus: 0)
+  engine.stop()
+  micEngine = nil
   let durationMs = Int(((micStartedAt.map { Date().timeIntervalSince($0) }) ?? 0) * 1000)
-  micRecorder = nil
   micStartedAt = nil
+  micWriteQueue.sync {
+    let dataBytes = UInt32(max(0, micSampleCount) * 2)
+    if let handle = micFileHandle {
+      try? handle.seek(toOffset: 0)
+      try? handle.write(contentsOf: micWavHeader(dataBytes: dataBytes))
+      try? handle.close()
+    }
+    micFileHandle = nil
+  }
+  micFileURL = nil
   return [
-    "path": recorder.url.path,
+    "path": url.path,
     "durationMs": durationMs,
     "sampleRate": 16000,
   ]
