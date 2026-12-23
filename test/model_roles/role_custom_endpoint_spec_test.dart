@@ -52,4 +52,26 @@ void main() {
     final resolved = resolver.resolveRole('default')!;
     expect(resolved.model.provider, 'openrouter');
   });
+
+  test('custom-endpoint generic role still accepts OPENROUTER_API_KEY', () {
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: {
+          'smol': [
+            const ModelRef(
+              provider: 'openai-completions',
+              baseUrl: 'https://gateway.example/v1',
+              modelId: 'custom-model',
+            ),
+          ],
+        },
+      ),
+      secrets: const {'OPENROUTER_API_KEY': 'sk-or-test'},
+      streamFactory: (kind, apiKey) =>
+          (model, context, {cancelToken}) => AssistantMessageEventStream(),
+    );
+    final resolved = resolver.resolveRole('smol')!;
+    expect(resolved.model.provider, isNot('openrouter'));
+    expect(resolved.model.baseUrl, 'https://gateway.example/v1');
+  });
 }
