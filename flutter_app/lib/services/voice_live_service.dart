@@ -159,7 +159,7 @@ class VoiceLiveService extends ChangeNotifier {
   final List<Uint8List> _vadQueue = [];
   bool _vadDraining = false;
   bool _peerVadActive = false;
-  final Stopwatch _micRmsWatch = Stopwatch();
+  final Stopwatch _micRmsWatch = Stopwatch()..start();
   double _micRmsPeak = 0;
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
@@ -816,7 +816,6 @@ class VoiceLiveService extends ChangeNotifier {
         '[voice] mic stream rms_peak=${_micRmsPeak.toStringAsFixed(3)}',
       );
       _micRmsWatch.reset();
-      _micRmsWatch.start();
       _micRmsPeak = 0;
     }
   }
