@@ -107,6 +107,28 @@ class VoiceAgentsHub extends ChangeNotifier {
     return entry;
   }
 
+  /// Whether every active voice agent is currently muted (false when no
+  /// agent is active).
+  bool get allActiveMuted {
+    final active = _entries.values.where((entry) => entry.service.isActive);
+    if (active.isEmpty) return false;
+    return active.every((entry) => entry.service.muted);
+  }
+
+  /// Mute-all / unmute-all: if any active agent is unmuted, mute every
+  /// active agent; otherwise unmute all of them.
+  void toggleMuteAll() {
+    final active = _entries.values
+        .where((entry) => entry.service.isActive)
+        .toList();
+    if (active.isEmpty) return;
+    final target = active.any((entry) => !entry.service.muted);
+    for (final entry in active) {
+      entry.service.setMuted(target);
+    }
+    notifyListeners();
+  }
+
   /// Selects the agent for [sessionId] (roster navigation).
   void select(String sessionId) {
     if (!_entries.containsKey(sessionId)) return;

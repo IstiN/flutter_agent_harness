@@ -852,9 +852,11 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
-  /// Toggles the microphone mute flag.
-  void toggleMute() {
-    _muted = !_muted;
+  /// Sets the microphone mute flag. Muting drops an open listening take;
+  /// unmuting resumes auto-listening when this agent is idle-listening.
+  void setMuted(bool muted) {
+    if (_muted == muted) return;
+    _muted = muted;
     if (_muted && _recording) {
       _recording = false;
       _stopLevelPolling();
@@ -865,9 +867,20 @@ class VoiceLiveService extends ChangeNotifier {
             .then<void>((_) {}, onError: (Object _) {})
             .whenComplete(() => _micLease.release(this)),
       );
+    } else if (!_muted &&
+        _active &&
+        !_recording &&
+        !_micSuspended &&
+        _state == VoiceTurnState.listening &&
+        !needsModelSetup &&
+        _error == null) {
+      _scheduleAutoListen();
     }
     notifyListeners();
   }
+
+  /// Toggles the microphone mute flag.
+  void toggleMute() => setMuted(!_muted);
 
   void _onEvent(VoiceLiveEvent event) {
     switch (event) {

@@ -207,6 +207,24 @@ void main() {
       expect(liveB.isRecording, isTrue);
       expect(liveA.isRecording, isFalse);
       expect(asr.active, isTrue);
+
+      // Mute all / unmute all covers every active agent.
+      hub.toggleMuteAll();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(liveA.muted, isTrue);
+      expect(liveB.muted, isTrue);
+      expect(liveA.isRecording, isFalse);
+      expect(liveB.isRecording, isFalse);
+      expect(liveA.error, isNull);
+      expect(liveB.error, isNull);
+      expect(hub.allActiveMuted, isTrue);
+      hub.toggleMuteAll();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(liveA.muted, isFalse);
+      expect(liveB.muted, isFalse);
+      expect(hub.allActiveMuted, isFalse);
+      expect(liveA.error, isNull);
+      expect(liveB.error, isNull);
     },
   );
 }

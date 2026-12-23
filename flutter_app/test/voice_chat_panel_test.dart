@@ -189,6 +189,32 @@ void main() {
         find.byKey(const ValueKey('voice-chat-end-sess-a')),
         findsOneWidget,
       );
+      // Mini call tiles carry per-agent mute/end actions, and the header
+      // carries mute-all/unmute-all for the whole group.
+      expect(
+        find.byKey(const ValueKey('voice-agents-mute-all')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('voice-agent-mute-sess-a')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('voice-agent-end-sess-a')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('voice-agent-start-sess-b')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('voice-agent-mute-sess-a')));
+      await tester.pump();
+      expect(liveA.muted, isTrue);
+      expect(find.text('Unmute all'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('voice-agents-mute-all')));
+      await tester.pump();
+      expect(liveA.muted, isFalse);
+      expect(find.text('Mute all'), findsOneWidget);
 
       // Select the second agent: its own stage renders, idle call.
       await tester.tap(find.byKey(const ValueKey('voice-agent-sess-b')));

@@ -480,3 +480,10 @@ issue: 2813
   the other waiting (no `busy` error), A finishing its take -> B starts;
   A enters speaking -> B keeps recording; switching selection keeps B's
   mic. Added status handling without the old "In call" park state.
+- feat(voice): call tiles now embed per-agent mini controls — mute/unmute
+  (mic icon, active when muted), end call (red hangup) for active agents,
+  and start call for idle agents; the `VOICE AGENTS` grid header carries a
+  compact `Mute all` / `Unmute all` toggle (`hub.toggleMuteAll`) covering
+  every active agent. `VoiceLiveService.setMuted` mutes a recording take
+  immediately and resumes auto-listening after unmute; hub exposes
+  `allActiveMuted`. Updated `voice_chat_panel` golden and tests.

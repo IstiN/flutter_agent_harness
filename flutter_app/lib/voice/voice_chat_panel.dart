@@ -75,19 +75,48 @@ class VoiceChatPanelView extends StatelessWidget {
                 children: [
                   if (showGrid) ...[
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'VOICE AGENTS',
-                          key: const ValueKey('voiceAgentsHeading'),
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                letterSpacing: 0.9,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurfaceVariant,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'VOICE AGENTS',
+                              key: const ValueKey('voiceAgentsHeading'),
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    letterSpacing: 0.9,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ),
+                          if (agents.any((agent) => agent.service.isActive))
+                            TextButton.icon(
+                              key: const ValueKey('voice-agents-mute-all'),
+                              onPressed: hub.toggleMuteAll,
+                              icon: Icon(
+                                hub.allActiveMuted
+                                    ? Icons.mic_rounded
+                                    : Icons.mic_off_rounded,
+                                size: 15,
                               ),
-                        ),
+                              label: Text(
+                                hub.allActiveMuted ? 'Unmute all' : 'Mute all',
+                              ),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                textStyle: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     ConstrainedBox(
@@ -324,21 +353,55 @@ class _VoiceAgentCard extends StatelessWidget {
                 ],
               ),
               const Spacer(),
-              if (service.isActive)
-                SizedBox(
-                  height: 24,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    key: ValueKey('voice-agent-wave-${entry.sessionId}'),
-                    painter: FaVoiceWaveformPainter(
-                      level: service.meterLevel.clamp(0.0, 1.0),
-                      phase: service.wavePhase,
-                      color: scheme.primary,
-                    ),
+              Row(
+                children: [
+                  Expanded(
+                    child: service.isActive
+                        ? SizedBox(
+                            height: 24,
+                            child: CustomPaint(
+                              key: ValueKey(
+                                'voice-agent-wave-${entry.sessionId}',
+                              ),
+                              painter: FaVoiceWaveformPainter(
+                                level: service.meterLevel.clamp(0.0, 1.0),
+                                phase: service.wavePhase,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          )
+                        : const SizedBox(height: 24),
                   ),
-                )
-              else
-                const SizedBox(height: 24),
+                  if (service.isActive) ...[
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-mute-${entry.sessionId}'),
+                      tooltip: service.muted ? 'Unmute' : 'Mute',
+                      icon: service.muted
+                          ? Icons.mic_off_rounded
+                          : Icons.mic_rounded,
+                      active: service.muted,
+                      onPressed: service.toggleMute,
+                    ),
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-end-${entry.sessionId}'),
+                      tooltip: 'End call',
+                      icon: Icons.call_end_rounded,
+                      destructive: true,
+                      onPressed: () => unawaited(service.stop()),
+                    ),
+                  ] else ...[
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-start-${entry.sessionId}'),
+                      tooltip: 'Start call',
+                      icon: Icons.call_rounded,
+                      onPressed: () => unawaited(service.toggle()),
+                    ),
+                  ],
+                ],
+              ),
               if (runningTool != null)
                 Row(
                   children: [
@@ -359,6 +422,52 @@ class _VoiceAgentCard extends StatelessWidget {
                   ],
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniCallAction extends StatelessWidget {
+  const _MiniCallAction({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.active = false,
+    this.destructive = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final bool active;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final background = destructive
+        ? scheme.error
+        : active
+        ? scheme.primary
+        : scheme.surfaceContainerHigh;
+    final foreground = destructive || active
+        ? scheme.onPrimary
+        : scheme.onSurfaceVariant;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: background,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: Icon(icon, size: 14, color: foreground),
           ),
         ),
       ),
