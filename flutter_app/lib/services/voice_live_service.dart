@@ -158,6 +158,7 @@ class VoiceLiveService extends ChangeNotifier {
   final List<int> _vadBytes = [];
   final List<Uint8List> _vadQueue = [];
   bool _vadDraining = false;
+  bool _peerVadActive = false;
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
   bool _pausedWhileSpeaking = false;
@@ -806,7 +807,20 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _onVadPcm(Uint8List pcm) {
-    if (!_bargeInMonitor || !_vadActive || _vadScorer == null) return;
+    final listenOverPeers = !_bargeInMonitor && _listeningOverPeers;
+    if (listenOverPeers && !_peerVadActive) {
+      _peerVadActive = true;
+      _vadDetector.reset();
+      _vadBytes.clear();
+      _vadQueue.clear();
+    } else if (!listenOverPeers) {
+      _peerVadActive = false;
+    }
+    if ((!_bargeInMonitor && !listenOverPeers) ||
+        !_vadActive ||
+        _vadScorer == null) {
+      return;
+    }
     _vadBytes.addAll(pcm);
     const cap = 1024 * 16;
     if (_vadBytes.length > cap) {
@@ -825,10 +839,11 @@ class VoiceLiveService extends ChangeNotifier {
     if (_vadDraining) return;
     _vadDraining = true;
     try {
-      while (_vadQueue.isNotEmpty && _bargeInMonitor && _vadScorer != null) {
+      while (_vadQueue.isNotEmpty && _vadScorer != null) {
+        if (!_bargeInMonitor && !_listeningOverPeers) break;
         final frame = _vadQueue.removeAt(0);
         final probability = await _vadScorer!.probability(frame);
-        if (!_bargeInMonitor) break;
+        if (!_bargeInMonitor && !_listeningOverPeers) break;
         final volume = pcm16Rms(frame);
         _onVadFrame(probability, volume);
       }
@@ -841,23 +856,58 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _onVadFrame(double probability, double volume) {
-    if (!_bargeInMonitor) return;
+    if (_bargeInMonitor) {
+      final previous = _vadDetector.state;
+      final state = _vadDetector.addFrame(probability, volume);
+      if (state == VoiceVadState.starting &&
+          previous != VoiceVadState.starting &&
+          !_monitorDucked) {
+        _setBargeInDucked(true);
+        debugPrint(
+          '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
+          'rms=${volume.toStringAsFixed(3)}; ducking playback',
+        );
+      } else if (state == VoiceVadState.quiet &&
+          previous != VoiceVadState.quiet) {
+        _setBargeInDucked(false);
+      } else if (state == VoiceVadState.speaking &&
+          previous != VoiceVadState.speaking) {
+        _triggerVadBargeIn(probability, volume);
+      }
+      return;
+    }
+    if (!_listeningOverPeers) return;
     final previous = _vadDetector.state;
     final state = _vadDetector.addFrame(probability, volume);
     if (state == VoiceVadState.starting &&
-        previous != VoiceVadState.starting &&
-        !_monitorDucked) {
-      _setBargeInDucked(true);
+        previous != VoiceVadState.starting) {
+      for (final peer in _speakingPeers) {
+        peer._setBargeInDucked(true);
+      }
       debugPrint(
-        '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
-        'rms=${volume.toStringAsFixed(3)}; ducking playback',
+        '[voice] VAD speech onset over peer p=${probability.toStringAsFixed(2)} '
+        'rms=${volume.toStringAsFixed(3)}; ducking peers',
       );
     } else if (state == VoiceVadState.quiet &&
         previous != VoiceVadState.quiet) {
-      _setBargeInDucked(false);
+      for (final peer in _speakingPeers) {
+        peer._setBargeInDucked(false);
+      }
     } else if (state == VoiceVadState.speaking &&
         previous != VoiceVadState.speaking) {
-      _triggerVadBargeIn(probability, volume);
+      final speakers = _speakingPeers;
+      debugPrint(
+        '[voice] VAD barge-in over peers p=${probability.toStringAsFixed(2)} '
+        'rms=${volume.toStringAsFixed(3)}; stopping '
+        '${speakers.map((peer) => peer.roomLabel).join(", ")}',
+      );
+      _vadDetector.reset();
+      _vadBytes.clear();
+      _vadQueue.clear();
+      for (final peer in speakers) {
+        peer._setBargeInDucked(false);
+        unawaited(peer.stopPlayback());
+      }
     }
   }
 
@@ -966,7 +1016,7 @@ class VoiceLiveService extends ChangeNotifier {
       }
       return;
     }
-    _maybeBargeInFromPartial(partial);
+    if (!_vadActive) _maybeBargeInFromPartial(partial);
   }
 
   void _clearLiveHandles(AiinRealtimeStSession? stt, AsrLivePcmTap? tap) {
@@ -1345,6 +1395,23 @@ class VoiceLiveService extends ChangeNotifier {
     );
   }
 
+  List<VoiceLiveService> get _speakingPeers => _room
+      .where(
+        (peer) =>
+            !identical(peer, this) &&
+            peer.isActive &&
+            peer.state == VoiceTurnState.speaking &&
+            !peer.playbackPaused,
+      )
+      .toList(growable: false);
+
+  bool get _listeningOverPeers =>
+      _active &&
+      _recording &&
+      !_bargeInMonitor &&
+      _state == VoiceTurnState.listening &&
+      _speakingPeers.isNotEmpty;
+
   bool _looksLikePeerEcho(String text) {
     if (compactVoiceSpeech(text).length < 3) return false;
     final now = DateTime.now();
@@ -1668,6 +1735,7 @@ class VoiceLiveService extends ChangeNotifier {
     _vadBytes.clear();
     _vadQueue.clear();
     _vadDetector.reset();
+    _peerVadActive = false;
     _monitorTimer?.cancel();
     _monitorTimer = null;
     _recentSelfSpoken.clear();
