@@ -30,6 +30,7 @@ class VoiceChatPanelView extends StatelessWidget {
     this.onOpenSlotSettings,
     this.onOpenModelsSettings,
     this.onStartActiveVoice,
+    this.onOpenSession,
   });
 
   /// Voice agents registry.
@@ -43,6 +44,9 @@ class VoiceChatPanelView extends StatelessWidget {
 
   /// Starts voice on the active session (empty state CTA).
   final VoidCallback? onStartActiveVoice;
+
+  /// Opens a persisted voice-call child session (recent sessions list).
+  final ValueChanged<String>? onOpenSession;
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +69,8 @@ class VoiceChatPanelView extends StatelessWidget {
             final stage = _VoiceAgentStage(
               key: ValueKey('voice-stage-${selected.sessionId}'),
               entry: selected,
+              hub: hub,
+              onStartGroupCall: agents.length > 1 ? hub.startGroupCall : null,
               onOpenSlotSettings: onOpenSlotSettings,
               onOpenModelsSettings: onOpenModelsSettings,
             );
@@ -141,11 +147,23 @@ class VoiceChatPanelView extends StatelessWidget {
                             entry: agent,
                             selected: agent.sessionId == selected.sessionId,
                             onTap: () => hub.select(agent.sessionId),
+                            onSettings: () => unawaited(
+                              _showVoiceSettingsDialog(
+                                context,
+                                agent,
+                                onOpenSlotSettings: onOpenSlotSettings,
+                                onOpenModelsSettings: onOpenModelsSettings,
+                              ),
+                            ),
                           );
                         },
                       ),
                     ),
                     Divider(height: 1, color: scheme.outlineVariant),
+                    _VoiceRecentSessions(
+                      hub: hub,
+                      onOpenSession: onOpenSession,
+                    ),
                   ],
                   Expanded(child: stage),
                 ],
@@ -245,11 +263,13 @@ class _VoiceAgentCard extends StatelessWidget {
     required this.entry,
     required this.selected,
     required this.onTap,
+    this.onSettings,
   });
 
   final VoiceAgentEntry entry;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +400,15 @@ class _VoiceAgentCard extends StatelessWidget {
                           )
                         : const SizedBox(height: 24),
                   ),
+                  if (onSettings != null) ...[
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-settings-${entry.sessionId}'),
+                      tooltip: 'Voice settings',
+                      icon: Icons.tune_rounded,
+                      onPressed: onSettings!,
+                    ),
+                  ],
                   if (service.isActive) ...[
                     const SizedBox(width: 4),
                     _MiniCallAction(
@@ -526,15 +555,350 @@ class _AgentAvatar extends StatelessWidget {
   }
 }
 
+class _VoiceSharedLine {
+  const _VoiceSharedLine({
+    required this.sessionId,
+    required this.speaker,
+    required this.text,
+    required this.isUser,
+    required this.at,
+    this.live = false,
+  });
+
+  final String sessionId;
+  final String speaker;
+  final String text;
+  final bool isUser;
+  final DateTime at;
+  final bool live;
+}
+
+class _VoiceSharedTranscript extends StatelessWidget {
+  const _VoiceSharedTranscript({
+    required this.hub,
+    required this.selected,
+    required this.scheme,
+    required this.theme,
+  });
+
+  final VoiceAgentsHub hub;
+  final VoiceAgentEntry selected;
+  final ColorScheme scheme;
+  final ThemeData theme;
+
+  List<_VoiceSharedLine> _lines() {
+    final lines = <_VoiceSharedLine>[];
+    for (final entry in hub.agents) {
+      final service = entry.service;
+      for (final line in service.transcriptLines) {
+        lines.add(
+          _VoiceSharedLine(
+            sessionId: entry.sessionId,
+            speaker: line.role == 'user' ? 'You' : entry.title,
+            text: line.text,
+            isUser: line.role == 'user',
+            at: line.at,
+          ),
+        );
+      }
+      final liveTranscript = service.transcript.trim();
+      if (service.isRecording &&
+          liveTranscript.isNotEmpty &&
+          !lines.any(
+            (l) =>
+                l.sessionId == entry.sessionId &&
+                l.isUser &&
+                l.text.trim() == liveTranscript,
+          )) {
+        lines.add(
+          _VoiceSharedLine(
+            sessionId: entry.sessionId,
+            speaker: 'You → ${entry.title}',
+            text: liveTranscript,
+            isUser: true,
+            at: DateTime.now(),
+            live: true,
+          ),
+        );
+      }
+    }
+    lines.sort((a, b) => a.at.compareTo(b.at));
+    return lines;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = _lines();
+    if (lines.isEmpty) {
+      return Center(
+        child: Text(
+          'Call transcript will appear here — the shared dialogue of '
+          'all voice agents in this call.',
+          key: const ValueKey('voice-chat-transcript-empty'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey('voice-chat-shared-transcript'),
+      reverse: true,
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      itemCount: lines.length,
+      itemBuilder: (context, index) {
+        final lineIndex = lines.length - 1 - index;
+        final line = lines[lineIndex];
+        final color = line.isUser
+            ? scheme.onSurfaceVariant
+            : line.sessionId == selected.sessionId
+            ? scheme.primary
+            : scheme.tertiary;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Container(
+                  key: ValueKey(
+                    'voice-chat-shared-${line.sessionId}-$lineIndex',
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: line.isUser
+                        ? scheme.surface.withValues(alpha: 0.55)
+                        : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: line.live
+                          ? scheme.primary.withValues(alpha: 0.5)
+                          : scheme.outlineVariant.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${line.speaker} · '
+                        '${line.at.toLocal().hour.toString().padLeft(2, '0')}:'
+                        '${line.at.toLocal().minute.toString().padLeft(2, '0')}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(line.text, style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _VoiceRecentSession {
+  const _VoiceRecentSession({
+    required this.agentTitle,
+    required this.title,
+    required this.duration,
+    required this.sessionId,
+    required this.at,
+  });
+
+  final String agentTitle;
+  final String title;
+  final Duration duration;
+  final String? sessionId;
+  final DateTime? at;
+}
+
+class _VoiceRecentSessions extends StatefulWidget {
+  const _VoiceRecentSessions({required this.hub, this.onOpenSession});
+
+  final VoiceAgentsHub hub;
+  final ValueChanged<String>? onOpenSession;
+
+  @override
+  State<_VoiceRecentSessions> createState() => _VoiceRecentSessionsState();
+}
+
+class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
+  List<_VoiceRecentSession> _sessions = const [];
+  var _loading = false;
+  Timer? _reloadTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.hub.addListener(_scheduleReload);
+    unawaited(_reload());
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceRecentSessions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.hub, widget.hub)) {
+      oldWidget.hub.removeListener(_scheduleReload);
+      widget.hub.addListener(_scheduleReload);
+      unawaited(_reload());
+    }
+  }
+
+  @override
+  void dispose() {
+    _reloadTimer?.cancel();
+    widget.hub.removeListener(_scheduleReload);
+    super.dispose();
+  }
+
+  void _scheduleReload() {
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) unawaited(_reload());
+    });
+  }
+
+  Future<void> _reload() async {
+    if (_loading || !mounted) return;
+    _loading = true;
+    try {
+      final all = <_VoiceRecentSession>[];
+      for (final agent in widget.hub.agents) {
+        final service = agent.agentService;
+        final rows = await service.recentVoiceCallSessions(limit: 4);
+        for (final row in rows) {
+          all.add(
+            _VoiceRecentSession(
+              agentTitle: agent.title,
+              title: row.title,
+              duration: row.duration,
+              sessionId: row.sessionId,
+              at: row.at,
+            ),
+          );
+        }
+      }
+      all.sort(
+        (a, b) => (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+          a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _sessions = all.take(6).toList(growable: false);
+      });
+    } on Object {
+      // Recent sessions are best-effort chrome; a failure just hides them.
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_sessions.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: Column(
+        key: const ValueKey('voice-recent-sessions'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'RECENT VOICE SESSIONS',
+            style: theme.textTheme.labelSmall?.copyWith(
+              letterSpacing: 0.9,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _sessions.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (context, index) {
+                final session = _sessions[index];
+                final minutes = session.duration.inMinutes;
+                final seconds = session.duration.inSeconds % 60;
+                return Material(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(color: scheme.outlineVariant),
+                  ),
+                  child: InkWell(
+                    key: ValueKey('voice-recent-session-$index'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      final sid = session.sessionId;
+                      if (sid != null && widget.onOpenSession != null) {
+                        widget.onOpenSession!(sid);
+                      } else {
+                        final agent = widget.hub.agents
+                            .where((a) => a.title == session.agentTitle)
+                            .firstOrNull;
+                        if (agent != null) widget.hub.select(agent.sessionId);
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.history_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${session.agentTitle}: ${session.title} '
+                            '($minutes:${seconds.toString().padLeft(2, '0')})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _VoiceAgentStage extends StatefulWidget {
   const _VoiceAgentStage({
     super.key,
     required this.entry,
+    required this.hub,
+    this.onStartGroupCall,
     this.onOpenSlotSettings,
     this.onOpenModelsSettings,
   });
 
   final VoiceAgentEntry entry;
+  final VoiceAgentsHub hub;
+  final VoidCallback? onStartGroupCall;
   final VoiceSlotSettingsOpener? onOpenSlotSettings;
   final VoiceModelsSettingsOpener? onOpenModelsSettings;
 
@@ -726,8 +1090,8 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
     final setupNeeded = service.needsAsrModel || service.needsTtsModel;
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         gradient: LinearGradient(
@@ -745,165 +1109,158 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
       ),
       child: Column(
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                children: [
-                  const SizedBox(height: 4),
-                  CircleAvatar(
-                    radius: 32,
-                    backgroundColor: active
-                        ? scheme.primary
-                        : scheme.surfaceContainerHighest,
-                    child: Icon(
-                      Icons.graphic_eq_rounded,
-                      size: 32,
-                      color: active
-                          ? scheme.onPrimary
-                          : scheme.onSurfaceVariant,
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: active
+                    ? scheme.primary
+                    : scheme.surfaceContainerHighest,
+                child: Icon(
+                  Icons.graphic_eq_rounded,
+                  size: 20,
+                  color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      widget.entry.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    widget.entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (widget.entry.folder.isNotEmpty &&
-                      widget.entry.folder != widget.entry.title) ...[
-                    const SizedBox(height: 2),
                     Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.folder_outlined,
-                          size: 13,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            widget.entry.folder,
-                            key: ValueKey('voice-chat-folder-$_sessionId'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                        if (widget.entry.folder.isNotEmpty &&
+                            widget.entry.folder != widget.entry.title) ...[
+                          Icon(
+                            Icons.folder_outlined,
+                            size: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              widget.entry.folder,
+                              key: ValueKey('voice-chat-folder-$_sessionId'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Text(
+                          setupNeeded
+                              ? 'Choose voice models'
+                              : active
+                              ? _agentStatus(widget.entry)
+                              : 'Call ended',
+                          key: ValueKey('voice-chat-state-$_sessionId'),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: active
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
                   ],
-                  const SizedBox(height: 2),
-                  Text(
-                    setupNeeded
-                        ? 'Choose voice models'
-                        : active
-                        ? _agentStatus(widget.entry)
-                        : 'Call ended',
-                    key: ValueKey('voice-chat-state-$_sessionId'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: active ? scheme.primary : scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (active)
+                SizedBox(
+                  height: 36,
+                  width: 86,
+                  child: CustomPaint(
+                    key: ValueKey('voice-chat-waveform-$_sessionId'),
+                    painter: FaVoiceWaveformPainter(
+                      level: service.meterLevel.clamp(0.0, 1.0),
+                      phase: service.wavePhase,
+                      color: scheme.primary,
                     ),
                   ),
-                  if (active) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 52,
-                      width: double.infinity,
-                      child: CustomPaint(
-                        key: ValueKey('voice-chat-waveform-$_sessionId'),
-                        painter: FaVoiceWaveformPainter(
-                          level: service.meterLevel.clamp(0.0, 1.0),
-                          phase: service.wavePhase,
-                          color: scheme.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (service.toolActivities.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    _VoiceToolActivityList(
-                      sessionId: _sessionId,
-                      activities: service.toolActivities,
-                    ),
-                  ],
-                  if (service.transcript.trim().isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    _VoiceBubble(
-                      key: ValueKey('voice-chat-transcript-$_sessionId'),
-                      text: '“${service.transcript.trim()}”',
-                      alignEnd: false,
-                    ),
-                  ],
-                  if (service.assistantText.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    _VoiceBubble(
-                      key: ValueKey('voice-chat-answer-$_sessionId'),
-                      text: service.assistantText.trim(),
-                      alignEnd: true,
-                    ),
-                  ],
-                  if (service.error != null && service.error!.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: scheme.errorContainer.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        service.error!,
-                        key: ValueKey('voice-chat-error-$_sessionId'),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onErrorContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (setupNeeded) ...[
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          key: ValueKey('voice-chat-choose-asr-$_sessionId'),
-                          onPressed: widget.onOpenSlotSettings == null
-                              ? null
-                              : () => unawaited(
-                                  widget.onOpenSlotSettings!(
-                                    _agent,
-                                    MediaSlot.transcription,
-                                  ),
-                                ),
-                          icon: const Icon(Icons.mic_none_rounded, size: 16),
-                          label: const Text('Choose ASR model'),
-                        ),
-                        OutlinedButton.icon(
-                          key: ValueKey('voice-chat-choose-tts-$_sessionId'),
-                          onPressed: widget.onOpenSlotSettings == null
-                              ? null
-                              : () => unawaited(
-                                  widget.onOpenSlotSettings!(
-                                    _agent,
-                                    MediaSlot.audioTts,
-                                  ),
-                                ),
-                          icon: const Icon(Icons.volume_up_rounded, size: 16),
-                          label: const Text('Choose TTS model'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
+                ),
+            ],
+          ),
+          if (service.toolActivities.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            _VoiceToolActivityList(
+              sessionId: _sessionId,
+              activities: service.toolActivities,
+            ),
+          ],
+          if (service.error != null && service.error!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(10),
               ),
+              child: Text(
+                service.error!,
+                key: ValueKey('voice-chat-error-$_sessionId'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ),
+          ],
+          if (setupNeeded) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  key: ValueKey('voice-chat-choose-asr-$_sessionId'),
+                  onPressed: widget.onOpenSlotSettings == null
+                      ? null
+                      : () => unawaited(
+                          widget.onOpenSlotSettings!(
+                            _agent,
+                            MediaSlot.transcription,
+                          ),
+                        ),
+                  icon: const Icon(Icons.mic_none_rounded, size: 16),
+                  label: const Text('Choose ASR model'),
+                ),
+                OutlinedButton.icon(
+                  key: ValueKey('voice-chat-choose-tts-$_sessionId'),
+                  onPressed: widget.onOpenSlotSettings == null
+                      ? null
+                      : () => unawaited(
+                          widget.onOpenSlotSettings!(
+                            _agent,
+                            MediaSlot.audioTts,
+                          ),
+                        ),
+                  icon: const Icon(Icons.volume_up_rounded, size: 16),
+                  label: const Text('Choose TTS model'),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Expanded(
+            child: _VoiceSharedTranscript(
+              hub: widget.hub,
+              selected: widget.entry,
+              scheme: scheme,
+              theme: theme,
             ),
           ),
         ],
@@ -994,7 +1351,14 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               else
                 FilledButton.icon(
                   key: ValueKey('voice-chat-start-$_sessionId'),
-                  onPressed: () => unawaited(service.toggle()),
+                  onPressed: () {
+                    final group = widget.onStartGroupCall;
+                    if (group != null) {
+                      group();
+                    } else {
+                      unawaited(service.toggle());
+                    }
+                  },
                   icon: const Icon(Icons.call_rounded, size: 18),
                   label: const Text('Start call'),
                 ),
@@ -1128,35 +1492,177 @@ class _VoiceToolActivityList extends StatelessWidget {
   }
 }
 
-class _VoiceBubble extends StatelessWidget {
-  const _VoiceBubble({super.key, required this.text, required this.alignEnd});
-
-  final String text;
-  final bool alignEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Align(
-      alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: alignEnd
-              ? scheme.primaryContainer.withValues(alpha: 0.65)
-              : scheme.surface.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Text(
-          text,
-          softWrap: true,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurface,
-            fontStyle: alignEnd ? FontStyle.normal : FontStyle.italic,
+Future<void> _showVoiceSettingsDialog(
+  BuildContext context,
+  VoiceAgentEntry entry, {
+  VoiceSlotSettingsOpener? onOpenSlotSettings,
+  VoiceModelsSettingsOpener? onOpenModelsSettings,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(8),
+          child: _VoiceSettingsDialogBody(
+            entry: entry,
+            onOpenSlotSettings: onOpenSlotSettings,
+            onOpenModelsSettings: onOpenModelsSettings,
+            onClose: () => Navigator.of(dialogContext).pop(),
           ),
         ),
       ),
+    ),
+  );
+}
+
+class _VoiceSettingsDialogBody extends StatefulWidget {
+  const _VoiceSettingsDialogBody({
+    required this.entry,
+    required this.onClose,
+    this.onOpenSlotSettings,
+    this.onOpenModelsSettings,
+  });
+
+  final VoiceAgentEntry entry;
+  final VoidCallback onClose;
+  final VoiceSlotSettingsOpener? onOpenSlotSettings;
+  final VoiceModelsSettingsOpener? onOpenModelsSettings;
+
+  @override
+  State<_VoiceSettingsDialogBody> createState() =>
+      _VoiceSettingsDialogBodyState();
+}
+
+class _VoiceSettingsDialogBodyState extends State<_VoiceSettingsDialogBody> {
+  List<FaVoicePreset> _presets = const [];
+  String? _presetsKey;
+  String? _pendingKey;
+
+  AgentService get _agent => widget.entry.agentService;
+  String get _sessionId => widget.entry.sessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _agent.mediaModelsStore?.addListener(_onMediaChanged);
+    _syncPresets();
+  }
+
+  @override
+  void dispose() {
+    _agent.mediaModelsStore?.removeListener(_onMediaChanged);
+    super.dispose();
+  }
+
+  void _onMediaChanged() {
+    _syncPresets();
+    if (mounted) setState(() {});
+  }
+
+  void _syncPresets() {
+    final slot = _agent.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
+    if (slot == null || slot.useMainConnection || slot.unsupported) {
+      _presetsKey = null;
+      _presets = const [];
+      return;
+    }
+    final baseUrl = slot.baseUrl.isEmpty ? _agent.activeBaseUrl : slot.baseUrl;
+    final key = '$baseUrl|${slot.modelId}';
+    if (_presetsKey == key) return;
+    _presetsKey = key;
+    final local = faVoicePresetsFor(baseUrl: baseUrl, modelId: slot.modelId);
+    if (local.isNotEmpty) {
+      _presets = local;
+      return;
+    }
+    _presets = const [];
+    if (!isAiinSpeechModelId(slot.modelId)) return;
+    _pendingKey = key;
+    unawaited(
+      faFetchAiinVoicePresets(baseUrl: baseUrl, modelId: slot.modelId).then((
+        presets,
+      ) {
+        if (!mounted || _pendingKey != key) return;
+        _pendingKey = null;
+        setState(() => _presets = presets);
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = _agent.mediaModelsStore;
+    final ttsSlot = store?.overrideFor(MediaSlot.audioTts);
+    final settings = store?.voiceSessionSettings(_sessionId);
+    final effectiveVoice =
+        (settings?.voice != null && settings!.voice!.isNotEmpty)
+        ? settings.voice
+        : ttsSlot?.voice;
+    final effectiveSpeed = settings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
+    final sessionLanguage = settings?.voiceLanguage;
+    final globalLanguage = ttsSlot?.voiceLanguage;
+    final effectiveLanguage =
+        (sessionLanguage != null && sessionLanguage.isNotEmpty)
+        ? sessionLanguage
+        : (globalLanguage != null && globalLanguage.isNotEmpty)
+        ? globalLanguage
+        : 'auto';
+    final editable = store != null;
+    return FaVoiceSettingsPopover(
+      presets: _presets,
+      voice: effectiveVoice,
+      voiceSpeed: effectiveSpeed,
+      voiceLanguage: effectiveLanguage,
+      onVoiceChanged: editable
+          ? (voice) {
+              final current =
+                  store.voiceSessionSettings(_sessionId) ??
+                  const VoiceSessionSettings();
+              unawaited(
+                store.setVoiceSessionSettings(
+                  _sessionId,
+                  current.copyWith(voice: voice),
+                ),
+              );
+            }
+          : null,
+      onVoiceSpeedChanged: editable
+          ? (speed) {
+              final current =
+                  store.voiceSessionSettings(_sessionId) ??
+                  const VoiceSessionSettings();
+              unawaited(
+                store.setVoiceSessionSettings(
+                  _sessionId,
+                  current.copyWith(voiceSpeed: speed),
+                ),
+              );
+            }
+          : null,
+      onVoiceLanguageChanged: editable
+          ? (language) {
+              final current =
+                  store.voiceSessionSettings(_sessionId) ??
+                  const VoiceSessionSettings();
+              unawaited(
+                store.setVoiceSessionSettings(
+                  _sessionId,
+                  current.copyWith(voiceLanguage: language),
+                ),
+              );
+            }
+          : null,
+      onReset: editable && settings != null
+          ? () => unawaited(store.setVoiceSessionSettings(_sessionId, null))
+          : null,
+      onOpenModels: widget.onOpenModelsSettings == null
+          ? null
+          : () {
+              widget.onClose();
+              unawaited(widget.onOpenModelsSettings!(_agent));
+            },
     );
   }
 }

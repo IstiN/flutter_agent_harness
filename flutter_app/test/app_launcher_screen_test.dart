@@ -185,6 +185,7 @@ Future<_Harness> _pumpLauncher(
   bool fullScreen = false,
   VoidCallback? onBack,
   List<String> Function()? filesRecentFolders,
+  VoidCallback? onOpenVoiceChat,
 }) async {
   if (surface != null) {
     tester.view.physicalSize = surface;
@@ -217,6 +218,7 @@ Future<_Harness> _pumpLauncher(
     fullScreen: fullScreen,
     onBack: onBack,
     filesRecentFolders: filesRecentFolders,
+    onOpenVoiceChat: onOpenVoiceChat,
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -1386,5 +1388,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('appsOverviewHeader')), findsOneWidget);
     expect(find.byKey(const ValueKey('appsCatalogFab')), findsNothing);
+  });
+
+  testWidgets('the built-in Voice Chat app is listed and opens the panel', (
+    tester,
+  ) async {
+    var opened = false;
+    await _pumpLauncher(
+      tester,
+      order: [
+        'app:alpha',
+        'app:beta',
+        'app:gamma',
+        'app:voice_chat',
+        LauncherLayoutStore.settingsKey,
+        LauncherLayoutStore.filesKey,
+      ],
+      onOpenVoiceChat: () => opened = true,
+    );
+    expect(find.text('Voice Chat'), findsOneWidget);
+    await tester.tap(find.text('Voice Chat'));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
   });
 }

@@ -461,6 +461,30 @@ void main() {
     sub.dispose();
   });
 
+  test('recent voice call sessions read the persisted call history', () async {
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    service.session = await service.repo.create(
+      JsonlSessionCreateOptions(cwd: '/sessions'),
+    );
+    await service.recordVoiceCall(
+      title: 'про голосовых агентов',
+      duration: const Duration(seconds: 42),
+      transcript: const [
+        (role: 'user', text: 'привет'),
+        (role: 'assistant', text: 'да'),
+      ],
+      sessionId: 'voice-child-1',
+    );
+    final recent = await service.recentVoiceCallSessions();
+    expect(recent.single.title, 'про голосовых агентов');
+    expect(recent.single.duration, const Duration(seconds: 42));
+    expect(recent.single.sessionId, 'voice-child-1');
+  });
+
   test('a new voice call recalls the previous voice child session', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

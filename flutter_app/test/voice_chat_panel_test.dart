@@ -118,6 +118,20 @@ final class _ToolFakeLive extends VoiceLiveService {
   }
 }
 
+final class _TranscriptFakeLive extends VoiceLiveService {
+  _TranscriptFakeLive({required super.asr, required super.service});
+
+  List<VoiceTranscriptEntry> _lines = const [];
+
+  @override
+  List<VoiceTranscriptEntry> get transcriptLines => _lines;
+
+  void setLines(List<VoiceTranscriptEntry> lines) {
+    _lines = List.unmodifiable(lines);
+    notifyListeners();
+  }
+}
+
 VoiceLiveService _live(AgentService agent, AsrApi asr) => VoiceLiveService(
   service: agent,
   asr: asr,
@@ -324,5 +338,141 @@ void main() {
     await tester.pump();
     expect(find.text('Tool'), findsOneWidget);
     expect(find.text('clean working tree'), findsOneWidget);
+  });
+
+  testWidgets(
+    'agent tile settings popover and central Start calls all agents',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+      final env = MemoryExecutionEnv();
+      final storeA = await _store();
+      final storeB = await _store();
+      final agentA = _agentService(env, storeA, 'sess-a');
+      final agentB = _agentService(env, storeB, 'sess-b');
+      final hub = VoiceAgentsHub();
+      final asr = _FakeAsr();
+      final liveA = _live(agentA, asr);
+      final liveB = _live(agentB, asr);
+      addTearDown(() async {
+        await liveA.stop();
+        await liveB.stop();
+        hub.detach();
+        liveA.dispose();
+        liveB.dispose();
+        agentA.dispose();
+        agentB.dispose();
+      });
+      hub.register(
+        sessionId: 'sess-a',
+        title: 'Alpha',
+        folder: 'ai_kb',
+        service: liveA,
+        agentService: agentA,
+      );
+      hub.register(
+        sessionId: 'sess-b',
+        title: 'Beta',
+        folder: 'dmtools',
+        service: liveB,
+        agentService: agentB,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Voice settings live in the agent tile too: the dialog edits only
+      // that agent's session settings.
+      await tester.tap(
+        find.byKey(const ValueKey('voice-agent-settings-sess-b')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-live-voice-af_bella')));
+      await tester.pump();
+      expect(storeB.voiceSessionSettings('sess-b')!.voice, 'af_bella');
+      expect(storeA.voiceSessionSettings('sess-a'), isNull);
+      Navigator.of(
+        tester.element(find.byKey(const ValueKey('voice-live-voice-reset'))),
+      ).pop();
+      await tester.pumpAndSettle();
+
+      // The central Start call starts the whole group (both agents); the
+      // tile phone buttons remain individual.
+      await tester.tap(find.byKey(const ValueKey('voice-chat-start-sess-a')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(liveA.isActive, isTrue);
+      expect(liveB.isActive, isTrue);
+      await tester.runAsync(() => liveA.stop());
+      await tester.runAsync(() => liveB.stop());
+      await tester.pump();
+
+      // A tile phone button starts ONLY that agent.
+      await tester.tap(find.byKey(const ValueKey('voice-agent-start-sess-b')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(liveA.isActive, isFalse);
+      expect(liveB.isActive, isTrue);
+      await tester.runAsync(() => liveB.stop());
+      await tester.pump();
+    },
+  );
+
+  testWidgets('the stage shows the shared transcript of the call', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    final env = MemoryExecutionEnv();
+    final store = await _store();
+    final agent = _agentService(env, store, 'sess-shared');
+    final hub = VoiceAgentsHub();
+    final live = _TranscriptFakeLive(asr: _FakeAsr(), service: agent);
+    addTearDown(() {
+      hub.detach();
+      live.dispose();
+      agent.dispose();
+    });
+    hub.register(
+      sessionId: 'sess-shared',
+      title: 'Alpha',
+      service: live,
+      agentService: agent,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+      ),
+    );
+    live.setLines([
+      VoiceTranscriptEntry(
+        role: 'user',
+        text: 'привет, слышишь?',
+        at: DateTime(2026, 12, 23, 21),
+      ),
+      VoiceTranscriptEntry(
+        role: 'assistant',
+        text: 'Да, слышу.',
+        at: DateTime(2026, 12, 23, 21, 1),
+      ),
+    ]);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('voice-chat-shared-transcript')),
+      findsOneWidget,
+    );
+    expect(find.text('привет, слышишь?'), findsOneWidget);
+    expect(find.text('Да, слышу.'), findsOneWidget);
   });
 }

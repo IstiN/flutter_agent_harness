@@ -1327,6 +1327,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
     presentSurface();
   }
 
+  /// Opens the Voice Chat app for the active chat session without
+  /// starting a call (used by the launcher's Voice Chat tile).
+  void openVoiceChatForActiveSession() {
+    final active = widget.manager.active;
+    if (active != null) openVoiceChatPanelFor(active.id);
+  }
+
   /// Empty-state CTA in the Voice Chat panel: registers the active chat
   /// session's voice agent, opens the panel and starts its call.
   void startVoiceForActiveSession() {

@@ -19,6 +19,7 @@ import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/widgets/wide_layout_shell_session_info.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_narrow.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
@@ -48,6 +49,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     ),
     onOpenModelsSettings: openModelSettings,
     onStartActiveVoice: startVoiceForActiveSession,
+    onOpenSession: (sessionId) => unawaited(openSessionById(sessionId)),
   );
 
   /// The placement rendered on [side]. Single-panel mode (I2) renders the

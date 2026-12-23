@@ -2,6 +2,8 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:flutter/foundation.dart';
@@ -126,6 +128,19 @@ class VoiceAgentsHub extends ChangeNotifier {
     final target = active.any((entry) => !entry.service.muted);
     for (final entry in active) {
       entry.service.setMuted(target);
+    }
+    notifyListeners();
+  }
+
+  /// Starts every idle voice agent (the central Start call button when the
+  /// panel has more than one agent). Individual calls stay on the tile
+  /// phone buttons.
+  void startGroupCall() {
+    for (final entry in _entries.values) {
+      final service = entry.service;
+      if (!service.isActive && !service.needsModelSetup) {
+        unawaited(service.toggle());
+      }
     }
     notifyListeners();
   }

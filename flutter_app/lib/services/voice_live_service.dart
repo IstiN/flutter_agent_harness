@@ -115,6 +115,25 @@ final class _VoiceMicLease {
 /// recording → `submitUtterance`), so it works on every platform that
 /// already supports the composer mic; a true PCM edge can replace the
 /// source later through the same `fa_voice` contracts.
+/// One spoken/transcribed turn kept for the shared call transcript UI.
+class VoiceTranscriptEntry {
+  /// Creates an entry.
+  const VoiceTranscriptEntry({
+    required this.role,
+    required this.text,
+    required this.at,
+  });
+
+  /// `user` or `assistant`.
+  final String role;
+
+  /// Spoken/transcribed text.
+  final String text;
+
+  /// When the entry happened.
+  final DateTime at;
+}
+
 class _PendingPeerSpeech {
   final List<String> segments = [];
   bool direct = false;
@@ -194,6 +213,7 @@ class VoiceLiveService extends ChangeNotifier {
   Future<void>? _archiveChain;
   int _archiveTakeCounter = 0;
   final List<({String text, DateTime at})> _recentSelfSpoken = [];
+  final List<VoiceTranscriptEntry> _transcriptLines = [];
 
   /// Active voice-room services in this process (each live call registers).
   static final List<VoiceLiveService> _room = [];
@@ -348,6 +368,11 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Latest recognised user transcript.
   String get transcript => _transcript;
+
+  /// Ordered spoken/transcribed turns of this agent for the shared call
+  /// transcript in the Voice Chat panel (kept across calls in-process).
+  List<VoiceTranscriptEntry> get transcriptLines =>
+      List.unmodifiable(_transcriptLines);
 
   /// Streamed assistant answer text (what is being spoken).
   String get assistantText => _assistant;
@@ -1502,6 +1527,21 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _appendVoiceLog(Map<String, Object?> entry) {
+    final role = entry['role'];
+    final text = (entry['text'] ?? '').toString().trim();
+    if ((role == 'user' || role == 'assistant') && text.isNotEmpty) {
+      _transcriptLines.add(
+        VoiceTranscriptEntry(
+          role: role as String,
+          text: text,
+          at: DateTime.now(),
+        ),
+      );
+      if (_transcriptLines.length > 200) {
+        _transcriptLines.removeRange(0, _transcriptLines.length - 200);
+      }
+      notifyListeners();
+    }
     final root = _voiceArchiveRoot();
     if (root == null) return;
     final line =
@@ -2225,6 +2265,7 @@ class VoiceLiveService extends ChangeNotifier {
         _recentSelfSpoken.add((text: text, at: DateTime.now()));
         if (_recentSelfSpoken.length > 8) _recentSelfSpoken.removeAt(0);
         _broadcastSpokenText(text);
+        notifyListeners();
       case VoiceLiveBargeInEvent():
         _playbackPaused = false;
         _currentSpokenText = '';

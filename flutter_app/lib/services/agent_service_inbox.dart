@@ -448,6 +448,49 @@ extension AgentServiceInbox on AgentService {
     return rows;
   }
 
+  /// Recent persisted voice-call records for the Voice Chat panel's
+  /// "Recent voice sessions" strip (newest first).
+  Future<
+    List<({String title, Duration duration, String? sessionId, DateTime? at})>
+  >
+  recentVoiceCallSessions({int limit = 5}) async {
+    final s = session;
+    if (s == null) return const [];
+    try {
+      final branch = await s.getBranch();
+      final rows =
+          <
+            ({String title, Duration duration, String? sessionId, DateTime? at})
+          >[];
+      for (final record in branch) {
+        if (record is! CustomRecord ||
+            record.customType != voiceCallRecordType) {
+          continue;
+        }
+        final data = record.data;
+        if (data is! Map) continue;
+        rows.add((
+          title: _stripVoiceAttribution(
+            (data['title'] ?? 'Voice call').toString(),
+          ),
+          duration: Duration(
+            milliseconds: (data['durationMs'] as num?)?.toInt() ?? 0,
+          ),
+          sessionId: data['sessionId'] as String?,
+          at: record.timestamp,
+        ));
+      }
+      rows.sort(
+        (a, b) => (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+          a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+      );
+      return rows.take(limit).toList(growable: false);
+    } on Object {
+      return const [];
+    }
+  }
+
   /// The main agent's inbox as steering messages: each pending fabric
   /// message becomes a user message attributed to its sender, so the
   /// transcript reads like a chat between agents.

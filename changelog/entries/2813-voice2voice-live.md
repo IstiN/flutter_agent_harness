@@ -709,3 +709,33 @@ issue: 2813
   `[voice] recalled previous call id=... messages=N`. If no previous voice
   child exists, a new one is created as before. Test added: new
   `VoiceChatSubagent.start()` recalls the persisted child messages.
+- feat(voice): Voice Chat UI round — **Voice Chat in the app list**, group
+  call, shared transcript, tile settings, recent sessions:
+  - the Apps launcher lists a built-in **Voice Chat** tile
+    (`voice_chat`, mic icon) whenever the shell supplies the callback;
+    tapping opens the native Voice Chat app for the active session. No
+    publish/remove tile menu entries; layout sync treats it like any tile.
+  - **Start call** in the center now starts the **group** call (every idle
+    voice agent) when the panel has more than one agent (`hub.startGroupCall`);
+    each agent tile's phone button still starts ONLY that agent.
+  - the center stage shows the **shared call transcript**: an interleaved
+    chronological list of all agents' user/assistant turns (speaker label +
+    time; live partial user transcript highlighted), driven by new
+    `VoiceLiveService.transcriptLines` (filled from the same voice log that
+    writes `conversation.jsonl`). Selected agent header/status/waveform,
+    tool activities, errors and setup buttons stay above it.
+  - **Voice settings** added to each agent tile (`voice-agent-settings-…`
+    tune button) opening the same per-session `FaVoiceSettingsPopover`
+    dialog (voice/speed/language/reset + model settings), editing only that
+    session's store.
+  - **Recent voice sessions**: the panel loads persisted `voice_call`
+    records from each agent's main session (`recentVoiceCallSessions`) and
+    shows a `RECENT VOICE SESSIONS` strip (agent: title + duration); tapping
+    opens that persisted child session via `onOpenSession`. Records are the
+    already-persisted call history entries, so they survive restarts.
+  - tests: tile settings + group/individual start + shared transcript in
+    `voice_chat_panel_test`; `recentVoiceCallSessions` in
+    `voice_chat_subagent_test`; built-in launcher tile in
+    `app_launcher_screen_test`. Voice/app goldens updated and reviewed
+    (`voice_chat_panel`, `voice_chat_app_chrome`, desktop apps goldens);
+    golden suite still has pre-existing unrelated drift on this machine.

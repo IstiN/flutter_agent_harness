@@ -84,6 +84,7 @@ extension WideLayoutShellSidebar on WideLayoutShellState {
           lastConnectionStore: widget.lastConnectionStore,
           layoutStore: widget.layoutStore,
           appsStore: appsStore,
+          onOpenVoiceChat: openVoiceChatForActiveSession,
           tileEngineFactory: widget.tileEngineFactory,
           networkMode: isNarrow ? widget.networkMode : null,
           networkSessions: isNarrow ? widget.networkSessions : null,
