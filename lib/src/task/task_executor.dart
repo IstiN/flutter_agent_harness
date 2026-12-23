@@ -2054,9 +2054,8 @@ final class TaskExecutor {
       try {
         resolved = rolesResolver.resolveRole(role);
       } on UnusableRoleChainException {
-        // A configured-but-uncredentialed role (e.g. the app's host key is
-        // session-scoped, not in the role secrets snapshot) is degradable:
-        // fall back to the parent wiring instead of failing every child.
+        // A configured-but-uncredentialed role (the app's host key is
+        // session-scoped) degrades to the parent wiring, not a hard failure.
         resolved = null;
       }
     }
