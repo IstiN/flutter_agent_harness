@@ -71,56 +71,65 @@ bool looksLikeSpokenEcho(String transcript, String spoken) {
 /// Playback continues during an interruption, so the live STT may transcribe
 /// a mix of the agent's own speech and the user's phrase. The whole spoken
 /// line is kept only when nothing distinct remains.
-String stripLeadingVoiceEcho(
-  String transcript,
-  Iterable<String> spokenTexts,
-) {
-  final words = transcript
-      .trim()
+String stripLeadingVoiceEcho(String transcript, Iterable<String> spokenTexts) {
+  final raw = transcript.trim();
+  final words = raw
       .split(RegExp(r'\s+'))
       .where((word) => word.isNotEmpty)
       .toList(growable: false);
   if (words.isEmpty) return '';
-  final spoken = spokenTexts
-      .map(
-        (text) => normalizeVoiceSpeech(
-          text,
-        ).split(' ').where((word) => word.isNotEmpty).toList(growable: false),
-      )
-      .where((tokens) => tokens.isNotEmpty)
-      .toList(growable: false);
-  if (spoken.isEmpty) return transcript;
-  var bestRemainder = transcript;
-  for (final tokens in spoken) {
+  var bestRemainder = raw;
+  var found = false;
+  for (final spoken in spokenTexts) {
+    final tokens = normalizeVoiceSpeech(
+      spoken,
+    ).split(' ').where((token) => token.isNotEmpty).toList(growable: false);
+    if (tokens.isEmpty) continue;
     var spokenPos = 0;
-    var lastMatch = -1;
-    for (var i = 0; i < words.length; i++) {
-      final word = compactVoiceSpeech(words[i]);
+    var lastMatchedWord = -1;
+    var matchedWords = 0;
+    var matchedChars = 0;
+    for (var wi = 0; wi < words.length && spokenPos < tokens.length; wi++) {
+      final word = compactVoiceSpeech(words[wi]);
       if (word.isEmpty) continue;
-      final limit = spokenPos + 8 < tokens.length
-          ? spokenPos + 8
-          : tokens.length;
-      for (var j = spokenPos; j < limit; j++) {
-        var matched = _echoWordMatches(word, tokens[j]);
-        var nextPos = j + 1;
-        if (!matched && j + 1 < tokens.length) {
-          matched = _echoWordMatches(word, tokens[j] + tokens[j + 1]);
-          if (matched) nextPos = j + 2;
+      var consumed = 0;
+      // Allow the ASR to split one spoken word into two transcript words
+      // (_echoWordMatches pair) and to drop a few spoken tokens, but never
+      // skip over the user's own words: the echo must be a contiguous
+      // prefix of the transcript, otherwise we would chop real speech.
+      for (
+        var skip = 0;
+        skip <= 4 && spokenPos + skip < tokens.length;
+        skip++
+      ) {
+        final single = tokens[spokenPos + skip];
+        if (_echoWordMatches(word, single)) {
+          consumed = skip + 1;
+          break;
         }
-        if (matched) {
-          spokenPos = nextPos;
-          lastMatch = i;
+        if (spokenPos + skip + 1 < tokens.length &&
+            _echoWordMatches(word, single + tokens[spokenPos + skip + 1])) {
+          consumed = skip + 2;
           break;
         }
       }
+      if (consumed == 0) break;
+      spokenPos += consumed;
+      lastMatchedWord = wi;
+      matchedWords++;
+      matchedChars += word.length;
     }
-    final remainder = lastMatch + 1 < words.length
-        ? words.sublist(lastMatch + 1).join(' ').trim()
+    if (matchedWords == 0 || (matchedWords < 2 && matchedChars < 6)) {
+      continue;
+    }
+    found = true;
+    final remainder = lastMatchedWord + 1 < words.length
+        ? words.sublist(lastMatchedWord + 1).join(' ').trim()
         : '';
     if (remainder.isEmpty) return '';
     if (remainder.length < bestRemainder.length) bestRemainder = remainder;
   }
-  return bestRemainder;
+  return found ? bestRemainder : raw;
 }
 
 bool _echoWordMatches(String word, String spokenToken) {
@@ -134,7 +143,6 @@ bool _echoWordMatches(String word, String spokenToken) {
   }
   return voiceSpeechSimilarity(word, spokenToken) >= 0.6;
 }
-
 
 /// Whether [userPart] (already stripped of self-echo) looks like a real user
 /// barge-in worth stopping the agent for, instead of a short ASR/echo

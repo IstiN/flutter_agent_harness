@@ -3,6 +3,8 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/aiin_voice_stream.dart';
@@ -170,7 +172,13 @@ class VoiceLiveService extends ChangeNotifier {
   bool _continuationInterrupted = false;
   bool _interruptionDetected = false;
   bool _monitorDucked = false;
+  bool _vadCandidate = false;
   String _pendingBargeText = '';
+  String? _pendingArchiveAudio;
+  final BytesBuilder _assistantAudioArchive = BytesBuilder(copy: false);
+  int _assistantAudioBytes = 0;
+  Future<void>? _archiveChain;
+  int _archiveTakeCounter = 0;
   final List<({String text, DateTime at})> _recentSelfSpoken = [];
 
   /// Active voice-room services in this process (each live call registers).
@@ -431,6 +439,7 @@ class VoiceLiveService extends ChangeNotifier {
                   store?.overrideFor(MediaSlot.audioTts)?.voiceSpeed ??
                   1.0;
             },
+            onPcm: _recordAssistantPcm,
           )
         : null;
     _flutterSink = flutterSink;
@@ -622,9 +631,11 @@ class VoiceLiveService extends ChangeNotifier {
     _recentSelfSpoken.removeWhere(
       (entry) => now.difference(entry.at) > const Duration(seconds: 30),
     );
+    final interrupted = _interruptedSpeech?.trim() ?? '';
     final spoken = <String>[
       for (final entry in _recentSelfSpoken) entry.text,
       if (_currentSpokenText.trim().isNotEmpty) _currentSpokenText,
+      if (interrupted.isNotEmpty) interrupted,
     ];
     return stripLeadingVoiceEcho(text, spoken);
   }
@@ -638,6 +649,7 @@ class VoiceLiveService extends ChangeNotifier {
   void _cancelMonitorTake() {
     _setBargeInDucked(false);
     _pendingBargeText = '';
+    _vadCandidate = false;
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
@@ -753,6 +765,7 @@ class VoiceLiveService extends ChangeNotifier {
         _vadDetector.reset();
         _vadBytes.clear();
         _vadQueue.clear();
+        _vadCandidate = false;
         _setBargeInDucked(false);
       }
       _continuationMonitor = continuation;
@@ -796,7 +809,9 @@ class VoiceLiveService extends ChangeNotifier {
       _vadActive = true;
       debugPrint('[voice] Silero VAD ready model=${scorer.runtimeType}');
     } on Object catch (error) {
-      debugPrint('[voice] Silero VAD unavailable ($error); energy VAD fallback');
+      debugPrint(
+        '[voice] Silero VAD unavailable ($error); energy VAD fallback',
+      );
       final fallback = EnergyVadScorer();
       try {
         await fallback.init();
@@ -882,53 +897,45 @@ class VoiceLiveService extends ChangeNotifier {
       } else if (state == VoiceVadState.speaking &&
           previous != VoiceVadState.speaking) {
         _triggerVadBargeIn(probability, volume);
+      } else if (state == VoiceVadState.quiet &&
+          previous != VoiceVadState.quiet) {
+        _vadCandidate = false;
       }
       return;
     }
     if (!_listeningOverPeers) return;
     final previous = _vadDetector.state;
     final state = _vadDetector.addFrame(probability, volume);
-    if (state == VoiceVadState.starting &&
-        previous != VoiceVadState.starting) {
+    if (state == VoiceVadState.starting && previous != VoiceVadState.starting) {
       debugPrint(
         '[voice] VAD speech onset over peer p=${probability.toStringAsFixed(2)} '
         'rms=${volume.toStringAsFixed(3)}',
       );
     } else if (state == VoiceVadState.speaking &&
         previous != VoiceVadState.speaking) {
-      final speakers = _speakingPeers;
+      // VAD alone never stops a speaking peer: noise/echo must be confirmed
+      // by the live transcript first (_maybeBargeInFromPartial).
       debugPrint(
-        '[voice] VAD barge-in over peers p=${probability.toStringAsFixed(2)} '
-        'rms=${volume.toStringAsFixed(3)}; stopping '
-        '${speakers.map((peer) => peer.roomLabel).join(", ")}',
+        '[voice] VAD speech candidate over peers '
+        'p=${probability.toStringAsFixed(2)} rms=${volume.toStringAsFixed(3)}; '
+        'awaiting transcript',
       );
       _vadDetector.reset();
       _vadBytes.clear();
       _vadQueue.clear();
-      for (final peer in speakers) {
-        peer._setBargeInDucked(false);
-        unawaited(peer.stopPlayback());
-      }
     }
   }
 
   void _triggerVadBargeIn(double probability, double volume) {
     if (!_bargeInMonitor) return;
+    _vadCandidate = true;
     debugPrint(
-      '[voice] VAD barge-in confirmed p=${probability.toStringAsFixed(2)} '
-      'rms=${volume.toStringAsFixed(3)}; stopping playback',
+      '[voice] VAD speech candidate p=${probability.toStringAsFixed(2)} '
+      'rms=${volume.toStringAsFixed(3)}; awaiting transcript',
     );
     _vadDetector.reset();
     _vadQueue.clear();
     _vadBytes.clear();
-    _pendingBargeText = '';
-    _bargeInMonitor = false;
-    _interruptionDetected = true;
-    _setBargeInDucked(false);
-    _rememberInterruptedSpeech();
-    _playbackPaused = false;
-    _pausedWhileSpeaking = false;
-    _session?.interrupt();
   }
 
   Future<void> _startLiveStt() async {
@@ -973,7 +980,6 @@ class VoiceLiveService extends ChangeNotifier {
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
     if (_bargeInMonitor) {
-      if (_vadActive) return;
       if (compactVoiceSpeech(partial).length < 3) return;
       final userPart = _stripSelfEcho(partial);
       final compactUser = compactVoiceSpeech(userPart);
@@ -982,14 +988,23 @@ class VoiceLiveService extends ChangeNotifier {
         return;
       }
       if (userPart == partial && _looksLikeSelfEcho(partial)) return;
-      if (!looksLikeUserBargeIn(
-        userPart,
-        pending: _pendingBargeText.isEmpty ? null : _pendingBargeText,
-      )) {
+      final words = userPart
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .length;
+      final vadConfirmed =
+          _vadCandidate && compactUser.length >= 8 && words >= 2;
+      if (!vadConfirmed &&
+          !looksLikeUserBargeIn(
+            userPart,
+            pending: _pendingBargeText.isEmpty ? null : _pendingBargeText,
+          )) {
         _pendingBargeText = compactUser;
         return;
       }
       _pendingBargeText = '';
+      _vadCandidate = false;
       _bargeInMonitor = false;
       _interruptionDetected = true;
       _setBargeInDucked(false);
@@ -1018,7 +1033,7 @@ class VoiceLiveService extends ChangeNotifier {
       }
       return;
     }
-    if (!_vadActive) _maybeBargeInFromPartial(partial);
+    _maybeBargeInFromPartial(partial);
   }
 
   void _clearLiveHandles(AiinRealtimeStSession? stt, AsrLivePcmTap? tap) {
@@ -1058,22 +1073,51 @@ class VoiceLiveService extends ChangeNotifier {
     _autoListenTimer = null;
     _stopLevelPolling();
     if (wasBargeInMonitor) {
+      final partial = _transcript.trim();
+      final userPart = _stripSelfEcho(partial);
+      final compact = compactVoiceSpeech(userPart);
+      final echoOnly =
+          partial.isNotEmpty &&
+          userPart == partial &&
+          _looksLikeSelfEcho(partial);
+      final meaningful =
+          compact.length >= 4 && !echoOnly && !_looksLikePeerEcho(userPart);
+      if (!meaningful) {
+        _setBargeInDucked(false);
+        _vadCandidate = false;
+        try {
+          await _asr.stopRecording();
+        } on Object {
+          // Best effort — discard the monitor take.
+        } finally {
+          _micLease.release(this);
+        }
+        await _cancelLiveStt();
+        _bargeInMonitor = false;
+        _transcript = '';
+        notifyListeners();
+        if (_active && _state == VoiceTurnState.speaking) {
+          _scheduleMonitorForState();
+        } else if (_active && _state == VoiceTurnState.listening) {
+          _scheduleAutoListen();
+        }
+        return;
+      }
+      // VAD/partial thresholds missed a short real utterance ("Че-то не
+      // мохранишь"): the user stopped talking, so the STT transcript is the
+      // confirmation — promote the monitor take to a real user turn instead
+      // of dropping it.
+      debugPrint(
+        '[voice] monitor take confirmed by transcript at silence: "$partial"',
+      );
       _setBargeInDucked(false);
-      try {
-        await _asr.stopRecording();
-      } on Object {
-        // Best effort — discard the monitor take.
-      } finally {
-        _micLease.release(this);
-      }
-      await _cancelLiveStt();
+      _vadCandidate = false;
       _bargeInMonitor = false;
-      _transcript = '';
-      notifyListeners();
-      if (_active && _state == VoiceTurnState.speaking) {
-        _scheduleMonitorForState();
-      }
-      return;
+      _interruptionDetected = true;
+      _rememberInterruptedSpeech();
+      _playbackPaused = false;
+      _pausedWhileSpeaking = false;
+      _session?.interrupt();
     }
     try {
       late final AsrRecording recording;
@@ -1083,6 +1127,8 @@ class VoiceLiveService extends ChangeNotifier {
         _micLease.release(this);
       }
       final rawBytes = await _asr.readRecording(recording.path);
+      final archivedAudio = _archiveUserRecording(rawBytes);
+      _pendingArchiveAudio = archivedAudio;
       final bytes = trimWavSilence(rawBytes);
       final filename = recording.path.split(RegExp(r'[/\\]')).last;
       final total = _recordingWatch?.elapsedMilliseconds;
@@ -1107,9 +1153,11 @@ class VoiceLiveService extends ChangeNotifier {
           debugPrint('[voice] AIN STT live transcript="$text"');
           final hadInterruption = _interruptionDetected;
           if (_interruptionDetected) {
+            final interruptedNow = _interruptedSpeech?.trim() ?? '';
             final spoken = <String>[
               for (final entry in _recentSelfSpoken) entry.text,
               if (_currentSpokenText.trim().isNotEmpty) _currentSpokenText,
+              if (interruptedNow.isNotEmpty) interruptedNow,
             ];
             final stripped = stripLeadingVoiceEcho(text, spoken);
             if (stripped != text) {
@@ -1132,6 +1180,13 @@ class VoiceLiveService extends ChangeNotifier {
               }
               return;
             }
+            _pendingArchiveAudio = null;
+            _appendVoiceLog({
+              'role': 'user',
+              'text': text,
+              'audio': archivedAudio,
+              'kind': 'continuation',
+            });
             await session.continueTranscript(text);
             return;
           }
@@ -1154,6 +1209,15 @@ class VoiceLiveService extends ChangeNotifier {
             notifyListeners();
             _scheduleAutoListen();
             return;
+          }
+          if (text.trim().isNotEmpty) {
+            _pendingArchiveAudio = null;
+            _appendVoiceLog({
+              'role': 'user',
+              'text': text,
+              'audio': archivedAudio,
+              'kind': hadInterruption ? 'interruption' : 'turn',
+            });
           }
           await session.submitTranscript(text);
           return;
@@ -1284,6 +1348,140 @@ class VoiceLiveService extends ChangeNotifier {
     });
   }
 
+  String? _voiceArchiveRoot() {
+    final svc = service;
+    if (svc == null) return null;
+    final env = svc.env;
+    final cwd = env.cwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
+    final base = cwd.isEmpty ? 'generated' : '$cwd/generated';
+    final sid = (svc.sessionId ?? 'local').replaceAll(
+      RegExp(r'[^A-Za-z0-9._-]'),
+      '_',
+    );
+    return '$base/voice/$sid';
+  }
+
+  void _queueVoiceArchive(Future<void> Function() task) {
+    final previous = _archiveChain;
+    final next = (previous ?? Future<void>.value())
+        .then((_) => task())
+        .catchError((Object error) {
+          debugPrint('[voice] archive failed: $error');
+        });
+    _archiveChain = next;
+    next.whenComplete(() {
+      if (identical(_archiveChain, next)) _archiveChain = null;
+    });
+  }
+
+  String _archiveStamp(DateTime time) => time
+      .toUtc()
+      .toIso8601String()
+      .replaceAll(RegExp(r'[^0-9]'), '')
+      .substring(0, 15);
+
+  String? _archiveUserRecording(Uint8List wav) {
+    final root = _voiceArchiveRoot();
+    if (root == null || wav.isEmpty) return null;
+    final path =
+        '$root/user-${_archiveStamp(DateTime.now())}-take${++_archiveTakeCounter}.wav';
+    _queueVoiceArchive(() async {
+      final env = service?.env;
+      if (env == null) return;
+      final res = await env.writeBinaryFile(path, wav);
+      if (res.isOk) {
+        debugPrint(
+          '[voice] user recording saved path=$path bytes=${wav.length}',
+        );
+      } else {
+        debugPrint(
+          '[voice] user recording save failed $path: ${res.errorOrNull}',
+        );
+      }
+    });
+    return path;
+  }
+
+  void _appendVoiceLog(Map<String, Object?> entry) {
+    final root = _voiceArchiveRoot();
+    if (root == null) return;
+    final line =
+        '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), ...entry})}\n';
+    _queueVoiceArchive(() async {
+      final env = service?.env;
+      if (env == null) return;
+      await env.appendFile('$root/conversation.jsonl', line);
+    });
+  }
+
+  void _recordAssistantPcm(Uint8List pcm16) {
+    if (pcm16.isEmpty || _assistantAudioBytes >= 30 * 1024 * 1024) return;
+    _assistantAudioArchive.add(pcm16);
+    _assistantAudioBytes += pcm16.length;
+  }
+
+  Future<void> _flushVoiceArchive(DateTime? callStartedAt) async {
+    final root = _voiceArchiveRoot();
+    if (root == null || _assistantAudioBytes == 0) return;
+    final pending = _archiveChain;
+    if (pending != null) {
+      try {
+        await pending;
+      } on Object {
+        // Best effort.
+      }
+    }
+    final pcm = _assistantAudioArchive.takeBytes();
+    _assistantAudioBytes = 0;
+    final path =
+        '$root/assistant-${_archiveStamp(callStartedAt ?? DateTime.now())}.wav';
+    try {
+      final env = service?.env;
+      if (env == null) return;
+      final res = await env.writeBinaryFile(
+        path,
+        _wrapArchiveWav(pcm, sampleRate: 24000, channels: 1),
+      );
+      if (res.isOk) {
+        debugPrint(
+          '[voice] assistant recording saved path=$path bytes=${pcm.length}',
+        );
+      } else {
+        debugPrint(
+          '[voice] assistant recording save failed $path: ${res.errorOrNull}',
+        );
+      }
+    } on Object catch (error) {
+      debugPrint('[voice] assistant recording save failed: $error');
+    }
+  }
+
+  static Uint8List _wrapArchiveWav(
+    Uint8List pcm, {
+    required int sampleRate,
+    required int channels,
+  }) {
+    final dataBytes = pcm.length;
+    final header = ByteData(44);
+    header.setUint32(0, 0x52494646, Endian.big); // RIFF
+    header.setUint32(4, 36 + dataBytes, Endian.little);
+    header.setUint32(8, 0x57415645, Endian.big); // WAVE
+    header.setUint32(12, 0x666d7420, Endian.big); // fmt
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, channels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, sampleRate * channels * 2, Endian.little);
+    header.setUint16(32, channels * 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    header.setUint32(36, 0x64617461, Endian.big); // data
+    header.setUint32(40, dataBytes, Endian.little);
+    final out = BytesBuilder(copy: false)
+      ..add(header.buffer.asUint8List())
+      ..add(pcm);
+    return out.takeBytes();
+  }
+
   void _rememberInterruptedSpeech() {
     final speech = _assistant.trim().isNotEmpty
         ? _assistant.trim()
@@ -1292,6 +1490,16 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   String _decorateUserTranscript(String text) {
+    final pendingAudio = _pendingArchiveAudio;
+    if (pendingAudio != null && text.trim().isNotEmpty) {
+      _pendingArchiveAudio = null;
+      _appendVoiceLog({
+        'role': 'user',
+        'text': text,
+        'audio': pendingAudio,
+        'kind': _interruptedSpeech != null ? 'interruption' : 'turn',
+      });
+    }
     final interrupted = _interruptedSpeech?.trim();
     if (interrupted == null || interrupted.isEmpty) return text;
     _interruptedSpeech = null;
@@ -1301,8 +1509,10 @@ class VoiceLiveService extends ChangeNotifier {
         'Decide what the user wants: if they asked you to continue, continue '
         'the interrupted answer from the exact point where it stopped and do '
         'not repeat the beginning; if they said stop/wait/quiet, reply '
-        'exactly [[IGNORE]] and stay silent; if they changed topic, follow '
-        'the new request and drop the interrupted answer.';
+        'exactly [[IGNORE]] and stay silent; if the utterance is only noise, '
+        'a filler, or too garbled to act on, reply exactly [[IGNORE]] and '
+        'keep listening — do not ask the user to repeat it; if they changed '
+        'topic, follow the new request and drop the interrupted answer.';
   }
 
   Future<String> _handleVoiceStreamAction(String action) async {
@@ -1631,6 +1841,14 @@ class VoiceLiveService extends ChangeNotifier {
         }
         if (state == VoiceTurnState.listening) {
           if (_recording && _bargeInMonitor) {
+            if (_transcript.trim().isNotEmpty) {
+              // The agent finished while the user was (or just stopped)
+              // speaking: finish/commit the take instead of throwing the
+              // user's words away.
+              unawaited(_finishRecording());
+              notifyListeners();
+              return;
+            }
             _cancelMonitorTake();
           }
           if (_active &&
@@ -1670,6 +1888,7 @@ class VoiceLiveService extends ChangeNotifier {
         _assistant += delta;
         notifyListeners();
       case VoiceLiveSpokenEvent(:final text):
+        _appendVoiceLog({'role': 'assistant', 'text': text});
         _currentSpokenText = text;
         _recentSelfSpoken.add((text: text, at: DateTime.now()));
         if (_recentSelfSpoken.length > 8) _recentSelfSpoken.removeAt(0);
@@ -1729,6 +1948,7 @@ class VoiceLiveService extends ChangeNotifier {
     _pausedWhileSpeaking = false;
     _setBargeInDucked(false);
     _pendingBargeText = '';
+    _vadCandidate = false;
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
@@ -1770,6 +1990,7 @@ class VoiceLiveService extends ChangeNotifier {
     }
     await events?.cancel();
     await session?.dispose();
+    await _flushVoiceArchive(callStartedAt);
     if (bridge != null) await bridge.dispose();
     subagent?.dispose();
     if (service != null && subagent != null && callStartedAt != null) {
@@ -2039,11 +2260,15 @@ final class _GatewayVoiceTts
 /// back to the chunked [FaChatHost] playback on hosts without the channel
 /// (web/older builds).
 final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
-  _FlutterVoiceAudioSink({this.speed})
+  _FlutterVoiceAudioSink({this.speed, this.onPcm})
     : _player = PcmStreamPlayer(streamId: 'voice-${_nextStreamId++}');
 
   /// Live TTS speaking-rate getter (audioTts slot's `voiceSpeed`, 1.0 default).
   final double Function()? speed;
+
+  /// Receives the unwrapped PCM16 24 kHz mono payload of every TTS chunk
+  /// (used to archive the assistant side of the call for later analysis).
+  final void Function(Uint8List pcm)? onPcm;
 
   static int _nextStreamId = 0;
   final PcmStreamPlayer _player;
@@ -2121,6 +2346,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
 
   @override
   Future<void> enqueue(Uint8List pcm16) async {
+    onPcm?.call(pcmPayloadFromChunk(pcm16));
     // While paused (or flushing the pause buffer) keep chunks in Dart instead
     // of writing them into a paused native track: a full Android AudioTrack
     // buffer would block its executor and make stop/resume deadlock.

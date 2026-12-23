@@ -37,19 +37,37 @@ void main() {
   test('strips a leading echo from a mixed interruption transcript', () {
     const spoken = 'Сейчас поздороваюсь с обоими — гляну адреса и напишу.';
     expect(
-      stripLeadingVoiceEcho(
-        'Сейчас поздороваюсь с обоими подожди стоп',
-        [spoken],
-      ),
+      stripLeadingVoiceEcho('Сейчас поздороваюсь с обоими подожди стоп', [
+        spoken,
+      ]),
       'подожди стоп',
     );
+    expect(stripLeadingVoiceEcho('Сейчас поздороваюсь с обоими', [spoken]), '');
+    expect(stripLeadingVoiceEcho('Продолжай', [spoken]), 'Продолжай');
+  });
+
+  test('never chops a user prefix that is not an echo', () {
+    const spoken =
+        'Не совсем понял — кто будет слышать? Ты про то, что наш разговор '
+        'кто-то ещё слышит, или про то, что услышат что-то из того, что я сказал?';
+    const transcript = 'Да, нам не розказують про слухать мікрофон';
+    expect(stripLeadingVoiceEcho(transcript, [spoken]), transcript);
+  });
+
+  test('strips only the contiguous leading echo, keeping the rest', () {
+    const spoken = 'Сейчас пойдём от микропуском, тогда они будут слышать';
     expect(
-      stripLeadingVoiceEcho('Сейчас поздороваюсь с обоими', [spoken]),
-      '',
+      stripLeadingVoiceEcho(
+        'Сейчас пойдём от микропуском, тогда они будут слышать подожди',
+        [spoken],
+      ),
+      'подожди',
     );
     expect(
-      stripLeadingVoiceEcho('Продолжай', [spoken]),
-      'Продолжай',
+      stripLeadingVoiceEcho('Сейчас пойдём от микропуском я передумал', [
+        spoken,
+      ]),
+      'я передумал',
     );
   });
 
@@ -63,10 +81,7 @@ void main() {
       isTrue,
     );
     expect(looksLikeUserBargeIn('я хочу сказать'), isFalse);
-    expect(
-      looksLikeUserBargeIn('я хочу сказать', pending: 'яхочу'),
-      isTrue,
-    );
+    expect(looksLikeUserBargeIn('я хочу сказать', pending: 'яхочу'), isTrue);
   });
 
   test('ignores a long self-echo partial with an ASR typo', () {

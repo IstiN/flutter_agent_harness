@@ -631,3 +631,14 @@ issue: 2813
   frame) instead of 48 KB/144 KB batching, which delayed the second batch
   until phrase completion and starved the native stream player (~3 s
   stutter).
+- fix(voice): **transcript-confirmed barge-in + conversation archive** —
+  VAD no longer stops playback/peers on noise or echo by itself; it arms a
+  candidate and the live STT transcript confirms a real interruption (or a
+  paused monitor take with real text is promoted instead of discarded).
+  Echo stripping now removes only a contiguous leading echo prefix.
+  Garbled/filler interruptions get `[[IGNORE]]` instead of a clarification
+  question. Every user take is saved under
+  `generated/voice/<sessionId>/user-*.wav`, assistant TTS audio to
+  `assistant-*.wav`, and a `conversation.jsonl` transcript log is appended
+  for later analysis. AIIN TTS live holds the first ~24 KB as a jitter
+  cushion, then streams each frame immediately.

@@ -428,52 +428,59 @@ void main() {
     },
   );
 
-  test('liveChunks yields each AIIN PCM frame as its own WAV chunk', () async {
-    final connector = (Uri uri, {Map<String, String>? headers}) async {
-      return _FakeWs((ws, message) {
-        final json = jsonDecode(message) as Map<String, dynamic>;
-        if (json['type'] == 'text.done') {
-          ws.emit(Uint8List.fromList(List<int>.filled(48, 1)));
-          ws.emit(Uint8List.fromList(List<int>.filled(96, 2)));
-          ws.emit(jsonEncode({'type': 'audio.done'}));
-        }
-      });
-    };
-    final env = MemoryExecutionEnv();
-    final store = MediaModelsStore.inMemory();
-    await store.setOverride(
-      MediaSlot.audioTts,
-      const MediaSlotOverride(
-        providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
-        modelId: 'aiin/aiin_speech',
-        keyless: true,
-      ),
-    );
-    final gateway = MediaGateway(
-      env: env,
-      fallback: () => const MediaFallback(
-        providerKind: 'openai-completions',
-        baseUrl: 'https://api.aiin.by/v1',
-        modelId: 'gpt-5',
-        apiKey: '',
-      ),
-      store: store,
-      resolveKey: (_) async => 'test-key',
-      ainWsConnector: connector,
-    );
-    final chunks = await gateway
-        .speakStream(text: 'Привет', liveChunks: true)
-        .toList();
-    // The native streaming player schedules each frame back-to-back, so
-    // liveChunks yields one WAV per server frame without batching delays.
-    expect(chunks, hasLength(2));
-    for (final wav in chunks) {
-      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
-    }
-    expect(chunks[0].length, 44 + 48);
-    expect(chunks[1].length, 44 + 96);
-  });
+  test(
+    'liveChunks buffers a first jitter batch, then yields each AIIN frame',
+    () async {
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        return _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'text.done') {
+            ws.emit(Uint8List.fromList(List<int>.filled(10000, 1)));
+            ws.emit(Uint8List.fromList(List<int>.filled(10000, 2)));
+            ws.emit(Uint8List.fromList(List<int>.filled(10000, 3)));
+            ws.emit(Uint8List.fromList(List<int>.filled(4000, 4)));
+            ws.emit(Uint8List.fromList(List<int>.filled(4000, 5)));
+            ws.emit(jsonEncode({'type': 'audio.done'}));
+          }
+        });
+      };
+      final env = MemoryExecutionEnv();
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'aiin/aiin_speech',
+          keyless: true,
+        ),
+      );
+      final gateway = MediaGateway(
+        env: env,
+        fallback: () => const MediaFallback(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'gpt-5',
+          apiKey: '',
+        ),
+        store: store,
+        resolveKey: (_) async => 'test-key',
+        ainWsConnector: connector,
+      );
+      final chunks = await gateway
+          .speakStream(text: 'Привет', liveChunks: true)
+          .toList();
+      // First three frames (30 000 bytes) clear the 24 KB jitter batch;
+      // the remaining frames are yielded immediately as their own WAVs.
+      expect(chunks, hasLength(3));
+      for (final wav in chunks) {
+        expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      }
+      expect(chunks[0].length, 44 + 30000);
+      expect(chunks[1].length, 44 + 4000);
+      expect(chunks[2].length, 44 + 4000);
+    },
+  );
 
   test(
     'AIIN live ST session streams PCM while recording and commits',

@@ -407,19 +407,43 @@ final class MediaGateway {
           '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
           'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
         );
-        // Yield each server PCM frame (~8 KB = 0.17 s) immediately: the
-        // live voice path plays through the native streaming player
-        // (`fah/stream_audio`), which schedules small buffers back-to-back.
-        // Coalescing into 144 KB batches delayed the second batch until the
-        // whole phrase finished and starved the player (~3 s stutter).
+        // Native streaming playback wants small frames: holding the first
+        // three (~0.5 s) gives the player a jitter cushion against the
+        // server's slow first frames, then every ~8 KB frame is yielded
+        // immediately instead of waiting for a 144 KB batch (which starved
+        // the player for seconds while the phrase was still synthesizing).
+        const firstBatchBytes = 24 * 1024;
+        final firstBatch = BytesBuilder(copy: false);
         var chunks = 0;
         await for (final pcm in _ainTtsSessionFor(
           endpoint,
         ).synthesize(trimmed, voice: usedVoice)) {
           frames++;
           pcmBytes += pcm.length;
+          if (chunks == 0 && firstBatch.length + pcm.length < firstBatchBytes) {
+            firstBatch.add(pcm);
+            continue;
+          }
+          if (chunks == 0) {
+            final batch = <int>[...firstBatch.takeBytes(), ...pcm];
+            chunks++;
+            yield _wrapPcmInWav(
+              Uint8List.fromList(batch),
+              sampleRate: 24000,
+              channels: 1,
+            );
+            continue;
+          }
           chunks++;
           yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
+        }
+        if (chunks == 0 && firstBatch.isNotEmpty) {
+          chunks++;
+          yield _wrapPcmInWav(
+            firstBatch.takeBytes(),
+            sampleRate: 24000,
+            channels: 1,
+          );
         }
         if (chunks == 0) {
           throw StateError('AIIN TTS returned no audio');
