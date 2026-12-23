@@ -122,6 +122,17 @@ void main() {
         .toList();
     expect(names.where((name) => name.startsWith('user-')).length, 1);
     expect(names, contains('conversation.jsonl'));
+    expect(names, contains('events.jsonl'));
+    final events = await env.readBinaryFile('$dir/events.jsonl');
+    final eventTypes = utf8
+        .decode(events.valueOrNull ?? Uint8List(0))
+        .trim()
+        .split('\n')
+        .map((line) => (jsonDecode(line) as Map<String, dynamic>)['event'])
+        .toList();
+    expect(eventTypes, contains('session_start'));
+    expect(eventTypes, contains('state'));
+    expect(eventTypes, contains('session_stop'));
     final log = await env.readBinaryFile('$dir/conversation.jsonl');
     final lines = utf8
         .decode(log.valueOrNull ?? Uint8List(0))

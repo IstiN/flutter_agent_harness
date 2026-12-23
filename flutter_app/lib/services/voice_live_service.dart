@@ -440,6 +440,7 @@ class VoiceLiveService extends ChangeNotifier {
                   1.0;
             },
             onPcm: _recordAssistantPcm,
+            onEvent: _archiveVoiceEvent,
           )
         : null;
     _flutterSink = flutterSink;
@@ -449,7 +450,11 @@ class VoiceLiveService extends ChangeNotifier {
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts:
           _ttsOverride ??
-          _GatewayVoiceTts(service!, wholeTextStreaming: streamingTts),
+          _GatewayVoiceTts(
+            service!,
+            wholeTextStreaming: streamingTts,
+            onEvent: _archiveVoiceEvent,
+          ),
       chat: chat,
       config: VoiceLiveConfig(
         language: _effectiveVoiceLanguage(sessionVoice, ttsSlot),
@@ -469,6 +474,12 @@ class VoiceLiveService extends ChangeNotifier {
     _active = true;
     if (!_room.contains(this)) _room.add(this);
     _callStartedAt = DateTime.now();
+    _archiveVoiceEvent('session_start', {
+      'model': model?.id,
+      'provider': model?.provider,
+      'streamingTts': streamingTts,
+      'sessionId': service?.sessionId,
+    });
     _callTimer?.cancel();
     _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_active) notifyListeners();
@@ -827,9 +838,11 @@ class VoiceLiveService extends ChangeNotifier {
     final rms = pcm16Rms(pcm);
     if (rms > _micRmsPeak) _micRmsPeak = rms;
     if (_micRmsWatch.elapsedMilliseconds >= 2000) {
-      debugPrint(
-        '[voice] mic stream rms_peak=${_micRmsPeak.toStringAsFixed(3)}',
-      );
+      final peak = _micRmsPeak;
+      debugPrint('[voice] mic stream rms_peak=${peak.toStringAsFixed(3)}');
+      _archiveVoiceEvent('mic_rms_peak', {
+        'rms': double.parse(peak.toStringAsFixed(3)),
+      });
       _micRmsWatch.reset();
       _micRmsPeak = 0;
     }
@@ -920,6 +933,11 @@ class VoiceLiveService extends ChangeNotifier {
         'p=${probability.toStringAsFixed(2)} rms=${volume.toStringAsFixed(3)}; '
         'awaiting transcript',
       );
+      _archiveVoiceEvent('vad_candidate', {
+        'p': probability,
+        'rms': volume,
+        'mode': 'peer',
+      });
       _vadDetector.reset();
       _vadBytes.clear();
       _vadQueue.clear();
@@ -933,6 +951,11 @@ class VoiceLiveService extends ChangeNotifier {
       '[voice] VAD speech candidate p=${probability.toStringAsFixed(2)} '
       'rms=${volume.toStringAsFixed(3)}; awaiting transcript',
     );
+    _archiveVoiceEvent('vad_candidate', {
+      'p': probability,
+      'rms': volume,
+      'mode': 'self',
+    });
     _vadDetector.reset();
     _vadQueue.clear();
     _vadBytes.clear();
@@ -979,6 +1002,14 @@ class VoiceLiveService extends ChangeNotifier {
     _transcript = partial;
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
+    if (_bargeInMonitor || _continuationMonitor) {
+      _archiveVoiceEvent('stt_partial', {
+        'text': partial,
+        'bargeIn': _bargeInMonitor,
+        'continuation': _continuationMonitor,
+        'vadCandidate': _vadCandidate,
+      });
+    }
     if (_bargeInMonitor) {
       if (compactVoiceSpeech(partial).length < 3) return;
       final userPart = _stripSelfEcho(partial);
@@ -1012,6 +1043,12 @@ class VoiceLiveService extends ChangeNotifier {
         '[voice] user barge-in during speech; stopping playback and '
         'recording the utterance',
       );
+      _archiveVoiceEvent('barge_in', {
+        'source': vadConfirmed ? 'stt+vad' : 'stt',
+        'partial': partial,
+        'userPart': userPart,
+        'vadCandidate': _vadCandidate,
+      });
       _rememberInterruptedSpeech();
       _playbackPaused = false;
       _pausedWhileSpeaking = false;
@@ -1029,6 +1066,10 @@ class VoiceLiveService extends ChangeNotifier {
         debugPrint(
           '[voice] user continues while thinking; cancelling previous request',
         );
+        _archiveVoiceEvent('continuation', {
+          'partial': partial,
+          'userPart': userPart,
+        });
         _session?.interrupt();
       }
       return;
@@ -1083,6 +1124,12 @@ class VoiceLiveService extends ChangeNotifier {
       final meaningful =
           compact.length >= 4 && !echoOnly && !_looksLikePeerEcho(userPart);
       if (!meaningful) {
+        _archiveVoiceEvent('monitor_discarded', {
+          'transcript': partial,
+          'stripped': userPart,
+          'echoOnly': echoOnly,
+          'compactLen': compact.length,
+        });
         _setBargeInDucked(false);
         _vadCandidate = false;
         try {
@@ -1110,6 +1157,10 @@ class VoiceLiveService extends ChangeNotifier {
       debugPrint(
         '[voice] monitor take confirmed by transcript at silence: "$partial"',
       );
+      _archiveVoiceEvent('monitor_promoted', {
+        'transcript': partial,
+        'stripped': userPart,
+      });
       _setBargeInDucked(false);
       _vadCandidate = false;
       _bargeInMonitor = false;
@@ -1151,6 +1202,11 @@ class VoiceLiveService extends ChangeNotifier {
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
+          _archiveVoiceEvent('stt_final', {
+            'raw': text,
+            'hadInterruption': _interruptionDetected,
+            'continuation': wasContinuationMonitor,
+          });
           final hadInterruption = _interruptionDetected;
           if (_interruptionDetected) {
             final interruptedNow = _interruptedSpeech?.trim() ?? '';
@@ -1165,6 +1221,10 @@ class VoiceLiveService extends ChangeNotifier {
                 '[voice] interruption transcript echo-stripped: '
                 '"$text" -> "$stripped"',
               );
+              _archiveVoiceEvent('echo_stripped', {
+                'raw': text,
+                'stripped': stripped,
+              });
             }
             text = stripped;
             _interruptionDetected = false;
@@ -1414,6 +1474,18 @@ class VoiceLiveService extends ChangeNotifier {
     });
   }
 
+  void _archiveVoiceEvent(String type, [Map<String, Object?> data = const {}]) {
+    final root = _voiceArchiveRoot();
+    if (root == null) return;
+    final line =
+        '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), 'event': type, ...data})}\n';
+    _queueVoiceArchive(() async {
+      final env = service?.env;
+      if (env == null) return;
+      await env.appendFile('$root/events.jsonl', line);
+    });
+  }
+
   void _recordAssistantPcm(Uint8List pcm16) {
     if (pcm16.isEmpty || _assistantAudioBytes >= 30 * 1024 * 1024) return;
     _assistantAudioArchive.add(pcm16);
@@ -1421,8 +1493,6 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _flushVoiceArchive(DateTime? callStartedAt) async {
-    final root = _voiceArchiveRoot();
-    if (root == null || _assistantAudioBytes == 0) return;
     final pending = _archiveChain;
     if (pending != null) {
       try {
@@ -1431,6 +1501,8 @@ class VoiceLiveService extends ChangeNotifier {
         // Best effort.
       }
     }
+    final root = _voiceArchiveRoot();
+    if (root == null || _assistantAudioBytes == 0) return;
     final pcm = _assistantAudioArchive.takeBytes();
     _assistantAudioBytes = 0;
     final path =
@@ -1826,6 +1898,7 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveStateEvent(:final state):
         _monitorTimer?.cancel();
         _monitorTimer = null;
+        if (_state != state) _archiveVoiceEvent('state', {'state': state.name});
         _state = state;
         if (state != VoiceTurnState.speaking) _currentSpokenText = '';
         if (state == VoiceTurnState.speaking) {
@@ -1903,6 +1976,7 @@ class VoiceLiveService extends ChangeNotifier {
         unawaited(stop());
       case VoiceLiveErrorEvent(:final message):
         debugPrint('[voice] error $message');
+        _archiveVoiceEvent('error', {'message': message});
         if (_pendingAudioBytes != null && !_audioFallbackAttempted) {
           // The voice routing model rejected the raw audio (e.g. a text-only
           // endpoint such as meta/muse-ember-1.1): retry the SAME turn via
@@ -1941,6 +2015,13 @@ class VoiceLiveService extends ChangeNotifier {
     _callTimer = null;
     final callStartedAt = _callStartedAt;
     _callStartedAt = null;
+    _archiveVoiceEvent('session_stop', {
+      'durationMs': callStartedAt == null
+          ? null
+          : DateTime.now().difference(callStartedAt).inMilliseconds,
+      'wasRecording': wasRecording,
+      'wasSpeaking': _state == VoiceTurnState.speaking,
+    });
     _pendingAudioBytes = null;
     _pendingAudioFilename = null;
     _micRequest++;
@@ -2199,9 +2280,14 @@ final class _GatewayVoiceStt implements VoiceSttClient {
 /// TTS client over the existing `audioTts` media gateway.
 final class _GatewayVoiceTts
     implements VoiceTtsClient, VoiceStreamingTtsClient, VoiceTtsLifecycle {
-  _GatewayVoiceTts(this.service, {this.wholeTextStreaming = false});
+  _GatewayVoiceTts(
+    this.service, {
+    this.wholeTextStreaming = false,
+    this.onEvent,
+  });
 
   final AgentService service;
+  final void Function(String, [Map<String, Object?>])? onEvent;
 
   /// True when the `audioTts` slot uses the AIIN streaming WebSocket: one
   /// request must carry the whole assistant turn text (no sentence splits).
@@ -2243,6 +2329,11 @@ final class _GatewayVoiceTts
           '[voice] tts first audio ms=${watch.elapsedMilliseconds} '
           'bytes=${chunk.length}',
         );
+        onEvent?.call('tts_first_audio', {
+          'ms': watch.elapsedMilliseconds,
+          'bytes': chunk.length,
+          'chars': text.length,
+        });
       }
       chunks++;
       bytes += chunk.length;
@@ -2252,6 +2343,12 @@ final class _GatewayVoiceTts
       '[voice] tts stream done ms=${watch.elapsedMilliseconds} '
       'chunks=$chunks bytes=$bytes',
     );
+    onEvent?.call('tts_stream_done', {
+      'ms': watch.elapsedMilliseconds,
+      'chunks': chunks,
+      'bytes': bytes,
+      'chars': text.length,
+    });
   }
 }
 
@@ -2260,7 +2357,7 @@ final class _GatewayVoiceTts
 /// back to the chunked [FaChatHost] playback on hosts without the channel
 /// (web/older builds).
 final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
-  _FlutterVoiceAudioSink({this.speed, this.onPcm})
+  _FlutterVoiceAudioSink({this.speed, this.onPcm, this.onEvent})
     : _player = PcmStreamPlayer(streamId: 'voice-${_nextStreamId++}');
 
   /// Live TTS speaking-rate getter (audioTts slot's `voiceSpeed`, 1.0 default).
@@ -2269,6 +2366,10 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   /// Receives the unwrapped PCM16 24 kHz mono payload of every TTS chunk
   /// (used to archive the assistant side of the call for later analysis).
   final void Function(Uint8List pcm)? onPcm;
+
+  /// Diagnostics callback backed by the call archive's `events.jsonl`.
+  final void Function(String, [Map<String, Object?>])? onEvent;
+  bool _firstPushLogged = false;
 
   static int _nextStreamId = 0;
   final PcmStreamPlayer _player;
@@ -2295,6 +2396,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
           '[voice] stream audio start speed=${rate.toStringAsFixed(1)} '
           'volume=${_volume.toStringAsFixed(2)}',
         );
+        onEvent?.call('stream_audio_start', {'speed': rate, 'volume': _volume});
       } else if (_appliedSpeed != rate) {
         await _player.setSpeed(rate);
         _appliedSpeed = rate;
@@ -2306,6 +2408,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
       return false;
     } on Object catch (error) {
       _nativeUnavailable = true;
+      onEvent?.call('stream_audio_failed', {'error': '$error'});
       debugPrint('[voice] stream audio start failed ($error); using chunks');
       return false;
     }
@@ -2320,6 +2423,13 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
         // (headers played as samples are a click at every boundary).
         final pcm = pcmPayloadFromChunk(pcm16);
         await _player.push(pcm);
+        if (!_firstPushLogged) {
+          _firstPushLogged = true;
+          onEvent?.call('stream_audio_first_push', {
+            'bytes': pcm.length,
+            'speed': rate,
+          });
+        }
         debugPrint(
           '[voice] stream push bytes=${pcm.length} '
           'speed=${rate.toStringAsFixed(1)}',

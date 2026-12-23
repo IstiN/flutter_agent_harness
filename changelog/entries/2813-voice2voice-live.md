@@ -642,3 +642,10 @@ issue: 2813
   `assistant-*.wav`, and a `conversation.jsonl` transcript log is appended
   for later analysis. AIIN TTS live holds the first ~24 KB as a jitter
   cushion, then streams each frame immediately.
+- feat(voice): **archived diagnostics** — alongside `conversation.jsonl`
+  and the WAV takes, the call archive now writes `events.jsonl`
+  (`session_start/stop`, state changes, `mic_rms_peak`, VAD candidates,
+  `stt_partial/final`, `echo_stripped`, `barge_in`, `monitor_promoted/
+  discarded`, TTS first-audio/stream-done timings, stream-audio start/first
+  push, errors) so a past conversation can be diagnosed without the
+  transient console log.
