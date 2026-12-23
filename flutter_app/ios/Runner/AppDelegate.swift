@@ -2527,6 +2527,7 @@ private final class StreamAudioEnginePlayer {
   private var pending = 0
   private var generation = 0
   private var paused = false
+  private var volume: Float = 1.0
   private var drainResults: [FlutterResult] = []
 
   func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
@@ -2552,6 +2553,7 @@ private final class StreamAudioEnginePlayer {
     engine.connect(player, to: varispeed, format: format)
     engine.connect(varispeed, to: engine.mainMixerNode, format: format)
     varispeed.rate = Float(max(0.5, min(2.0, speed)))
+    player.volume = volume
     engine.prepare()
     try engine.start()
     player.play()
@@ -2609,6 +2611,11 @@ private final class StreamAudioEnginePlayer {
 
   func setSpeed(_ speed: Double) {
     varispeed?.rate = Float(max(0.5, min(2.0, speed)))
+  }
+
+  func setVolume(_ value: Double) {
+    volume = Float(max(0.0, min(1.0, value)))
+    player?.volume = volume
   }
 
   func pause() {
@@ -2678,6 +2685,10 @@ private final class StreamAudioHub {
     players[streamId]?.setSpeed(speed)
   }
 
+  func setVolume(streamId: String, volume: Double) {
+    players[streamId]?.setVolume(volume)
+  }
+
   func pause(streamId: String) {
     players[streamId]?.pause()
   }
@@ -2736,6 +2747,12 @@ private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
       let args = call.arguments as? [String: Any] ?? [:]
       let streamId = args["streamId"] as? String ?? "default"
       audio.drain(streamId: streamId, result)
+    case "setVolume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      let volume = (args["volume"] as? NSNumber)?.doubleValue ?? 1.0
+      audio.setVolume(streamId: streamId, volume: volume)
+      result(nil)
     case "setSpeed":
       let args = call.arguments as? [String: Any] ?? [:]
       let streamId = args["streamId"] as? String ?? "default"

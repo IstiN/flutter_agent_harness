@@ -75,56 +75,62 @@ String stripLeadingVoiceEcho(
   String transcript,
   Iterable<String> spokenTexts,
 ) {
-  final spoken = spokenTexts
-      .map((text) => compactVoiceSpeech(text))
-      .where((text) => text.length >= 2)
-      .toList(growable: false);
-  if (spoken.isEmpty) return transcript;
-  final original = transcript
+  final words = transcript
       .trim()
       .split(RegExp(r'\s+'))
       .where((word) => word.isNotEmpty)
       .toList(growable: false);
-  if (original.isEmpty) return '';
-  final a = original.map(compactVoiceSpeech).join();
-  if (a.isEmpty) return '';
-  var bestEchoChars = 0;
-  for (final line in spoken) {
-    final limit = a.length + 12 < line.length ? a.length + 12 : line.length;
-    final b = line.substring(0, limit);
-    var prev = List<int>.generate(b.length + 1, (j) => j);
-    var bestForLine = 0;
-    for (var i = 1; i <= a.length; i++) {
-      final cur = List<int>.filled(b.length + 1, 0);
-      cur[0] = i;
-      var rowMin = i;
-      for (var j = 1; j <= b.length; j++) {
-        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
-        final del = prev[j] + 1;
-        final ins = cur[j - 1] + 1;
-        final sub = prev[j - 1] + cost;
-        var v = del < ins ? del : ins;
-        if (sub < v) v = sub;
-        cur[j] = v;
-        if (v < rowMin) rowMin = v;
+  if (words.isEmpty) return '';
+  final spoken = spokenTexts
+      .map(
+        (text) => normalizeVoiceSpeech(
+          text,
+        ).split(' ').where((word) => word.isNotEmpty).toList(growable: false),
+      )
+      .where((tokens) => tokens.isNotEmpty)
+      .toList(growable: false);
+  if (spoken.isEmpty) return transcript;
+  var bestRemainder = transcript;
+  for (final tokens in spoken) {
+    var spokenPos = 0;
+    var lastMatch = -1;
+    for (var i = 0; i < words.length; i++) {
+      final word = compactVoiceSpeech(words[i]);
+      if (word.isEmpty) continue;
+      final limit = spokenPos + 8 < tokens.length
+          ? spokenPos + 8
+          : tokens.length;
+      for (var j = spokenPos; j < limit; j++) {
+        var matched = _echoWordMatches(word, tokens[j]);
+        var nextPos = j + 1;
+        if (!matched && j + 1 < tokens.length) {
+          matched = _echoWordMatches(word, tokens[j] + tokens[j + 1]);
+          if (matched) nextPos = j + 2;
+        }
+        if (matched) {
+          spokenPos = nextPos;
+          lastMatch = i;
+          break;
+        }
       }
-      final threshold = i < 8 ? 1 : (i ~/ 40 > 2 ? i ~/ 40 : 2);
-      if (rowMin <= threshold && i > bestForLine) bestForLine = i;
-      prev = cur;
     }
-    if (bestForLine > bestEchoChars) bestEchoChars = bestForLine;
+    final remainder = lastMatch + 1 < words.length
+        ? words.sublist(lastMatch + 1).join(' ').trim()
+        : '';
+    if (remainder.isEmpty) return '';
+    if (remainder.length < bestRemainder.length) bestRemainder = remainder;
   }
-  if (bestEchoChars < 2) return transcript;
-  var consumed = 0;
-  var removeWords = 0;
-  for (var i = 0; i < original.length; i++) {
-    consumed += compactVoiceSpeech(original[i]).length;
-    if (consumed <= bestEchoChars) {
-      removeWords = i + 1;
-    } else {
-      break;
-    }
+  return bestRemainder;
+}
+
+bool _echoWordMatches(String word, String spokenToken) {
+  if (word.isEmpty || spokenToken.isEmpty) return false;
+  if (word == spokenToken) return true;
+  if (word.length < 2 || spokenToken.length < 2) return false;
+  if (word.length >= 3 &&
+      spokenToken.length >= 3 &&
+      (word.startsWith(spokenToken) || spokenToken.startsWith(word))) {
+    return true;
   }
-  if (removeWords == 0) return transcript;
-  return original.skip(removeWords).join(' ').trim();
+  return voiceSpeechSimilarity(word, spokenToken) >= 0.6;
 }

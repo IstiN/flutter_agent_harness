@@ -155,6 +155,7 @@ class VoiceLiveService extends ChangeNotifier {
   bool _continuationMonitor = false;
   bool _continuationInterrupted = false;
   bool _interruptionDetected = false;
+  bool _monitorDucked = false;
   final List<({String text, DateTime at})> _recentSelfSpoken = [];
 
   /// Active voice-room services in this process (each live call registers).
@@ -613,7 +614,14 @@ class VoiceLiveService extends ChangeNotifier {
     return stripLeadingVoiceEcho(text, spoken);
   }
 
+  void _setBargeInDucked(bool ducked) {
+    if (_monitorDucked == ducked) return;
+    _monitorDucked = ducked;
+    unawaited(_flutterSink?.setDucked(ducked) ?? Future<void>.value());
+  }
+
   void _cancelMonitorTake() {
+    _setBargeInDucked(false);
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
@@ -725,6 +733,7 @@ class VoiceLiveService extends ChangeNotifier {
       _turnGeneration++;
       _recording = true;
       _bargeInMonitor = bargeIn;
+      if (bargeIn) _setBargeInDucked(true);
       _continuationMonitor = continuation;
       _continuationInterrupted = false;
       _interruptionDetected = false;
@@ -791,11 +800,15 @@ class VoiceLiveService extends ChangeNotifier {
       if (userPart == partial && _looksLikeSelfEcho(partial)) return;
       _bargeInMonitor = false;
       _interruptionDetected = true;
+      _setBargeInDucked(false);
       debugPrint(
-        '[voice] user barge-in during speech; keeping audio stream and '
+        '[voice] user barge-in during speech; stopping playback and '
         'recording the utterance',
       );
       _rememberInterruptedSpeech();
+      _playbackPaused = false;
+      _pausedWhileSpeaking = false;
+      _session?.interrupt();
       return;
     }
     if (_continuationMonitor) {
@@ -853,6 +866,7 @@ class VoiceLiveService extends ChangeNotifier {
     _autoListenTimer = null;
     _stopLevelPolling();
     if (wasBargeInMonitor) {
+      _setBargeInDucked(false);
       try {
         await _asr.stopRecording();
       } on Object {
@@ -1093,19 +1107,14 @@ class VoiceLiveService extends ChangeNotifier {
     final interrupted = _interruptedSpeech?.trim();
     if (interrupted == null || interrupted.isEmpty) return text;
     _interruptedSpeech = null;
-    return '[voice interruption] The user interrupted you while you were '
-        'saying:\n"$interrupted"\n\n'
+    return '[voice interruption] Your previous speech was interrupted by the '
+        'user while you were saying:\n"$interrupted"\n\n'
         '[user utterance]\n$text\n\n'
-        'Your audio stream was NOT stopped automatically and keeps playing. '
-        'Decide what the user wants: if they asked you to continue, reply '
-        'exactly [[IGNORE]] so the current playback continues (or call '
-        'voice_stream action "resume" if playback is paused) and do not '
-        'repeat the beginning; if they said stop/wait/quiet, call '
-        'voice_stream action "stop" (when available) and reply exactly '
-        '[[IGNORE]] to stay silent; if they changed topic or asked something '
-        'new, start your reply with /break followed by the new speakable '
-        'answer to replace the current audio, and drop the interrupted '
-        'answer.';
+        'Decide what the user wants: if they asked you to continue, continue '
+        'the interrupted answer from the exact point where it stopped and do '
+        'not repeat the beginning; if they said stop/wait/quiet, reply '
+        'exactly [[IGNORE]] and stay silent; if they changed topic, follow '
+        'the new request and drop the interrupted answer.';
   }
 
   Future<String> _handleVoiceStreamAction(String action) async {
@@ -1327,6 +1336,7 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _cancelTakeForAssistantSpeech() {
+    _setBargeInDucked(false);
     _micRequest++;
     _bargeInMonitor = false;
     _continuationMonitor = false;
@@ -1511,6 +1521,7 @@ class VoiceLiveService extends ChangeNotifier {
     _micRequest++;
     _playbackPaused = false;
     _pausedWhileSpeaking = false;
+    _setBargeInDucked(false);
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
@@ -1827,6 +1838,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   final PcmStreamPlayer _player;
   var _nativeUnavailable = false;
   double? _appliedSpeed;
+  double _volume = 1.0;
   Future<void> _legacyChain = Future<void>.value();
   var _paused = false;
   Completer<void>? _resumeCompleter;
@@ -1842,8 +1854,10 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
       if (!_player.isStarted) {
         await _player.start(sampleRate: 24000, channels: 1, speed: rate);
         _appliedSpeed = rate;
+        if (_volume != 1.0) await _player.setVolume(_volume);
         debugPrint(
-          '[voice] stream audio start speed=${rate.toStringAsFixed(1)}',
+          '[voice] stream audio start speed=${rate.toStringAsFixed(1)} '
+          'volume=${_volume.toStringAsFixed(2)}',
         );
       } else if (_appliedSpeed != rate) {
         await _player.setSpeed(rate);
@@ -1904,6 +1918,22 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
       return;
     }
     await _pushNative(pcm16);
+  }
+
+  /// Lowers the live output gain while the barge-in monitor listens, so the
+  /// microphone/STT can hear the user over this agent's own TTS echo.
+  Future<void> setDucked(bool ducked) async {
+    final next = ducked ? 0.35 : 1.0;
+    if (_volume == next) return;
+    _volume = next;
+    if (!_nativeUnavailable && _player.isStarted) {
+      try {
+        await _player.setVolume(_volume);
+      } on Object {
+        // Best effort — the legacy chunk path has no gain control.
+      }
+    }
+    debugPrint('[voice] stream volume=${_volume.toStringAsFixed(2)}');
   }
 
   /// Pauses this agent's audio output; new chunks stay buffered in Dart.

@@ -23,6 +23,7 @@ private class StreamAudioPlayer {
     @Volatile private var started = false
     @Volatile private var totalFrames = 0L
     @Volatile private var speed = 1.0f
+    @Volatile private var volume = 1.0f
     private val pendingDrains = mutableListOf<Pair<Long, MethodChannel.Result>>()
     private var pollScheduled = false
 
@@ -106,6 +107,7 @@ private class StreamAudioPlayer {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 this.speed = maxOf(0.5, minOf(2.0, speed)).toFloat()
+                newTrack.setVolume(volume)
                 newTrack.play()
                 applySpeed(newTrack)
                 track = newTrack
@@ -169,6 +171,18 @@ private class StreamAudioPlayer {
         speed = maxOf(0.5, minOf(2.0, value)).toFloat()
         executor.execute {
             track?.let { applySpeed(it) }
+            main.post { result.success(null) }
+        }
+    }
+
+    fun setVolume(value: Double, result: MethodChannel.Result) {
+        volume = maxOf(0.0, minOf(1.0, value)).toFloat()
+        executor.execute {
+            try {
+                track?.setVolume(volume)
+            } catch (_: Exception) {
+                // Best effort.
+            }
             main.post { result.success(null) }
         }
     }
@@ -244,6 +258,10 @@ fun registerStreamAudioChannel(messenger: BinaryMessenger) {
                 }
             }
             "drain" -> player(streamId).drain(result)
+            "setVolume" -> player(streamId).setVolume(
+                call.argument<Double>("volume") ?: 1.0,
+                result,
+            )
             "setSpeed" -> player(streamId).setSpeed(
                 call.argument<Double>("speed") ?: 1.0,
                 result,

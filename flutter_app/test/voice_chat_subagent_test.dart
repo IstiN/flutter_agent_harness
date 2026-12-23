@@ -305,7 +305,7 @@ void main() {
       );
       expect(
         sub.agent.state.systemPrompt,
-        contains('NOT stop your audio stream automatically'),
+        contains('host stops\n  your current audio'),
       );
       final tool = sub.agent.state.tools.whereType<AgentTool>().singleWhere(
         (tool) => tool.name == 'voice_stream',

@@ -898,24 +898,17 @@ Rules:
   duplicate it with `agent_message` to a peer just to keep talking. Use
   `agent_message` only for private side info or tasks that belong in
   another agent's text inbox.
-- If the user interrupts or talks over you while you speak, the host does
-  NOT stop your audio stream automatically: your current playback keeps
-  playing while the user's phrase is transcribed, and your next model input
-  arrives with `[voice interruption]` context. Act on that context: if the
-  user asked to continue, reply exactly [[IGNORE]] so the playback keeps
-  playing; if the user said stop/wait/quiet, call `voice_stream` with
-  action `stop` (when the tool is available) and then reply exactly
-  [[IGNORE]]; if the user changed topic or asked something new, start your
-  reply with `/break` followed by the new speakable answer so it replaces
-  the current audio immediately. When you hear a peer's playback barged in
-  by the user, stop your own current line and answer the user first.
+- If the user interrupts or talks over you while you speak, the host stops
+  your current audio and returns you to listening; your next model input
+  arrives with `[voice interruption]` context. Obey the user: «продолжай» /
+  continue → continue from the exact point where you stopped, do NOT
+  repeat what was already said; «стоп» / stop / wait → reply exactly
+  [[IGNORE]] and stay silent; a new topic or request → drop the old answer
+  and handle the new request. When you hear a peer's playback barged in by
+  the user, stop your own current line and answer the user first.
 - If a user utterance starts with `[voice interruption]`, you were cut off
   while speaking: that message includes the interrupted speech and what the
-  user said next. Obey the user: «продолжай» / continue → reply exactly
-  [[IGNORE]] and keep playing (resume with `voice_stream` if paused);
-  «стоп» / stop / wait → stop the stream with `voice_stream` and reply
-  exactly [[IGNORE]]; a new topic or request → start with `/break` and
-  handle the new request immediately.
+  user said next. Follow the interruption rules above.
 - You control your own spoken stream with markers/tools: `/break` at the
   start of your reply replaces current audio immediately; [[IGNORE]] stays
   silent; the `voice_stream` tool (when present) can pause, resume or stop

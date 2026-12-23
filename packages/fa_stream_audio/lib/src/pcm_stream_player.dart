@@ -122,6 +122,15 @@ class PcmStreamPlayer {
     await _invoke('stop', {'streamId': streamId});
   }
 
+  /// Sets the output gain (0.0–1.0); used to duck TTS while the barge-in
+  /// monitor listens for the user's voice.
+  Future<void> setVolume(double volume) async {
+    await _invoke('setVolume', {
+      'volume': volume.clamp(0.0, 1.0),
+      'streamId': streamId,
+    });
+  }
+
   /// Updates the live playback rate (0.5–2.0×).
   Future<void> setSpeed(double speed) async {
     await _invoke('setSpeed', {

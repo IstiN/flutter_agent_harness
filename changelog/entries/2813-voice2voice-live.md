@@ -596,3 +596,14 @@ issue: 2813
   when the mic lease is momentarily still held. This fixes both the false
   self-interruptions and the miss of a real user interruption mixed with
   the agent's own echo.
+- fix(voice): **real barge-in stops playback + echo-tolerant transcript
+  alignment + TTS ducking** — pure self-echo partials (including long
+  sentences with ASR substitutions like `ICB-база` vs `ai_kb` and
+  `Айкби` vs `ai_kb`) are now fully recognized as echo by word-aligned
+  matching in `stripLeadingVoiceEcho`; mixed echo+user transcripts yield
+  the user's remainder (`стоп подожди`). A detected user barge-in stops
+  the agent's current playback again so the microphone/STT can hear the
+  user instead of only the agent's own voice. While the barge-in monitor
+  listens during speech, TTS playback is ducked to 35% via new
+  `PcmStreamPlayer.setVolume` (macOS/iOS `AVAudioPlayerNode.volume`,
+  Android `AudioTrack.setVolume`); volume restores on barge-in/stop.

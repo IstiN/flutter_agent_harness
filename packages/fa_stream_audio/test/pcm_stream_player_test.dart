@@ -59,6 +59,16 @@ void main() {
     expect((calls[6].arguments as Map)['streamId'], 'default');
   });
 
+  test('setVolume reaches the native channel with the stream id', () async {
+    final player = PcmStreamPlayer(channel: channel, streamId: 'voice-v');
+    await player.start();
+    await player.setVolume(0.35);
+    expect(calls.map((c) => c.method).toList(), ['start', 'setVolume']);
+    final args = calls.last.arguments as Map;
+    expect(args['streamId'], 'voice-v');
+    expect(args['volume'], 0.35);
+  });
+
   test('separate players send independent stream ids', () async {
     final a = PcmStreamPlayer(channel: channel, streamId: 'voice-a');
     final b = PcmStreamPlayer(channel: channel, streamId: 'voice-b');
