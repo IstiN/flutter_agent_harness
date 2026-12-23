@@ -1525,6 +1525,8 @@ private final class StreamAudioEnginePlayer {
   private var paused = false
   private var volume: Float = 1.0
   private var drainResults: [FlutterResult] = []
+  private var pendingPcm = Data()
+  private let minBufferBytes = 24 * 1024
 
   func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
     stop()
@@ -1562,6 +1564,21 @@ private final class StreamAudioEnginePlayer {
   }
 
   func push(_ data: Data) {
+    guard player != nil, format != nil else { return }
+    pendingPcm.append(data)
+    // Coalesce the ~8 KB frames from the TTS websocket into ~0.5 s buffers
+    // before scheduling: scheduling hundreds of tiny buffers on
+    // AVAudioPlayerNode (and dispatching a completion per buffer) sounded
+    // choppy. The first Dart jitter batch is already 24 KB, so the first
+    // scheduled buffer still fires immediately.
+    while pendingPcm.count >= minBufferBytes {
+      let chunk = Data(pendingPcm.prefix(minBufferBytes))
+      pendingPcm.removeFirst(minBufferBytes)
+      scheduleChunk(chunk)
+    }
+  }
+
+  private func scheduleChunk(_ data: Data) {
     guard let player = player, let format = format else { return }
     let frameCount = data.count / 2
     guard frameCount > 0,
@@ -1595,7 +1612,15 @@ private final class StreamAudioEnginePlayer {
     if !paused && (!player.isPlaying || pending <= 1) { player.play() }
   }
 
+  private func flushPendingPcm() {
+    if pendingPcm.isEmpty { return }
+    let remainder = Data(pendingPcm)
+    pendingPcm.removeAll(keepingCapacity: true)
+    scheduleChunk(remainder)
+  }
+
   func drain(_ result: @escaping FlutterResult) {
+    flushPendingPcm()
     if pending == 0 || player == nil {
       result(nil)
       return
@@ -1633,6 +1658,7 @@ private final class StreamAudioEnginePlayer {
   func stop() {
     paused = false
     generation += 1
+    pendingPcm.removeAll(keepingCapacity: true)
     pending = 0
     player?.stop()
     engine?.stop()

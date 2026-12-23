@@ -133,6 +133,7 @@ void main() {
     expect(eventTypes, contains('session_start'));
     expect(eventTypes, contains('state'));
     expect(eventTypes, contains('session_stop'));
+    expect(eventTypes, contains('latency'));
     final log = await env.readBinaryFile('$dir/conversation.jsonl');
     final lines = utf8
         .decode(log.valueOrNull ?? Uint8List(0))

@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT-style license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fa/apps/app_icon.dart';
@@ -84,6 +85,34 @@ class RunningAppsDock extends StatefulWidget {
 final class _RunningAppsDockState extends State<RunningAppsDock> {
   bool _hovered = false;
   bool _touchOpen = false;
+  Timer? _exitTimer;
+
+  @override
+  void dispose() {
+    _exitTimer?.cancel();
+    super.dispose();
+  }
+
+  void _enter() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
+    if (!_hovered) setState(() => _hovered = true);
+  }
+
+  void _leave() {
+    _exitTimer?.cancel();
+    // Hysteresis: the glass expands over the cursor, which can deliver a
+    // spurious exit/enter pair; collapsing immediately made the app icon
+    // blink in a loop while hovering near the dock.
+    _exitTimer = Timer(const Duration(milliseconds: 300), () {
+      _exitTimer = null;
+      if (!mounted) return;
+      setState(() {
+        _hovered = false;
+        _touchOpen = false;
+      });
+    });
+  }
 
   void _open(JsAppInfo app) {
     setState(() => _touchOpen = false);
@@ -99,11 +128,8 @@ final class _RunningAppsDockState extends State<RunningAppsDock> {
         .where((app) => app.id == widget.activeAppId)
         .firstOrNull;
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _touchOpen = false;
-      }),
+      onEnter: (_) => _enter(),
+      onExit: (_) => _leave(),
       child: ClipRect(
         child: AnimatedContainer(
           duration: FaMotion.reduceMotionOf(context)

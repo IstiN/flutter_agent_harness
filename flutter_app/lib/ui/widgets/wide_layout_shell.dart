@@ -1757,7 +1757,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
       final presentation = appPresentation;
       if (presentation != null) {
         presentation.fullScreen = false;
-        if (changed && !presentation.pinned) minimizeApp = true;
+        // The native Voice Chat call is a live conversation: switching the
+        // left navigation must not hide it — the user minimizes/closes it
+        // explicitly, like any other running app.
+        if (changed &&
+            !presentation.pinned &&
+            presentation.app.id != voiceChatPanelAppId) {
+          minimizeApp = true;
+        }
       }
       if (changed && filesPresentation != null) dismissPresentation = true;
       if (changed) {
@@ -1961,7 +1968,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (section != WideShellSection.chats || presentationMounted) {
       setState(() {
         section = WideShellSection.chats;
-        if (narrow) {
+        if (narrow && appPresentation?.app.id != voiceChatPanelAppId) {
           // The narrow presentation covers everything — minimize its live
           // runtime rather than disposing it on a chat switch.
           unawaited(minimizePresentedApp());

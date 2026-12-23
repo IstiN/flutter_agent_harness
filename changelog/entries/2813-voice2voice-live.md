@@ -649,3 +649,14 @@ issue: 2813
   discarded`, TTS first-audio/stream-done timings, stream-audio start/first
   push, errors) so a past conversation can be diagnosed without the
   transient console log.
+- fix(voice): **reaction latency metrics, smoother long TTS, Voice Chat
+  survives section switches, stable running-apps dock hover** — `[voice]
+  latency <stage> ms=... since_submit_ms=...` logs + `events.jsonl`
+  `latency` rows for first_partial, stt_final, first_delta, first_spoken,
+  tts_first_audio, stream_audio_start/first_push, tts_stream_done. Native
+  macOS streaming player coalesces incoming 8 KB frames into ~24 KB (0.5 s)
+  buffers before scheduling (hundreds of tiny AVAudioPlayerNode buffers
+  sounded choppy on long replies). Switching the left navigation no longer
+  auto-minimizes the live Voice Chat app (user minimizes/closes explicitly).
+  Running-apps dock exit is debounced 300 ms so hover near the edge no
+  longer blinks the mic app icon in an expand/collapse loop.

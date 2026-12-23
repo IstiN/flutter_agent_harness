@@ -175,6 +175,10 @@ class VoiceLiveService extends ChangeNotifier {
   bool _vadCandidate = false;
   String _pendingBargeText = '';
   String? _pendingArchiveAudio;
+  DateTime? _turnSubmittedAt;
+  bool _firstPartialLatencyLogged = false;
+  bool _firstDeltaLatencyLogged = false;
+  bool _firstSpokenLatencyLogged = false;
   final BytesBuilder _assistantAudioArchive = BytesBuilder(copy: false);
   int _assistantAudioBytes = 0;
   Future<void>? _archiveChain;
@@ -440,7 +444,7 @@ class VoiceLiveService extends ChangeNotifier {
                   1.0;
             },
             onPcm: _recordAssistantPcm,
-            onEvent: _archiveVoiceEvent,
+            onEvent: _onTtsSideEvent,
           )
         : null;
     _flutterSink = flutterSink;
@@ -453,7 +457,7 @@ class VoiceLiveService extends ChangeNotifier {
           _GatewayVoiceTts(
             service!,
             wholeTextStreaming: streamingTts,
-            onEvent: _archiveVoiceEvent,
+            onEvent: _onTtsSideEvent,
           ),
       chat: chat,
       config: VoiceLiveConfig(
@@ -771,6 +775,7 @@ class VoiceLiveService extends ChangeNotifier {
       _ownedVoiceSubagent?.prepareTurnContext();
       _turnGeneration++;
       _recording = true;
+      _firstPartialLatencyLogged = false;
       _bargeInMonitor = bargeIn;
       if (bargeIn) {
         _vadDetector.reset();
@@ -999,6 +1004,14 @@ class VoiceLiveService extends ChangeNotifier {
 
   void _onLivePartial(String partial) {
     if (!_active || !_recording) return;
+    if (!_firstPartialLatencyLogged && partial.trim().isNotEmpty) {
+      _firstPartialLatencyLogged = true;
+      _logTurnLatency(
+        'first_partial',
+        _recordingWatch?.elapsedMilliseconds ?? 0,
+        {'textChars': partial.length},
+      );
+    }
     _transcript = partial;
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
@@ -1109,6 +1122,7 @@ class VoiceLiveService extends ChangeNotifier {
     final recordWatch = Stopwatch()..start();
     final wasBargeInMonitor = _bargeInMonitor;
     final wasContinuationMonitor = _continuationMonitor;
+    final finishWatch = Stopwatch()..start();
     _recording = false;
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
@@ -1207,6 +1221,11 @@ class VoiceLiveService extends ChangeNotifier {
             'hadInterruption': _interruptionDetected,
             'continuation': wasContinuationMonitor,
           });
+          _turnSubmittedAt = null;
+          _logTurnLatency('stt_final', finishWatch.elapsedMilliseconds, {
+            'textChars': text.length,
+            'continuation': wasContinuationMonitor,
+          });
           final hadInterruption = _interruptionDetected;
           if (_interruptionDetected) {
             final interruptedNow = _interruptedSpeech?.trim() ?? '';
@@ -1241,6 +1260,7 @@ class VoiceLiveService extends ChangeNotifier {
               return;
             }
             _pendingArchiveAudio = null;
+            _markTurnSubmitted();
             _appendVoiceLog({
               'role': 'user',
               'text': text,
@@ -1272,6 +1292,7 @@ class VoiceLiveService extends ChangeNotifier {
           }
           if (text.trim().isNotEmpty) {
             _pendingArchiveAudio = null;
+            _markTurnSubmitted();
             _appendVoiceLog({
               'role': 'user',
               'text': text,
@@ -1312,6 +1333,11 @@ class VoiceLiveService extends ChangeNotifier {
       }
       _state = VoiceTurnState.thinking;
       notifyListeners();
+      _turnSubmittedAt = null;
+      _logTurnLatency('stt_final', finishWatch.elapsedMilliseconds, {
+        'audioDirect': _sendsAudioDirectly,
+      });
+      _markTurnSubmitted();
       if (_sendsAudioDirectly) {
         _pendingAudioBytes = bytes;
         _pendingAudioFilename = filename;
@@ -1484,6 +1510,48 @@ class VoiceLiveService extends ChangeNotifier {
       if (env == null) return;
       await env.appendFile('$root/events.jsonl', line);
     });
+  }
+
+  void _markTurnSubmitted() {
+    _turnSubmittedAt = DateTime.now();
+    _firstDeltaLatencyLogged = false;
+    _firstSpokenLatencyLogged = false;
+  }
+
+  void _logTurnLatency(
+    String stage,
+    int ms, [
+    Map<String, Object?> extra = const {},
+  ]) {
+    final since = _turnSubmittedAt == null
+        ? null
+        : DateTime.now().difference(_turnSubmittedAt!).inMilliseconds;
+    debugPrint(
+      '[voice] latency $stage ms=$ms'
+      '${since == null ? '' : ' since_submit_ms=$since'}',
+    );
+    _archiveVoiceEvent('latency', {
+      'stage': stage,
+      'ms': ms,
+      'sinceSubmitMs': since,
+      ...extra,
+    });
+  }
+
+  void _onTtsSideEvent(String type, [Map<String, Object?> data = const {}]) {
+    final extra = Map<String, Object?>.from(data);
+    final since = _turnSubmittedAt == null
+        ? null
+        : DateTime.now().difference(_turnSubmittedAt!).inMilliseconds;
+    if (since != null &&
+        (type == 'tts_first_audio' ||
+            type == 'stream_audio_start' ||
+            type == 'stream_audio_first_push' ||
+            type == 'tts_stream_done')) {
+      extra['sinceSubmitMs'] = since;
+      debugPrint('[voice] latency $type since_submit_ms=$since');
+    }
+    _archiveVoiceEvent(type, extra);
   }
 
   void _recordAssistantPcm(Uint8List pcm16) {
@@ -1959,8 +2027,28 @@ class VoiceLiveService extends ChangeNotifier {
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         _assistant += delta;
+        if (!_firstDeltaLatencyLogged &&
+            delta.trim().isNotEmpty &&
+            _turnSubmittedAt != null) {
+          _firstDeltaLatencyLogged = true;
+          _logTurnLatency(
+            'first_delta',
+            DateTime.now().difference(_turnSubmittedAt!).inMilliseconds,
+            {'chars': delta.length},
+          );
+        }
         notifyListeners();
       case VoiceLiveSpokenEvent(:final text):
+        if (!_firstSpokenLatencyLogged &&
+            text.trim().isNotEmpty &&
+            _turnSubmittedAt != null) {
+          _firstSpokenLatencyLogged = true;
+          _logTurnLatency(
+            'first_spoken',
+            DateTime.now().difference(_turnSubmittedAt!).inMilliseconds,
+            {'chars': text.length},
+          );
+        }
         _appendVoiceLog({'role': 'assistant', 'text': text});
         _currentSpokenText = text;
         _recentSelfSpoken.add((text: text, at: DateTime.now()));

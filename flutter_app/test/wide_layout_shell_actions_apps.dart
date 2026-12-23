@@ -721,6 +721,8 @@ void wideShellAppsActivityTests() {
     expect(find.byKey(const ValueKey('runningApp-second')), findsOneWidget);
     await mouse.moveTo(const Offset(10, 10));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('runningAppsDockHandle')), findsOneWidget);
     expect(find.byKey(const ValueKey('runningApp-second')), findsNothing);
   });
