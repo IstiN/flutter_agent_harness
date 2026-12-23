@@ -622,3 +622,12 @@ issue: 2813
   VAD once their AEC capture lands). Tests: VAD state machine, single-frame
   click rejection, volume gate, energy fallback, RMS (5 pass); existing
   voice/echo/subagent/service suites green.
+- fix(voice): **single reusable AEC mic engine + immediate TTS frame
+  streaming** — the second and later recordings opened a 44-byte WAV with
+  no audio (AVAudioEngine voice-processing engine recreated per take);
+  native capture now keeps one AVAudioEngine with VoiceProcessing enabled
+  and stops/starts that same engine per take, with an NSLog on start.
+  AIIN TTS live frames are yielded immediately (one WAV per ~8 KB server
+  frame) instead of 48 KB/144 KB batching, which delayed the second batch
+  until phrase completion and starved the native stream player (~3 s
+  stutter).

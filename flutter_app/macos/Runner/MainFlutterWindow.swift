@@ -1047,6 +1047,8 @@ private var micStartedAt: Date?
 private var micSampleCount = 0
 private var micLastLevel: Float = 0
 private var micResamplePos: Double = 0
+private var micInputFormat: AVAudioFormat?
+private var micTapInstalled = false
 private let micWriteQueue = DispatchQueue(label: "fa.mic.aec.write")
 private let micTargetFormat = AVAudioFormat(
   commonFormat: .pcmFormatInt16,
@@ -1081,7 +1083,7 @@ private func micWavHeader(dataBytes: UInt32) -> Data {
 }
 
 private func micStartRecording() -> Any {
-  guard micEngine == nil else {
+  guard micFileURL == nil else {
     return FlutterError(
       code: "busy",
       message: "a recording is already in progress",
@@ -1094,60 +1096,73 @@ private func micStartRecording() -> Any {
     FileManager.default.createFile(atPath: url.path, contents: nil)
     let handle = try FileHandle(forWritingTo: url)
     handle.write(micWavHeader(dataBytes: 0))
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    // Apple's VoiceProcessingIO applies acoustic echo cancellation using the
-    // speaker output as the far-end reference, so TTS does not reach VAD/STT
-    // as "user speech". Best-effort: keep capturing without AEC if the
-    // device rejects voice processing.
-    do {
-      try input.setVoiceProcessingEnabled(true)
-      if #available(macOS 14.0, *) {
-        // Do not let VoiceProcessingIO duck our own TTS playback (the voice
-        // chat grants its own gain control; system ducking caused audible
-        // pumping/stutter against the separate stream-audio engine).
-        input.voiceProcessingOtherAudioDuckingConfiguration =
-          AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-            enableAdvancedDucking: false,
-            duckingLevel: .min
-          )
+    let engine: AVAudioEngine
+    let tapFormat: AVAudioFormat
+    if let existing = micEngine, let existingFormat = micInputFormat {
+      engine = existing
+      tapFormat = existingFormat
+    } else {
+      let created = AVAudioEngine()
+      let input = created.inputNode
+      // Apple's VoiceProcessingIO applies acoustic echo cancellation using
+      // the speaker output as the far-end reference, so TTS does not reach
+      // VAD/STT as "user speech".
+      do {
+        try input.setVoiceProcessingEnabled(true)
+        if #available(macOS 14.0, *) {
+          input.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+              enableAdvancedDucking: false,
+              duckingLevel: .min
+            )
+        }
+      } catch {
+        NSLog("fa.mic voice processing unavailable: \(error)")
       }
-    } catch {
-      NSLog("fa.mic voice processing unavailable: \(error)")
-    }
-    let tapFormat = input.outputFormat(forBus: 0)
-    guard tapFormat.sampleRate > 0 else {
-      try? handle.close()
-      try? FileManager.default.removeItem(at: url)
-      return FlutterError(
-        code: "record_failed",
-        message: "invalid microphone audio format",
-        details: nil,
-      )
+      let fmt = input.outputFormat(forBus: 0)
+      guard fmt.sampleRate > 0 else {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: url)
+        return FlutterError(
+          code: "record_failed",
+          message: "invalid microphone audio format",
+          details: nil,
+        )
+      }
+      created.prepare()
+      micEngine = created
+      micInputFormat = fmt
+      engine = created
+      tapFormat = fmt
     }
     // Voice processing changes the input format to a multichannel format
     // (mic on channel 0 + echo-reference metadata channels); the tap reads
     // channel 0 directly and resamples it to 16 kHz mono.
     micFileHandle = handle
     micFileURL = url
-    micEngine = engine
     micStartedAt = Date()
     micSampleCount = 0
     micLastLevel = 0
     micResamplePos = 0
+    let input = engine.inputNode
     input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) {
       buffer, _ in
       micConsumeInput(buffer, sampleRate: tapFormat.sampleRate)
     }
-    engine.prepare()
-    try engine.start()
+    micTapInstalled = true
+    if !engine.isRunning {
+      try engine.start()
+    }
+    NSLog(
+      "fa.mic start fmt=\(tapFormat.channelCount)ch@\(Int(tapFormat.sampleRate)) "
+        + "running=\(engine.isRunning)"
+    )
     let work = DispatchWorkItem { _ = micStopRecording() }
     micAutoStopWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + micMaxRecordSeconds, execute: work)
     return true
   } catch {
-    micEngine?.stop()
-    micEngine = nil
+    micCleanupEngine(removeTap: micTapInstalled)
     try? micFileHandle?.close()
     micFileHandle = nil
     micFileURL = nil
@@ -1158,6 +1173,16 @@ private func micStartRecording() -> Any {
       details: nil,
     )
   }
+}
+
+private func micCleanupEngine(removeTap: Bool) {
+  if let engine = micEngine {
+    if removeTap && micTapInstalled {
+      engine.inputNode.removeTap(onBus: 0)
+    }
+    engine.stop()
+  }
+  micTapInstalled = false
 }
 
 private func micConsumeInput(
@@ -1207,7 +1232,7 @@ private func micConsumeInput(
 }
 
 private func micRecordingLevel() -> Any {
-  guard micEngine != nil else { return NSNull() }
+  guard micFileURL != nil else { return NSNull() }
   return micLastLevel
 }
 
@@ -1221,9 +1246,8 @@ private func micStopRecording() -> Any {
       details: nil,
     )
   }
-  engine.inputNode.removeTap(onBus: 0)
-  engine.stop()
-  micEngine = nil
+  _ = engine
+  micCleanupEngine(removeTap: true)
   let durationMs = Int(((micStartedAt.map { Date().timeIntervalSince($0) }) ?? 0) * 1000)
   micStartedAt = nil
   micWriteQueue.sync {

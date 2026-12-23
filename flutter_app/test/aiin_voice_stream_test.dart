@@ -428,7 +428,7 @@ void main() {
     },
   );
 
-  test('liveChunks coalesces small AIIN PCM frames into a WAV batch', () async {
+  test('liveChunks yields each AIIN PCM frame as its own WAV chunk', () async {
     final connector = (Uri uri, {Map<String, String>? headers}) async {
       return _FakeWs((ws, message) {
         final json = jsonDecode(message) as Map<String, dynamic>;
@@ -465,12 +465,14 @@ void main() {
     final chunks = await gateway
         .speakStream(text: 'Привет', liveChunks: true)
         .toList();
-    // 48 + 96 bytes is far below the 144 KB batch threshold — one WAV,
-    // not one audioplayers setSource per server frame.
-    expect(chunks, hasLength(1));
-    final wav = chunks.single;
-    expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
-    expect(wav.length, greaterThanOrEqualTo(44 + 48 + 96));
+    // The native streaming player schedules each frame back-to-back, so
+    // liveChunks yields one WAV per server frame without batching delays.
+    expect(chunks, hasLength(2));
+    for (final wav in chunks) {
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+    }
+    expect(chunks[0].length, 44 + 48);
+    expect(chunks[1].length, 44 + 96);
   });
 
   test(

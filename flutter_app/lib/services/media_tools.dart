@@ -407,42 +407,19 @@ final class MediaGateway {
           '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
           'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
         );
-        // AIIN now streams small PCM frames (~8 KB = 0.17 s) — one
-        // audioplayers `setSource` per frame adds ~130 ms of overhead and
-        // stretches 8 KB into a 300 ms stutter. Coalesce small frames into
-        // sentence-sized batches (immediate yield only for the old large
-        // frames) while keeping the first batch latency low.
-        const immediateChunkBytes = 48 * 1024;
-        const firstBatchBytes = 48 * 1024;
-        const batchBytes = 144 * 1024;
-        final pendingPcm = BytesBuilder(copy: false);
-        var pendingBytes = 0;
+        // Yield each server PCM frame (~8 KB = 0.17 s) immediately: the
+        // live voice path plays through the native streaming player
+        // (`fah/stream_audio`), which schedules small buffers back-to-back.
+        // Coalescing into 144 KB batches delayed the second batch until the
+        // whole phrase finished and starved the player (~3 s stutter).
         var chunks = 0;
         await for (final pcm in _ainTtsSessionFor(
           endpoint,
         ).synthesize(trimmed, voice: usedVoice)) {
           frames++;
           pcmBytes += pcm.length;
-          if (pendingBytes == 0 && pcm.length >= immediateChunkBytes) {
-            chunks++;
-            yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
-            continue;
-          }
-          pendingPcm.add(pcm);
-          pendingBytes += pcm.length;
-          final threshold = chunks == 0 ? firstBatchBytes : batchBytes;
-          if (pendingBytes >= threshold) {
-            final batch = pendingPcm.takeBytes();
-            pendingBytes = 0;
-            chunks++;
-            yield _wrapPcmInWav(batch, sampleRate: 24000, channels: 1);
-          }
-        }
-        if (pendingBytes > 0) {
-          final batch = pendingPcm.takeBytes();
-          pendingBytes = 0;
           chunks++;
-          yield _wrapPcmInWav(batch, sampleRate: 24000, channels: 1);
+          yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
         }
         if (chunks == 0) {
           throw StateError('AIIN TTS returned no audio');
