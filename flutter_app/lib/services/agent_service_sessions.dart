@@ -21,8 +21,6 @@ import 'package:fa/services/project_mount_env.dart';
 
 import 'agent_service.dart';
 import 'agent_service_transcript.dart';
-import 'package:fa/services/session_listing.dart';
-import 'package:fa/services/sessions_root.dart';
 
 typedef SessionStopwatchPair = (Session, Stopwatch);
 typedef SessionContextListIntIntQuad = (
@@ -579,15 +577,11 @@ extension AgentServiceSessions on AgentService {
       // the marker to its own tool-result row (`(widget <id>)` is unique)
       // instead; fall back to the clamped count when that row is outside
       // the loaded window.
-      var at = -1;
-      for (var i = 0; i < rebuilt.length; i++) {
-        final m = rebuilt[i];
-        if (m.role == 'tool' && m.content.contains('(widget $widgetId)')) {
-          at = i + 1;
-          break;
-        }
-      }
-      if (at < 0) at = index > rebuilt.length ? rebuilt.length : index;
+      final at = widgetMarkerAnchorIndex(
+        rebuilt,
+        widgetId: widgetId,
+        fallback: index,
+      );
       rebuilt.insert(at, marker);
       dynamicMessages.byId(widgetId)?.markerIndex = at;
     }
@@ -902,4 +896,21 @@ extension AgentServiceSessionsOps on AgentService {
     inboxWatchTimer?.cancel();
     inboxWatchTimer = null;
   }
+}
+
+/// Index where a persisted dynamic-widget marker belongs after replay:
+/// immediately after its own tool-result row (`(widget <id>)` is unique),
+/// else the clamped legacy message-count fallback.
+int widgetMarkerAnchorIndex(
+  List<FahChatMessage> rows, {
+  required String widgetId,
+  required int fallback,
+}) {
+  for (var i = 0; i < rows.length; i++) {
+    final m = rows[i];
+    if (m.role == 'tool' && m.content.contains('(widget $widgetId)')) {
+      return i + 1;
+    }
+  }
+  return fallback > rows.length ? rows.length : fallback;
 }

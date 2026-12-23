@@ -202,6 +202,23 @@ jsr.render({
       },
     );
 
+    test(
+      'finishJsAppNode handles width-only, unsized chart and plain nodes',
+      () {
+        final widthOnly = finishJsAppNode(const {
+          'type': 'flChart',
+          'width': 240,
+        }, const SizedBox.shrink());
+        expect(widthOnly, isA<SizedBox>());
+        expect((widthOnly as SizedBox).width, 240);
+        expect(widthOnly.height, isNull);
+
+        const built = SizedBox.shrink();
+        expect(finishJsAppNode(const {'type': 'flChart'}, built), same(built));
+        expect(finishJsAppNode(const {'type': 'text'}, built), same(built));
+      },
+    );
+
     testWidgets('expanded canvas and stretch controls survive unbounded rows', (
       tester,
     ) async {

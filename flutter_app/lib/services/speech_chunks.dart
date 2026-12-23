@@ -49,29 +49,25 @@ List<String> splitSpeechChunks(
 
 /// Splits on sentence terminators followed by whitespace, keeping the
 /// terminator with its sentence.
+const _sentenceTerminators = {
+  0x2E,
+  /* . */ 0x21,
+  /* ! */ 0x3F,
+  /* ? */ 0x2026,
+  /* … */ 0x3B /* ; */,
+};
+
+const _sentenceTrailing = {0x2E, 0x21, 0x3F, 0x2026, 0x22, 0x27, 0xBB, 0x29};
+
 List<String> _sentences(String text) {
   final sentences = <String>[];
   var start = 0;
   for (var i = 0; i < text.length; i++) {
-    final code = text.codeUnitAt(i);
-    final terminator =
-        code == 0x2E /* . */ ||
-        code == 0x21 /* ! */ ||
-        code == 0x3F /* ? */ ||
-        code == 0x2026 /* … */ ||
-        code == 0x3B /* ; */;
-    if (!terminator) continue;
+    if (!_sentenceTerminators.contains(text.codeUnitAt(i))) continue;
     // Consume a run of terminators (?! / ...) and trailing quotes/brackets.
     var end = i + 1;
     while (end < text.length &&
-        (text.codeUnitAt(end) == 0x2E ||
-            text.codeUnitAt(end) == 0x21 ||
-            text.codeUnitAt(end) == 0x3F ||
-            text.codeUnitAt(end) == 0x2026 ||
-            text.codeUnitAt(end) == 0x22 ||
-            text.codeUnitAt(end) == 0x27 ||
-            text.codeUnitAt(end) == 0xBB ||
-            text.codeUnitAt(end) == 0x29)) {
+        _sentenceTrailing.contains(text.codeUnitAt(end))) {
       end++;
     }
     if (end >= text.length || text.codeUnitAt(end) == 0x20) {

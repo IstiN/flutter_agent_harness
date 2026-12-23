@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
-import 'package:fa/analytics/product_analytics_bridge.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaApprovalModeController,
@@ -13,7 +12,6 @@ import 'package:fa_ui/fa_ui.dart'
         FaChatMessage,
         FaChatService,
         TrajectoryServiceFeed;
-import 'package:fa_ui/fa_ui.dart' as fa_ui show emptyResponsePlaceholder;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'power_guard.dart';
 import 'app_log.dart';
@@ -56,7 +54,6 @@ import 'package:fa/sandbox/memory_shell.dart';
 import 'package:fa/sandbox/web_shell_http.dart';
 import 'package:fa/services/approval_mode_store.dart';
 import 'package:fa/services/platform_http_client.dart';
-import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/background_execution.dart';
 import 'package:fa/services/live_activity.dart';
 import 'package:fa/services/media_models_store.dart';
@@ -95,7 +92,7 @@ export 'agent_service_compaction.dart'
         CompactionWindowSizing;
 export 'agent_service_events.dart' show AgentServiceEvents;
 export 'agent_service_sessions.dart'
-    show AgentServiceSessions, AgentServiceSessionsOps;
+    show AgentServiceSessions, AgentServiceSessionsOps, widgetMarkerAnchorIndex;
 export 'agent_service_connection_guard.dart'
     show
         isCodeMieProvider,
