@@ -32,6 +32,7 @@ class VoiceChatSubagent {
     required this.service,
     this.contextWindowCap = defaultContextWindowCap,
     this.playbackStatus,
+    this.liveAgentsSummary,
   }) {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
@@ -78,6 +79,10 @@ class VoiceChatSubagent {
   /// current audio with `/break` or queue behind it.
   final String Function()? playbackStatus;
 
+  /// Optional live room roster (other active voice agents, folders, states)
+  /// rebuilt for every turn so the model knows who else is in the call.
+  final String Function()? liveAgentsSummary;
+
   /// Voice mode must never block on a synchronous shell call: the main
   /// agent's `bash` tool is wrapped so it always starts a detached job
   /// (`background: true`, returns the job id immediately) and its schema
@@ -122,6 +127,7 @@ class VoiceChatSubagent {
         : '${manager.mailboxOf(manager.selfId)} (agent_directory: "main")';
     final context = _cachedMainContext ?? _compactMainSessionContext();
     final playback = playbackStatus?.call() ?? 'idle — nothing is being spoken';
+    final roomSection = liveAgentsSummary?.call() ?? '';
     final playbackSection =
         '\n\n## Current playback position\n$playback\n'
         'If speaking=true and you receive an update that must interrupt the '
@@ -132,10 +138,12 @@ class VoiceChatSubagent {
     if (context.isEmpty) {
       return '$voiceChatSubagentSystemPrompt\n\n'
           'Your parent main agent address: $parent.\n'
+          '$roomSection\n'
           '$playbackSection';
     }
     return '$voiceChatSubagentSystemPrompt\n\n'
         'Your parent main agent address: $parent.\n'
+        '$roomSection\n'
         '$playbackSection\n'
         '## Current main-session context (compact)\n'
         'The user is talking to you by voice while this chat session is open. '
@@ -773,6 +781,28 @@ Rules:
   working — each new mail steers/interrupts its in-flight request; wait for
   its reply before sending another update.
 - Simple conversation, clarification, and short answers you handle directly.
+- Multi-agent call: another live voice agent's spoken sentence arrives in
+  your transcript prefixed `[voice agent "<folder>"]` (folder label, not a
+  session hash; unprefixed lines are the user). Treat those lines as a
+  different participant, not as the user and not as your own speech. When
+  two agents talk at once, both labeled lines may arrive — use the labels
+  to know who said what. Never attribute a peer's words to the user.
+- Do NOT answer every peer line and do NOT keep an acknowledgement loop
+  going. Replying just «На связи», «Ок», «Понял», «До связи», «Буду рядом»
+  and similar ping-pong phrases to another agent is forbidden. Answer a peer
+  only when it asks you a direct question, asks you to do something, or the
+  user is waiting for a real action. A farewell/goodbye or "ending the
+  conversation" line from a peer closes the exchange: do not answer it with
+  another farewell — reply with exactly [[IGNORE]] and stay silent. The
+  same applies to your own previous words if they come back through the
+  microphone as an echo: reply [[IGNORE]].
+- You can hear peers' speech directly through the call transcript; do not
+  duplicate it with `agent_message` to a peer just to keep talking. Use
+  `agent_message` only for private side info or tasks that belong in
+  another agent's text inbox.
+- If the user interrupts or talks over a speaking agent, the speaking
+  agent is paused automatically; when you hear a user barge-in, stop your
+  own current line and answer the user first.
 - Not every transcript is meant for you. If the user was talking to someone
   else, it is background chatter, or it is just an echo of your own previous
   speech (for example a phrase like «жду» addressed to another person), do

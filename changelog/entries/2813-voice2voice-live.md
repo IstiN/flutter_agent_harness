@@ -517,3 +517,22 @@ issue: 2813
   buttons (`voice-agent-pause/stop-<sid>`, `voice-chat-pause/stop-<sid>`),
   tile/stage status shows `Paused`. Refreshed `voice_chat_panel` /
   `voice_chat_app_chrome` goldens and extended panel test.
+- feat(voice): **multi-agent room prompt + labeled transcript + barge-in**
+  — `VoiceLiveSession` now emits `VoiceLiveSpokenEvent` for each utterance
+  that actually starts playing. Every active `VoiceLiveService` registers
+  in a process-wide room; a spoken line is broadcast directly to the other
+  active agents as `[voice agent "<folder>"] <text>` (folder label, never a
+  session hash), so peers hear each other even with headphones and without
+  acoustic mic capture. `AgentVoiceChatBridge` keeps that label instead of
+  adding `[voice from user]`; `VoiceLiveConfig.transcriptFilter` plus
+  `_looksLikePeerEcho` drop acoustic STT echoes of peer speech. The voice
+  system prompt now gets a fresh `## Live voice agents in this call` roster
+  (title/folder/state/muted) every turn and explicit anti-loop rules:
+  peer lines are not user lines, don't ack goodbyes («на связи» etc.),
+  reply `[[IGNORE]]` to farewells/own echo, answer peers only for direct
+  questions/actions, don't duplicate speech via `agent_message`. User
+  barge-in heuristic: while a listener records over a speaking peer, a live
+  STT partial that does not match the speaker's text pauses all speaking
+  peers automatically (`pausePlayback`). Tests: voice mic-lease direct
+  delivery label, subagent prompt roster/loop rules, bridge label
+  passthrough; fa_voice 62 pass, app voice tests 24 pass.

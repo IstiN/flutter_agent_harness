@@ -77,6 +77,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     required AgentService agentService,
     String folder = '',
   }) {
+    service.setRoomIdentity(title: title, folder: folder);
     final previous = _entries[sessionId];
     if (previous != null && identical(previous.service, service)) {
       previous.title = title;

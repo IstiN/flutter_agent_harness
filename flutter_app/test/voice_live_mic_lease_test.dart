@@ -69,13 +69,16 @@ final class _FakeTts implements VoiceTtsClient {
 
 final class _FakeChat implements VoiceChatBridge {
   final deltas = StreamController<String>.broadcast();
+  final steered = <String>[];
 
   @override
   Stream<String> get assistantTextDeltas => deltas.stream;
   @override
   Stream<void> get assistantTurnCompletes => const Stream<void>.empty();
   @override
-  void steerUserText(String text) {}
+  void steerUserText(String text) {
+    steered.add(text);
+  }
 
   Future<void> dispose() => deltas.close();
 }
@@ -161,6 +164,7 @@ void main() {
       hub.register(
         sessionId: 'sess-a',
         title: 'A',
+        folder: 'dmtools',
         service: liveA,
         agentService: agentA,
       );
@@ -200,6 +204,9 @@ void main() {
       expect(liveB.isRecording, isTrue);
       expect(liveB.error, isNull);
       expect(asr.active, isTrue);
+      // Spoken agent speech is routed directly to the other agent with the
+      // folder label (works with headphones / no acoustic path).
+      expect(chatB.steered, contains('[voice agent "dmtools"] Hi from A.'));
 
       // Switching selection is UI-only: it must not stop B's listening.
       hub.select('sess-a');

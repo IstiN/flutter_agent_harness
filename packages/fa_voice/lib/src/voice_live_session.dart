@@ -152,6 +152,7 @@ final class VoiceLiveConfig {
     this.logger,
     this.minFirstChunkChars = 0,
     this.maxConcurrentTts = 2,
+    this.transcriptFilter,
   });
 
   /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
@@ -174,6 +175,11 @@ final class VoiceLiveConfig {
   /// capping at 2 overlaps the first two while keeping the first sound
   /// early. Streams still play strictly in order.
   final int maxConcurrentTts;
+
+  /// Optional host filter for recognized STT text (e.g. drop an acoustic
+  /// echo of another agent's speech): return an empty string to discard the
+  /// utterance before it is steered into the model.
+  final String Function(String text)? transcriptFilter;
 }
 
 /// Base class for [VoiceLiveSession] UI events.
@@ -213,6 +219,17 @@ final class VoiceLiveAssistantDeltaEvent extends VoiceLiveEvent {
 
   /// Raw streamed text.
   final String delta;
+}
+
+/// One assistant utterance actually started playing through the audio sink
+/// (the queue may split a reply into several sentences). Hosts use it to
+/// attribute spoken agent speech in a multi-agent voice room.
+final class VoiceLiveSpokenEvent extends VoiceLiveEvent {
+  /// Creates a spoken-utterance event.
+  const VoiceLiveSpokenEvent(this.text);
+
+  /// The speakable utterance that started playing.
+  final String text;
 }
 
 /// Barge-in occurred and playback was cleared.
@@ -535,7 +552,8 @@ final class VoiceLiveSession {
       );
       if (!_isActive(generation)) return;
       _log('stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length}');
-      final text = sanitizeVoiceTranscript(raw);
+      final rawText = sanitizeVoiceTranscript(raw);
+      final text = config.transcriptFilter?.call(rawText) ?? rawText;
       if (text.isEmpty) {
         _emit(const VoiceLiveTranscriptEvent(''));
         turn.startListening();
@@ -807,6 +825,7 @@ final class VoiceLiveSession {
         _log('tts first chunk #$seq after_ms=$firstMs');
         turn.markSpeaking();
         _currentSpeechText = text;
+        _emit(VoiceLiveSpokenEvent(text));
         _speechPlayedMs = 0;
         _speechPlayStartedAt = DateTime.now();
         final playStarted = DateTime.now();

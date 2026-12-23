@@ -220,6 +220,32 @@ void main() {
     },
   );
 
+  test(
+    'system prompt lists live voice agents and blocks peer ack loops',
+    () async {
+      final service = AgentService(
+        agent: _agent(_textStream('main')),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(
+        service: service,
+        liveAgentsSummary: () =>
+            '## Live voice agents in this call\n'
+            '- "Tim" (folder "ai_kb") — speaking\n'
+            'Your spoken lines arrive prefixed [voice agent "<folder>"].',
+      );
+      expect(sub.agent.state.systemPrompt, contains('folder "ai_kb"'));
+      expect(
+        sub.agent.state.systemPrompt,
+        contains('[voice agent "<folder>"]'),
+      );
+      expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
+      expect(sub.agent.state.systemPrompt, contains('another farewell'));
+      sub.dispose();
+    },
+  );
+
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

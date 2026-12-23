@@ -147,6 +147,37 @@ class VoiceLiveService extends ChangeNotifier {
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
 
+  /// Active voice-room services in this process (each live call registers).
+  static final List<VoiceLiveService> _room = [];
+
+  /// Snapshot of active live voice calls (for prompt / transcript routing).
+  static List<VoiceLiveService> get activeVoiceRoom => List.unmodifiable(_room);
+
+  String _roomTitle = '';
+  String _roomFolder = '';
+  String _currentSpokenText = '';
+  final List<({String text, DateTime at})> _recentPeerSpeech = [];
+
+  /// Updates the human identity of this voice agent for the room prompt and
+  /// transcript attribution (folder preferred over session hash).
+  void setRoomIdentity({required String title, required String folder}) {
+    _roomTitle = title;
+    _roomFolder = folder;
+  }
+
+  /// Folder (or title) shown in the multi-agent transcript/prompt — never a
+  /// raw session hash when a folder/title is known.
+  String get roomLabel {
+    if (_roomFolder.trim().isNotEmpty) return _roomFolder.trim();
+    if (_roomTitle.trim().isNotEmpty) return _roomTitle.trim();
+    final cwd = service?.currentSessionCwd;
+    if (cwd != null && cwd.trim().isNotEmpty) {
+      final parts = cwd.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty);
+      if (parts.isNotEmpty) return parts.last;
+    }
+    return 'voice';
+  }
+
   /// Test override for the "transcription = same as main connection"
   /// direct-audio mode; null reads the live transcription slot.
   final bool? directAudioInput;
@@ -391,6 +422,7 @@ class VoiceLiveService extends ChangeNotifier {
             : ttsSlot?.voice,
         logger: debugPrint,
         minFirstChunkChars: 24,
+        transcriptFilter: (text) => _looksLikePeerEcho(text) ? '' : text,
       ),
     );
     await _ownedVoiceSubagent?.start();
@@ -398,6 +430,7 @@ class VoiceLiveService extends ChangeNotifier {
     _events = session.events.listen(_onEvent);
     await session.start();
     _active = true;
+    if (!_room.contains(this)) _room.add(this);
     _callStartedAt = DateTime.now();
     _callTimer?.cancel();
     _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -419,6 +452,7 @@ class VoiceLiveService extends ChangeNotifier {
       service: chatService,
       contextWindowCap: voiceContextWindowCap,
       playbackStatus: () => _session?.playbackStatus() ?? 'idle',
+      liveAgentsSummary: _buildLiveAgentsSummary,
     );
     _ownedVoiceSubagent = subagent;
     _attachToolEvents(subagent);
@@ -628,6 +662,7 @@ class VoiceLiveService extends ChangeNotifier {
     _transcript = partial;
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
+    _maybeBargeInFromPartial(partial);
   }
 
   void _clearLiveHandles(AiinRealtimeStSession? stt, AsrLivePcmTap? tap) {
@@ -696,6 +731,15 @@ class VoiceLiveService extends ChangeNotifier {
           debugPrint('[voice] AIN STT live transcript="$text"');
           if (text.trim().isEmpty) {
             debugPrint('[voice] AIN STT live transcript empty — listening');
+          } else if (_looksLikePeerEcho(text)) {
+            debugPrint(
+              '[voice] ignoring acoustic echo of another agent speech: '
+              '"$text"',
+            );
+            _state = VoiceTurnState.listening;
+            notifyListeners();
+            _scheduleAutoListen();
+            return;
           }
           await session.submitTranscript(text);
           return;
@@ -811,6 +855,139 @@ class VoiceLiveService extends ChangeNotifier {
       }
       unawaited(_startRecording());
     });
+  }
+
+  String _buildLiveAgentsSummary() {
+    final selfLabel = roomLabel;
+    final selfTitle = _roomTitle.trim();
+    final selfDesc = selfTitle.isEmpty || selfTitle == selfLabel
+        ? '"$selfLabel"'
+        : '"$selfTitle" (folder "$selfLabel")';
+    final peers = <String>[];
+    for (final peer in _room) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      final label = peer.roomLabel;
+      final title = peer._roomTitle.trim();
+      final name = title.isEmpty || title == label
+          ? '"$label"'
+          : '"$title" (folder "$label")';
+      final status = peer.playbackPaused
+          ? 'paused'
+          : switch (peer.state) {
+              VoiceTurnState.idle => 'starting',
+              VoiceTurnState.listening => 'listening',
+              VoiceTurnState.thinking => 'thinking',
+              VoiceTurnState.speaking => 'speaking',
+            };
+      final muted = peer.muted ? ', muted' : '';
+      peers.add('- $name — $status$muted');
+    }
+    final buffer = StringBuffer()
+      ..writeln('## Live voice agents in this call')
+      ..writeln('You are $selfDesc.');
+    if (peers.isEmpty) {
+      buffer.writeln('You are the only active voice agent in this call.');
+    } else {
+      buffer
+        ..writeln('Other active voice agents in this call:')
+        ..writeln(peers.join('\n'))
+        ..writeln(
+          'Their spoken lines reach your transcript prefixed '
+          '[voice agent "<folder>"] (folder label, not a hash). '
+          'Treat those lines as another agent speaking in the call — not as '
+          'the user; lines without that prefix (including [voice from user]) '
+          'are the user. If two agents speak at '
+          'once, both labeled lines may arrive.',
+        );
+    }
+    return buffer.toString().trimRight();
+  }
+
+  void _broadcastSpokenText(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final peers = List<VoiceLiveService>.of(_room);
+    for (final peer in peers) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      peer._receivePeerSpeech(roomLabel, clean);
+    }
+  }
+
+  void _receivePeerSpeech(String fromLabel, String text) {
+    final now = DateTime.now();
+    _recentPeerSpeech.removeWhere(
+      (entry) => now.difference(entry.at) > const Duration(seconds: 30),
+    );
+    _recentPeerSpeech.add((text: text, at: now));
+    final session = _session;
+    if (!_active || session == null) return;
+    unawaited(session.submitTranscript('[voice agent "$fromLabel"] $text'));
+  }
+
+  String _normalizeSpeech(String text) => text
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
+
+  bool _looksLikePeerEcho(String text) {
+    final clean = _normalizeSpeech(text);
+    if (clean.length < 3) return false;
+    final now = DateTime.now();
+    _recentPeerSpeech.removeWhere(
+      (entry) => now.difference(entry.at) > const Duration(seconds: 30),
+    );
+    final words = clean.split(' ').where((w) => w.length >= 2).toList();
+    if (words.isEmpty) return false;
+    for (final entry in _recentPeerSpeech) {
+      final peer = _normalizeSpeech(entry.text);
+      if (peer.isEmpty) continue;
+      if (peer.contains(clean) || clean.contains(peer)) return true;
+      final peerWords = peer.split(' ').where((w) => w.length >= 2).toSet();
+      if (peerWords.isEmpty) continue;
+      final matched = words.where(peerWords.contains).length;
+      if (matched / words.length >= 0.75) return true;
+    }
+    return false;
+  }
+
+  void _maybeBargeInFromPartial(String partial) {
+    final clean = _normalizeSpeech(partial);
+    if (clean.length < 4) return;
+    final speakers = _room
+        .where(
+          (peer) =>
+              !identical(peer, this) &&
+              peer.isActive &&
+              peer.state == VoiceTurnState.speaking &&
+              !peer.playbackPaused &&
+              peer._currentSpokenText.isNotEmpty,
+        )
+        .toList();
+    if (speakers.isEmpty) return;
+    for (final speaker in speakers) {
+      final spoken = _normalizeSpeech(speaker._currentSpokenText);
+      if (spoken.isEmpty) continue;
+      final echo =
+          spoken.contains(clean) ||
+          clean.contains(spoken) ||
+          _sharedWordRatio(clean, spoken) >= 0.6;
+      if (echo) return;
+    }
+    // The live transcript does not match any speaking peer: the user is
+    // talking over them. Pause every active speaker so the user is heard.
+    for (final speaker in speakers) {
+      debugPrint(
+        '[voice] user barge-in over "${speaker.roomLabel}"; pausing speaker',
+      );
+      unawaited(speaker.pausePlayback());
+    }
+  }
+
+  double _sharedWordRatio(String a, String b) {
+    final aw = a.split(' ').where((w) => w.length >= 2).toSet();
+    final bw = b.split(' ').where((w) => w.length >= 2).toSet();
+    if (aw.isEmpty) return 0;
+    return aw.where(bw.contains).length / aw.length;
   }
 
   /// Whether this agent's spoken playback is currently paused.
@@ -943,6 +1120,7 @@ class VoiceLiveService extends ChangeNotifier {
     switch (event) {
       case VoiceLiveStateEvent(:final state):
         _state = state;
+        if (state != VoiceTurnState.speaking) _currentSpokenText = '';
         if (state == VoiceTurnState.speaking) {
           // The assistant started speaking while a listening take was
           // open (e.g. its tool call finished after the first sentence):
@@ -983,8 +1161,12 @@ class VoiceLiveService extends ChangeNotifier {
         _pendingAudioFilename = null;
         _assistant += delta;
         notifyListeners();
+      case VoiceLiveSpokenEvent(:final text):
+        _currentSpokenText = text;
+        _broadcastSpokenText(text);
       case VoiceLiveBargeInEvent():
         _playbackPaused = false;
+        _currentSpokenText = '';
         _assistant = '';
         notifyListeners();
       case VoiceLiveEndCallEvent():
@@ -1018,6 +1200,9 @@ class VoiceLiveService extends ChangeNotifier {
     final wasRecording = _recording;
     _recording = false;
     _active = false;
+    _room.remove(this);
+    _currentSpokenText = '';
+    _recentPeerSpeech.clear();
     _state = VoiceTurnState.idle;
     _needsAsrModel = false;
     _needsTtsModel = false;

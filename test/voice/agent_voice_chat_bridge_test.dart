@@ -45,12 +45,19 @@ void main() {
     );
     bridge.steerUserText(' hello ');
     bridge.steerUserText('   ');
+    bridge.steerUserText('[voice agent "dmtools"] привет');
     await Future<void>.delayed(Duration.zero);
-    expect(steered, ['[voice from user] hello']);
+    expect(steered, [
+      '[voice from user] hello',
+      '[voice agent "dmtools"] привет',
+    ]);
     await bridge.dispose();
     bridge.steerUserText('after dispose');
     await Future<void>.delayed(Duration.zero);
-    expect(steered, ['[voice from user] hello']);
+    expect(steered, [
+      '[voice from user] hello',
+      '[voice agent "dmtools"] привет',
+    ]);
   });
 
   test(

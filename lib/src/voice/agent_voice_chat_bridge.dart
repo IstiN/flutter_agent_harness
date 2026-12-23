@@ -75,7 +75,9 @@ final class AgentVoiceChatBridge
   void steerUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;
-    final payload = '$attributionPrefix$trimmed';
+    final payload = trimmed.startsWith('[voice agent "')
+        ? trimmed
+        : '$attributionPrefix$trimmed';
     unawaited(
       Future<void>.sync(() => _steer(payload)).catchError((Object _) {
         // The host's steering path reports its own errors; a failed steer
