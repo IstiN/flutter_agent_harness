@@ -21,6 +21,8 @@ import 'package:fa/services/project_mount_env.dart';
 
 import 'agent_service.dart';
 import 'agent_service_transcript.dart';
+import 'package:fa/services/session_listing.dart';
+import 'package:fa/services/sessions_root.dart';
 
 typedef SessionStopwatchPair = (Session, Stopwatch);
 typedef SessionContextListIntIntQuad = (
@@ -886,4 +888,39 @@ extension AgentServiceSessions on AgentService {
   /// cloned from it (see [clone]). `null` when the service was built from a
   /// pre-constructed [Agent] (tests).
   AgentConfig? get configForClone => config;
+}
+
+extension AgentServiceSessionsOps on AgentService {
+  /// Lists persisted sessions, newest first (across all provider dirs
+  /// under [sessionsRoot]). Cheap: reads only the JSONL headers.
+  Future<List<SessionMetadata>> listSessions() async {
+    try {
+      final roots = includeSharedSessionRoots
+          ? allSessionRootsForEnv(env, sessionsRoot)
+          : <String>[sessionsRoot];
+      if (roots.length <= 1) {
+        return await repo.list();
+      }
+      return await mergeSessionsAcrossRoots(
+        roots: roots,
+        listRoot: (root) async => root == sessionsRoot
+            ? repo.list()
+            : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
+      );
+    } on Object {
+      return repo.list();
+    }
+  }
+
+  void attachToRunningAgent({
+    required SessionInputChannel input,
+    required SessionLease owner,
+  }) {
+    runningAgentInput = input;
+    runningAgentOwner = owner;
+    // Only the writer consumes its inbox. A second client forwards input
+    // and follows JSONL; it must never wake on, register, or drain mail.
+    inboxWatchTimer?.cancel();
+    inboxWatchTimer = null;
+  }
 }

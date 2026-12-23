@@ -28,8 +28,7 @@ extension AgentServiceAppConfig on AgentService {
   /// pipeline's switch, else the yaml intent, else the core default (on).
   /// The settings Redaction section reads this.
   bool get redactionEnabled =>
-      redactionPipeline?.config.enabled ??
-      (yamlRedactConfig?.enabled ?? true);
+      redactionPipeline?.config.enabled ?? (yamlRedactConfig?.enabled ?? true);
 
   /// Attaches the ttsr controller when the yaml section ships rules
   /// (issue #1078 AC3) — the CLI's exact pair ([TtsrManager] over
@@ -114,5 +113,18 @@ extension AgentServiceAppConfig on AgentService {
       return;
     }
     pipeline.config = pipeline.config.copyWith(enabled: enabled);
+  }
+}
+
+extension AgentServiceWindowCapOps on AgentService {
+  /// Applies the owner cap live (gh-2479): the compaction wiring re-reads
+  /// the field on the next build and the loop's over-window guard picks
+  /// the new cap up on the next run ([Agent.contextWindowCap] is a
+  /// late-wirable knob). The caller persists the value through
+  /// [writeAppContextWindowCap] first — this seam is the in-memory apply.
+  void applyContextWindowCap(int? cap) {
+    contextWindowCap = cap;
+    agent.contextWindowCap = cap;
+    notify();
   }
 }
