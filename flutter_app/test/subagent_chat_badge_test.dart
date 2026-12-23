@@ -6,6 +6,8 @@
 /// Active) and one row per subagent. Rows run the host's open flow.
 library;
 
+import 'dart:async';
+
 import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart' show ChatRunningDot;
@@ -13,6 +15,8 @@ import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:fa/ui/widgets/subagent_chat_badge.dart';
 import 'package:fa_ui/fa_ui.dart' show FaVisualDirection, buildFaTheme;
 import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show SubagentHandle, SubagentStatus;
 import 'package:flutter_test/flutter_test.dart';
 
 ChatListEntry entry(
@@ -48,6 +52,8 @@ Future<void> pumpBadge(
   required ChatListController controller,
   required String? sessionId,
   Future<void> Function(ChatListEntry entry)? onOpen,
+  Stream<Object?>? liveEvents,
+  List<SubagentHandle>? Function()? liveHandles,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -63,6 +69,8 @@ Future<void> pumpBadge(
               controller: controller,
               sessionId: sessionId,
               onOpen: onOpen ?? (_) async {},
+              liveEvents: liveEvents,
+              liveHandles: liveHandles,
             ),
           ],
         ),
@@ -70,6 +78,22 @@ Future<void> pumpBadge(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+SubagentHandle handle(
+  String id, {
+  required SubagentStatus status,
+  String? sessionId,
+}) {
+  final h = SubagentHandle(
+    id: id,
+    name: id,
+    agentType: 'task',
+    sessionId: sessionId ?? id,
+    createdAt: DateTime.utc(2026, 1, 2).toIso8601String(),
+  );
+  h.status = status;
+  return h;
 }
 
 void main() {
@@ -270,5 +294,123 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('chatSubagentEntry-scan')), findsNothing);
     expect(opened, isEmpty);
+  });
+
+  testWidgets('a background child running in the live registry counts as '
+      'active even when its persisted row is not streaming', (tester) async {
+    final c = await controller([
+      entry('poc'),
+      entry('mini-hi', parentId: 'poc', isSubagent: true),
+      entry('old-one', parentId: 'poc', isSubagent: true),
+    ]);
+    final live = [
+      handle('mini-hi', status: SubagentStatus.running, sessionId: 'mini-hi'),
+    ];
+    await pumpBadge(
+      tester,
+      controller: c,
+      sessionId: 'poc',
+      liveHandles: () => live,
+    );
+    // Badge shows the live running count.
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('chatSubagentBadge')));
+    await tester.pumpAndSettle();
+    // Default tab is Active: the live-running row is visible, the finished
+    // one hides behind the Done tab.
+    expect(
+      find.byKey(const ValueKey('chatSubagentEntry-mini-hi')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('chatSubagentEntry-old-one')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chatSubagentEntry-mini-hi')),
+        matching: find.byType(ChatRunningDot),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Running'), findsWidgets);
+  });
+
+  testWidgets('live registry events flip the panel to the running child '
+      'while it stays open', (tester) async {
+    final events = StreamController<Object?>.broadcast();
+    final c = await controller([
+      entry('poc'),
+      entry('mini-hi', parentId: 'poc', isSubagent: true),
+    ]);
+    var live = <SubagentHandle>[
+      handle('mini-hi', status: SubagentStatus.completed),
+    ];
+    await pumpBadge(
+      tester,
+      controller: c,
+      sessionId: 'poc',
+      liveEvents: events.stream,
+      liveHandles: () => live,
+    );
+    // Nothing running: no badge count.
+    expect(find.text('1'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('chatSubagentBadge')));
+    await tester.pumpAndSettle();
+    // Falls through to Done so the picker is never empty.
+    expect(
+      find.byKey(const ValueKey('chatSubagentEntry-mini-hi')),
+      findsOneWidget,
+    );
+    // The child starts running: the live event rebuilds the badge list.
+    live = [handle('mini-hi', status: SubagentStatus.running)];
+    events.add(null);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('chatSubagentEntry-mini-hi')),
+        matching: find.byType(ChatRunningDot),
+      ),
+      findsOneWidget,
+    );
+    await events.close();
+  });
+
+  testWidgets('the popover hugs the badge when flipped above', (tester) async {
+    final c = await controller([
+      entry('poc'),
+      entry('scan', parentId: 'poc', isSubagent: true, streaming: true),
+    ]);
+    await pumpBadge(tester, controller: c, sessionId: 'poc');
+    final badge = find.byKey(const ValueKey('chatSubagentBadge'));
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(
+      find.byKey(const ValueKey('chatSubagentPopover')),
+    );
+    // Anchored at the bottom of the screen: it flips above the badge with a
+    // tight 6px gap, never floating at a fixed max-height offset.
+    expect(panel.bottom, closeTo(tester.getRect(badge).top - 6, 1));
+    expect(panel.right, closeTo(tester.getRect(badge).right, 1));
+  });
+
+  testWidgets('the Active tab shows an empty state when nothing runs', (
+    tester,
+  ) async {
+    final c = await controller([
+      entry('poc'),
+      entry('old-one', parentId: 'poc', isSubagent: true),
+    ]);
+    await pumpBadge(tester, controller: c, sessionId: 'poc');
+    await tester.tap(find.byKey(const ValueKey('chatSubagentBadge')));
+    await tester.pumpAndSettle();
+    // Done fallback: the finished row is listed.
+    expect(
+      find.byKey(const ValueKey('chatSubagentEntry-old-one')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('chatSubagentToggleActive')));
+    await tester.pumpAndSettle();
+    expect(find.text('No active subagents'), findsOneWidget);
   });
 }

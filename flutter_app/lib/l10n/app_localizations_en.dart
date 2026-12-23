@@ -3356,6 +3356,30 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get chatSubagentsTitle => 'Subagents';
+
+  @override
+  String get chatSubagentsNoActive => 'No active subagents';
+
+  @override
+  String get chatSubagentStatusRunning => 'Running';
+
+  @override
+  String get chatSubagentStatusQueued => 'Qued';
+
+  @override
+  String get chatSubagentStatusIdle => 'Waiting for message';
+
+  @override
+  String get chatSubagentStatusCompleted => 'Done';
+
+  @override
+  String get chatSubagentStatusFailed => 'Failed';
+
+  @override
+  String get chatSubagentStatusAborted => 'Aborted';
+
+  @override
   String get onboardingStepAsk => 'Ask';
 
   @override

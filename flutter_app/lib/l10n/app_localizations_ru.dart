@@ -3394,6 +3394,30 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get chatSubagentsTitle => 'Субагенты';
+
+  @override
+  String get chatSubagentsNoActive => 'Нет активных субагентов';
+
+  @override
+  String get chatSubagentStatusRunning => 'Выполняется';
+
+  @override
+  String get chatSubagentStatusQueued => 'В очереди';
+
+  @override
+  String get chatSubagentStatusIdle => 'Ждёт сообщение';
+
+  @override
+  String get chatSubagentStatusCompleted => 'Завершён';
+
+  @override
+  String get chatSubagentStatusFailed => 'Ошибка';
+
+  @override
+  String get chatSubagentStatusAborted => 'Прерван';
+
+  @override
   String get onboardingStepAsk => 'Спросите';
 
   @override

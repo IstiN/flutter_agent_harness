@@ -1198,6 +1198,9 @@ extension ApprovalCommands on AgentCli {
   @internal
   Future<void> onAgentEvent(AgentEvent event, CancelToken cancelToken) async {
     lastAgentEventAt = DateTime.now(); // #437 steering heartbeat
+    // Issue #1923: the loop aborted an unproductive attempt to deliver
+    // pending steering — the aborted stop that follows is not a failure.
+    if (event is SteeringInterruptAbortEvent) steeringAbortPending = true;
     // Run-lifecycle forensics to fa.log: one line per phase transition, so
     // a wedged "Working…"/"Compacting…" row can be attributed to the exact
     // phase (provider turn vs named tool vs run) that never finished.
@@ -1828,6 +1831,12 @@ extension ApprovalCommands on AgentCli {
           model: message.model,
         );
       case StopReason.aborted:
+        // Issue #1923: the loop's own steering interrupt is not a failure —
+        // the aborted attempt is resubmitted with the steering injected.
+        if (steeringAbortPending) {
+          steeringAbortPending = false;
+          return;
+        }
         // A TTSR abort is a rule trigger, not a failure — the
         // controller already announced it (omp renders a
         // notification instead of the aborted stop reason).

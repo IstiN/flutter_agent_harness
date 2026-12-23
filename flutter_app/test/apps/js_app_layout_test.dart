@@ -189,7 +189,16 @@ jsr.render({
       });
     });
 
-    testWidgets('expanded canvas and stretch controls survive unbounded rows', (
+    test('flChart height/width wrap the chart so pie has bounded constraints', () {
+    final wrapped = finishJsAppNode(
+      const {'type': 'flChart', 'chartType': 'pie', 'height': 190},
+      const SizedBox.shrink(),
+    );
+    expect(wrapped, isA<SizedBox>());
+    expect((wrapped as SizedBox).height, 190);
+  });
+
+  testWidgets('expanded canvas and stretch controls survive unbounded rows', (
       tester,
     ) async {
       await tester.runAsync(() async {

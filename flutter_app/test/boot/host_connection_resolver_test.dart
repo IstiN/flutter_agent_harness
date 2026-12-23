@@ -281,6 +281,42 @@ void main() {
     );
 
     test(
+      'audioTts host default carries the profile voice and follows profile changes',
+      () async {
+        final env = MemoryExecutionEnv();
+        final registry = await ProviderRegistry.load(env);
+        final mediaModels = MediaModelsStore.inMemory();
+        Future<void> resolve(Map<String, Object?> mediaSlots) =>
+            resolveHostSession(
+              productConfig: _product(
+                section: {..._section(), 'mediaSlots': mediaSlots},
+              ),
+              registry: registry,
+              taskModels: TaskModelsStore.inMemory(),
+              mediaModels: mediaModels,
+              bridge: _FakeBridge({'aiin_agent_session': 'k'}),
+            );
+        await resolve({
+          'audioTts': {'model': 'deepgram/flux-tts', 'voice': 'flux-andrei-ru'},
+        });
+        var slot = mediaModels.overrideFor('audioTts')!;
+        expect(slot.modelId, 'deepgram/flux-tts');
+        expect(slot.voice, 'flux-andrei-ru');
+        expect(slot.providerId, 'host');
+        // A profile model/voice change propagates to host-owned rows.
+        await resolve({
+          'audioTts': {
+            'model': 'elevenlabs/eleven-flash-v2.5',
+            'voice': 'sarah',
+          },
+        });
+        slot = mediaModels.overrideFor('audioTts')!;
+        expect(slot.modelId, 'elevenlabs/eleven-flash-v2.5');
+        expect(slot.voice, 'sarah');
+      },
+    );
+
+    test(
       'reconciles host-owned transcription wire in both directions without touching user providers',
       () async {
         final env = MemoryExecutionEnv();

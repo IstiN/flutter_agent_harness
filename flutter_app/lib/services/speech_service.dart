@@ -6,17 +6,43 @@ import 'dart:typed_data';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/media_tools.dart';
-import 'package:fa_ui/fa_ui.dart' show FaChatHost, FaChatSpeech;
+import 'package:fa/services/speech_chunks.dart';
+import 'package:fa_ui/fa_ui.dart'
+    show FaChatHost, FaChatSpeech, FaChatStreamingSpeech;
 
 /// Synthesizes [text] through the configured TTS slot and plays it through
-/// the shared speech player. The file is cached under `generated/tts/`.
+/// the shared speech player. Long texts are split into sentences and played
+/// as a pipeline: the first sentence starts as soon as it is synthesized
+/// while the rest are synthesized behind it. Every chunk is cached under
+/// `generated/tts/`.
 Future<void> speakWithGateway(
   MediaGateway gateway,
   String text, {
   Object? owner,
 }) async {
-  final file = await gateway.speakCached(text: text);
-  await FaChatHost.playSpeech(file.bytes, owner: owner);
+  final chunks = splitSpeechChunks(text);
+  if (chunks.length <= 1) {
+    final file = await gateway.speakCached(text: text);
+    await FaChatHost.playSpeech(file.bytes, owner: owner);
+    return;
+  }
+  await FaChatHost.playSpeechStream(
+    _chunkStream(gateway, chunks),
+    owner: owner,
+  );
+}
+
+/// Lazily synthesizes [chunks] one at a time: the player pulls the next
+/// chunk only after the previous one finished playing, so synthesis runs
+/// while the current audio plays.
+Stream<Uint8List> _chunkStream(
+  MediaGateway gateway,
+  List<String> chunks,
+) async* {
+  for (final chunk in chunks) {
+    final file = await gateway.speakCached(text: chunk);
+    yield file.bytes;
+  }
 }
 
 /// File-preview speak callback: synthesize + play [text], tagging the
@@ -24,19 +50,29 @@ Future<void> speakWithGateway(
 typedef FileSpeechAction = Future<void> Function(String text, {Object? owner});
 
 /// [FaChatSpeech] bound to the active chat service's [MediaGateway].
-final class ServiceChatSpeech implements FaChatSpeech {
+final class ServiceChatSpeech implements FaChatStreamingSpeech {
   ServiceChatSpeech(this._serviceOf);
 
   final AgentService? Function() _serviceOf;
 
-  @override
-  Future<Uint8List> synthesize(String text) async {
+  MediaGateway _gateway() {
     final gateway = _serviceOf()?.mediaGateway;
     if (gateway == null) {
       throw StateError('No TTS model is configured for this chat.');
     }
-    final file = await gateway.speakCached(text: text);
+    return gateway;
+  }
+
+  @override
+  Future<Uint8List> synthesize(String text) async {
+    final file = await _gateway().speakCached(text: text);
     return file.bytes;
+  }
+
+  @override
+  Stream<Uint8List> synthesizeChunks(String text) async* {
+    final gateway = _gateway();
+    yield* _chunkStream(gateway, splitSpeechChunks(text));
   }
 }
 

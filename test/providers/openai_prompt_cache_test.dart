@@ -184,6 +184,25 @@ void main() {
       );
       expect(capture.headers!['x-session-id'], isNull);
     });
+
+    test('is not sent when an openrouter-LABELLED model points at another '
+        'gateway (CORS preflight on custom endpoints)', () async {
+      const mislabelled = Model(
+        id: 'aiin/aiin_flash',
+        api: 'openai-completions',
+        provider: 'openrouter',
+        baseUrl: 'https://api.aiin.by/v1',
+        contextWindow: 100000,
+        maxTokens: 4096,
+      );
+      final capture = _Capture();
+      await _request(
+        mislabelled,
+        capture,
+        const OpenAICompletionsOptions(sessionId: 'session-1'),
+      );
+      expect(capture.headers!['x-session-id'], isNull);
+    });
   });
 
   group('anthropic cache_control markers (OpenRouter anthropic/* models)', () {

@@ -45,6 +45,8 @@ _agentEventHandlers = {
   ),
   MessageEndEvent: (service, event, _) async =>
       service._onMessageEnd((event as MessageEndEvent).message),
+  SteeringInterruptAbortEvent: (service, _, _) async =>
+      service._onSteeringInterruptAbort(),
   ToolExecutionStartEvent: (service, event, _) async {
     final start = event as ToolExecutionStartEvent;
     return service._onToolExecutionStart(start.toolName, start.args);
@@ -115,6 +117,7 @@ extension AgentServiceEvents on AgentService {
     inFlightToolRows.clear();
     turnStartCount = 0;
     pendingSteerTexts.clear();
+    steeringAbortPending = false;
     dynamicMessages.onRunStart();
     notify();
   }
@@ -128,6 +131,13 @@ extension AgentServiceEvents on AgentService {
       notify();
     }
     turnStartCount++;
+  }
+
+  /// The loop's own steering interrupt aborted the in-flight provider
+  /// attempt (issue #1923): the aborted stop that follows is not a failure
+  /// — flag it so [finalizeAssistant] skips the aborted error.
+  void _onSteeringInterruptAbort() {
+    steeringAbortPending = true;
   }
 
   void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {

@@ -327,9 +327,9 @@ class AgentService extends ChangeNotifier
     if (taskModelsStore != null) {
       taskRolesResolver = ModelRolesResolver(
         config: ModelRolesConfig(roles: StoreBackedRolesMap(taskModelsStore)),
-        secrets: bootSecrets,
+        secrets: roleSecretsSnapshot(bootSecrets),
         customProviders: customProviders,
-        streamFactory: rolesStreamFactory,
+        streamFactory: rolesStreamFactory ?? roleStreamFactoryFor,
       );
     }
     // gh-1077 AC4: the loop's over-window guard relief — one synchronous
@@ -907,7 +907,7 @@ class AgentService extends ChangeNotifier
           pathOverrides: yamlRoles?.pathOverrides ?? const [],
           retry: yamlRoles?.retry ?? const ModelRolesRetryPolicy(),
         ),
-        secrets: secretsEnv?.secretsSnapshot() ?? const {},
+        secrets: roleSecretsSnapshot(),
         // Issue #1552: yaml `roles:` chains may name saved providers by
         // name (`provider: aiai`) — the registry leg resolves them through
         // the live provider registry exactly like the kind+baseUrl form.
@@ -923,6 +923,7 @@ class AgentService extends ChangeNotifier
               modelId: provider.modelId,
             ),
         ],
+        streamFactory: roleStreamFactoryFor,
       );
       // 429 rotation notices surface in the log (CLI parity).
       taskRolesResolver!.onNotice = (notice) =>
@@ -1807,6 +1808,10 @@ class AgentService extends ChangeNotifier
   /// them above the composer as "pending" until the run picks them up.
   @override
   final List<String> pendingSteerTexts = [];
+  /// Set when the loop aborted an unproductive provider attempt to deliver
+  /// pending steering (issue #1923): the aborted stop that follows is the
+  /// loop's own resubmit trigger, not a failure — no aborted error tile.
+  bool steeringAbortPending = false;
   /// Tracks [TurnStartEvent]s within the current run so pending steering
   /// messages can be cleared right when a continuation turn begins.
   int turnStartCount = 0;

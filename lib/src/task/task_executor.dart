@@ -2045,14 +2045,21 @@ final class TaskExecutor {
     final role = definition.modelRole ?? subagentModelRole;
     // A pinned role always resolves (pinsRole ⇒ chainFor non-null); an
     // unpinned one resolves to null here, keeping the parent wiring.
-    final resolved =
-        rolesResolver.config.pinsRole(
-          role,
-          cwd: rolesResolver.cwd,
-          homeDir: rolesResolver.homeDir,
-        )
-        ? rolesResolver.resolveRole(role)
-        : null;
+    ResolverLeg? resolved;
+    if (rolesResolver.config.pinsRole(
+      role,
+      cwd: rolesResolver.cwd,
+      homeDir: rolesResolver.homeDir,
+    )) {
+      try {
+        resolved = rolesResolver.resolveRole(role);
+      } on UnusableRoleChainException {
+        // A configured-but-uncredentialed role (e.g. the app's host key is
+        // session-scoped, not in the role secrets snapshot) is degradable:
+        // fall back to the parent wiring instead of failing every child.
+        resolved = null;
+      }
+    }
     if (resolved != null) {
       return (
         model: withRegisteredContextWindow(

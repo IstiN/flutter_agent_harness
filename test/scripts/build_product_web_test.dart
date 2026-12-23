@@ -395,6 +395,37 @@ void main() {
       },
     );
 
+    test('audioTts voice has emitted JSON/JS parity', () async {
+      final json = _profile(
+        hostConnection: true,
+        mutate: (section) => (section! as Map<String, Object?>)
+          ..['mediaSlots'] = {
+            'audioTts': {
+              'model': 'deepgram/flux-tts',
+              'voice': 'flux-andrei-ru',
+            },
+          },
+      );
+      profile.writeAsStringSync(jsonEncode(json));
+      final output = '${temp.path}/audio-tts-voice';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final emitted = File('$output/product_config.json').readAsStringSync();
+      final slot =
+          ((jsonDecode(emitted) as Map<String, Object?>)['hostConnection']
+                  as Map<String, Object?>)['mediaSlots']
+              as Map<String, Object?>;
+      expect(slot, {
+        'audioTts': {'model': 'deepgram/flux-tts', 'voice': 'flux-andrei-ru'},
+      });
+      final js = File('$output/product_config.js').readAsStringSync();
+      expect(js, contains('"voice":"flux-andrei-ru"'));
+    });
+
     test(
       'transcription chatCompletionsAudio has emitted JSON/JS parity',
       () async {

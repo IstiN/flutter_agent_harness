@@ -9,12 +9,40 @@ typedef _DriveAutoResolution = ({
 /// callback. Every path below either advances/rebases the FIFO head or leaves
 /// its durable bytes in place for a later retry.
 extension on DriveSyncEngine {
+  /// The full-content view of a pending head: suffix operations are
+  /// rebuilt from the sandbox file (verified against the operation's full
+  /// sha). Null when the local bytes are gone/changed — the head cannot be
+  /// merged and stays parked for the next retry.
+  Future<DriveOperationRecord?> _materializeAppendHead(
+    DriveOperationRecord operation,
+  ) async {
+    if (operation.appendOffset == null) return operation;
+    final full = await _localFullBytesFor(operation);
+    if (full == null) return null;
+    return DriveOperationRecord(
+      operationId: operation.operationId,
+      path: operation.path,
+      bytes: full,
+      sha256: operation.sha256,
+      fingerprint: operation.fingerprint,
+      baseRevision: operation.baseRevision,
+      localRevision: operation.localRevision,
+      authGeneration: operation.authGeneration,
+      createdAt: operation.createdAt,
+    );
+  }
+
   Future<_DriveAutoResolution> _autoResolveHead(
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
   ) async {
-    final operation = snapshot.pending.first;
+    // A suffix operation stores only the appended tail; every resolution
+    // path below compares/merges the LOCAL FILE's full content, so
+    // materialize it from the sandbox first (the durable outbox shape stays
+    // tiny for the streaming append case).
+    final operation = await _materializeAppendHead(snapshot.pending.first);
+    if (operation == null) return (snapshot: snapshot, resolved: false);
     final path = operation.path;
     final current = snapshot.files[path.absolute] ?? _emptyFile(path);
     final remote = await provider.get(scope, path);

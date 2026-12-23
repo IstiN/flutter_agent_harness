@@ -22,6 +22,25 @@ final class _FakeSpeech implements FaChatSpeech {
   Future<Uint8List> synthesize(String text) => _onSynthesize(text);
 }
 
+final class _FakeStreamingSpeech implements FaChatStreamingSpeech {
+  _FakeStreamingSpeech(
+    this._onChunks, {
+    void Function(String text)? onSynthesize,
+  }) : _onSynthesize = onSynthesize;
+
+  final Stream<Uint8List> Function(String text) _onChunks;
+  final void Function(String text)? _onSynthesize;
+
+  @override
+  Future<Uint8List> synthesize(String text) async {
+    _onSynthesize?.call(text);
+    return Uint8List.fromList([9]);
+  }
+
+  @override
+  Stream<Uint8List> synthesizeChunks(String text) => _onChunks(text);
+}
+
 void main() {
   SandboxImageResolver images() => SandboxImageResolver(MemoryExecutionEnv());
 
@@ -837,6 +856,44 @@ void main() {
       expect(played, [1, 2, 3]);
     });
 
+    testWidgets('a streaming speech backend plays the chunk stream', (
+      tester,
+    ) async {
+      final streamed = <Uint8List>[];
+      var synthesizedWhole = 0;
+      FaChatHost.speech = _FakeStreamingSpeech((text) async* {
+        yield Uint8List.fromList([1, 2]);
+        yield Uint8List.fromList([3]);
+      }, onSynthesize: (_) => synthesizedWhole++);
+      FaChatHost.speechStreamPlayer = (chunks, {owner}) async {
+        await for (final chunk in chunks) {
+          streamed.add(chunk);
+        }
+      };
+      addTearDown(() {
+        FaChatHost.speech = null;
+        FaChatHost.speechStreamPlayer = null;
+        FaSpeechPlayback.activeOwner.value = null;
+      });
+      await tester.pumpWidget(
+        themedWrap(
+          tile(FaChatMessage(role: 'assistant', content: 'длинное сообщение')),
+        ),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(() => mouse.removePointer());
+      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('chatSpeakMessage')));
+      await tester.pumpAndSettle();
+      expect(synthesizedWhole, 0);
+      expect(streamed, [
+        [1, 2],
+        [3],
+      ]);
+    });
+
     testWidgets('hovering reveals actions without reflowing the transcript', (
       tester,
     ) async {
@@ -1073,43 +1130,120 @@ void main() {
       );
     });
   });
-    testWidgets('media asset in a message gets a download icon next to copy', (
-      tester,
-    ) async {
-      final env = MemoryExecutionEnv();
-      await env.writeBinaryFile(
-        'generated/car.png',
-        Uint8List.fromList([1, 2, 3, 4]),
-      );
-      String? savedName;
-      List<int>? savedBytes;
-      FaChatHost.mediaDownloader = (name, bytes) async {
-        savedName = name;
-        savedBytes = bytes;
-        return true;
-      };
-      addTearDown(() => FaChatHost.mediaDownloader = null);
-      await tester.pumpWidget(
-        wrap(
-          ChatMessageTile(
-            message: FaChatMessage(
-              role: 'assistant',
-              content: 'Готово\n\n![car](generated/car.png)',
-            ),
-            images: SandboxImageResolver(env),
+  testWidgets('media asset in a message gets a download icon next to copy', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    await env.writeBinaryFile(
+      'generated/car.png',
+      Uint8List.fromList([1, 2, 3, 4]),
+    );
+    String? savedName;
+    List<int>? savedBytes;
+    FaChatHost.mediaDownloader = (name, bytes) async {
+      savedName = name;
+      savedBytes = bytes;
+      return true;
+    };
+    addTearDown(() => FaChatHost.mediaDownloader = null);
+    await tester.pumpWidget(
+      wrap(
+        ChatMessageTile(
+          message: FaChatMessage(
+            role: 'assistant',
+            content: 'Готово\n\n![car](generated/car.png)',
           ),
+          images: SandboxImageResolver(env),
         ),
-      );
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(() => mouse.removePointer());
-      await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('chatDownloadMedia')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('chatDownloadMedia')));
-      await tester.pumpAndSettle();
-      expect(savedName, 'car.png');
-      expect(savedBytes, [1, 2, 3, 4]);
-    });
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(() => mouse.removePointer());
+    await mouse.moveTo(tester.getCenter(find.byType(ChatMessageTile)));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('chatDownloadMedia')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('chatDownloadMedia')));
+    await tester.pumpAndSettle();
+    expect(savedName, 'car.png');
+    expect(savedBytes, [1, 2, 3, 4]);
+  });
 
+  testWidgets('a task_status tile renders a subagent jump chip that opens '
+      'the subagent chat', (tester) async {
+    final opened = <String>[];
+    FaChatHost.subagentOpener = (context, id) async => opened.add(id);
+    addTearDown(() => FaChatHost.subagentOpener = null);
+    await tester.pumpWidget(
+      wrap(
+        ChatMessageTile(
+          message: FaChatMessage(
+            role: 'tool',
+            toolName: 'task_status',
+            content: 'id: mini-hi\ntype: task\nstatus: completed',
+          ),
+          images: images(),
+        ),
+      ),
+    );
+    final chip = find.byKey(const ValueKey('chatOpenSubagent-mini-hi'));
+    expect(chip, findsOneWidget);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(opened, ['mini-hi']);
+  });
+
+  testWidgets('a task batch tile chips every named subagent', (tester) async {
+    FaChatHost.subagentOpener = (context, id) async {};
+    addTearDown(() => FaChatHost.subagentOpener = null);
+    await tester.pumpWidget(
+      wrap(
+        ChatMessageTile(
+          message: FaChatMessage(
+            role: 'tool',
+            toolName: 'task',
+            content:
+                '1 subagent finished in 0.0s — 1 failed.\n\n'
+                '## ping-test (task) — failed\n'
+                'error: boom\n'
+                '[Full output: agent://ping-test]\n\n'
+                '## mini-hi (task) — completed\n'
+                '[explicit reply]\nok\n[explicit reply end]\n'
+                '[Full output: agent://mini-hi]',
+          ),
+          images: images(),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('chatOpenSubagent-ping-test')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('chatOpenSubagent-mini-hi')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('without a subagentOpener the task tile shows no chips', (
+    tester,
+  ) async {
+    FaChatHost.subagentOpener = null;
+    await tester.pumpWidget(
+      wrap(
+        ChatMessageTile(
+          message: FaChatMessage(
+            role: 'tool',
+            toolName: 'task_status',
+            content: 'id: mini-hi\nstatus: completed',
+          ),
+          images: images(),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('chatOpenSubagent-mini-hi')),
+      findsNothing,
+    );
+  });
 }

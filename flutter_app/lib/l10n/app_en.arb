@@ -2107,6 +2107,14 @@
       "count": {}
     }
   },
+  "chatSubagentsTitle": "Subagents",
+  "chatSubagentsNoActive": "No active subagents",
+  "chatSubagentStatusRunning": "Running",
+  "chatSubagentStatusQueued": "Qued",
+  "chatSubagentStatusIdle": "Waiting for message",
+  "chatSubagentStatusCompleted": "Done",
+  "chatSubagentStatusFailed": "Failed",
+  "chatSubagentStatusAborted": "Aborted",
   "onboardingStepAsk": "Ask",
   "@onboardingStepAsk": {
     "description": "Onboarding header step 1 label"

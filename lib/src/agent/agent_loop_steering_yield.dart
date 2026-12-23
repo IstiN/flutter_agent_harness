@@ -64,6 +64,11 @@ final class StreamProgress {
   /// Whether the attempt received at least one stream event.
   bool sawBytes = false;
 
+  /// Whether the steering-interrupt watch cancelled this attempt to
+  /// deliver pending steering (issue #1923). The aborted terminal event
+  /// such a cancel produces is self-inflicted, never a failure.
+  bool steeringInterrupted = false;
+
   void mark() {
     sawBytes = true;
     _sinceLastActivity
@@ -258,6 +263,7 @@ final class _SteeringYieldWatch {
     // self-inflicted abort must not exist (NoSelfInflictedAbortInvariant).
     if (!_interruptAllowed) return;
     _stallTimer?.cancel();
+    progress.steeringInterrupted = true;
     source.cancel(
       SteeringInterruptFire(
         'steering interrupt: $detail '
