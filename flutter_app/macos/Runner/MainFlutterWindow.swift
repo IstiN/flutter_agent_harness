@@ -1123,8 +1123,7 @@ private func micStartRecording() -> Any {
     micSampleCount = 0
     micLastLevel = 0
     input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) {
-      [weak self] buffer, _ in
-      _ = self
+      buffer, _ in
       micConsumeInput(buffer, converter: converter, format: tapFormat)
     }
     engine.prepare()
