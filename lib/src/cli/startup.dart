@@ -187,10 +187,9 @@ const _wireServeValueFlags = {'--port', '--token'};
 /// The args that survive wire-serve interception: the subcommand and its
 /// flags (and each flag's value) are stripped; everything else reaches
 /// [parseCliArgs].
-List<String> _keepCliArgs(List<String> args) =>
-    _dropFlagValues(args)
-        .where((arg) => !_wireServeFlags.contains(arg))
-        .toList();
+List<String> _keepCliArgs(List<String> args) => _dropFlagValues(
+  args,
+).where((arg) => !_wireServeFlags.contains(arg)).toList();
 
 /// Drops the value that follows every value-taking flag (`--port N`).
 List<String> _dropFlagValues(List<String> args) => [

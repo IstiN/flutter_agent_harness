@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-
 import 'package:fa/l10n/l10n_ext.dart';
 
 import 'package:fa/ui/widgets/fa_mark.dart';
@@ -15,6 +14,7 @@ import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation.dart';
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellNarrow on WideLayoutShellState {
   /// Opens a Local-section row through the existing open flow (live via

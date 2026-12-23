@@ -135,10 +135,7 @@ void main() {
     );
     expect(abortedEnd, greaterThan(abortIndex));
     // Exactly one interrupt for the one cancelled attempt.
-    expect(
-      events.whereType<SteeringInterruptAbortEvent>().length,
-      1,
-    );
+    expect(events.whereType<SteeringInterruptAbortEvent>().length, 1);
     // The run still completes healthy after the resubmit.
     final lastAssistant =
         events.whereType<MessageEndEvent>().last.message as AssistantMessage;

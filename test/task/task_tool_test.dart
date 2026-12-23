@@ -1146,39 +1146,42 @@ void main() {
       expect(parentStream.models.single.id, _model.id);
     });
 
-    test('an uncredentialed smol role falls back to the parent wiring', () async {
-      final parentStream = _ScriptedStream([
-        (match: 'scout it', turns: [_textTurn('findings')]),
-      ]);
-      final broken = ModelRolesResolver(
-        config: ModelRolesConfig(
-          roles: {
-            smolModelRole: [
-              ModelRef(
-                provider: 'anthropic',
-                modelId: 'test-haiku',
-                contextWindow: 4000,
-                maxTokens: 128,
-              ),
+    test(
+      'an uncredentialed smol role falls back to the parent wiring',
+      () async {
+        final parentStream = _ScriptedStream([
+          (match: 'scout it', turns: [_textTurn('findings')]),
+        ]);
+        final broken = ModelRolesResolver(
+          config: ModelRolesConfig(
+            roles: {
+              smolModelRole: [
+                ModelRef(
+                  provider: 'anthropic',
+                  modelId: 'test-haiku',
+                  contextWindow: 4000,
+                  maxTokens: 128,
+                ),
+              ],
+            },
+          ),
+          secrets: const {},
+        );
+        final h = _harness(stream: parentStream, rolesResolver: broken);
+        await h.tool.execute(
+          {
+            'context': 'ctx',
+            'tasks': [
+              {'agent': 'explore', 'task': 'scout it'},
             ],
           },
-        ),
-        secrets: const {},
-      );
-      final h = _harness(stream: parentStream, rolesResolver: broken);
-      await h.tool.execute(
-        {
-          'context': 'ctx',
-          'tasks': [
-            {'agent': 'explore', 'task': 'scout it'},
-          ],
-        },
-        null,
-        null,
-      );
-      expect(parentStream.calls, 1);
-      expect(parentStream.models.single.id, _model.id);
-    });
+          null,
+          null,
+        );
+        expect(parentStream.calls, 1);
+        expect(parentStream.models.single.id, _model.id);
+      },
+    );
 
     test('a no-role item runs on the subagent role when configured', () async {
       final subagentStream = _ScriptedStream([

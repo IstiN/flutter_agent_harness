@@ -292,12 +292,8 @@ extension AgentServiceWiring on AgentService {
   /// bridged key under its endpoint key slot. The host key is memory-only
   /// (never in the secrets store), so without this a role pinned to the
   /// main AIIN model failed with `missing API key: FA_KEY_API_AIIN_BY`.
-  Map<String, String> roleSecretsSnapshot([
-    Map<String, String>? base,
-  ]) {
-    final out = <String, String>{
-      ...?base ?? secretsEnv?.secretsSnapshot(),
-    };
+  Map<String, String> roleSecretsSnapshot([Map<String, String>? base]) {
+    final out = <String, String>{...?base ?? secretsEnv?.secretsSnapshot()};
     final host = HostSessionHandle.instance.state;
     if (host != null && host.bridgedKey.isNotEmpty) {
       out[CustomProviderRegistry.keyNameFor(host.provider.baseUrl)] =

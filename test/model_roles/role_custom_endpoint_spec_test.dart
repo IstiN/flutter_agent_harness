@@ -12,18 +12,20 @@ void main() {
   test('openai-completions role with a custom baseUrl is not labelled '
       'openrouter', () {
     final resolver = ModelRolesResolver(
-      config: ModelRolesConfig(roles: {
-        'subagent': [
-          const ModelRef(
-            provider: 'openai-completions',
-            baseUrl: 'https://api.aiin.by/v1',
-            modelId: 'aiin/aiin_flash',
-          ),
-        ],
-      }),
+      config: ModelRolesConfig(
+        roles: {
+          'subagent': [
+            const ModelRef(
+              provider: 'openai-completions',
+              baseUrl: 'https://api.aiin.by/v1',
+              modelId: 'aiin/aiin_flash',
+            ),
+          ],
+        },
+      ),
       secrets: const {'FA_KEY_API_AIIN_BY': 'sk-test'},
-      streamFactory: (kind, apiKey) => (model, context, {cancelToken}) =>
-          AssistantMessageEventStream(),
+      streamFactory: (kind, apiKey) =>
+          (model, context, {cancelToken}) => AssistantMessageEventStream(),
     );
     final resolved = resolver.resolveRole('subagent')!;
     expect(resolved.model.provider, isNot('openrouter'));
@@ -33,17 +35,19 @@ void main() {
   test('openai-completions role without a baseUrl keeps the OpenRouter '
       'spec (legacy default)', () {
     final resolver = ModelRolesResolver(
-      config: ModelRolesConfig(roles: {
-        'default': [
-          const ModelRef(
-            provider: 'openai-completions',
-            modelId: 'meta-llama/llama-3',
-          ),
-        ],
-      }),
+      config: ModelRolesConfig(
+        roles: {
+          'default': [
+            const ModelRef(
+              provider: 'openai-completions',
+              modelId: 'meta-llama/llama-3',
+            ),
+          ],
+        },
+      ),
       secrets: const {'OPENROUTER_API_KEY': 'sk-or-test'},
-      streamFactory: (kind, apiKey) => (model, context, {cancelToken}) =>
-          AssistantMessageEventStream(),
+      streamFactory: (kind, apiKey) =>
+          (model, context, {cancelToken}) => AssistantMessageEventStream(),
     );
     final resolved = resolver.resolveRole('default')!;
     expect(resolved.model.provider, 'openrouter');

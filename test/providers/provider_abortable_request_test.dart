@@ -31,55 +31,54 @@ void main() {
     });
   });
 
-  test('the openai-completions stream aborts its HTTP request on cancel', () async {
-    final source = CancelTokenSource();
-    http.BaseRequest? seen;
-    final client = MockClient.streaming((request, bodyStream) async {
-      seen = request;
-      // Never answer: the token cancel must abort the client's send.
-      final never = Completer<http.StreamedResponse>().future;
-      final aborted = (request as http.Abortable).abortTrigger!;
-      return Future.any<http.StreamedResponse>([
-        never,
-        aborted.then<http.StreamedResponse>(
-          (_) => throw http.RequestAbortedException(request.url),
-        ),
-      ]);
-    });
-    const model = Model(
-      id: 'aiin/aiin_flash',
-      api: 'openai-completions',
-      provider: 'openai',
-      baseUrl: 'https://api.aiin.by/v1',
-      contextWindow: 100000,
-      maxTokens: 4096,
-    );
-    final stream = streamOpenAICompletions(
-      model,
-      Context(messages: [UserMessage.text('hi')]),
-      OpenAICompletionsOptions(
-        apiKey: 'sk-test',
-        cancelToken: source.token,
-      ),
-      client,
-    );
-    final events = <AssistantMessageEvent>[];
-    final done = Completer<void>();
-    stream.listen(
-      events.add,
-      onDone: done.complete,
-      onError: (Object _) {
-        if (!done.isCompleted) done.complete();
-      },
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    expect(seen, isNotNull);
-    expect(seen, isA<http.Abortable>());
-    source.cancel();
-    await done.future.timeout(const Duration(seconds: 5));
-    // The aborted terminal is an abort stop, never a plain success.
-    final terminal = events.whereType<ErrorEvent>().last;
-    expect(terminal.reason, StopReason.aborted);
-  });
-
+  test(
+    'the openai-completions stream aborts its HTTP request on cancel',
+    () async {
+      final source = CancelTokenSource();
+      http.BaseRequest? seen;
+      final client = MockClient.streaming((request, bodyStream) async {
+        seen = request;
+        // Never answer: the token cancel must abort the client's send.
+        final never = Completer<http.StreamedResponse>().future;
+        final aborted = (request as http.Abortable).abortTrigger!;
+        return Future.any<http.StreamedResponse>([
+          never,
+          aborted.then<http.StreamedResponse>(
+            (_) => throw http.RequestAbortedException(request.url),
+          ),
+        ]);
+      });
+      const model = Model(
+        id: 'aiin/aiin_flash',
+        api: 'openai-completions',
+        provider: 'openai',
+        baseUrl: 'https://api.aiin.by/v1',
+        contextWindow: 100000,
+        maxTokens: 4096,
+      );
+      final stream = streamOpenAICompletions(
+        model,
+        Context(messages: [UserMessage.text('hi')]),
+        OpenAICompletionsOptions(apiKey: 'sk-test', cancelToken: source.token),
+        client,
+      );
+      final events = <AssistantMessageEvent>[];
+      final done = Completer<void>();
+      stream.listen(
+        events.add,
+        onDone: done.complete,
+        onError: (Object _) {
+          if (!done.isCompleted) done.complete();
+        },
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seen, isNotNull);
+      expect(seen, isA<http.Abortable>());
+      source.cancel();
+      await done.future.timeout(const Duration(seconds: 5));
+      // The aborted terminal is an abort stop, never a plain success.
+      final terminal = events.whereType<ErrorEvent>().last;
+      expect(terminal.reason, StopReason.aborted);
+    },
+  );
 }

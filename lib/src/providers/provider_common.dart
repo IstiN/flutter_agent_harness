@@ -643,11 +643,7 @@ http.Request newProviderRequest(
   CancelToken? cancelToken,
 }) {
   if (cancelToken == null) return http.Request(method, url);
-  return http.AbortableRequest(
-    method,
-    url,
-    abortTrigger: cancelToken.onCancel,
-  );
+  return http.AbortableRequest(method, url, abortTrigger: cancelToken.onCancel);
 }
 
 /// Re-issues [previous] at [target] for a same-origin redirect hop:
@@ -657,16 +653,18 @@ http.Request newProviderRequest(
 /// previous keeps its abort trigger on the reissued hop.
 http.Request _reissue(http.Request previous, Uri target, int statusCode) {
   final switchToGet = statusCode == 303;
-  final abortable = previous is http.Abortable ? previous as http.Abortable : null;
+  final abortable = previous is http.Abortable
+      ? previous as http.Abortable
+      : null;
   final method = switchToGet ? 'GET' : previous.method;
   final reissued =
       (abortable?.abortTrigger == null
-          ? http.Request(method, target)
-          : http.AbortableRequest(
-              method,
-              target,
-              abortTrigger: abortable!.abortTrigger,
-            ))
+            ? http.Request(method, target)
+            : http.AbortableRequest(
+                method,
+                target,
+                abortTrigger: abortable!.abortTrigger,
+              ))
         ..followRedirects = false
         ..headers.addAll({
           for (final entry in previous.headers.entries)

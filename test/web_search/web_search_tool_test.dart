@@ -305,8 +305,9 @@ void main() {
         config: WebSearchConfig(
           httpClient: _chainClient({
             'html.duckduckgo.com': (request) {
-              seenQuery = Uri.parse('http://x/?${request.body}')
-                  .queryParameters['q'];
+              seenQuery = Uri.parse(
+                'http://x/?${request.body}',
+              ).queryParameters['q'];
               return http.Response(_ddgPage, 200);
             },
           }),
