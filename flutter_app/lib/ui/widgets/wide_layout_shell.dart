@@ -1211,6 +1211,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       voiceAgentsHub.register(
         sessionId: session.id,
         title: voiceAgentTitle(session.id),
+        folder: voiceAgentFolder(session.id),
         service: live,
         agentService: session.service,
       );
@@ -1226,13 +1227,28 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (custom != null && custom.isNotEmpty) return custom;
     final jsonl = _jsonlNames[sessionId]?.trim();
     if (jsonl != null && jsonl.isNotEmpty) return jsonl;
+    final folder = voiceAgentFolder(sessionId);
+    if (folder.isNotEmpty) return folder;
     final entry = chatController.localEntryFor(sessionId);
-    if (entry != null) return entry.title;
+    if (entry != null && entry.title.trim().isNotEmpty) return entry.title;
     final createdAt = widget.manager.sessions
         .where((s) => s.id == sessionId)
         .firstOrNull
         ?.createdAt;
     return derivedSessionTitle(context, id: sessionId, createdAt: createdAt);
+  }
+
+  /// Project-folder basename of [sessionId]'s main session, when it is
+  /// bound to a real folder (empty string = personal/unbound).
+  String voiceAgentFolder(String sessionId) {
+    final session = widget.manager.sessions
+        .where((s) => s.id == sessionId)
+        .firstOrNull;
+    final cwd = session?.service.currentSessionCwd ?? session?.service.env.cwd;
+    if (cwd == null || cwd.trim().isEmpty) return '';
+    final name = p.basename(cwd);
+    if (name == '/' || name == '.' || name.isEmpty) return '';
+    return name;
   }
 
   /// Registers/selects the voice agent for [sessionId] and opens the native
@@ -1250,6 +1266,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     voiceAgentsHub.register(
       sessionId: session.id,
       title: voiceAgentTitle(session.id),
+      folder: voiceAgentFolder(session.id),
       service: live,
       agentService: session.service,
     );

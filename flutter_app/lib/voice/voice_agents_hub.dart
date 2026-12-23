@@ -18,6 +18,7 @@ class VoiceAgentEntry {
     required this.title,
     required this.service,
     required this.agentService,
+    this.folder = '',
   });
 
   /// Main session this voice agent belongs to.
@@ -25,6 +26,9 @@ class VoiceAgentEntry {
 
   /// Display title of the main session (the agent's call tile label).
   String title;
+
+  /// Project folder basename the main session is bound to, when known.
+  String folder;
 
   /// Shell-owned live voice controller for this session.
   final VoiceLiveService service;
@@ -71,10 +75,12 @@ class VoiceAgentsHub extends ChangeNotifier {
     required String title,
     required VoiceLiveService service,
     required AgentService agentService,
+    String folder = '',
   }) {
     final previous = _entries[sessionId];
     if (previous != null && identical(previous.service, service)) {
       previous.title = title;
+      previous.folder = folder;
       notifyListeners();
       return previous;
     }
@@ -87,6 +93,7 @@ class VoiceAgentsHub extends ChangeNotifier {
       title: title,
       service: service,
       agentService: agentService,
+      folder: folder,
     );
     _entries[sessionId] = entry;
     void onServiceChanged() => notifyListeners();
@@ -96,8 +103,19 @@ class VoiceAgentsHub extends ChangeNotifier {
         !_entries.containsKey(_selectedSessionId)) {
       _selectedSessionId = sessionId;
     }
+    _syncMicFocus();
     notifyListeners();
     return entry;
+  }
+
+  /// Exactly one voice agent owns the call's microphone: the selected one.
+  /// Parked agents stay live (TTS/agent mail) but do not open the native
+  /// recorder, so multiple agents never race into `Microphone busy`.
+  void _syncMicFocus() {
+    final selectedId = selected?.sessionId;
+    for (final entry in _entries.values) {
+      entry.service.setMicSuspended(entry.sessionId != selectedId);
+    }
   }
 
   /// Selects the agent for [sessionId] (roster navigation).
@@ -105,6 +123,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (!_entries.containsKey(sessionId)) return;
     if (_selectedSessionId == sessionId) return;
     _selectedSessionId = sessionId;
+    _syncMicFocus();
     notifyListeners();
   }
 
@@ -116,6 +135,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (_selectedSessionId == sessionId) {
       _selectedSessionId = _entries.keys.firstOrNull;
     }
+    _syncMicFocus();
     notifyListeners();
   }
 

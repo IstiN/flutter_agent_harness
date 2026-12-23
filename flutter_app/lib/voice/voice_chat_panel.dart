@@ -57,37 +57,67 @@ class VoiceChatPanelView extends StatelessWidget {
         final selected = hub.selected ?? agents.first;
         return LayoutBuilder(
           builder: (context, constraints) {
-            final narrow = constraints.maxWidth < 560;
-            final roster = _VoiceAgentRoster(
-              hub: hub,
-              agents: agents,
-              selectedSessionId: selected.sessionId,
-              horizontal: narrow,
-            );
+            final columns = constraints.maxWidth >= 640
+                ? 3
+                : constraints.maxWidth >= 300
+                ? 2
+                : 1;
             final stage = _VoiceAgentStage(
               key: ValueKey('voice-stage-${selected.sessionId}'),
               entry: selected,
               onOpenSlotSettings: onOpenSlotSettings,
               onOpenModelsSettings: onOpenModelsSettings,
             );
-            if (narrow) {
-              return Container(
-                color: scheme.surface,
-                child: Column(
-                  children: [
-                    roster,
-                    Divider(height: 1, color: scheme.outlineVariant),
-                    Expanded(child: stage),
-                  ],
-                ),
-              );
-            }
+            final showGrid = agents.length > 1;
             return Container(
               color: scheme.surface,
-              child: Row(
+              child: Column(
                 children: [
-                  SizedBox(width: 210, child: roster),
-                  VerticalDivider(width: 1, color: scheme.outlineVariant),
+                  if (showGrid) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'VOICE AGENTS',
+                          key: const ValueKey('voiceAgentsHeading'),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                letterSpacing: 0.9,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: constraints.maxHeight * 0.4,
+                      ),
+                      child: GridView.builder(
+                        key: const ValueKey('voiceAgentsGrid'),
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                        shrinkWrap: true,
+                        primary: false,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          mainAxisExtent: 104,
+                        ),
+                        itemCount: agents.length,
+                        itemBuilder: (context, index) {
+                          final agent = agents[index];
+                          return _VoiceAgentCard(
+                            entry: agent,
+                            selected: agent.sessionId == selected.sessionId,
+                            onTap: () => hub.select(agent.sessionId),
+                          );
+                        },
+                      ),
+                    ),
+                    Divider(height: 1, color: scheme.outlineVariant),
+                  ],
                   Expanded(child: stage),
                 ],
               ),
@@ -157,97 +187,16 @@ class _VoiceEmptyState extends StatelessWidget {
   }
 }
 
-class _VoiceAgentRoster extends StatelessWidget {
-  const _VoiceAgentRoster({
-    required this.hub,
-    required this.agents,
-    required this.selectedSessionId,
-    required this.horizontal,
-  });
-
-  final VoiceAgentsHub hub;
-  final List<VoiceAgentEntry> agents;
-  final String selectedSessionId;
-  final bool horizontal;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    if (horizontal) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 6),
-              child: Text(
-                'VOICE AGENTS',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  letterSpacing: 0.9,
-                  fontWeight: FontWeight.w700,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final agent in agents)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _VoiceAgentChip(
-                        entry: agent,
-                        selected: agent.sessionId == selectedSessionId,
-                        onTap: () => hub.select(agent.sessionId),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 12, 8),
-          child: Text(
-            'VOICE AGENTS',
-            style: theme.textTheme.labelSmall?.copyWith(
-              letterSpacing: 0.9,
-              fontWeight: FontWeight.w700,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            itemCount: agents.length,
-            itemBuilder: (context, index) {
-              final agent = agents[index];
-              return _VoiceAgentTile(
-                entry: agent,
-                selected: agent.sessionId == selectedSessionId,
-                onTap: () => hub.select(agent.sessionId),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 String _agentStatus(VoiceAgentEntry entry) {
   final service = entry.service;
   if (!service.isActive) {
     return service.needsModelSetup ? 'Needs models' : 'Idle';
   }
+  final runningTool = service.toolActivities
+      .where((activity) => activity.running)
+      .firstOrNull;
+  if (runningTool != null) return 'Running ${runningTool.name}…';
+  if (service.micSuspended) return 'In call';
   return switch (service.state) {
     VoiceTurnState.idle => 'Starting…',
     VoiceTurnState.listening => 'Listening…',
@@ -262,8 +211,8 @@ String _formatCallElapsed(Duration duration) {
   return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
-class _VoiceAgentTile extends StatelessWidget {
-  const _VoiceAgentTile({
+class _VoiceAgentCard extends StatelessWidget {
+  const _VoiceAgentCard({
     required this.entry,
     required this.selected,
     required this.onTap,
@@ -277,125 +226,139 @@ class _VoiceAgentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.68)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          key: ValueKey('voice-agent-${entry.sessionId}'),
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                _AgentAvatar(
-                  active: entry.service.isActive,
-                  selected: selected,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        entry.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        _agentStatus(entry),
-                        key: ValueKey('voice-agent-status-${entry.sessionId}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: entry.service.isActive
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                          fontWeight: entry.service.isActive
-                              ? FontWeight.w600
-                              : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _VoiceAgentChip extends StatelessWidget {
-  const _VoiceAgentChip({
-    required this.entry,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final VoiceAgentEntry entry;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final service = entry.service;
+    final runningTool = service.toolActivities
+        .where((activity) => activity.running)
+        .firstOrNull;
     return Material(
       color: selected
-          ? scheme.primaryContainer.withValues(alpha: 0.72)
-          : scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+          ? scheme.primaryContainer.withValues(alpha: 0.58)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.48),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(
           color: selected ? scheme.primary : scheme.outlineVariant,
+          width: selected ? 1.5 : 1,
         ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: ValueKey('voice-agent-${entry.sessionId}'),
-        borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _AgentAvatar(active: entry.service.isActive, selected: selected),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              Row(
                 children: [
-                  Text(
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    _agentStatus(entry),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: entry.service.isActive
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
+                  _AgentAvatar(active: service.isActive, selected: selected),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          entry.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (entry.folder.isNotEmpty &&
+                                entry.folder != entry.title) ...[
+                              Icon(
+                                Icons.folder_outlined,
+                                size: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  entry.folder,
+                                  key: ValueKey(
+                                    'voice-agent-folder-${entry.sessionId}',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '·',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                _agentStatus(entry),
+                                key: ValueKey(
+                                  'voice-agent-status-${entry.sessionId}',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: service.isActive
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                  fontWeight: service.isActive
+                                      ? FontWeight.w600
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
+              const Spacer(),
+              if (service.isActive)
+                SizedBox(
+                  height: 24,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    key: ValueKey('voice-agent-wave-${entry.sessionId}'),
+                    painter: FaVoiceWaveformPainter(
+                      level: service.meterLevel.clamp(0.0, 1.0),
+                      phase: service.wavePhase,
+                      color: scheme.primary,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox(height: 24),
+              if (runningTool != null)
+                Row(
+                  children: [
+                    Icon(Icons.build_rounded, size: 13, color: scheme.primary),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        runningTool.name,
+                        key: ValueKey('voice-agent-tool-${entry.sessionId}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -670,6 +633,32 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  if (widget.entry.folder.isNotEmpty &&
+                      widget.entry.folder != widget.entry.title) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.folder_outlined,
+                          size: 13,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            widget.entry.folder,
+                            key: ValueKey('voice-chat-folder-$_sessionId'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     setupNeeded
@@ -696,6 +685,13 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                           color: scheme.primary,
                         ),
                       ),
+                    ),
+                  ],
+                  if (service.toolActivities.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _VoiceToolActivityList(
+                      sessionId: _sessionId,
+                      activities: service.toolActivities,
                     ),
                   ],
                   if (service.transcript.trim().isNotEmpty) ...[
@@ -847,6 +843,128 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _VoiceToolActivityList extends StatelessWidget {
+  const _VoiceToolActivityList({
+    required this.sessionId,
+    required this.activities,
+  });
+
+  final String sessionId;
+  final List<VoiceToolActivity> activities;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Column(
+      key: ValueKey('voice-chat-tools-$sessionId'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final activity in activities.take(4))
+          Container(
+            key: ValueKey('voice-chat-tool-$sessionId-${activity.id}'),
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: activity.running
+                    ? scheme.primary.withValues(alpha: 0.7)
+                    : activity.isError
+                    ? scheme.error.withValues(alpha: 0.65)
+                    : scheme.outlineVariant,
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    activity.running
+                        ? Icons.build_rounded
+                        : activity.isError
+                        ? Icons.error_outline_rounded
+                        : Icons.check_circle_outline_rounded,
+                    size: 16,
+                    color: activity.running
+                        ? scheme.primary
+                        : activity.isError
+                        ? scheme.error
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            activity.running
+                                ? 'Running tool'
+                                : activity.isError
+                                ? 'Tool failed'
+                                : 'Tool',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: activity.running
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              activity.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (activity.summary.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            activity.summary,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontFamily: 'monospace',
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                      if (!activity.running && activity.result.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            activity.result,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: activity.isError
+                                  ? scheme.error
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

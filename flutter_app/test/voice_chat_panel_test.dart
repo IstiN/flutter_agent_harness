@@ -104,6 +104,20 @@ AgentService _agentService(
   ),
 )..sessionId = sessionId;
 
+final class _ToolFakeLive extends VoiceLiveService {
+  _ToolFakeLive({required super.asr, required super.service, super.chat});
+
+  List<VoiceToolActivity> _tools = const [];
+
+  @override
+  List<VoiceToolActivity> get toolActivities => _tools;
+
+  void setTools(List<VoiceToolActivity> tools) {
+    _tools = List.unmodifiable(tools);
+    notifyListeners();
+  }
+}
+
 VoiceLiveService _live(AgentService agent, AsrApi asr) => VoiceLiveService(
   service: agent,
   asr: asr,
@@ -210,4 +224,61 @@ void main() {
       await tester.runAsync(() => liveA.stop());
     },
   );
+
+  testWidgets('tool calls are visualized in the selected agent stage', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1200, 800);
+    addTearDown(tester.view.reset);
+    final env = MemoryExecutionEnv();
+    final store = await _store();
+    final agent = _agentService(env, store, 'sess-tool');
+    final hub = VoiceAgentsHub();
+    final live = _ToolFakeLive(asr: _FakeAsr(), service: agent);
+    addTearDown(hub.detach);
+    addTearDown(live.dispose);
+    addTearDown(agent.dispose);
+    hub.register(
+      sessionId: 'sess-tool',
+      title: 'Tool agent',
+      folder: 'dmtools',
+      service: live,
+      agentService: agent,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+      ),
+    );
+    live.setTools(const [
+      VoiceToolActivity(
+        id: 'call-1',
+        name: 'bash',
+        summary: 'git status --short',
+      ),
+    ]);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('voice-chat-tools-sess-tool')),
+      findsOneWidget,
+    );
+    expect(find.text('Running tool'), findsOneWidget);
+    expect(find.text('bash'), findsWidgets);
+    expect(find.text('git status --short'), findsOneWidget);
+    expect(find.text('dmtools'), findsOneWidget);
+
+    live.setTools(const [
+      VoiceToolActivity(
+        id: 'call-1',
+        name: 'bash',
+        summary: 'git status --short',
+        running: false,
+        result: 'clean working tree',
+      ),
+    ]);
+    await tester.pump();
+    expect(find.text('Tool'), findsOneWidget);
+    expect(find.text('clean working tree'), findsOneWidget);
+  });
 }

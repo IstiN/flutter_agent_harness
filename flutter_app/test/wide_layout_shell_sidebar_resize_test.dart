@@ -193,8 +193,6 @@ void main() {
       state.openVoiceChatPanelFor('voice-a');
       await tester.pumpAndSettle();
       expect(find.text('Voice Chat'), findsOneWidget);
-      expect(find.text('VOICE AGENTS'), findsOneWidget);
-      expect(find.byKey(const ValueKey('voice-agent-voice-a')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('voice-chat-start-voice-a')),
         findsOneWidget,

@@ -13,6 +13,87 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+/// One tool call made by a voice agent while a call is active — surfaced in
+/// the Voice Chat stage so the user can see what the agent is doing.
+class VoiceToolActivity {
+  /// Creates an immutable tool-activity row.
+  const VoiceToolActivity({
+    required this.id,
+    required this.name,
+    required this.summary,
+    this.running = true,
+    this.isError = false,
+    this.result = '',
+  });
+
+  /// Tool-call id (the agent event's `toolCallId`).
+  final String id;
+
+  /// Tool name (e.g. `bash`, `web_search`).
+  final String name;
+
+  /// Short argument digest (command/path/query...).
+  final String summary;
+
+  /// Whether the call is still executing.
+  final bool running;
+
+  /// Whether the finished call returned an error.
+  final bool isError;
+
+  /// Short result preview (text content, capped).
+  final String result;
+
+  VoiceToolActivity copyWith({
+    bool? running,
+    bool? isError,
+    String? result,
+    String? summary,
+  }) => VoiceToolActivity(
+    id: id,
+    name: name,
+    summary: summary ?? this.summary,
+    running: running ?? this.running,
+    isError: isError ?? this.isError,
+    result: result ?? this.result,
+  );
+}
+
+/// Process-wide microphone ownership: only one [VoiceLiveService] may drive
+/// the native recorder at a time. Waiters are resumed when the owner
+/// releases the lease, so two live voice agents never race into
+/// `PlatformException(busy, a recording is already in progress)`.
+final class _VoiceMicLease {
+  VoiceLiveService? owner;
+  final List<VoiceLiveService> waiters = [];
+
+  bool acquire(VoiceLiveService service) {
+    if (owner == null || identical(owner, service)) {
+      owner = service;
+      waiters.remove(service);
+      return true;
+    }
+    if (!waiters.contains(service)) waiters.add(service);
+    return false;
+  }
+
+  void cancelWaiter(VoiceLiveService service) {
+    waiters.remove(service);
+  }
+
+  void release(VoiceLiveService service) {
+    if (!identical(owner, service)) return;
+    owner = null;
+    final pending = List<VoiceLiveService>.of(waiters);
+    waiters.clear();
+    for (final waiter in pending) {
+      if (!waiter._canRetryMicAfterWait) continue;
+      unawaited(waiter._startRecording());
+      break;
+    }
+  }
+}
+
 /// App-side owner of the voice2voice live session.
 ///
 /// Production uses the existing media slots and a dedicated **voice-chat
@@ -106,6 +187,62 @@ class VoiceLiveService extends ChangeNotifier {
   AiinRealtimeStSession? _liveStt;
   AsrLivePcmTap? _livePcmTap;
   var _turnGeneration = 0;
+  var _micSuspended = false;
+  List<VoiceToolActivity> _toolActivities = const [];
+  void Function()? _toolUnsubscribe;
+
+  static final _VoiceMicLease _micLease = _VoiceMicLease();
+
+  /// Whether this agent is parked (another voice agent owns the call's
+  /// microphone). Parked agents stay live for TTS and inter-agent mail but
+  /// do not open the native recorder.
+  bool get micSuspended => _micSuspended;
+
+  /// Latest tool calls made by this voice agent (newest first, capped).
+  List<VoiceToolActivity> get toolActivities => _toolActivities;
+
+  /// Parks/unparks this agent's microphone use (called by the voice-agent
+  /// hub as the roster selection changes).
+  void setMicSuspended(bool suspended) {
+    if (_micSuspended == suspended) return;
+    _micSuspended = suspended;
+    if (suspended) {
+      _autoListenTimer?.cancel();
+      _autoListenTimer = null;
+      _micLease.cancelWaiter(this);
+      if (_recording || identical(_micLease.owner, this)) {
+        _recording = false;
+        _transcript = '';
+        _stopLevelPolling();
+        unawaited(_cancelLiveStt());
+        unawaited(
+          _asr
+              .stopRecording()
+              .then<void>((_) {}, onError: (Object _) {})
+              .whenComplete(() => _micLease.release(this)),
+        );
+      }
+      notifyListeners();
+      return;
+    }
+    notifyListeners();
+    if (_active &&
+        _state == VoiceTurnState.listening &&
+        !_recording &&
+        !_muted &&
+        !needsModelSetup &&
+        _error == null) {
+      unawaited(_startRecording());
+    }
+  }
+
+  bool get _canRetryMicAfterWait =>
+      _active &&
+      !_recording &&
+      !_muted &&
+      !_micSuspended &&
+      !needsModelSetup &&
+      _state == VoiceTurnState.listening;
 
   /// Elapsed time of the active live call (zero when idle).
   Duration get callElapsed => _callStartedAt == null
@@ -277,6 +414,7 @@ class VoiceLiveService extends ChangeNotifier {
       playbackStatus: () => _session?.playbackStatus() ?? 'idle',
     );
     _ownedVoiceSubagent = subagent;
+    _attachToolEvents(subagent);
     final bridge = AgentVoiceChatBridge(
       agent: subagent.agent,
       steer: (text) => subagent.steerUserText(text),
@@ -286,18 +424,135 @@ class VoiceLiveService extends ChangeNotifier {
     return bridge;
   }
 
+  void _attachToolEvents(VoiceChatSubagent subagent) {
+    _detachToolEvents();
+    _toolUnsubscribe = subagent.agent.subscribe((event, _) {
+      _onVoiceAgentEvent(event);
+    });
+  }
+
+  void _detachToolEvents() {
+    _toolUnsubscribe?.call();
+    _toolUnsubscribe = null;
+  }
+
+  void _onVoiceAgentEvent(AgentEvent event) {
+    if (event is ToolExecutionStartEvent) {
+      _upsertToolActivity(
+        VoiceToolActivity(
+          id: event.toolCallId,
+          name: event.toolName,
+          summary: _voiceToolArgsSummary(event.args),
+        ),
+      );
+      return;
+    }
+    if (event is ToolExecutionUpdateEvent) {
+      final existing = _toolActivities
+          .where((activity) => activity.id == event.toolCallId)
+          .firstOrNull;
+      if (existing == null) return;
+      final preview = _voiceToolResultPreview(event.partialResult);
+      _upsertToolActivity(
+        existing.copyWith(
+          summary: existing.summary.isEmpty
+              ? _voiceToolArgsSummary(event.args)
+              : existing.summary,
+          result: preview.isEmpty ? existing.result : preview,
+        ),
+      );
+      return;
+    }
+    if (event is ToolExecutionEndEvent) {
+      final existing = _toolActivities
+          .where((activity) => activity.id == event.toolCallId)
+          .firstOrNull;
+      _upsertToolActivity(
+        (existing ??
+                VoiceToolActivity(
+                  id: event.toolCallId,
+                  name: event.toolName,
+                  summary: '',
+                ))
+            .copyWith(
+              running: false,
+              isError: event.isError,
+              result: _voiceToolResultPreview(event.result),
+            ),
+      );
+    }
+  }
+
+  void _upsertToolActivity(VoiceToolActivity activity) {
+    final next = [
+      activity,
+      ..._toolActivities.where((existing) => existing.id != activity.id),
+    ];
+    _toolActivities = List.unmodifiable(next.take(5));
+    notifyListeners();
+  }
+
+  String _voiceToolArgsSummary(Map<String, dynamic> args) {
+    const preferred = [
+      'command',
+      'cmd',
+      'path',
+      'file_path',
+      'query',
+      'pattern',
+      'url',
+      'name',
+      'title',
+      'session',
+    ];
+    for (final key in preferred) {
+      final value = args[key];
+      if (value == null) continue;
+      final text = value.toString().trim();
+      if (text.isEmpty) continue;
+      return _oneLine(text, 96);
+    }
+    if (args.isEmpty) return '';
+    return _oneLine(args.toString(), 96);
+  }
+
+  String _voiceToolResultPreview(ToolExecutionResult result) {
+    final text = result.content
+        .whereType<TextContent>()
+        .map((block) => block.text.trim())
+        .where((text) => text.isNotEmpty)
+        .join(' ');
+    if (text.isEmpty) return '';
+    return _oneLine(text, 140);
+  }
+
   Future<void> _startRecording() async {
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
-    if (!_active || _recording || _muted) return;
+    if (!_active || _recording || _muted || _micSuspended) return;
+    if (!_micLease.acquire(this)) return;
     try {
       final ok = await _asr.requestAccess();
       if (!ok) {
+        _micLease.release(this);
         _error = 'Microphone access was denied.';
         notifyListeners();
         return;
       }
+      if (!_active || _muted || _micSuspended) {
+        _micLease.release(this);
+        return;
+      }
       await _asr.startRecording();
+      if (!_active || _muted || _micSuspended) {
+        try {
+          await _asr.stopRecording();
+        } on Object {
+          // Best effort — the agent was parked while the mic opened.
+        }
+        _micLease.release(this);
+        return;
+      }
       // Precompute the compact main-session snapshot while the user is
       // still recording, so the voice turn does not walk the main
       // transcript after STT.
@@ -315,6 +570,7 @@ class VoiceLiveService extends ChangeNotifier {
       notifyListeners();
       await _startLiveStt();
     } on Object catch (error) {
+      _micLease.release(this);
       _stopLevelPolling();
       _error = 'Microphone unavailable: $error';
       notifyListeners();
@@ -394,7 +650,12 @@ class VoiceLiveService extends ChangeNotifier {
     _autoListenTimer = null;
     _stopLevelPolling();
     try {
-      final recording = await _asr.stopRecording();
+      late final AsrRecording recording;
+      try {
+        recording = await _asr.stopRecording();
+      } finally {
+        _micLease.release(this);
+      }
       final rawBytes = await _asr.readRecording(recording.path);
       final bytes = trimWavSilence(rawBytes);
       final filename = recording.path.split(RegExp(r'[/\\]')).last;
@@ -456,6 +717,7 @@ class VoiceLiveService extends ChangeNotifier {
         await session.submitUtterance(bytes, filename: filename);
       }
     } on Object catch (error) {
+      _micLease.release(this);
       _error = 'Voice input failed: $error';
       notifyListeners();
       _state = VoiceTurnState.listening;
@@ -516,6 +778,7 @@ class VoiceLiveService extends ChangeNotifier {
       if (!_active ||
           _recording ||
           _muted ||
+          _micSuspended ||
           needsModelSetup ||
           _state != VoiceTurnState.listening ||
           _error != null) {
@@ -570,7 +833,12 @@ class VoiceLiveService extends ChangeNotifier {
     _transcript = '';
     _stopLevelPolling();
     unawaited(_cancelLiveStt());
-    unawaited(_asr.stopRecording().then<void>((_) {}, onError: (Object _) {}));
+    unawaited(
+      _asr
+          .stopRecording()
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() => _micLease.release(this)),
+    );
   }
 
   Future<void> _retryTurnThroughStt(Uint8List bytes, String filename) async {
@@ -592,7 +860,10 @@ class VoiceLiveService extends ChangeNotifier {
       _stopLevelPolling();
       unawaited(_cancelLiveStt());
       unawaited(
-        _asr.stopRecording().then<void>((_) {}, onError: (Object _) {}),
+        _asr
+            .stopRecording()
+            .then<void>((_) {}, onError: (Object _) {})
+            .whenComplete(() => _micLease.release(this)),
       );
     }
     notifyListeners();
@@ -613,6 +884,7 @@ class VoiceLiveService extends ChangeNotifier {
             _active &&
             !_recording &&
             !_muted &&
+            !_micSuspended &&
             !needsModelSetup &&
             _error == null) {
           _scheduleAutoListen();
@@ -628,6 +900,7 @@ class VoiceLiveService extends ChangeNotifier {
         _transcript = text;
         _assistant = '';
         _error = null;
+        _toolActivities = const [];
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         notifyListeners();
@@ -682,6 +955,10 @@ class VoiceLiveService extends ChangeNotifier {
     _pendingAudioBytes = null;
     _pendingAudioFilename = null;
     _stopLevelPolling();
+    _micLease.cancelWaiter(this);
+    _detachToolEvents();
+    _toolActivities = const [];
+    _micLease.release(this);
     final session = _session;
     _session = null;
     final events = _events;
@@ -699,6 +976,8 @@ class VoiceLiveService extends ChangeNotifier {
         await _asr.stopRecording();
       } on Object {
         // Best effort — the session is being torn down.
+      } finally {
+        _micLease.release(this);
       }
     }
     await events?.cancel();

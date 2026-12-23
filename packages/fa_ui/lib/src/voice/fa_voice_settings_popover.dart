@@ -303,15 +303,21 @@ class _VoiceChoiceCard extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback? onPreview;
 
+  String get _initial {
+    final label = preset.label.trim();
+    if (label.isEmpty) return '?';
+    return label.characters.first.toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return SizedBox(
-      height: 108,
+      height: 58,
       child: Material(
         color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.72)
+            ? scheme.primaryContainer.withValues(alpha: 0.68)
             : scheme.surfaceContainerHighest.withValues(alpha: 0.42),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
@@ -320,59 +326,92 @@ class _VoiceChoiceCard extends StatelessWidget {
             width: selected ? 1.4 : 1,
           ),
         ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: ValueKey('voice-live-voice-${preset.id}'),
           borderRadius: BorderRadius.circular(14),
           onTap: onSelect,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.fromLTRB(9, 6, 6, 6),
+            child: Row(
               children: [
-                Row(
+                Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    if (selected)
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 18,
-                        color: scheme.primary,
-                      )
-                    else
-                      const SizedBox(width: 18),
-                    const Spacer(),
-                    IconButton(
-                      key: ValueKey('voice-live-voice-play-${preset.id}'),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 28,
-                        height: 28,
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundColor: selected
+                          ? scheme.primary
+                          : scheme.surfaceContainerHigh,
+                      child: Text(
+                        _initial,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: selected
+                              ? scheme.onPrimary
+                              : scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      iconSize: 18,
-                      tooltip: 'Preview voice',
-                      icon: Icon(
-                        playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                      ),
-                      onPressed: onPreview,
                     ),
+                    if (selected)
+                      Positioned(
+                        right: -3,
+                        bottom: -3,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: scheme.surface,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.check_circle_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
-                const Spacer(),
-                Text(
-                  preset.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        preset.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (preset.trait != null && preset.trait!.isNotEmpty)
+                        Text(
+                          preset.trait!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                if (preset.trait != null && preset.trait!.isNotEmpty)
-                  Text(
-                    preset.trait!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                if (onPreview != null)
+                  IconButton(
+                    key: ValueKey('voice-live-voice-play-${preset.id}'),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 26,
                     ),
+                    iconSize: 17,
+                    tooltip: 'Preview voice',
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                    icon: Icon(
+                      playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                    ),
+                    onPressed: onPreview,
                   ),
               ],
             ),

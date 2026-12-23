@@ -454,3 +454,17 @@ issue: 2813
 - fix(voice): the Voice Chat stage no longer clips transcript/assistant
   bubbles with `maxLines: 3` + ellipsis — long replies wrap and scroll in
   full inside the call stage.
+- feat(voice): Teams-style Voice Chat follow-ups — the agent roster is now
+  a responsive grid of call tiles (2/3 columns, live waveform + running-tool
+  badge + folder/status) when multiple agents exist; folder basenames and
+  custom session names are shown for each agent (`voiceAgentTitle` falls
+  back to the project folder); tool calls are visualized in the selected
+  stage (running/failed/done rows with tool name, argument digest and result
+  preview) and in the grid tile; two live voice agents no longer race the
+  native microphone — `VoiceAgentsHub` parks non-selected agents and a
+  process-wide mic lease serializes recording/releases waiters
+  (`voice_live_mic_lease_test`); the Grok-style voice picker cards were
+  redesigned as compact rows with initials, trait, selected check and
+  preview button (no more empty tall boxes). Updated goldens:
+  `voice_chat_panel`, `voice_chat_app_chrome`,
+  `voice_live_voice_settings_popover`.
