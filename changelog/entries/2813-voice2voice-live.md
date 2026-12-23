@@ -487,3 +487,9 @@ issue: 2813
   every active agent. `VoiceLiveService.setMuted` mutes a recording take
   immediately and resumes auto-listening after unmute; hub exposes
   `allActiveMuted`. Updated `voice_chat_panel` golden and tests.
+- fix(voice): theme-color audit for the new call controls — destructive
+  mute/end buttons now use `colorScheme.onError` on `colorScheme.error`
+  (was `onPrimary`), selected agent tiles pair `primaryContainer` with
+  `onPrimaryContainer` text, and the voice settings popover shadow uses
+  `colorScheme.shadow` instead of hardcoded `Colors.black`. Regenerated
+  voice goldens.

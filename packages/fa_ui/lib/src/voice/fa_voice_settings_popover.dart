@@ -134,7 +134,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
           border: Border.all(color: scheme.outlineVariant),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.28),
+              color: scheme.shadow.withValues(alpha: 0.28),
               blurRadius: 24,
               offset: const Offset(0, 8),
             ),

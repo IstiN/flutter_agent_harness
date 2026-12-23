@@ -258,6 +258,10 @@ class _VoiceAgentCard extends StatelessWidget {
     final runningTool = service.toolActivities
         .where((activity) => activity.running)
         .firstOrNull;
+    final titleColor = selected ? scheme.onPrimaryContainer : scheme.onSurface;
+    final mutedColor = selected
+        ? scheme.onPrimaryContainer.withValues(alpha: 0.8)
+        : scheme.onSurfaceVariant;
     return Material(
       color: selected
           ? scheme.primaryContainer.withValues(alpha: 0.58)
@@ -292,6 +296,7 @@ class _VoiceAgentCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelLarge?.copyWith(
+                            color: titleColor,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -302,7 +307,7 @@ class _VoiceAgentCard extends StatelessWidget {
                               Icon(
                                 Icons.folder_outlined,
                                 size: 12,
-                                color: scheme.onSurfaceVariant,
+                                color: mutedColor,
                               ),
                               const SizedBox(width: 3),
                               Flexible(
@@ -314,7 +319,7 @@ class _VoiceAgentCard extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
+                                    color: mutedColor,
                                   ),
                                 ),
                               ),
@@ -322,7 +327,7 @@ class _VoiceAgentCard extends StatelessWidget {
                               Text(
                                 '·',
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
+                                  color: mutedColor,
                                 ),
                               ),
                               const SizedBox(width: 4),
@@ -336,7 +341,9 @@ class _VoiceAgentCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: service.isActive
+                                  color: selected
+                                      ? scheme.onPrimaryContainer
+                                      : service.isActive
                                       ? scheme.primary
                                       : scheme.onSurfaceVariant,
                                   fontWeight: service.isActive
@@ -453,7 +460,9 @@ class _MiniCallAction extends StatelessWidget {
         : active
         ? scheme.primary
         : scheme.surfaceContainerHigh;
-    final foreground = destructive || active
+    final foreground = destructive
+        ? scheme.onError
+        : active
         ? scheme.onPrimary
         : scheme.onSurfaceVariant;
     return Tooltip(
@@ -1134,7 +1143,9 @@ class _CallControl extends StatelessWidget {
         : active
         ? scheme.primary
         : scheme.surfaceContainerHighest;
-    final foreground = destructive || active
+    final foreground = destructive
+        ? scheme.onError
+        : active
         ? scheme.onPrimary
         : scheme.onSurfaceVariant;
     return Tooltip(
