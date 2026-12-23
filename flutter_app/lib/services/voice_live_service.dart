@@ -159,6 +159,8 @@ class VoiceLiveService extends ChangeNotifier {
   final List<Uint8List> _vadQueue = [];
   bool _vadDraining = false;
   bool _peerVadActive = false;
+  final Stopwatch _micRmsWatch = Stopwatch();
+  double _micRmsPeak = 0;
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
   bool _pausedWhileSpeaking = false;
@@ -806,6 +808,19 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  void _logMicPcm(Uint8List pcm) {
+    final rms = pcm16Rms(pcm);
+    if (rms > _micRmsPeak) _micRmsPeak = rms;
+    if (_micRmsWatch.elapsedMilliseconds >= 2000) {
+      debugPrint(
+        '[voice] mic stream rms_peak=${_micRmsPeak.toStringAsFixed(3)}',
+      );
+      _micRmsWatch.reset();
+      _micRmsWatch.start();
+      _micRmsPeak = 0;
+    }
+  }
+
   void _onVadPcm(Uint8List pcm) {
     final listenOverPeers = !_bargeInMonitor && _listeningOverPeers;
     if (listenOverPeers && !_peerVadActive) {
@@ -860,16 +875,11 @@ class VoiceLiveService extends ChangeNotifier {
       final previous = _vadDetector.state;
       final state = _vadDetector.addFrame(probability, volume);
       if (state == VoiceVadState.starting &&
-          previous != VoiceVadState.starting &&
-          !_monitorDucked) {
-        _setBargeInDucked(true);
+          previous != VoiceVadState.starting) {
         debugPrint(
           '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
-          'rms=${volume.toStringAsFixed(3)}; ducking playback',
+          'rms=${volume.toStringAsFixed(3)}',
         );
-      } else if (state == VoiceVadState.quiet &&
-          previous != VoiceVadState.quiet) {
-        _setBargeInDucked(false);
       } else if (state == VoiceVadState.speaking &&
           previous != VoiceVadState.speaking) {
         _triggerVadBargeIn(probability, volume);
@@ -881,18 +891,10 @@ class VoiceLiveService extends ChangeNotifier {
     final state = _vadDetector.addFrame(probability, volume);
     if (state == VoiceVadState.starting &&
         previous != VoiceVadState.starting) {
-      for (final peer in _speakingPeers) {
-        peer._setBargeInDucked(true);
-      }
       debugPrint(
         '[voice] VAD speech onset over peer p=${probability.toStringAsFixed(2)} '
-        'rms=${volume.toStringAsFixed(3)}; ducking peers',
+        'rms=${volume.toStringAsFixed(3)}',
       );
-    } else if (state == VoiceVadState.quiet &&
-        previous != VoiceVadState.quiet) {
-      for (final peer in _speakingPeers) {
-        peer._setBargeInDucked(false);
-      }
     } else if (state == VoiceVadState.speaking &&
         previous != VoiceVadState.speaking) {
       final speakers = _speakingPeers;
@@ -945,6 +947,7 @@ class VoiceLiveService extends ChangeNotifier {
       }
       final tap = await (asr as AsrLivePcmSource).startLivePcm((pcm) {
         realtime.addPcm(pcm);
+        _logMicPcm(pcm);
         _onVadPcm(pcm);
       });
       if (tap == null) {

@@ -15,8 +15,8 @@ enum VoiceVadState { quiet, starting, speaking, stopping }
 /// Tuning for [VoiceVadDetector] (seconds of 32 ms frames).
 class VoiceVadParams {
   const VoiceVadParams({
-    this.confidence = 0.6,
-    this.start = const Duration(milliseconds: 64),
+    this.confidence = 0.65,
+    this.start = const Duration(milliseconds: 96),
     this.stop = const Duration(milliseconds: 200),
     this.minVolume = 0.008,
   });

@@ -1102,6 +1102,16 @@ private func micStartRecording() -> Any {
     // device rejects voice processing.
     do {
       try input.setVoiceProcessingEnabled(true)
+      if #available(macOS 14.0, *) {
+        // Do not let VoiceProcessingIO duck our own TTS playback (the voice
+        // chat grants its own gain control; system ducking caused audible
+        // pumping/stutter against the separate stream-audio engine).
+        input.voiceProcessingOtherAudioDuckingConfiguration =
+          AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+            enableAdvancedDucking: false,
+            duckingLevel: .min
+          )
+      }
     } catch {
       NSLog("fa.mic voice processing unavailable: \(error)")
     }

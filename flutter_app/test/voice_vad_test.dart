@@ -11,6 +11,7 @@ void main() {
   test('pipecat-style VAD state machine confirms speech after start window', () {
     final vad = VoiceVadDetector();
     expect(vad.addFrame(0.9, 0.2), VoiceVadState.starting);
+    expect(vad.addFrame(0.9, 0.2), VoiceVadState.starting);
     expect(vad.addFrame(0.9, 0.2), VoiceVadState.speaking);
     expect(vad.addFrame(0.1, 0.01), VoiceVadState.stopping);
     for (var i = 0; i < 5; i++) {
