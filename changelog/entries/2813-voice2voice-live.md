@@ -697,3 +697,15 @@ issue: 2813
   chars=M` + `peer_turn_delivered` archive event. Test updated: peer text
   is NOT steered while the speaker's playback is gated, delivered after
   the gate drains.
+- feat(voice): **recall — the same voice agent session is reused across
+  calls**. Starting a new call on a main session now looks up its most
+  recent persisted voice-call child session (`metadata.name == 'Voice call'`,
+  `metadata.parent == <mainSessionId>`, same cwd), opens it instead of
+  creating a fresh child, and restores its context messages into the live
+  voice agent (`agent.state.messages`, `_flushedMessages` aligned). The
+  agent remembers the previous call (recent turns per the 24-message voice
+  window, plus the end-of-call digest); the history card keeps pointing at
+  the same child session. Logs `[voice] recall previous call id=...` /
+  `[voice] recalled previous call id=... messages=N`. If no previous voice
+  child exists, a new one is created as before. Test added: new
+  `VoiceChatSubagent.start()` recalls the persisted child messages.

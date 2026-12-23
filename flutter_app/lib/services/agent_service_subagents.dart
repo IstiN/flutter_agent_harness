@@ -56,6 +56,50 @@ extension AgentServiceSubagents on AgentService {
     }
   }
 
+  /// Opens the main session's most recent persisted voice-call child
+  /// session when one exists (recall across calls), otherwise creates a
+  /// fresh one. The returned `recalled` flag tells the caller whether the
+  /// session already carries history to restore into the live voice agent.
+  Future<({Session session, bool recalled})?> openOrCreateVoiceChildSession({
+    required String modelId,
+  }) async {
+    final manager = subagentManagerValue;
+    final parentId = manager?.parentSessionId ?? sessionId ?? 'main';
+    try {
+      final sessions = await repo.list();
+      final candidates = sessions.where((metadata) {
+        final meta = metadata.metadata;
+        if (meta == null) return false;
+        if (meta['agent'] != 'subagent' || meta['name'] != 'Voice call') {
+          return false;
+        }
+        if (meta['parent'] != parentId) return false;
+        final cwd = metadata.cwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
+        final wanted = env.sessionCwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
+        return cwd == wanted;
+      }).toList();
+      if (candidates.isNotEmpty) {
+        candidates.sort((a, b) {
+          final at = a.lastUpdatedAt ?? a.createdAt;
+          final bt = b.lastUpdatedAt ?? b.createdAt;
+          return bt.compareTo(at);
+        });
+        final existing = await repo.open(candidates.first);
+        debugPrint(
+          '[voice] recall previous call id=${candidates.first.id} '
+          'created='
+          '${candidates.first.createdAt.toIso8601String()}',
+        );
+        return (session: existing, recalled: true);
+      }
+    } on Object catch (error) {
+      debugPrint('[voice] recall lookup failed: $error');
+    }
+    final created = await createVoiceChildSession(modelId: modelId);
+    if (created == null) return null;
+    return (session: created, recalled: false);
+  }
+
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
   /// the child session is unavailable or the id is unknown.

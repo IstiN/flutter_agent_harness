@@ -301,7 +301,9 @@ void main() {
       expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
       expect(
         sub.agent.state.systemPrompt,
-        contains('automatic speech-to-text transcript from the live microphone'),
+        contains(
+          'automatic speech-to-text transcript from the live microphone',
+        ),
       );
       expect(
         sub.agent.state.systemPrompt,
@@ -456,6 +458,50 @@ void main() {
     // limit for faster prompts/compaction.
     expect(main.state.model.contextWindow, 500000);
     expect(sub.agent.state.model.contextWindow, 200000);
+    sub.dispose();
+  });
+
+  test('a new voice call recalls the previous voice child session', () async {
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: MemoryExecutionEnv(),
+      sessionsRoot: '/sessions',
+    );
+    final created = await service.createVoiceChildSession(
+      modelId: 'main-model',
+    );
+    expect(created, isNotNull);
+    final firstId = (await created!.getMetadata()).id;
+    await created.appendMessage(
+      UserMessage.text('[voice from user] помнишь, о чём мы говорили?'),
+    );
+    await created.appendMessage(
+      AssistantMessage(
+        content: [TextContent(text: 'Да, про голосовых агентов.')],
+        api: 'test',
+        provider: 'test',
+        model: 'main-model',
+        usage: Usage.zero,
+        stopReason: StopReason.stop,
+        timestamp: DateTime.now(),
+      ),
+    );
+
+    final sub = VoiceChatSubagent(service: service);
+    await sub.start();
+    expect(sub.voiceSessionId, firstId);
+    final texts = sub.agent.state.messages
+        .whereType<UserMessage>()
+        .map((message) => message.content)
+        .whereType<String>()
+        .join(' ');
+    expect(texts, contains('помнишь, о чём мы говорили'));
+    final replies = sub.agent.state.messages
+        .whereType<AssistantMessage>()
+        .expand((message) => message.content.whereType<TextContent>())
+        .map((block) => block.text)
+        .join(' ');
+    expect(replies, contains('про голосовых агентов'));
     sub.dispose();
   });
 

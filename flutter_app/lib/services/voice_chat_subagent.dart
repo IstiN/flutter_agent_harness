@@ -245,13 +245,32 @@ class VoiceChatSubagent {
 
   Future<void> _ensureVoiceSession() async {
     if (_voiceSession != null) return;
-    final created = await service.createVoiceChildSession(
+    final opened = await service.openOrCreateVoiceChildSession(
       modelId: agent.state.model.id,
     );
-    if (created == null) return;
+    if (opened == null) return;
+    final created = opened.session;
     _voiceSession = created;
     _voiceSessionId = (await created.getMetadata()).id;
-    AppLog.i('voice', 'child session created id=$_voiceSessionId');
+    AppLog.i(
+      'voice',
+      opened.recalled
+          ? 'recalled voice child session id=$_voiceSessionId'
+          : 'child session created id=$_voiceSessionId',
+    );
+    if (!opened.recalled) return;
+    try {
+      final restored = await created.buildContextMessages();
+      if (restored.isEmpty) return;
+      agent.state.messages = restored;
+      _flushedMessages = restored.length;
+      debugPrint(
+        '[voice] recalled previous call id=$_voiceSessionId '
+        'messages=${restored.length}',
+      );
+    } on Object catch (error) {
+      AppLog.i('voice', 'voice recall load failed: $error');
+    }
   }
 
   /// Flushes any new agent messages into the call's child session.
