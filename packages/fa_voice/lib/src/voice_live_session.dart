@@ -161,6 +161,7 @@ final class VoiceLiveConfig {
     this.minFirstChunkChars = 0,
     this.maxConcurrentTts = 2,
     this.transcriptFilter,
+    this.transcriptDecorator,
   });
 
   /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
@@ -188,6 +189,11 @@ final class VoiceLiveConfig {
   /// echo of another agent's speech): return an empty string to discard the
   /// utterance before it is steered into the model.
   final String Function(String text)? transcriptFilter;
+
+  /// Optional host decorator for a user transcript sent to the model (e.g.
+  /// prepend `[voice interruption]` context when playback was interrupted).
+  /// The UI still shows the clean transcript.
+  final String Function(String text)? transcriptDecorator;
 }
 
 /// Base class for [VoiceLiveSession] UI events.
@@ -522,7 +528,7 @@ final class VoiceLiveSession {
 
   /// Submits an already-transcribed user utterance (used by the live
   /// streaming-STT edge while the user is still finishing the phrase).
-  Future<void> submitTranscript(String raw) async {
+  Future<void> submitTranscript(String raw, {bool userUtterance = true}) async {
     if (!_started) return;
     turn.markThinking();
     final generation = _generation;
@@ -534,15 +540,18 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    final payload = userUtterance
+        ? (config.transcriptDecorator?.call(text) ?? text)
+        : text;
     _emit(VoiceLiveTranscriptEvent(text));
     _resetControlState();
     _turnWatch
       ..reset()
       ..start();
     _sawDelta = false;
-    _log('steer text="$text"');
+    _log('steer text="$payload"');
     _muteAssistantDeltas = false;
-    chat.steerUserText(text);
+    chat.steerUserText(payload);
   }
 
   /// Submits a continuation of the last user utterance: the host merges it
@@ -559,19 +568,20 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    final payload = config.transcriptDecorator?.call(text) ?? text;
     _emit(VoiceLiveTranscriptEvent(text));
     _resetControlState();
     _turnWatch
       ..reset()
       ..start();
     _sawDelta = false;
-    _log('continue text="$text"');
+    _log('continue text="$payload"');
     _muteAssistantDeltas = false;
     final bridge = chat;
     if (bridge is VoiceContinuationChatBridge) {
-      (bridge as VoiceContinuationChatBridge).continueUserText(text);
+      (bridge as VoiceContinuationChatBridge).continueUserText(payload);
     } else {
-      chat.steerUserText(text);
+      chat.steerUserText(payload);
     }
   }
 
@@ -597,15 +607,16 @@ final class VoiceLiveSession {
         turn.startListening();
         return;
       }
+      final payload = config.transcriptDecorator?.call(text) ?? text;
       _emit(VoiceLiveTranscriptEvent(text));
       _resetControlState();
       _turnWatch
         ..reset()
         ..start();
       _sawDelta = false;
-      _log('steer text="$text"');
+      _log('steer text="$payload"');
       _muteAssistantDeltas = false;
-      chat.steerUserText(text);
+      chat.steerUserText(payload);
     } on Object catch (error) {
       if (!_isActive(generation)) return;
       _emit(VoiceLiveErrorEvent('STT failed: $error'));

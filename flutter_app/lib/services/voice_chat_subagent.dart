@@ -33,6 +33,7 @@ class VoiceChatSubagent {
     this.contextWindowCap = defaultContextWindowCap,
     this.playbackStatus,
     this.liveAgentsSummary,
+    this.voiceStreamControl,
   }) {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
@@ -47,6 +48,7 @@ class VoiceChatSubagent {
       if (manager != null)
         agentDirectoryTool(manager, currentSubagentId: () => subagentId),
       if (manager != null) _voiceAgentMessageTool(manager),
+      if (voiceStreamControl != null) _voiceStreamTool(),
     ];
     agent = Agent(
       model: _capModel(leg.model),
@@ -82,6 +84,10 @@ class VoiceChatSubagent {
   /// Optional live room roster (other active voice agents, folders, states)
   /// rebuilt for every turn so the model knows who else is in the call.
   final String Function()? liveAgentsSummary;
+
+  /// Optional host callback for the voice_stream tool (pause/resume/stop
+  /// this agent's playback).
+  final Future<String> Function(String action)? voiceStreamControl;
 
   /// Voice mode must never block on a synchronous shell call: the main
   /// agent's `bash` tool is wrapped so it always starts a detached job
@@ -704,6 +710,43 @@ class VoiceChatSubagent {
     },
   );
 
+  AgentTool _voiceStreamTool() => AgentTool(
+    name: 'voice_stream',
+    label: 'voice_stream',
+    tier: ApprovalTier.read,
+    description:
+        'Control your own spoken stream in this live voice call. Actions: '
+        'pause — pause your current playback (queued speech is kept), '
+        'resume — resume it, stop — cancel your current reply and return to '
+        'listening. Use pause/resume only for temporary stream control; to '
+        'stay silent reply with [[IGNORE]], to replace the current sentence '
+        'start your reply with /break followed by the new speakable text.',
+    parameters: const {
+      'type': 'object',
+      'properties': {
+        'action': {
+          'type': 'string',
+          'enum': ['pause', 'resume', 'stop'],
+          'description': 'Stream action to perform.',
+        },
+      },
+      'required': ['action'],
+    },
+    execute: (arguments, cancelToken, onUpdate) async {
+      final action = (arguments['action'] ?? '').toString().trim();
+      if (action.isEmpty) {
+        throw StateError('voice_stream needs an action');
+      }
+      final control = voiceStreamControl;
+      if (control == null) {
+        throw StateError('voice_stream is not available in this call');
+      }
+      final result = await control(action);
+      AppLog.i('voice', 'voice_stream action=$action result=$result');
+      return ToolExecutionResult.text(result);
+    },
+  );
+
   AgentTool _delegateTool() => AgentTool(
     name: 'send_to_main_agent',
     label: 'send_to_main_agent',
@@ -850,6 +893,16 @@ Rules:
   agent's current reply is stopped automatically and it returns to
   listening; when you hear a user barge-in, stop your own current line
   and answer the user first.
+- If a user utterance starts with `[voice interruption]`, you were cut off
+  while speaking: that message includes the interrupted speech and what the
+  user said next. Obey the user: «продолжай» / continue → continue from the
+  exact point where you stopped, do NOT repeat what was already said;
+  «стоп» / stop / wait → reply exactly [[IGNORE]] and stay silent; a new
+  topic or request → drop the old answer and handle the new request.
+- You control your own spoken stream with markers/tools: `/break` at the
+  start of your reply replaces current audio immediately; [[IGNORE]] stays
+  silent; the `voice_stream` tool (when present) can pause, resume or stop
+  your playback.
 - Not every transcript is meant for you. If the user was talking to someone
   else, it is background chatter, or it is just an echo of your own previous
   speech (for example a phrase like «жду» addressed to another person), do

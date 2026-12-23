@@ -281,6 +281,37 @@ void main() {
     },
   );
 
+  test(
+    'voice_stream tool controls stream and prompt explains interruption',
+    () async {
+      final actions = <String>[];
+      final service = AgentService(
+        agent: _agent(_textStream('main')),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(
+        service: service,
+        voiceStreamControl: (action) async {
+          actions.add(action);
+          return 'done $action';
+        },
+      );
+      expect(sub.agent.state.systemPrompt, contains('[voice interruption]'));
+      expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
+      final tool = sub.agent.state.tools.whereType<AgentTool>().singleWhere(
+        (tool) => tool.name == 'voice_stream',
+      );
+      final result = await tool.execute({'action': 'pause'}, null, null);
+      expect(actions, ['pause']);
+      expect(
+        result.content.whereType<TextContent>().map((b) => b.text).join(),
+        'done pause',
+      );
+      sub.dispose();
+    },
+  );
+
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

@@ -165,6 +165,7 @@ class VoiceLiveService extends ChangeNotifier {
   String _roomTitle = '';
   String _roomFolder = '';
   String _currentSpokenText = '';
+  String? _interruptedSpeech;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
 
   /// Updates the human identity of this voice agent for the room prompt and
@@ -432,6 +433,7 @@ class VoiceLiveService extends ChangeNotifier {
         logger: debugPrint,
         minFirstChunkChars: 24,
         transcriptFilter: (text) => _looksLikePeerEcho(text) ? '' : text,
+        transcriptDecorator: _decorateUserTranscript,
       ),
     );
     await _ownedVoiceSubagent?.start();
@@ -462,6 +464,7 @@ class VoiceLiveService extends ChangeNotifier {
       contextWindowCap: voiceContextWindowCap,
       playbackStatus: () => _session?.playbackStatus() ?? 'idle',
       liveAgentsSummary: _buildLiveAgentsSummary,
+      voiceStreamControl: _handleVoiceStreamAction,
     );
     _ownedVoiceSubagent = subagent;
     _attachToolEvents(subagent);
@@ -758,6 +761,7 @@ class VoiceLiveService extends ChangeNotifier {
       if (_looksLikeSelfEcho(partial)) return;
       _bargeInMonitor = false;
       debugPrint('[voice] user barge-in during speech; stopping playback');
+      _rememberInterruptedSpeech();
       _playbackPaused = false;
       _pausedWhileSpeaking = false;
       _session?.interrupt();
@@ -1008,6 +1012,47 @@ class VoiceLiveService extends ChangeNotifier {
     });
   }
 
+  void _rememberInterruptedSpeech() {
+    final speech = _assistant.trim().isNotEmpty
+        ? _assistant.trim()
+        : _currentSpokenText.trim();
+    if (speech.isNotEmpty) _interruptedSpeech = speech;
+  }
+
+  String _decorateUserTranscript(String text) {
+    final interrupted = _interruptedSpeech?.trim();
+    if (interrupted == null || interrupted.isEmpty) return text;
+    _interruptedSpeech = null;
+    return '[voice interruption] Your previous speech was interrupted by the '
+        'user while you were saying:\n"$interrupted"\n\n'
+        '[user utterance]\n$text\n\n'
+        'Decide what the user wants: if they asked you to continue, continue '
+        'the interrupted answer from the exact point where it stopped and do '
+        'not repeat the beginning; if they said stop/wait/quiet, reply '
+        'exactly [[IGNORE]] and stay silent; if they changed topic, follow '
+        'the new request and drop the interrupted answer.';
+  }
+
+  Future<String> _handleVoiceStreamAction(String action) async {
+    switch (action) {
+      case 'pause':
+        await pausePlayback();
+        return 'Playback paused.';
+      case 'resume':
+        await resumePlayback();
+        return 'Playback resumed.';
+      case 'stop':
+        unawaited(
+          Future<void>.delayed(const Duration(milliseconds: 10), () async {
+            await stopPlayback();
+          }),
+        );
+        return 'Stopping current playback.';
+      default:
+        return 'Unknown voice_stream action "$action"; use pause, resume, stop.';
+    }
+  }
+
   String _buildLiveAgentsSummary() {
     final selfLabel = roomLabel;
     final selfTitle = _roomTitle.trim();
@@ -1072,7 +1117,12 @@ class VoiceLiveService extends ChangeNotifier {
     _recentPeerSpeech.add((text: text, at: now));
     final session = _session;
     if (!_active || session == null) return;
-    unawaited(session.submitTranscript('[voice agent "$fromLabel"] $text'));
+    unawaited(
+      session.submitTranscript(
+        '[voice agent "$fromLabel"] $text',
+        userUtterance: false,
+      ),
+    );
   }
 
   bool _looksLikePeerEcho(String text) {
@@ -1164,6 +1214,7 @@ class VoiceLiveService extends ChangeNotifier {
   /// returning the session to listening (does not end the call).
   Future<void> stopPlayback() async {
     if (!_active) return;
+    _rememberInterruptedSpeech();
     _playbackPaused = false;
     _pausedWhileSpeaking = false;
     _session?.interrupt();
@@ -1190,6 +1241,7 @@ class VoiceLiveService extends ChangeNotifier {
     }
     if (_state == VoiceTurnState.speaking ||
         _state == VoiceTurnState.thinking) {
+      _rememberInterruptedSpeech();
       _playbackPaused = false;
       _turnGeneration++;
       _session?.interrupt();
@@ -1386,6 +1438,7 @@ class VoiceLiveService extends ChangeNotifier {
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
+    _interruptedSpeech = null;
     _monitorTimer?.cancel();
     _monitorTimer = null;
     _recentSelfSpoken.clear();

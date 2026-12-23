@@ -82,7 +82,9 @@ final class AgentVoiceChatBridge
   void steerUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;
-    final payload = trimmed.startsWith('[voice agent "')
+    final payload =
+        trimmed.startsWith('[voice agent "') ||
+            trimmed.startsWith('[voice interruption]')
         ? trimmed
         : '$attributionPrefix$trimmed';
     unawaited(

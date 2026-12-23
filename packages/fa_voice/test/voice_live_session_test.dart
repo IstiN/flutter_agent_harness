@@ -647,4 +647,27 @@ void main() {
     expect(streaming.drains, 1);
     await session.stop();
   });
+  test(
+    'transcript decorator decorates model input, not the UI transcript',
+    () async {
+      final session = makeSession(
+        config: VoiceLiveConfig(
+          transcriptDecorator: (text) => '[voice interruption] $text',
+        ),
+      );
+      final events = <VoiceLiveEvent>[];
+      final sub = session.events.listen(events.add);
+      await session.start();
+      await session.submitTranscript('продолжай');
+      await _flush();
+      expect(chat.steered, ['[voice interruption] продолжай']);
+      final transcripts = events
+          .whereType<VoiceLiveTranscriptEvent>()
+          .map((e) => e.text)
+          .toList();
+      expect(transcripts.last, 'продолжай');
+      await session.dispose();
+      await sub.cancel();
+    },
+  );
 }

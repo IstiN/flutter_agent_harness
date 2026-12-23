@@ -564,3 +564,20 @@ issue: 2813
   turn (stale partial assistant output removed). Bridge/fake/test coverage:
   new continuation test (merged user text, single user message), fa_voice 62
   pass, bridge 5 pass, app voice tests 23 pass (incl. pause/resume).
+- feat(voice): **interruption context + stream control tool** — when the
+  user interrupts (single-agent barge-in monitor, multi-agent barge-in,
+  manual stop/mic barge-in), the host remembers what the agent was saying
+  (`_assistant` / currently spoken text) and decorates the next user
+  utterance via `VoiceLiveConfig.transcriptDecorator`:
+  `[voice interruption] Your previous speech was interrupted … while you
+  were saying: "<text>"` + the user utterance + explicit instructions
+  (continue from the exact stop point without repeating / stop-wait →
+  reply `[[IGNORE]]` / new topic → drop old answer and handle the new
+  request). The UI transcript stays clean; `AgentVoiceChatBridge` keeps
+  `[voice interruption]` unprefixed and `submitTranscript(..., userUtterance:
+  false)` keeps peer speech undecorated. Added `voice_stream` tool
+  (pause/resume/stop) to `VoiceChatSubagent` wired to the service playback
+  controller; prompt documents interruption context, `/break`, `[[IGNORE]]`
+  and `voice_stream`. Tests: fa_voice transcript decorator (63 pass),
+  bridge `[voice interruption]` passthrough (5 pass), subagent
+  voice_stream tool + prompt (24 app voice pass).
