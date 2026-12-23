@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
+import 'context_window_config.dart';
 import 'agent_service.dart';
 
 extension AgentServiceAppConfig on AgentService {
@@ -125,6 +126,36 @@ extension AgentServiceWindowCapOps on AgentService {
   void applyContextWindowCap(int? cap) {
     contextWindowCap = cap;
     agent.contextWindowCap = cap;
+    notify();
+  }
+}
+
+extension AgentServiceModelWindowOps on AgentService {
+  /// Re-applies the per-model override layer after a config write
+  /// (gh-2479): reinstalls the process-wide layer from the user config
+  /// and rebuilds the ACTIVE model's window when its identity is the
+  /// edited one — the same reload-after-write semantics as the CLI's
+  /// model-caps flow (last writer wins; no stale resolved capabilities).
+  /// [layer] overrides the re-read (tests inject the persisted layer; the
+  /// production caller omits it — the fresh config read wins).
+  void applyModelWindowOverride(
+    String provider,
+    String modelId, {
+    ModelCapabilityOverrides? layer,
+  }) {
+    modelCapabilityOverrides =
+        layer ?? capabilityOverridesLayer ?? loadAppCapabilityOverrides();
+    final model = agent.state.model;
+    final pinned = modelCapabilityOverrides
+        ?.lookup(provider, modelId)
+        ?.contextWindow;
+    if (model.provider == provider && model.id == modelId) {
+      final base = pinned ?? activeConfigWindow ?? model.contextWindow;
+      final window = effectiveContextWindow(base, contextWindowCap);
+      if (window != model.contextWindow) {
+        agent.state.model = model.copyWith(contextWindow: window);
+      }
+    }
     notify();
   }
 }

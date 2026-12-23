@@ -53,6 +53,7 @@ void main() {
         SessionKeysStore.inMemory({
           'OPENROUTER_API_KEY': 'k',
           'FAH_TEST_ROLE_KEY': 'k',
+          'FA_KEY_EXAMPLE_TEST': 'k',
         });
     return AgentService.create(
       config: AgentConfig(

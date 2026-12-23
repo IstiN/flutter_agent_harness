@@ -122,7 +122,10 @@ export 'agent_service_transcript.dart' show AgentServiceTranscript;
 export 'agent_service_assistant.dart' show AgentServiceAssistant;
 export 'agent_service_background.dart' show AgentServiceBackground;
 export 'agent_service_config.dart'
-    show AgentServiceAppConfig, AgentServiceWindowCapOps;
+    show
+        AgentServiceAppConfig,
+        AgentServiceWindowCapOps,
+        AgentServiceModelWindowOps;
 export 'agent_service_deltas.dart' show AgentServiceDeltaDebug;
 export 'agent_service_media.dart' show AgentServiceMedia, AgentServiceMediaOps;
 export 'agent_service_persistence.dart' show AgentServicePersistence;
@@ -283,7 +286,7 @@ class AgentService extends ChangeNotifier
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
-       _capabilityOverrides = capabilityOverrides,
+       capabilityOverridesLayer = capabilityOverrides,
        approval = ApprovalManager(
          mode: initialApprovalMode ?? ApprovalMode.write,
        ) {
@@ -646,7 +649,7 @@ class AgentService extends ChangeNotifier
        // ignore: prefer_initializing_formals
        officeApi = officeApi,
        // ignore: prefer_initializing_formals
-       _capabilityOverrides = capabilityOverridesOverride,
+       capabilityOverridesLayer = capabilityOverridesOverride,
        // ignore: prefer_initializing_formals
        watchExternalSessions = watchExternalSessions,
        // ignore: prefer_initializing_formals
@@ -1000,7 +1003,7 @@ class AgentService extends ChangeNotifier
     // the active model resolve the pins. A test seam wins (home-free
     // suites); null keeps every build byte-identical (REG-1).
     modelCapabilityOverrides =
-        _capabilityOverrides ?? loadAppCapabilityOverrides();
+        capabilityOverridesLayer ?? loadAppCapabilityOverrides();
     // Registry + agent: assembled by the shared builder (issue #1079
     // slice 5) — core tools, then the app-platform extension, then the
     // gated task surface, the canonical composition. The shell passes the
@@ -1282,11 +1285,11 @@ class AgentService extends ChangeNotifier
   /// (endpoint-reported / picker-stored / catalog, resolved by
   /// [resolveAppContextWindow] at config build) — the base the per-model
   /// override and the owner cap adjust (gh-2479 provenance input).
-  int? _activeConfigWindow;
+  int? activeConfigWindow;
 
   /// The test seam for the override layer (see the [capabilityOverrides]
   /// constructor parameter).
-  final ModelCapabilityOverrides? _capabilityOverrides;
+  final ModelCapabilityOverrides? capabilityOverridesLayer;
 
   /// How many times the loop's over-window relief fired (gh-1077 AC4) —
   /// observability seam for the IT suite ("exactly ONE relief attempt").
@@ -1560,7 +1563,7 @@ class AgentService extends ChangeNotifier
   /// [AgentConfig.toModel]'s model byte-identical.
   Model _resolveWindowModel(AgentConfig config) {
     final model = config.toModel();
-    _activeConfigWindow = config.contextWindow;
+    activeConfigWindow = config.contextWindow;
     final pinned = modelCapabilityOverrides
         ?.lookup(config.providerKind, config.modelId)
         ?.contextWindow;
@@ -1577,7 +1580,7 @@ class AgentService extends ChangeNotifier
   /// build and the compaction math use, never a re-derived copy. Null
   /// when no connection has been resolved yet.
   WindowSourceUncappedCap? get modelContextWindow {
-    final base = _activeConfigWindow;
+    final base = activeConfigWindow;
     if (base == null) return null;
     final model = agent.state.model;
     final spec = catalogProvider(model.provider);
@@ -1613,34 +1616,6 @@ class AgentService extends ChangeNotifier
       uncapped: caps.contextWindowUncapped ?? base,
       cap: contextWindowCap,
     );
-  }
-
-  /// Re-applies the per-model override layer after a config write
-  /// (gh-2479): reinstalls the process-wide layer from the user config
-  /// and rebuilds the ACTIVE model's window when its identity is the
-  /// edited one — the same reload-after-write semantics as the CLI's
-  /// model-caps flow (last writer wins; no stale resolved capabilities).
-  /// [layer] overrides the re-read (tests inject the persisted layer; the
-  /// production caller omits it — the fresh config read wins).
-  void applyModelWindowOverride(
-    String provider,
-    String modelId, {
-    ModelCapabilityOverrides? layer,
-  }) {
-    modelCapabilityOverrides =
-        layer ?? _capabilityOverrides ?? loadAppCapabilityOverrides();
-    final model = agent.state.model;
-    final pinned = modelCapabilityOverrides
-        ?.lookup(provider, modelId)
-        ?.contextWindow;
-    if (model.provider == provider && model.id == modelId) {
-      final base = pinned ?? _activeConfigWindow ?? model.contextWindow;
-      final window = effectiveContextWindow(base, contextWindowCap);
-      if (window != model.contextWindow) {
-        agent.state.model = model.copyWith(contextWindow: window);
-      }
-    }
-    notify();
   }
 
   /// Reads the last [tail] messages of subagent [id]'s session as
@@ -2736,6 +2711,27 @@ class AgentService extends ChangeNotifier
 
   /// Re-entrant provider→live-model linkage guard (issue #2156).
   bool providerLinkageBusy = false;
+
+  /// Lists persisted sessions, newest first (across all provider dirs
+  /// under [sessionsRoot]). Cheap: reads only the JSONL headers.
+  Future<List<SessionMetadata>> listSessions() async {
+    try {
+      final roots = includeSharedSessionRoots
+          ? allSessionRootsForEnv(env, sessionsRoot)
+          : <String>[sessionsRoot];
+      if (roots.length <= 1) {
+        return await repo.list();
+      }
+      return await mergeSessionsAcrossRoots(
+        roots: roots,
+        listRoot: (root) async => root == sessionsRoot
+            ? repo.list()
+            : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
+      );
+    } on Object {
+      return repo.list();
+    }
+  }
 
   /// Bridge for facade extensions. Late notifications after dispose drop;
   /// only known text-streaming sites arm the O(1) tail fast path.

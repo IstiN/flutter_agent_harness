@@ -891,27 +891,6 @@ extension AgentServiceSessions on AgentService {
 }
 
 extension AgentServiceSessionsOps on AgentService {
-  /// Lists persisted sessions, newest first (across all provider dirs
-  /// under [sessionsRoot]). Cheap: reads only the JSONL headers.
-  Future<List<SessionMetadata>> listSessions() async {
-    try {
-      final roots = includeSharedSessionRoots
-          ? allSessionRootsForEnv(env, sessionsRoot)
-          : <String>[sessionsRoot];
-      if (roots.length <= 1) {
-        return await repo.list();
-      }
-      return await mergeSessionsAcrossRoots(
-        roots: roots,
-        listRoot: (root) async => root == sessionsRoot
-            ? repo.list()
-            : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
-      );
-    } on Object {
-      return repo.list();
-    }
-  }
-
   void attachToRunningAgent({
     required SessionInputChannel input,
     required SessionLease owner,

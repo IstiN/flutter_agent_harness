@@ -528,65 +528,24 @@ final class DriveSyncEngine {
     required DriveFileState? file,
     required String? baseRevision,
   }) async {
-    DriveResult<RemoteDriveItem>? appended;
     final appendProvider = provider is DriveAppendProvider
         ? provider as DriveAppendProvider
         : null;
-    final remoteSize = file?.remoteSize;
-    final remoteSha = file?.remoteSha256;
     final parsedBase = _driveRevisionNumber(baseRevision);
     // Suffix operation (captured append-only session log): the payload is
     // ONLY the appended tail, verified against the remote base at capture
     // time — send it straight through the append API, never the whole file.
     if (operation.appendOffset != null) {
-      final appendOnly = provider is DriveAppendProvider
-          ? provider as DriveAppendProvider
-          : null;
-      if (appendOnly != null && parsedBase != null) {
-        final appended = await appendOnly.append(
-          DriveAppendRequest(
-            scope: scope,
-            path: operation.path,
-            bytes: operation.bytes,
-            baseRevision: parsedBase,
-            authGeneration: identity.authGeneration,
-          ),
-        );
-        if (appended.isOk) return appended;
-      }
-      // Fallback: the full local content is still on disk (same sha) —
-      // upload it whole so an append-less provider or a lost append still
-      // converges.
-      final full = await _localFullBytesFor(operation);
-      if (full != null) {
-        return provider.upload(
-          DriveUploadRequest(
-            scope: scope,
-            path: operation.path,
-            bytes: full,
-            operationId: operation.operationId,
-            baseRevision: baseRevision,
-            authGeneration: identity.authGeneration,
-          ),
-        );
-      }
-      return DriveResult.failure(
-        const DriveProviderException(
-          DriveErrorKind.preconditionFailed,
-          'append-only pending operation — local bytes no longer match',
-        ),
+      return _uploadSuffixOperation(
+        scope: scope,
+        identity: identity,
+        operation: operation,
+        baseRevision: baseRevision,
+        parsedBase: parsedBase,
+        appendProvider: appendProvider,
       );
     }
-    // Append-only session logs: a local copy SHORTER than the known remote
-    // revision is a stale cache (e.g. a pre-logout browser copy), never a
-    // legitimate edit. Never full-upload it over the newer remote session
-    // — surface a conflict instead so the pull/hydration path can recover.
-    if (remoteSize != null &&
-        remoteSize > 0 &&
-        remoteSha != null &&
-        operation.bytes.length < remoteSize &&
-        _isSessionLog(operation.path) &&
-        cryptoSha256(operation.bytes) != remoteSha) {
+    if (_isShorterSessionLog(operation, file)) {
       return DriveResult.failure(
         const DriveProviderException(
           DriveErrorKind.preconditionFailed,
@@ -594,35 +553,135 @@ final class DriveSyncEngine {
         ),
       );
     }
-    if (appendProvider != null &&
-        parsedBase != null &&
-        remoteSize != null &&
-        remoteSize > 0 &&
-        remoteSha != null &&
-        operation.bytes.length > remoteSize &&
-        cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) ==
-            remoteSha) {
-      appended = await appendProvider.append(
-        DriveAppendRequest(
-          scope: scope,
-          path: operation.path,
-          bytes: Uint8List.sublistView(operation.bytes, remoteSize),
-          baseRevision: parsedBase,
-          authGeneration: identity.authGeneration,
-        ),
-      );
-    }
+    final appended = await _appendTailIfPossible(
+      scope: scope,
+      identity: identity,
+      operation: operation,
+      file: file,
+      parsedBase: parsedBase,
+      appendProvider: appendProvider,
+    );
     // A failed append (older extension without the method, file moved,
     // transient error) must never block the whole-file upload fallback —
     // otherwise the outbox retries the same stale append forever.
     if (appended != null && appended.isOk) return appended;
-    return provider.upload(
-      DriveUploadRequest(
+    return _uploadWholeOperation(
+      scope: scope,
+      identity: identity,
+      operation: operation,
+      bytes: operation.bytes,
+      baseRevision: baseRevision,
+    );
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _uploadSuffixOperation({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required String? baseRevision,
+    required int? parsedBase,
+    required DriveAppendProvider? appendProvider,
+  }) async {
+    if (appendProvider != null && parsedBase != null) {
+      final appended = await appendProvider.append(
+        DriveAppendRequest(
+          scope: scope,
+          path: operation.path,
+          bytes: operation.bytes,
+          baseRevision: parsedBase,
+          authGeneration: identity.authGeneration,
+        ),
+      );
+      if (appended.isOk) return appended;
+    }
+    // Fallback: the full local content is still on disk (same sha) —
+    // upload it whole so an append-less provider or a lost append still
+    // converges.
+    final full = await _localFullBytesFor(operation);
+    if (full != null) {
+      return _uploadWholeOperation(
+        scope: scope,
+        identity: identity,
+        operation: operation,
+        bytes: full,
+        baseRevision: baseRevision,
+      );
+    }
+    return DriveResult.failure(
+      const DriveProviderException(
+        DriveErrorKind.preconditionFailed,
+        'append-only pending operation — local bytes no longer match',
+      ),
+    );
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _uploadWholeOperation({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required Uint8List bytes,
+    required String? baseRevision,
+  }) => provider.upload(
+    DriveUploadRequest(
+      scope: scope,
+      path: operation.path,
+      bytes: bytes,
+      operationId: operation.operationId,
+      baseRevision: baseRevision,
+      authGeneration: identity.authGeneration,
+    ),
+  );
+
+  static bool _isShorterSessionLog(
+    DriveOperationRecord operation,
+    DriveFileState? file,
+  ) {
+    if (!_isSessionLog(operation.path)) return false;
+    final remoteSize = file?.remoteSize;
+    final remoteSha = file?.remoteSha256;
+    if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
+      return false;
+    }
+    return operation.bytes.length < remoteSize &&
+        cryptoSha256(operation.bytes) != remoteSha;
+  }
+
+  static bool _canAppendTail(
+    DriveAppendProvider? appendProvider,
+    int? parsedBase,
+    int? remoteSize,
+    String? remoteSha,
+  ) =>
+      appendProvider != null &&
+      parsedBase != null &&
+      remoteSize != null &&
+      remoteSize > 0 &&
+      remoteSha != null;
+
+  Future<DriveResult<RemoteDriveItem>?> _appendTailIfPossible({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required DriveFileState? file,
+    required int? parsedBase,
+    required DriveAppendProvider? appendProvider,
+  }) async {
+    final remoteSize = file?.remoteSize;
+    final remoteSha = file?.remoteSha256;
+    if (!_canAppendTail(appendProvider, parsedBase, remoteSize, remoteSha)) {
+      return null;
+    }
+    if (operation.bytes.length <= remoteSize!) return null;
+    if (cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) !=
+        remoteSha) {
+      return null;
+    }
+    return appendProvider!.append(
+      DriveAppendRequest(
         scope: scope,
         path: operation.path,
-        bytes: operation.bytes,
-        operationId: operation.operationId,
-        baseRevision: baseRevision,
+        bytes: Uint8List.sublistView(operation.bytes, remoteSize),
+        baseRevision: parsedBase!,
         authGeneration: identity.authGeneration,
       ),
     );
