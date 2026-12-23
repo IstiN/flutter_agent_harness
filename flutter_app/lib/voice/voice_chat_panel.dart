@@ -196,7 +196,6 @@ String _agentStatus(VoiceAgentEntry entry) {
       .where((activity) => activity.running)
       .firstOrNull;
   if (runningTool != null) return 'Running ${runningTool.name}…';
-  if (service.micSuspended) return 'In call';
   return switch (service.state) {
     VoiceTurnState.idle => 'Starting…',
     VoiceTurnState.listening => 'Listening…',

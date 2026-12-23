@@ -103,19 +103,8 @@ class VoiceAgentsHub extends ChangeNotifier {
         !_entries.containsKey(_selectedSessionId)) {
       _selectedSessionId = sessionId;
     }
-    _syncMicFocus();
     notifyListeners();
     return entry;
-  }
-
-  /// Exactly one voice agent owns the call's microphone: the selected one.
-  /// Parked agents stay live (TTS/agent mail) but do not open the native
-  /// recorder, so multiple agents never race into `Microphone busy`.
-  void _syncMicFocus() {
-    final selectedId = selected?.sessionId;
-    for (final entry in _entries.values) {
-      entry.service.setMicSuspended(entry.sessionId != selectedId);
-    }
   }
 
   /// Selects the agent for [sessionId] (roster navigation).
@@ -123,7 +112,6 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (!_entries.containsKey(sessionId)) return;
     if (_selectedSessionId == sessionId) return;
     _selectedSessionId = sessionId;
-    _syncMicFocus();
     notifyListeners();
   }
 
@@ -135,7 +123,6 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (_selectedSessionId == sessionId) {
       _selectedSessionId = _entries.keys.firstOrNull;
     }
-    _syncMicFocus();
     notifyListeners();
   }
 

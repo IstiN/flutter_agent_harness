@@ -468,3 +468,15 @@ issue: 2813
   preview button (no more empty tall boxes). Updated goldens:
   `voice_chat_panel`, `voice_chat_app_chrome`,
   `voice_live_voice_settings_popover`.
+- fix(voice): in a multi-agent Voice Chat the *non-speaking* agents must
+  keep listening while one agent talks. `VoiceAgentsHub` no longer parks
+  every non-selected agent's microphone; all active agents enter the mic
+  lease and wait as listeners. When a service enters
+  `VoiceTurnState.speaking`, it cancels its own take and drops its mic
+  lease/waiter so the next waiting agent immediately records the speech
+  (the speaking agent is effectively muted for its own TTS). Selection in
+  the call grid is now UI-only and no longer silences other agents.
+  `voice_live_mic_lease_test` covers: two active agents, one recording +
+  the other waiting (no `busy` error), A finishing its take -> B starts;
+  A enters speaking -> B keeps recording; switching selection keeps B's
+  mic. Added status handling without the old "In call" park state.

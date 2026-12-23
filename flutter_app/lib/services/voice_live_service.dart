@@ -877,8 +877,12 @@ class VoiceLiveService extends ChangeNotifier {
           // The assistant started speaking while a listening take was
           // open (e.g. its tool call finished after the first sentence):
           // drop that take instead of recording our own TTS and
-          // transcribing it back as a fake user turn.
+          // transcribing it back as a fake user turn. Also drop any
+          // pending wait so the OTHER listening agent(s) can take the
+          // microphone and hear this speech.
+          _micLease.cancelWaiter(this);
           _cancelTakeForAssistantSpeech();
+          _micLease.release(this);
         }
         if (state == VoiceTurnState.listening &&
             _active &&

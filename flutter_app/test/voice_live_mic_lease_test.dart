@@ -39,8 +39,14 @@ final class _BusyAsr implements AsrApi {
 }
 
 final class _FakeSink implements VoiceAudioSink {
+  Completer<void>? gate;
+
   @override
-  Future<void> play(Uint8List pcm16) async {}
+  Future<void> play(Uint8List pcm16) async {
+    final g = gate;
+    if (g != null) await g.future;
+  }
+
   @override
   Future<void> clear() async {}
 }
@@ -56,16 +62,22 @@ final class _FakeStt implements VoiceSttClient {
 
 final class _FakeTts implements VoiceTtsClient {
   @override
-  Stream<Uint8List> synthesize(String text, {String? voice}) async* {}
+  Stream<Uint8List> synthesize(String text, {String? voice}) async* {
+    yield Uint8List.fromList([9, 8]);
+  }
 }
 
 final class _FakeChat implements VoiceChatBridge {
+  final deltas = StreamController<String>.broadcast();
+
   @override
-  Stream<String> get assistantTextDeltas => const Stream<String>.empty();
+  Stream<String> get assistantTextDeltas => deltas.stream;
   @override
   Stream<void> get assistantTurnCompletes => const Stream<void>.empty();
   @override
   void steerUserText(String text) {}
+
+  Future<void> dispose() => deltas.close();
 }
 
 AgentService _agentService(ExecutionEnv env, String sessionId) => AgentService(
@@ -108,19 +120,22 @@ AgentService _agentService(ExecutionEnv env, String sessionId) => AgentService(
 
 void main() {
   test(
-    'two live voice agents never race the microphone; selection transfers it',
+    'speaking agent yields the mic so the other live agent keeps listening',
     () async {
       final env = MemoryExecutionEnv();
       final asr = _BusyAsr();
       final agentA = _agentService(env, 'sess-a');
       final agentB = _agentService(env, 'sess-b');
+      final chatA = _FakeChat();
+      final chatB = _FakeChat();
+      final sinkA = _FakeSink()..gate = Completer<void>();
       final liveA = VoiceLiveService(
         service: agentA,
         asr: asr,
         stt: _FakeStt(),
         tts: _FakeTts(),
-        sink: _FakeSink(),
-        chat: _FakeChat(),
+        sink: sinkA,
+        chat: chatA,
       );
       final liveB = VoiceLiveService(
         service: agentB,
@@ -128,15 +143,18 @@ void main() {
         stt: _FakeStt(),
         tts: _FakeTts(),
         sink: _FakeSink(),
-        chat: _FakeChat(),
+        chat: chatB,
       );
       final hub = VoiceAgentsHub();
       addTearDown(() async {
         hub.detach();
+        sinkA.gate?.complete();
         await liveA.stop();
         await liveB.stop();
         liveA.dispose();
         liveB.dispose();
+        await chatA.dispose();
+        await chatB.dispose();
         agentA.dispose();
         agentB.dispose();
       });
@@ -152,6 +170,8 @@ void main() {
         service: liveB,
         agentService: agentB,
       );
+      // Both agents start: no native-recorder race; one owns the mic and the
+      // other waits as a listener instead of erroring with `busy`.
       await liveA.start();
       await liveB.start();
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -159,17 +179,33 @@ void main() {
       expect(liveB.error, isNull);
       expect(liveA.isRecording, isTrue);
       expect(liveB.isRecording, isFalse);
-      expect(liveB.micSuspended, isTrue);
+      expect(liveA.micSuspended, isFalse);
+      expect(liveB.micSuspended, isFalse);
       expect(asr.active, isTrue);
 
-      hub.select('sess-b');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // A finishes its listening take; the lease releases and B starts
+      // listening — including while A is thinking/speaking.
+      await liveA.onMicTap();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
-      expect(liveA.micSuspended, isTrue);
-      expect(liveB.micSuspended, isFalse);
       expect(liveA.isRecording, isFalse);
       expect(liveB.isRecording, isTrue);
+      expect(asr.active, isTrue);
+
+      chatA.deltas.add('Hi from A.');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(liveA.state, VoiceTurnState.speaking);
+      expect(liveA.isRecording, isFalse);
+      expect(liveB.isRecording, isTrue);
+      expect(liveB.error, isNull);
+      expect(asr.active, isTrue);
+
+      // Switching selection is UI-only: it must not stop B's listening.
+      hub.select('sess-a');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(liveB.isRecording, isTrue);
+      expect(liveA.isRecording, isFalse);
       expect(asr.active, isTrue);
     },
   );
