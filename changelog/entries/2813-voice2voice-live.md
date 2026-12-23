@@ -682,3 +682,18 @@ issue: 2813
   addresses you (greeting by name / direct question / live direct message)
   once, then let the user speak — meta lines like "сейчас ему напишу" stay
   [[IGNORE]] so the ack-loop guard still holds.
+- fix(voice): **two live voice agents talked over each other (каша)** —
+  peer speech was submitted to the other agent sentence-by-sentence while
+  the speaker was still playing, and each agent's TTS played on its own
+  sink with no room-level turn-taking (observed: dmtools #2 playing
+  20:58:25.8–39.3 while ai_kb #5 played 30.47–33.17, then ai_kb #6 from
+  40.16 while dmtools #3 from 46.45). Peer speech (+ direct
+  `agent_message`) is now buffered per sender and delivered as ONE peer
+  turn only after the sender's turn settles (listening/idle, playback
+  drained) and the receiver is free (not speaking/thinking) and no peer is
+  currently speaking; multiple spoken sentences are joined. Logs
+  `[voice] peer turn buffering from A -> B until the sender finishes
+  speaking` / `[voice] peer turn delivered from A -> B sentences=N
+  chars=M` + `peer_turn_delivered` archive event. Test updated: peer text
+  is NOT steered while the speaker's playback is gated, delivered after
+  the gate drains.

@@ -115,6 +115,11 @@ final class _VoiceMicLease {
 /// recording → `submitUtterance`), so it works on every platform that
 /// already supports the composer mic; a true PCM edge can replace the
 /// source later through the same `fa_voice` contracts.
+class _PendingPeerSpeech {
+  final List<String> segments = [];
+  bool direct = false;
+}
+
 class VoiceLiveService extends ChangeNotifier {
   /// Creates the service over the active [AgentService].
   VoiceLiveService({
@@ -201,6 +206,7 @@ class VoiceLiveService extends ChangeNotifier {
   String _currentSpokenText = '';
   String? _interruptedSpeech;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
+  final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
 
   /// Updates the human identity of this voice agent for the room prompt and
   /// transcript attribution (folder preferred over session hash).
@@ -1782,13 +1788,11 @@ class VoiceLiveService extends ChangeNotifier {
   void _receivePeerDirectMessage(String fromLabel, String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    final session = _session;
-    if (!_active || session == null) return;
+    final now = DateTime.now();
     _recentPeerSpeech.removeWhere(
-      (entry) =>
-          DateTime.now().difference(entry.at) > const Duration(seconds: 30),
+      (entry) => now.difference(entry.at) > const Duration(seconds: 30),
     );
-    _recentPeerSpeech.add((text: clean, at: DateTime.now()));
+    _recentPeerSpeech.add((text: clean, at: now));
     debugPrint(
       '[voice] peer message from $fromLabel -> $roomLabel chars=${clean.length}',
     );
@@ -1797,13 +1801,7 @@ class VoiceLiveService extends ChangeNotifier {
       'to': roomLabel,
       'chars': clean.length,
     });
-    _markTurnSubmitted();
-    unawaited(
-      session.submitTranscript(
-        '[voice agent "$fromLabel"] (direct message to you) $clean',
-        userUtterance: false,
-      ),
-    );
+    _queuePeerSpeech(fromLabel, clean, direct: true);
   }
 
   void _broadcastSpokenText(String text) {
@@ -1822,14 +1820,97 @@ class VoiceLiveService extends ChangeNotifier {
       (entry) => now.difference(entry.at) > const Duration(seconds: 30),
     );
     _recentPeerSpeech.add((text: text, at: now));
+    _queuePeerSpeech(fromLabel, text);
+  }
+
+  bool _peerIsBusy(String fromLabel) {
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      if (peer.roomLabel != fromLabel) continue;
+      if ((peer.state == VoiceTurnState.speaking && !peer.playbackPaused) ||
+          peer.state == VoiceTurnState.thinking) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool get _anyPeerSpeaking => _room.any(
+    (peer) =>
+        !identical(peer, this) &&
+        peer.isActive &&
+        peer.state == VoiceTurnState.speaking &&
+        !peer.playbackPaused,
+  );
+
+  bool get _selfBusyForPeerTurn =>
+      !_active ||
+      _session == null ||
+      _state == VoiceTurnState.speaking ||
+      _state == VoiceTurnState.thinking;
+
+  void _queuePeerSpeech(String fromLabel, String text, {bool direct = false}) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final entry = _pendingPeerSpeech.putIfAbsent(
+      fromLabel,
+      _PendingPeerSpeech.new,
+    );
+    final first = entry.segments.isEmpty;
+    entry.segments.add(clean);
+    entry.direct = entry.direct || direct;
+    if (first) {
+      debugPrint(
+        '[voice] peer turn buffering from $fromLabel -> $roomLabel '
+        'until the sender finishes speaking',
+      );
+    }
+    _flushPeerSpeechFor(fromLabel);
+  }
+
+  /// Delivers a buffered peer turn once the speaker finished its own turn
+  /// (and this agent is free), so two agents never talk over each other.
+  void _flushPeerSpeechFor(String fromLabel) {
+    final entry = _pendingPeerSpeech[fromLabel];
+    if (entry == null) return;
+    if (_selfBusyForPeerTurn) return;
+    if (_peerIsBusy(fromLabel)) return;
+    if (_anyPeerSpeaking) return;
     final session = _session;
     if (!_active || session == null) return;
-    unawaited(
-      session.submitTranscript(
-        '[voice agent "$fromLabel"] $text',
-        userUtterance: false,
-      ),
+    _pendingPeerSpeech.remove(fromLabel);
+    final text = entry.segments.join(' ').trim();
+    if (text.isEmpty) return;
+    final label = entry.direct
+        ? '[voice agent "$fromLabel"] (direct message to you) '
+        : '[voice agent "$fromLabel"] ';
+    debugPrint(
+      '[voice] peer turn delivered from $fromLabel -> $roomLabel '
+      'sentences=${entry.segments.length} chars=${text.length} '
+      'direct=${entry.direct}',
     );
+    _archiveVoiceEvent('peer_turn_delivered', {
+      'from': fromLabel,
+      'to': roomLabel,
+      'sentences': entry.segments.length,
+      'chars': text.length,
+      'direct': entry.direct,
+    });
+    _markTurnSubmitted();
+    unawaited(session.submitTranscript('$label$text', userUtterance: false));
+  }
+
+  void _flushPendingPeerSpeech() {
+    for (final from in List<String>.of(_pendingPeerSpeech.keys)) {
+      _flushPeerSpeechFor(from);
+    }
+  }
+
+  void _notifyPeersTurnSettled() {
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      if (!identical(peer, this)) peer._flushPeerSpeechFor(roomLabel);
+    }
+    _flushPendingPeerSpeech();
   }
 
   List<VoiceLiveService> get _speakingPeers => _room
@@ -2073,6 +2154,7 @@ class VoiceLiveService extends ChangeNotifier {
               // user's words away.
               unawaited(_finishRecording());
               notifyListeners();
+              _notifyPeersTurnSettled();
               return;
             }
             _cancelMonitorTake();
@@ -2097,9 +2179,13 @@ class VoiceLiveService extends ChangeNotifier {
           _scheduleMonitorForState();
         }
         notifyListeners();
+        if (state == VoiceTurnState.listening || state == VoiceTurnState.idle) {
+          _notifyPeersTurnSettled();
+        }
       case VoiceLiveSpeechStartedEvent():
         _state = VoiceTurnState.listening;
         notifyListeners();
+        _notifyPeersTurnSettled();
       case VoiceLiveTranscriptEvent(:final text):
         _transcript = text;
         _assistant = '';
@@ -2177,6 +2263,9 @@ class VoiceLiveService extends ChangeNotifier {
     _recording = false;
     _active = false;
     _room.remove(this);
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      peer._flushPeerSpeechFor(roomLabel);
+    }
     _currentSpokenText = '';
     _recentPeerSpeech.clear();
     _state = VoiceTurnState.idle;

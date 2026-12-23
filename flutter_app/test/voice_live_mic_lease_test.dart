@@ -205,8 +205,10 @@ void main() {
       expect(liveB.error, isNull);
       expect(asr.active, isTrue);
       // Spoken agent speech is routed directly to the other agent with the
-      // folder label (works with headphones / no acoustic path).
-      expect(chatB.steered, contains('[voice agent "dmtools"] Hi from A.'));
+      // folder label (works with headphones / no acoustic path), but only
+      // after A finishes its spoken turn so the two agents never talk over
+      // each other.
+      expect(chatB.steered, isEmpty);
 
       // Manual pause/resume toggles cleanly and restores speaking state.
       await liveA.pausePlayback();
@@ -242,6 +244,14 @@ void main() {
       expect(hub.allActiveMuted, isFalse);
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
+
+      // A's playback drains: its turn settles to listening, then B receives
+      // the buffered peer turn (serialized dialogue, no overlapping TTS).
+      sinkA.gate?.complete();
+      sinkA.gate = null;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(liveA.state, VoiceTurnState.listening);
+      expect(chatB.steered, contains('[voice agent "dmtools"] Hi from A.'));
     },
   );
 }
