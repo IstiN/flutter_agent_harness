@@ -873,8 +873,7 @@ class _VoiceBubble extends StatelessWidget {
         ),
         child: Text(
           text,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
+          softWrap: true,
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurface,
             fontStyle: alignEnd ? FontStyle.normal : FontStyle.italic,

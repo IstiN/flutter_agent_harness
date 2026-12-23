@@ -451,3 +451,6 @@ issue: 2813
   quick-apps chooser. Legacy persisted `voice_chat` dock placements are
   closed on restore; `VoiceChatPanelApp`/panel-registry wiring removed.
   New golden `voice_chat_app_chrome` locks the shared header.
+- fix(voice): the Voice Chat stage no longer clips transcript/assistant
+  bubbles with `maxLines: 3` + ellipsis — long replies wrap and scroll in
+  full inside the call stage.
