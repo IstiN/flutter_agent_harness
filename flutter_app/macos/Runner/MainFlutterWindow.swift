@@ -1046,6 +1046,7 @@ private var micFileURL: URL?
 private var micStartedAt: Date?
 private var micSampleCount = 0
 private var micLastLevel: Float = 0
+private var micResamplePos: Double = 0
 private let micWriteQueue = DispatchQueue(label: "fa.mic.aec.write")
 private let micTargetFormat = AVAudioFormat(
   commonFormat: .pcmFormatInt16,
@@ -1105,9 +1106,7 @@ private func micStartRecording() -> Any {
       NSLog("fa.mic voice processing unavailable: \(error)")
     }
     let tapFormat = input.outputFormat(forBus: 0)
-    guard tapFormat.sampleRate > 0,
-      let converter = AVAudioConverter(from: tapFormat, to: micTargetFormat)
-    else {
+    guard tapFormat.sampleRate > 0 else {
       try? handle.close()
       try? FileManager.default.removeItem(at: url)
       return FlutterError(
@@ -1116,15 +1115,19 @@ private func micStartRecording() -> Any {
         details: nil,
       )
     }
+    // Voice processing changes the input format to a multichannel format
+    // (mic on channel 0 + echo-reference metadata channels); the tap reads
+    // channel 0 directly and resamples it to 16 kHz mono.
     micFileHandle = handle
     micFileURL = url
     micEngine = engine
     micStartedAt = Date()
     micSampleCount = 0
     micLastLevel = 0
+    micResamplePos = 0
     input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) {
       buffer, _ in
-      micConsumeInput(buffer, converter: converter, format: tapFormat)
+      micConsumeInput(buffer, sampleRate: tapFormat.sampleRate)
     }
     engine.prepare()
     try engine.start()
@@ -1149,43 +1152,46 @@ private func micStartRecording() -> Any {
 
 private func micConsumeInput(
   _ buffer: AVAudioPCMBuffer,
-  converter: AVAudioConverter,
-  format: AVAudioFormat
+  sampleRate: Double
 ) {
-  let ratio = micTargetFormat.sampleRate / max(1, format.sampleRate)
-  let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-  guard capacity > 0,
-    let output = AVAudioPCMBuffer(pcmFormat: micTargetFormat, frameCapacity: capacity)
-  else { return }
-  var supplied = false
-  var conversionError: NSError?
-  let status = converter.convert(
-    to: output,
-    error: &conversionError,
-    withInputFrom: { _, outStatus in
-      if supplied {
-        outStatus.pointee = .noDataNow
-        return nil
-      }
-      supplied = true
-      outStatus.pointee = .haveData
-      return buffer
-    },
-  )
-  if status == .error || output.frameLength == 0 { return }
-  let frames = Int(output.frameLength)
-  guard let samples = output.int16ChannelData?[0] else { return }
-  let data = Data(bytes: samples, count: frames * 2)
+  let frames = Int(buffer.frameLength)
+  guard frames > 0 else { return }
+  let floats = buffer.floatChannelData?[0]
+  let ints = buffer.int16ChannelData?[0]
+  guard floats != nil || ints != nil else { return }
+  func sampleAt(_ index: Int) -> Float {
+    let i = max(0, min(frames - 1, index))
+    if let f = floats {
+      return f[i]
+    }
+    return Float(ints![i]) / 32768.0
+  }
+  let step = sampleRate / micTargetFormat.sampleRate
+  var pos = micResamplePos
+  var out = [Int16]()
+  out.reserveCapacity(Int(Double(frames) / max(1, step)) + 2)
+  while pos < Double(frames) {
+    let idx = Int(pos)
+    let frac = Float(pos - Double(idx))
+    let a = sampleAt(idx)
+    let b = sampleAt(idx + 1)
+    let value = max(-1.0, min(1.0, a + (b - a) * frac))
+    out.append(Int16(value * 32767.0))
+    pos += step
+  }
+  micResamplePos = pos - Double(frames)
+  guard !out.isEmpty else { return }
+  let data = out.withUnsafeBufferPointer { Data(buffer: $0) }
   var sum = 0.0
-  for i in 0..<frames {
-    let v = Double(samples[i]) / 32768.0
+  for sample in out {
+    let v = Double(sample) / 32768.0
     sum += v * v
   }
-  let rms = Float(min(1.0, sqrt(sum / Double(max(1, frames))) * 4.0))
+  let rms = Float(min(1.0, sqrt(sum / Double(out.count)) * 4.0))
   micWriteQueue.async {
     guard let handle = micFileHandle else { return }
     handle.write(data)
-    micSampleCount += frames
+    micSampleCount += out.count
     micLastLevel = rms
   }
 }

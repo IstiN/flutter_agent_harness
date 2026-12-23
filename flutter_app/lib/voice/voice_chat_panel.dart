@@ -725,6 +725,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
     final active = service.isActive;
     final setupNeeded = service.needsAsrModel || service.needsTtsModel;
     return Container(
+      width: double.infinity,
       margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
