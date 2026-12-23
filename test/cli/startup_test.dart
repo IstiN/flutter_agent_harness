@@ -298,7 +298,10 @@ void main() {
 
       expect(resolved.provider, 'google');
       expect(resolved.args.model, 'gemini-2.5-pro');
-      expect(resolved.args.baseUrl, 'https://generativelanguage.googleapis.com');
+      expect(
+        resolved.args.baseUrl,
+        'https://generativelanguage.googleapis.com',
+      );
     });
 
     test('explicit flags still beat the custom-provider default '
@@ -1446,6 +1449,18 @@ void main() {
       );
     });
 
+    test('registers the shared AIIN LLM/search key but not its proxy URL', () {
+      final redactor = buildSecretRedactor(
+        env: const {
+          'AIIN_API_KEY': 'aiinsearchsecret123',
+          'PERPLEXITY_SEARCH_URL': 'https://search.example.test/custom',
+        },
+      );
+      expect(redactor.names, contains('AIIN_API_KEY'));
+      expect(redactor.names, isNot(contains('PERPLEXITY_SEARCH_URL')));
+      expect(redactor.redact('aiinsearchsecret123'), '***');
+    });
+
     test('short values are never registered', () {
       final redactor = buildSecretRedactor(
         env: const {'OPENROUTER_API_KEY': 'short'},
@@ -1669,19 +1684,34 @@ void main() {
   });
 
   group('webSearchSecrets', () {
-    test('keyed providers join when their env key is set', () async {
-      final store = webSearchSecrets(
-        env: const {
+    test(
+      'existing provider keys join; the AIIN LLM key enables Perplexity',
+      () async {
+        final store = webSearchSecrets(
+          env: const {
+            'AIIN_API_KEY': 'sk-aiin-searchkey123',
+            'PERPLEXITY_SEARCH_URL': 'https://search.example.test/custom',
+            'BRAVE_API_KEY': 'bravekey12345',
+            'TAVILY_API_KEY': 'tavilykey123',
+            'OPENROUTER_API_KEY': 'notasearch1',
+          },
+        );
+        final secrets = await store.readAll();
+        expect(secrets, {
+          'AIIN_API_KEY': 'sk-aiin-searchkey123',
+          'PERPLEXITY_SEARCH_URL': 'https://search.example.test/custom',
           'BRAVE_API_KEY': 'bravekey12345',
           'TAVILY_API_KEY': 'tavilykey123',
-          'OPENROUTER_API_KEY': 'notasearch1',
-        },
-      );
-      expect(await store.readAll(), {
-        'BRAVE_API_KEY': 'bravekey12345',
-        'TAVILY_API_KEY': 'tavilykey123',
-      });
-    });
+        });
+        final perplexity = resolveWebSearchChain(const [
+          'perplexity',
+        ], secrets: secrets).single;
+        expect(
+          perplexity.apiKeyName,
+          providerCatalog['aiin']!.apiKeyEnvNames.single,
+        );
+      },
+    );
 
     test('an empty key does not join the chain', () async {
       final store = webSearchSecrets(env: const {'BRAVE_API_KEY': ''});

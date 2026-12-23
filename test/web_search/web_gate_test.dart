@@ -12,9 +12,11 @@
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 import 'dart:async';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:test/test.dart';
 
 CubeSpec cube({
@@ -59,13 +61,11 @@ void main() {
           networkGate: CubeNetworkGate(() => cube()),
         ),
       );
-      final result =
-          await (tool.execute as dynamic)(
-                {'url': 'https://example.com/page'},
-                null,
-                null,
-              )
-              as ToolExecutionResult;
+      final result = await (tool.execute as dynamic)(
+        {'url': 'https://example.com/page'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       expect(
         _textOf(result),
         "fa_cube[l1-core]: network access to 'example.com:443' denied by "
@@ -84,21 +84,17 @@ void main() {
           ),
         ),
       );
-      final ok =
-          await (tool.execute as dynamic)(
-                {'url': 'https://a.example.com/page'},
-                null,
-                null,
-              )
-              as ToolExecutionResult;
+      final ok = await (tool.execute as dynamic)(
+        {'url': 'https://a.example.com/page'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       expect(_textOf(ok), contains('hello'));
-      final denied =
-          await (tool.execute as dynamic)(
-                {'url': 'https://notexample.com/'},
-                null,
-                null,
-              )
-              as ToolExecutionResult;
+      final denied = await (tool.execute as dynamic)(
+        {'url': 'https://notexample.com/'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       expect(_textOf(denied), contains('fa_cube[l1-core]'));
       expect(client.requests.map((r) => r.url.host), ['a.example.com']);
     });
@@ -114,11 +110,10 @@ void main() {
         ),
       );
       await (tool.execute as dynamic)(
-            {'url': 'https://example.com/page?x=1'},
-            null,
-            null,
-          )
-          as ToolExecutionResult;
+        {'url': 'https://example.com/page?x=1'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       final sent = client.requests.single;
       expect(sent.method, 'GET');
       expect(sent.url, Uri.parse('https://example.com/page?x=1'));
@@ -135,22 +130,18 @@ void main() {
             networkGate: CubeNetworkGate(() => spec),
           ),
         );
-        final denied =
-            await (tool.execute as dynamic)(
-                  {'url': 'https://example.com/'},
-                  null,
-                  null,
-                )
-                as ToolExecutionResult;
+        final denied = await (tool.execute as dynamic)(
+          {'url': 'https://example.com/'},
+          null,
+          null,
+        ) as ToolExecutionResult;
         expect(_textOf(denied), contains('fa_cube'));
         spec = cube(allow: [const CubeNetworkRule(host: 'example.com')]);
-        final ok =
-            await (tool.execute as dynamic)(
-                  {'url': 'https://example.com/'},
-                  null,
-                  null,
-                )
-                as ToolExecutionResult;
+        final ok = await (tool.execute as dynamic)(
+          {'url': 'https://example.com/'},
+          null,
+          null,
+        ) as ToolExecutionResult;
         expect(_textOf(ok), contains('hello'));
         expect(client.requests, hasLength(1));
       },
@@ -166,9 +157,11 @@ void main() {
           networkGate: CubeNetworkGate(() => cube()),
         ),
       );
-      final result =
-          await (tool.execute as dynamic)({'query': 'dart hooks'}, null, null)
-              as ToolExecutionResult;
+      final result = await (tool.execute as dynamic)(
+        {'query': 'dart hooks'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       expect(_textOf(result), contains('fa_cube[l1-core]'));
       expect(_textOf(result), contains('denied by cube'));
       expect(client.requests, isEmpty);
@@ -188,13 +181,51 @@ void main() {
           ),
         ),
       );
-      final result =
-          await (tool.execute as dynamic)({'query': 'dart'}, null, null)
-              as ToolExecutionResult;
+      final result = await (tool.execute as dynamic)(
+        {'query': 'dart'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       // DuckDuckGo ran; Brave's endpoint never got a socket.
       expect(client.requests.map((r) => r.url.host), ['html.duckduckgo.com']);
       expect(_textOf(result), contains('[1]'));
     });
+
+    test(
+      'Perplexity gate filtering uses the effective override endpoint',
+      () async {
+        const override = 'https://search.example.test/v1/search/perplexity';
+        final client = http_testing.MockClient((request) async {
+          expect(request.url, Uri.parse(override));
+          return http.Response(
+            '{"results": [{"title": "Override", '
+            '"url": "https://example.com", "snippet": "allowed"}]}',
+            200,
+          );
+        });
+        final tool = webSearchTool(
+          config: WebSearchConfig(
+            httpClient: client,
+            providers: const ['perplexity'],
+            secrets: _StaticSecrets(const {
+              'AIIN_API_KEY': 'aiin-key',
+              'PERPLEXITY_SEARCH_URL': override,
+            }),
+            networkGate: CubeNetworkGate(
+              () => cube(
+                allow: [const CubeNetworkRule(host: 'search.example.test')],
+              ),
+            ),
+          ),
+        );
+        final result = await (tool.execute as dynamic)(
+          {'query': 'dart'},
+          null,
+          null,
+        ) as ToolExecutionResult;
+        expect(_textOf(result), contains('[1] Override'));
+      },
+    );
   });
 
   group('REG-NET-1: no cube stays byte-identical (AC4)', () {
@@ -202,11 +233,10 @@ void main() {
       final client = _FakeClient();
       final tool = webFetchTool(config: WebSearchConfig(httpClient: client));
       await (tool.execute as dynamic)(
-            {'url': 'https://example.com/page?x=1'},
-            null,
-            null,
-          )
-          as ToolExecutionResult;
+        {'url': 'https://example.com/page?x=1'},
+        null,
+        null,
+      ) as ToolExecutionResult;
       final sent = client.requests.single;
       // Golden: exactly one GET to the requested URL, no wrapper headers.
       expect(sent.method, 'GET');

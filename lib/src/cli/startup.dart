@@ -13,6 +13,7 @@
 library;
 
 import 'dart:io';
+
 import 'package:yaml/yaml.dart';
 
 import '../exceptions.dart';
@@ -186,9 +187,10 @@ const _wireServeValueFlags = {'--port', '--token'};
 /// The args that survive wire-serve interception: the subcommand and its
 /// flags (and each flag's value) are stripped; everything else reaches
 /// [parseCliArgs].
-List<String> _keepCliArgs(List<String> args) => _dropFlagValues(
-  args,
-).where((arg) => !_wireServeFlags.contains(arg)).toList();
+List<String> _keepCliArgs(List<String> args) =>
+    _dropFlagValues(args)
+        .where((arg) => !_wireServeFlags.contains(arg))
+        .toList();
 
 /// Drops the value that follows every value-taking flag (`--port N`).
 List<String> _dropFlagValues(List<String> args) => [
@@ -1188,12 +1190,19 @@ RedactionPipeline? buildRedactionPipeline(RedactionConfig? config) {
   );
 }
 
-/// Web search works out of the box via keyless DuckDuckGo; keyed providers
-/// (Brave, Tavily) join the chain when their API key is in the environment.
+/// Web search works out of the box via keyless DuckDuckGo. AIIN-hosted
+/// Perplexity joins first when its key is configured; Brave and Tavily join
+/// when their keys are present. The optional Perplexity proxy URL also rides
+/// this map so chain resolution can configure its endpoint before gating.
 InMemorySecretsStore webSearchSecrets({Map<String, String>? env}) {
   final environment = env ?? Platform.environment;
   return InMemorySecretsStore({
-    for (final name in const ['BRAVE_API_KEY', 'TAVILY_API_KEY'])
+    for (final name in const [
+      'AIIN_API_KEY',
+      'PERPLEXITY_SEARCH_URL',
+      'BRAVE_API_KEY',
+      'TAVILY_API_KEY',
+    ])
       if (environment[name] case final value? when value.isNotEmpty)
         name: value,
   });

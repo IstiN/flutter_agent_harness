@@ -51,7 +51,24 @@ String _textOf(ToolExecutionResult result) =>
 
 void main() {
   group('resolveWebSearchChain', () {
-    test('auto order is keyless DuckDuckGo first, keyed providers after', () {
+    test('auto puts configured Perplexity first, before every fallback', () {
+      final chain = resolveWebSearchChain(
+        const ['auto'],
+        secrets: const {
+          'AIIN_API_KEY': 'a',
+          'BRAVE_API_KEY': 'k',
+          'TAVILY_API_KEY': 't',
+        },
+      );
+      expect(chain.map((p) => p.id), [
+        'perplexity',
+        'duckduckgo',
+        'brave',
+        'tavily',
+      ]);
+    });
+
+    test('auto order is keyless DuckDuckGo first without Perplexity', () {
       final chain = resolveWebSearchChain(
         const ['auto'],
         secrets: const {'BRAVE_API_KEY': 'k', 'TAVILY_API_KEY': 't'},
@@ -71,6 +88,24 @@ void main() {
       );
       expect(chain.map((p) => p.id), ['brave', 'duckduckgo']);
     });
+
+    test(
+      'explicit Perplexity resolves with its effective endpoint override',
+      () {
+        final chain = resolveWebSearchChain(
+          const ['perplexity'],
+          secrets: const {
+            'AIIN_API_KEY': 'a',
+            'PERPLEXITY_SEARCH_URL': 'https://search.example.test/custom',
+          },
+        );
+        expect(chain.single.id, 'perplexity');
+        expect(
+          chain.single.endpoint,
+          Uri.parse('https://search.example.test/custom'),
+        );
+      },
+    );
 
     test('an explicit keyed provider without a key resolves empty', () {
       final chain = resolveWebSearchChain(const ['brave'], secrets: const {});
@@ -99,6 +134,22 @@ void main() {
       expect(text, contains('[1] http | Dart Package'));
       expect(text, contains('https://pub.dev/packages/http'));
       expect(text, contains('A composable HTTP API.'));
+    });
+
+    test('falls through from Perplexity to DuckDuckGo on failure', () async {
+      final calls = <String>[];
+      final tool = webSearchTool(
+        config: WebSearchConfig(
+          secrets: InMemorySecretsStore({'AIIN_API_KEY': 'aiin-key'}),
+          httpClient: _chainClient({
+            'api.aiin.by': (_) => http.Response('upstream unavailable', 502),
+            'html.duckduckgo.com': (_) => http.Response(_ddgPage, 200),
+          }, calls: calls),
+        ),
+      );
+      final result = await tool.execute({'query': 'dart'}, null, null);
+      expect(calls, ['api.aiin.by', 'html.duckduckgo.com']);
+      expect(_textOf(result), contains('[1] http | Dart Package'));
     });
 
     test('falls through to the next provider on failure', () async {
@@ -254,9 +305,8 @@ void main() {
         config: WebSearchConfig(
           httpClient: _chainClient({
             'html.duckduckgo.com': (request) {
-              seenQuery = Uri.parse(
-                'http://x/?${request.body}',
-              ).queryParameters['q'];
+              seenQuery = Uri.parse('http://x/?${request.body}')
+                  .queryParameters['q'];
               return http.Response(_ddgPage, 200);
             },
           }),
