@@ -549,3 +549,18 @@ issue: 2813
   the microphone as a listener so the user can always interrupt the other
   agent when one is paused. Tests: new `voice_room_echo_test` (log cases),
   mic-lease pause/resume; app voice tests 27 pass.
+- feat(voice): **single-agent barge-in + unfinished-phrase continuation**
+  — while an agent speaks, `VoiceLiveService` now runs a barge-in mic monitor
+  (`_startRecording(bargeIn: true)`): live STT partials matching the agent's
+  own spoken text via `looksLikeSpokenEcho` are ignored; a non-echo partial
+  stops playback (`VoiceLiveSession.interrupt`) and keeps recording the user,
+  so interruption works in a one-agent call too. `VoicePauseDetector` silence
+  raised to 1.8 s, and while an agent is `thinking` a continuation monitor
+  records the user again: the first real partial aborts the current request,
+  and on silence the transcript is sent through
+  `VoiceLiveSession.continueTranscript` → new optional
+  `VoiceContinuationChatBridge.continueUserText` → `VoiceChatSubagent`
+  merges the continuation into the last user message and restarts that same
+  turn (stale partial assistant output removed). Bridge/fake/test coverage:
+  new continuation test (merged user text, single user message), fa_voice 62
+  pass, bridge 5 pass, app voice tests 23 pass (incl. pause/resume).

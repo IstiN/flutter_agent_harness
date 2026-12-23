@@ -88,6 +88,14 @@ abstract interface class VoiceStreamingTtsClient {
   bool get streamsWholeText;
 }
 
+/// Optional host capability: merge a continued user utterance into the
+/// previous user message and restart the aborted turn (instead of sending a
+/// second user message).
+abstract interface class VoiceContinuationChatBridge {
+  /// Continues the last user message with [text] and restarts the turn.
+  void continueUserText(String text);
+}
+
 /// Optional host capability: abort the active assistant run on barge-in.
 abstract interface class VoiceChatInterrupt {
   /// Cancels the in-flight assistant generation/stream.
@@ -535,6 +543,36 @@ final class VoiceLiveSession {
     _log('steer text="$text"');
     _muteAssistantDeltas = false;
     chat.steerUserText(text);
+  }
+
+  /// Submits a continuation of the last user utterance: the host merges it
+  /// into that user message and restarts the previous (aborted) request.
+  Future<void> continueTranscript(String raw) async {
+    if (!_started) return;
+    turn.markThinking();
+    final generation = _generation;
+    final text = sanitizeVoiceTranscript(raw);
+    _log('continue transcript rawLen=${raw.length} textLen=${text.length}');
+    if (!_isActive(generation)) return;
+    if (text.isEmpty) {
+      _emit(const VoiceLiveTranscriptEvent(''));
+      turn.startListening();
+      return;
+    }
+    _emit(VoiceLiveTranscriptEvent(text));
+    _resetControlState();
+    _turnWatch
+      ..reset()
+      ..start();
+    _sawDelta = false;
+    _log('continue text="$text"');
+    _muteAssistantDeltas = false;
+    final bridge = chat;
+    if (bridge is VoiceContinuationChatBridge) {
+      (bridge as VoiceContinuationChatBridge).continueUserText(text);
+    } else {
+      chat.steerUserText(text);
+    }
   }
 
   Future<void> _transcribeAndSteer(

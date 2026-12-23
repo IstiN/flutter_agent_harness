@@ -246,6 +246,41 @@ void main() {
     },
   );
 
+  test(
+    'continuation merges into the last user message and reruns it',
+    () async {
+      final seenUsers = <String>[];
+      final service = AgentService(
+        agent: _agent((model, context, {cancelToken}) {
+          final users = context.messages.whereType<UserMessage>();
+          if (users.isNotEmpty) {
+            final last = users.last;
+            final content = last.content;
+            seenUsers.add(
+              content is String
+                  ? content
+                  : (content as List)
+                        .whereType<TextContent>()
+                        .map((b) => b.text)
+                        .join(' '),
+            );
+          }
+          return _textStream('ok')(model, context, cancelToken: cancelToken);
+        }),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(service: service);
+      sub.steerUserText('Скажи, что такое');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await sub.continueUserText('портянки');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(seenUsers.last, 'Скажи, что такое портянки');
+      expect(sub.agent.state.messages.whereType<UserMessage>().length, 1);
+      sub.dispose();
+    },
+  );
+
   test('voice transcript is bounded to recent turns', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),

@@ -16,7 +16,11 @@ import '../types.dart';
 /// Forwards voice transcripts into the host's steering path and exposes the
 /// active agent's streamed text deltas to the voice session.
 final class AgentVoiceChatBridge
-    implements VoiceChatBridge, VoiceChatInterrupt, VoiceAudioChatBridge {
+    implements
+        VoiceChatBridge,
+        VoiceChatInterrupt,
+        VoiceAudioChatBridge,
+        VoiceContinuationChatBridge {
   /// Creates a bridge over [agent].
   ///
   /// [steer] is the host's single active-session steering entry point (the
@@ -31,9 +35,11 @@ final class AgentVoiceChatBridge
       required String mimeType,
     })?
     steerAudio,
+    FutureOr<void> Function(String text)? continueText,
     this.attributionPrefix = '[voice from user] ',
   }) : _steer = steer,
-       _sterAudio = steerAudio {
+       _sterAudio = steerAudio,
+       _continueText = continueText {
     _unsubscribe = agent.subscribe(_onEvent);
   }
 
@@ -50,6 +56,7 @@ final class AgentVoiceChatBridge
     required String mimeType,
   })?
   _sterAudio;
+  final FutureOr<void> Function(String text)? _continueText;
   final StreamController<String> _deltas = StreamController<String>.broadcast(
     sync: true,
   );
@@ -82,6 +89,22 @@ final class AgentVoiceChatBridge
       Future<void>.sync(() => _steer(payload)).catchError((Object _) {
         // The host's steering path reports its own errors; a failed steer
         // must not become an unhandled zone error from the audio callback.
+      }),
+    );
+  }
+
+  @override
+  void continueUserText(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _disposed) return;
+    final handler = _continueText;
+    if (handler == null) {
+      steerUserText(trimmed);
+      return;
+    }
+    unawaited(
+      Future<void>.sync(() => handler(trimmed)).catchError((Object _) {
+        // The host reports its own continuation errors.
       }),
     );
   }

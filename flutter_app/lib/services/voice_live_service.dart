@@ -134,7 +134,9 @@ class VoiceLiveService extends ChangeNotifier {
        _sttOverride = stt,
        _ttsOverride = tts,
        _chatOverride = chat,
-       _pauseDetector = pauseDetector ?? VoicePauseDetector();
+       _pauseDetector =
+           pauseDetector ??
+           VoicePauseDetector(silence: const Duration(milliseconds: 1800));
 
   /// The active chat service (null in unit tests supplying all overrides).
   final AgentService? service;
@@ -148,6 +150,11 @@ class VoiceLiveService extends ChangeNotifier {
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
   bool _pausedWhileSpeaking = false;
+  Timer? _monitorTimer;
+  bool _bargeInMonitor = false;
+  bool _continuationMonitor = false;
+  bool _continuationInterrupted = false;
+  final List<({String text, DateTime at})> _recentSelfSpoken = [];
 
   /// Active voice-room services in this process (each live call registers).
   static final List<VoiceLiveService> _room = [];
@@ -462,6 +469,7 @@ class VoiceLiveService extends ChangeNotifier {
       agent: subagent.agent,
       steer: (text) => subagent.steerUserText(text),
       steerAudio: subagent.steerUserAudio,
+      continueText: (text) => subagent.continueUserText(text),
     );
     _ownedBridge = bridge;
     return bridge;
@@ -569,22 +577,94 @@ class VoiceLiveService extends ChangeNotifier {
     return _oneLine(text, 140);
   }
 
+  bool _looksLikeSelfEcho(String partial) {
+    if (compactVoiceSpeech(partial).length < 3) return false;
+    final now = DateTime.now();
+    _recentSelfSpoken.removeWhere(
+      (entry) => now.difference(entry.at) > const Duration(seconds: 30),
+    );
+    if (_currentSpokenText.isNotEmpty &&
+        looksLikeSpokenEcho(partial, _currentSpokenText)) {
+      return true;
+    }
+    for (final entry in _recentSelfSpoken) {
+      if (looksLikeSpokenEcho(partial, entry.text)) return true;
+    }
+    return false;
+  }
+
+  void _cancelMonitorTake() {
+    _bargeInMonitor = false;
+    _continuationMonitor = false;
+    _continuationInterrupted = false;
+    if (!_recording) return;
+    _recording = false;
+    _transcript = '';
+    _micRequest++;
+    _stopLevelPolling();
+    unawaited(_cancelLiveStt());
+    unawaited(
+      _asr
+          .stopRecording()
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() => _micLease.release(this)),
+    );
+  }
+
+  void _scheduleMonitorForState() {
+    _monitorTimer?.cancel();
+    _monitorTimer = null;
+    if (!_active ||
+        _recording ||
+        _muted ||
+        _micSuspended ||
+        needsModelSetup ||
+        _error != null) {
+      return;
+    }
+    final bargeIn = _state == VoiceTurnState.speaking;
+    final continuation = _state == VoiceTurnState.thinking;
+    if (!bargeIn && !continuation) return;
+    _monitorTimer = Timer(const Duration(milliseconds: 120), () {
+      _monitorTimer = null;
+      if (!_active || _recording || _muted || _micSuspended) return;
+      if (bargeIn && _state == VoiceTurnState.speaking) {
+        unawaited(_startRecording(bargeIn: true));
+      } else if (continuation && _state == VoiceTurnState.thinking) {
+        unawaited(_startRecording(continuation: true));
+      }
+    });
+  }
+
   bool get _canListenNow =>
       _state == VoiceTurnState.listening ||
       (_playbackPaused && _state == VoiceTurnState.speaking);
 
-  Future<void> _startRecording({bool manual = false}) async {
+  Future<void> _startRecording({
+    bool manual = false,
+    bool bargeIn = false,
+    bool continuation = false,
+  }) async {
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
+    _monitorTimer?.cancel();
+    _monitorTimer = null;
     if (!_active || _recording || _muted || _micSuspended) return;
-    if (!manual && !_canListenNow) return;
+    if (!manual) {
+      if (bargeIn && _state != VoiceTurnState.speaking) return;
+      if (continuation && _state != VoiceTurnState.thinking) return;
+      if (!bargeIn && !continuation && !_canListenNow) return;
+    }
     final request = ++_micRequest;
     bool stillWanted() =>
         _active &&
         !_muted &&
         !_micSuspended &&
         request == _micRequest &&
-        (manual || _canListenNow);
+        (manual ||
+            (bargeIn && _state == VoiceTurnState.speaking) ||
+            (continuation && _state == VoiceTurnState.thinking) ||
+            (!bargeIn && !continuation && _canListenNow));
     if (!_micLease.acquire(this)) return;
     try {
       final ok = await _asr.requestAccess();
@@ -614,10 +694,15 @@ class VoiceLiveService extends ChangeNotifier {
       _ownedVoiceSubagent?.prepareTurnContext();
       _turnGeneration++;
       _recording = true;
+      _bargeInMonitor = bargeIn;
+      _continuationMonitor = continuation;
+      _continuationInterrupted = false;
       _recordingWatch = Stopwatch()..start();
       _transcript = '';
       _error = null;
-      _state = VoiceTurnState.listening;
+      if (!bargeIn && !continuation) {
+        _state = VoiceTurnState.listening;
+      }
       _pauseDetector.reset();
       _meterLevel = 0;
       _wavePhase = 0;
@@ -668,6 +753,26 @@ class VoiceLiveService extends ChangeNotifier {
     _transcript = partial;
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
+    if (_bargeInMonitor) {
+      if (compactVoiceSpeech(partial).length < 3) return;
+      if (_looksLikeSelfEcho(partial)) return;
+      _bargeInMonitor = false;
+      debugPrint('[voice] user barge-in during speech; stopping playback');
+      _playbackPaused = false;
+      _pausedWhileSpeaking = false;
+      _session?.interrupt();
+      return;
+    }
+    if (_continuationMonitor) {
+      if (partial.trim().isNotEmpty && !_continuationInterrupted) {
+        _continuationInterrupted = true;
+        debugPrint(
+          '[voice] user continues while thinking; cancelling previous request',
+        );
+        _session?.interrupt();
+      }
+      return;
+    }
     _maybeBargeInFromPartial(partial);
   }
 
@@ -701,10 +806,29 @@ class VoiceLiveService extends ChangeNotifier {
     if (!_recording) return;
     final generation = _turnGeneration;
     final recordWatch = Stopwatch()..start();
+    final wasBargeInMonitor = _bargeInMonitor;
+    final wasContinuationMonitor = _continuationMonitor;
     _recording = false;
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
     _stopLevelPolling();
+    if (wasBargeInMonitor) {
+      try {
+        await _asr.stopRecording();
+      } on Object {
+        // Best effort — discard the monitor take.
+      } finally {
+        _micLease.release(this);
+      }
+      await _cancelLiveStt();
+      _bargeInMonitor = false;
+      _transcript = '';
+      notifyListeners();
+      if (_active && _state == VoiceTurnState.speaking) {
+        _scheduleMonitorForState();
+      }
+      return;
+    }
     try {
       late final AsrRecording recording;
       try {
@@ -735,12 +859,24 @@ class VoiceLiveService extends ChangeNotifier {
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
+          if (wasContinuationMonitor) {
+            _continuationMonitor = false;
+            _continuationInterrupted = false;
+            if (text.trim().isEmpty) {
+              debugPrint('[voice] continuation transcript empty — listening');
+              if (_active && _state == VoiceTurnState.thinking) {
+                _scheduleMonitorForState();
+              }
+              return;
+            }
+            await session.continueTranscript(text);
+            return;
+          }
           if (text.trim().isEmpty) {
             debugPrint('[voice] AIN STT live transcript empty — listening');
-          } else if (_looksLikePeerEcho(text)) {
+          } else if (_looksLikeSelfEcho(text) || _looksLikePeerEcho(text)) {
             debugPrint(
-              '[voice] ignoring acoustic echo of another agent speech: '
-              '"$text"',
+              '[voice] ignoring acoustic echo of agent speech: "$text"',
             );
             _state = VoiceTurnState.listening;
             notifyListeners();
@@ -764,6 +900,15 @@ class VoiceLiveService extends ChangeNotifier {
       } else {
         await _cancelLiveStt();
         if (!_active || generation != _turnGeneration) return;
+      }
+      if (wasContinuationMonitor) {
+        _continuationMonitor = false;
+        _continuationInterrupted = false;
+        if (!_active || generation != _turnGeneration) return;
+        _state = VoiceTurnState.listening;
+        notifyListeners();
+        _scheduleAutoListen();
+        return;
       }
       _state = VoiceTurnState.thinking;
       notifyListeners();
@@ -1056,6 +1201,9 @@ class VoiceLiveService extends ChangeNotifier {
 
   void _cancelTakeForAssistantSpeech() {
     _micRequest++;
+    _bargeInMonitor = false;
+    _continuationMonitor = false;
+    _continuationInterrupted = false;
     _micLease.cancelWaiter(this);
     if (!_recording) {
       // A pending _startRecording may still own the lease (e.g. it is
@@ -1122,6 +1270,8 @@ class VoiceLiveService extends ChangeNotifier {
   void _onEvent(VoiceLiveEvent event) {
     switch (event) {
       case VoiceLiveStateEvent(:final state):
+        _monitorTimer?.cancel();
+        _monitorTimer = null;
         _state = state;
         if (state != VoiceTurnState.speaking) _currentSpokenText = '';
         if (state == VoiceTurnState.speaking) {
@@ -1135,17 +1285,28 @@ class VoiceLiveService extends ChangeNotifier {
           _cancelTakeForAssistantSpeech();
           _micLease.release(this);
         }
-        if (state == VoiceTurnState.listening &&
-            _active &&
-            !_recording &&
-            !_muted &&
-            !_micSuspended &&
-            !needsModelSetup &&
-            _error == null) {
-          _scheduleAutoListen();
+        if (state == VoiceTurnState.listening) {
+          if (_recording && _bargeInMonitor) {
+            _cancelMonitorTake();
+          }
+          if (_active &&
+              !_recording &&
+              !_muted &&
+              !_micSuspended &&
+              !needsModelSetup &&
+              _error == null) {
+            _scheduleAutoListen();
+          } else {
+            _autoListenTimer?.cancel();
+            _autoListenTimer = null;
+          }
         } else {
           _autoListenTimer?.cancel();
           _autoListenTimer = null;
+        }
+        if (state == VoiceTurnState.speaking ||
+            state == VoiceTurnState.thinking) {
+          _scheduleMonitorForState();
         }
         notifyListeners();
       case VoiceLiveSpeechStartedEvent():
@@ -1166,6 +1327,8 @@ class VoiceLiveService extends ChangeNotifier {
         notifyListeners();
       case VoiceLiveSpokenEvent(:final text):
         _currentSpokenText = text;
+        _recentSelfSpoken.add((text: text, at: DateTime.now()));
+        if (_recentSelfSpoken.length > 8) _recentSelfSpoken.removeAt(0);
         _broadcastSpokenText(text);
       case VoiceLiveBargeInEvent():
         _playbackPaused = false;
@@ -1220,6 +1383,12 @@ class VoiceLiveService extends ChangeNotifier {
     _micRequest++;
     _playbackPaused = false;
     _pausedWhileSpeaking = false;
+    _bargeInMonitor = false;
+    _continuationMonitor = false;
+    _continuationInterrupted = false;
+    _monitorTimer?.cancel();
+    _monitorTimer = null;
+    _recentSelfSpoken.clear();
     _flutterSink = null;
     _stopLevelPolling();
     _micLease.cancelWaiter(this);

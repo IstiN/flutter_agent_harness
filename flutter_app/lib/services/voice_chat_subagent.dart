@@ -528,6 +528,52 @@ class VoiceChatSubagent {
     _submit(UserMessage.text(trimmed));
   }
 
+  /// Cancels the active turn, merges [addition] into the last user utterance
+  /// and restarts the request so the model sees one completed phrase.
+  Future<void> continueUserText(String addition) async {
+    final trimmed = addition.trim();
+    if (trimmed.isEmpty) return;
+    agent.abort();
+    await agent.waitForIdle();
+    final messages = agent.state.messages;
+    var lastUser = -1;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] is UserMessage) {
+        lastUser = i;
+        break;
+      }
+    }
+    if (lastUser < 0) {
+      steerUserText(trimmed);
+      return;
+    }
+    final previous = messages[lastUser] as UserMessage;
+    final content = previous.content;
+    final existing = switch (content) {
+      String text => text.trim(),
+      List<ContentBlock> blocks =>
+        blocks
+            .whereType<TextContent>()
+            .map((block) => block.text.trim())
+            .where((text) => text.isNotEmpty)
+            .join(' ')
+            .trim(),
+      _ => '',
+    };
+    // Peer/system notices are not the user's phrase — send a fresh turn.
+    if (existing.startsWith('[voice agent "') ||
+        existing.startsWith('[agent message]') ||
+        existing.startsWith('[system notice')) {
+      steerUserText(trimmed);
+      return;
+    }
+    final combined = existing.isEmpty ? trimmed : '$existing $trimmed';
+    agent.state.messages = messages.sublist(0, lastUser);
+    _adoptVoiceLeg();
+    agent.state.systemPrompt = _systemPrompt();
+    await _run(UserMessage.text(combined));
+  }
+
   /// Sends a recorded audio turn straight to the voice subagent.
   Future<void> steerUserAudio(
     Uint8List audioBytes, {
