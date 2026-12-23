@@ -2,6 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,9 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_service.dart';
 import 'agent_service_connection_guard.dart';
+import 'package:fa/analytics/product_analytics_bridge.dart';
+
+import 'app_log.dart';
 
 /// Media surface of [AgentService]: the gateway/video-reader accessors
 /// behind the `jsr.fa.media.*` bridges, the ASR transcriber
@@ -108,6 +112,77 @@ extension AgentServiceMedia on AgentService {
       apiKey: config?.apiKey ?? '',
     );
   }
+}
+
+extension AgentServiceMediaOps on AgentService {
+  /// F4 + issue #1889: cap drops are never silent — the app's debug log
+  /// (logs/app.log) keeps every per-image drop event of every request,
+  /// while the CHAT surface gets one latched, aggregated notice per
+  /// meaningful drop-situation change ([chatImageNotice]; the chip + the
+  /// details panel render it). Armed from every constructor (public,
+  /// `withEnv`, relay base delegates here).
+  void wireImageDropNotice() {
+    // The global seam is process-wide; the closure self-identifies so
+    // dispose can disarm it ONLY when it is still ours — a later
+    // service's arming never gets clobbered by an earlier dispose, and
+    // a disposed service never keeps reporting into a dead notifier
+    // (review round 1, PR #1891).
+    armedImageDropReporter = (report) {
+      for (final drop in report.drops) {
+        AppLog.i(
+          'images',
+          'dropping [Image ${drop.index}] (${drop.keyPreview}…) '
+              '${drop.fromCurrentMessage ? '(current message) ' : ''}'
+              '— per-request cap reached',
+        );
+      }
+      final view = imageDropUx.observe(report);
+      // Silence (same situation) keeps the previous notice displayed;
+      // null never clears the chip — only the user's dismiss does.
+      if (view != null) chatImageNotice.value = view;
+    };
+    imageDropReportNotice = armedImageDropReporter;
+  }
+
+  /// Fires the product analytics bridge's first-turn event once (gh-2391
+  /// addendum): the model id only — no text, no PII. No-op when the host
+  /// hook is absent (stock, VM).
+  void trackProductFirstTurn() {
+    if (productFirstTurnTracked) return;
+    productFirstTurnTracked = true;
+    ProductAnalyticsBridge.instance.track('agent_chat_message_sent', {
+      'model': agent.state.model.id,
+    });
+  }
+
+  FutureOr<bool> confirmWriterForSend() {
+    final ensure = ensureWriteOwnership;
+    if (ensure == null) {
+      debugPrint('[fah][send] no ownership hook wired — local writer');
+      return true;
+    }
+    final result = ensure();
+    if (result is bool) {
+      _recordOwnershipResult(result);
+      return result;
+    }
+    return result.then((ok) {
+      _recordOwnershipResult(ok);
+      return ok;
+    });
+  }
+
+  void _recordOwnershipResult(bool ok) {
+    debugPrint(
+      '[fah][send] ensure ownership -> writer=$ok '
+      'runningAgentInput=${runningAgentInput != null} '
+      'session=$currentSessionId',
+    );
+    if (!ok && runningAgentInput == null) {
+      error = 'Could not take ownership of this session — try again.';
+      notifyListeners();
+    }
+  }
 
   /// Sends a user message with an attached image.
   Future<void> sendImage({
@@ -122,32 +197,36 @@ extension AgentServiceMedia on AgentService {
       notify();
       return;
     }
-    final message = UserMessage(
-      content: _imageMessageContent(text, bytes, mimeType),
-      timestamp: DateTime.now(),
-    );
+    if (ensureWriteOwnership != null) {
+      final ownership = confirmWriterForSend();
+      if (ownership is bool ? !ownership : !await ownership) {
+        final forward = runningAgentInput;
+        if (forward != null) {
+          try {
+            await forward.send(
+              currentSessionId!,
+              text.isEmpty ? '[image]' : '<image attached> $text',
+            );
+          } on Object catch (sendError) {
+            error = 'Could not send to the running agent: $sendError';
+            notify();
+          }
+        }
+        return;
+      }
+    }
+    final content = <ContentBlock>[
+      if (text.isNotEmpty) TextContent(text: text),
+      ImageContent(data: base64Encode(bytes), mimeType: mimeType),
+    ];
+    final message = UserMessage(content: content, timestamp: DateTime.now());
     if (agent.state.isStreaming) {
-      _steerImageMessage(message, text);
+      agent.steer(message);
+      pendingSteerTexts.add(text.isEmpty ? '[image]' : text);
+      notify();
       return;
     }
+    trackProductFirstTurn();
     runWithTimeout(() => agent.promptMessage(message));
-  }
-
-  /// The message blocks: the optional caption then the image.
-  List<ContentBlock> _imageMessageContent(
-    String text,
-    Uint8List bytes,
-    String mimeType,
-  ) => [
-    if (text.isNotEmpty) TextContent(text: text),
-    ImageContent(data: base64Encode(bytes), mimeType: mimeType),
-  ];
-
-  /// The streaming-time path: steer the running prompt with the image
-  /// message and record a placeholder steering label.
-  void _steerImageMessage(UserMessage message, String text) {
-    agent.steer(message);
-    pendingSteerTexts.add(text.isEmpty ? '[image]' : text);
-    notify();
   }
 }

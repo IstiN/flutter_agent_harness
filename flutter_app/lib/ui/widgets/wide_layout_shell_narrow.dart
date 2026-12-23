@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-
 import 'package:fa/l10n/l10n_ext.dart';
 
 import 'package:fa/ui/widgets/fa_mark.dart';
@@ -15,6 +14,7 @@ import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation.dart';
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellNarrow on WideLayoutShellState {
   /// Opens a Local-section row through the existing open flow (live via
@@ -23,6 +23,32 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
   Future<void> openLocalEntry(ChatListEntry entry) async {
     if (entry.kind != ChatListEntryKind.localAgent) return;
     await openCollapsedChatEntry(entry);
+  }
+
+  /// Opens a subagent's chat from its id (a `task*` tool tile's jump chip):
+  /// resolves the projected subagent row by its title (= the subagent id)
+  /// or session id, re-listing once when the row is not projected yet, and
+  /// runs the same open flow the picker rows use.
+  Future<void> openSubagentById(String id) async {
+    final wanted = id.trim();
+    if (wanted.isEmpty) return;
+    ChatListEntry? resolve() {
+      for (final entry in chatController.localEntries) {
+        if (!entry.isSubagent) continue;
+        if (entry.title.trim() == wanted || entry.id.value == wanted) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    var entry = resolve();
+    if (entry == null) {
+      await chatController.load();
+      entry = resolve();
+    }
+    if (entry == null) return;
+    await openLocalEntry(entry);
   }
 
   /// Internal: shared across the wide_layout_shell facade files.

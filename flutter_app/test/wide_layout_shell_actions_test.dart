@@ -41,6 +41,7 @@ import 'package:fa/ui/chats/local_sessions_panel.dart';
 import 'package:fa/ui/chats/networks_list_panel.dart';
 import 'package:fa/ui/network/network_chat_page.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_narrow.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaChatHost,
@@ -2145,6 +2146,44 @@ void main() {
         metadata: {'agent': 'subagent', 'parent': parent, 'id': ?taskName},
       ),
     );
+
+    testWidgets('openSubagentById resolves the projected row and degrades on '
+        'empty or unknown ids', (tester) async {
+      final env = MemoryExecutionEnv();
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', _listedService(env));
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      await createSubagent(repo, id: 'sub-scan', parent: 'fake-session');
+      await pumpShell(
+        tester,
+        manager: manager,
+        sessionNamesStore: SessionNamesStore.inMemory({
+          'fake-session': 'poc',
+          'sub-scan': 'scan-agent',
+        }),
+      );
+      await tester.pumpAndSettle();
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+
+      await tester.runAsync(() => state.openSubagentById('   '));
+      await tester.runAsync(() => state.openSubagentById('missing'));
+      await tester.pumpAndSettle();
+      expect(manager.activeId, 'fake-session');
+
+      await tester.runAsync(() => state.openSubagentById('scan-agent'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(manager.activeId, 'sub-scan');
+
+      final opened = manager.sessions.firstWhere((s) => s.id == 'sub-scan');
+      manager.switchTo('fake-session');
+      await manager.closeSession('sub-scan');
+      opened.service.dispose();
+      await tester.pumpAndSettle();
+    });
 
     testWidgets('a parent chat shows the subagent badge above the composer; '
         'a popover row tap opens that subagent chat', (tester) async {

@@ -53,6 +53,9 @@ abstract class FaChatStrings {
   /// it while the compaction engine runs, in place of today's silence.
   String get chatStatusCompacting;
 
+  /// Tooltip on a task tool tile's subagent jump chip.
+  String chatOpenSubagentTooltip(String id);
+
   /// The collapsed compaction card (gh-2554 AC1): the title, the stats
   /// subtitle parts and the expand-history control's labels.
   String get chatCompactionTitle;
@@ -242,6 +245,8 @@ class FaChatStringsEn extends FaChatStrings {
   String get chatStatusThinking => 'Thinking...';
   @override
   String get chatStatusCompacting => 'Compacting history...';
+  @override
+  String chatOpenSubagentTooltip(String id) => 'Open subagent "$id" chat';
   @override
   String get chatCompactionTitle => 'Compaction / Summarization';
   @override
@@ -522,6 +527,8 @@ class FaChatStringsRu extends FaChatStrings {
   String get chatStatusThinking => 'Думает...';
   @override
   String get chatStatusCompacting => 'Сжатие истории...';
+  @override
+  String chatOpenSubagentTooltip(String id) => 'Открыть чат субагента «$id»';
   @override
   String get chatCompactionTitle => 'Сжатие / Суммаризация';
   @override

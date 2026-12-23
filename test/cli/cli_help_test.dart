@@ -108,6 +108,8 @@ void main() {
       'DIAL_API_VERSION',
       'VISION_API_KEY',
       'TRANSCRIBE_API_KEY',
+      'AIIN_API_KEY',
+      'PERPLEXITY_SEARCH_URL',
       'BRAVE_API_KEY',
       'TAVILY_API_KEY',
       'ZAI_API_KEY',

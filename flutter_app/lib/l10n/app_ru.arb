@@ -1539,6 +1539,14 @@
       "count": {}
     }
   },
+  "chatSubagentsTitle": "Субагенты",
+  "chatSubagentsNoActive": "Нет активных субагентов",
+  "chatSubagentStatusRunning": "Выполняется",
+  "chatSubagentStatusQueued": "В очереди",
+  "chatSubagentStatusIdle": "Ждёт сообщение",
+  "chatSubagentStatusCompleted": "Завершён",
+  "chatSubagentStatusFailed": "Ошибка",
+  "chatSubagentStatusAborted": "Прерван",
   "onboardingStepAsk": "Спросите",
   "onboardingStepThink": "Подумайте",
   "onboardingStepAct": "Действуйте",

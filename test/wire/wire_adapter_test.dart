@@ -175,4 +175,5 @@ String _kindOf(AgentEvent event) => switch (event) {
   ToolCallStuckEvent() => 'tool_call_stuck',
   ToolCallBudgetEvent() => 'tool_call_budget',
   ImagePayloadRecoveryEvent() => 'image_payload_recovery',
+  _ => throw StateError('No wire kind for ${event.runtimeType}'),
 };

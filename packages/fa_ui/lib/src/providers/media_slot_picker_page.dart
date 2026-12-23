@@ -761,12 +761,16 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       addOptions(price['tiers']);
       if (cheapest == null) return strings.modelPickerPriceUsageBased;
 
-      final estimate = unit == 'character' ? cheapest! * 1e6 : cheapest!;
+      final estimate = unit == 'character' || unit == 'utf8_byte'
+          ? cheapest! * 1e6
+          : cheapest!;
       final suffix = switch (unit) {
         'image' => 'img',
         'video_second' => 'video/s',
+        'audio_second' => 'audio/s',
         'song' => 'song',
         'character' => '1M characters',
+        'utf8_byte' => '1M UTF-8 bytes',
         _ => 'video',
       };
       final label = '${_fmtPrice(estimate)} BYN/$suffix';
@@ -781,7 +785,9 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
 
   String _fmtPrice(dynamic v) {
     final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
-    return n.toStringAsFixed(n < 1 ? 2 : 1);
+    if (n >= 1 || n == 0) return n.toStringAsFixed(n < 1 ? 2 : 1);
+    // Sub-BYN unit rates (audio per second, characters) must not round to 0.00.
+    return n >= 0.01 ? n.toStringAsFixed(2) : n.toStringAsFixed(4);
   }
 
   /// order. Empty when nothing was fetched or nothing matched — the hints

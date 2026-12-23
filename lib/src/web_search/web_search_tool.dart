@@ -1,14 +1,15 @@
 /// The `web_search` tool: one query through an ordered provider chain —
-/// keyless DuckDuckGo first, then keyed providers (Brave, Tavily) whose API
-/// key exists in the configured [SecretsStore] — returning ranked results
-/// with `[n]` citation markers, titles, URLs, and snippets.
+/// AIIN-hosted Perplexity first when configured, then keyless DuckDuckGo and
+/// keyed providers (Brave, Tavily) whose API key exists in the configured
+/// [SecretsStore] — returning ranked results with `[n]` citation markers,
+/// titles, URLs, and snippets.
 ///
 /// Ported from oh-my-pi's unified web search tool (`packages/coding-agent/
-/// src/web/search/index.ts`), reduced to the three ported providers. The
-/// chain order itself is a deliberate divergence: omp walks its long
-/// keyed-first order and keeps DuckDuckGo near-last; this port's `auto`
-/// chain leads with the keyless provider so the tool works with zero
-/// configuration and only burns keyed quota when the free path fails.
+/// src/web/search/index.ts`). The chain order itself is a deliberate
+/// divergence: omp walks its long keyed-first order and keeps DuckDuckGo
+/// near-last. This port leads with paid Perplexity only when its AIIN key is
+/// explicitly configured, then uses the keyless provider so zero-configuration
+/// searches still work and other keyed quota is burned only on fallback.
 library;
 
 import 'dart:async';
@@ -65,13 +66,14 @@ final class WebSearchConfig {
     this.hostBearerToken,
   });
 
-  /// Ordered provider ids (`duckduckgo`, `brave`, `tavily`) or `auto` for
-  /// the default chain. Keyed providers are skipped unless their key is in
-  /// [secrets].
+  /// Ordered provider ids (`perplexity`, `duckduckgo`, `brave`, `tavily`) or
+  /// `auto` for the default chain. Keyed providers are skipped unless their
+  /// key is in [secrets].
   final List<String> providers;
 
-  /// Read-only source of API keys (`BRAVE_API_KEY`, `TAVILY_API_KEY`).
-  /// Values never appear in tool output.
+  /// Read-only source of API keys and provider settings
+  /// (`AIIN_API_KEY`, `PERPLEXITY_SEARCH_URL`, `BRAVE_API_KEY`,
+  /// `TAVILY_API_KEY`). Secret values never appear in tool output.
   final SecretsStore? secrets;
 
   /// HTTP client override (tests inject a `MockClient`).
@@ -183,12 +185,28 @@ List<WebSearchProvider> resolveWebSearchChain(
     resolved.add(provider);
   }
   final seen = <String>{};
-  return [
-    for (final provider in resolved)
-      if (seen.add(provider.id) &&
-          isWebSearchProviderAvailable(provider, secrets))
-        provider,
-  ];
+  final chain = <WebSearchProvider>[];
+  for (final provider in resolved) {
+    if (!seen.add(provider.id)) continue;
+    // Configure endpoint overrides before network-gate filtering so the gate
+    // evaluates the same effective URI that search() will request.
+    final configured = provider is PerplexitySearchProvider
+        ? _configurePerplexityEndpoint(provider, secrets)
+        : provider;
+    if (isWebSearchProviderAvailable(configured, secrets)) {
+      chain.add(configured);
+    }
+  }
+  return chain;
+}
+
+PerplexitySearchProvider _configurePerplexityEndpoint(
+  PerplexitySearchProvider provider,
+  Map<String, String> secrets,
+) {
+  final override = secrets[perplexitySearchUrlKey];
+  if (override == null || override.isEmpty) return provider;
+  return PerplexitySearchProvider(proxyUrl: override);
 }
 
 /// Formats a response for the model (omp's `formatForLLM`, reduced to the
@@ -230,8 +248,9 @@ AgentTool webSearchTool({required WebSearchConfig config}) {
     tier: ApprovalTier.read,
     description:
         'Search the web and return ranked results with [n] citation markers, '
-        'titles, URLs, and snippets. Runs a provider chain (DuckDuckGo first, '
-        'keyed providers when configured) and falls through on failure. '
+        'titles, URLs, and snippets. Runs a provider chain (Perplexity first '
+        'when AIIN_API_KEY is configured, then DuckDuckGo and other '
+        'keyed providers) and falls through on failure. '
         'Follow up with web_fetch on a result URL to read the full page.',
     parameters: const {
       'type': 'object',
@@ -285,7 +304,8 @@ AgentTool webSearchTool({required WebSearchConfig config}) {
       if (resolved.isEmpty) {
         throw StateError(
           'No web search provider configured. DuckDuckGo needs no key; set '
-          'BRAVE_API_KEY or TAVILY_API_KEY for the keyed providers.',
+          'AIIN_API_KEY, BRAVE_API_KEY, or TAVILY_API_KEY for the '
+          'keyed providers.',
         );
       }
 

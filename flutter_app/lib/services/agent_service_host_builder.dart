@@ -134,6 +134,21 @@ extension AgentServiceHostBuilder on AgentService {
       // the app host exactly like on the CLI.
       replyAutoSpill: () =>
           subagentsConfig?.replyAutoSpill ?? defaultReplyAutoSpill,
+      // Durable subagent registry (issue #488 AC2): the same wiring the
+      // CLI has. Without it the in-memory registry was lost on every
+      // reload and `task_send`/`task_resume`/`task_status` answered
+      // "no subagent with id" although the child's JSONL sat on the drive
+      // — a reloaded session must still address its children.
+      registrySink: _persistSubagentRegistry,
+      registrySource: _loadSubagentRegistry,
+      // Durable deliverable artifacts (gh-1956 AC6) — pointer survives a
+      // restart, read back through the same raw scan.
+      deliverableArtifactSink: _persistDeliverableArtifact,
+      deliverableArtifactSource: _loadDeliverableArtifacts,
+      deliverableRedactor: _deliverableRedactor,
+      // gh-1948: a running child's real session path (its registry handle
+      // carries the placeholder until the first transcript flush).
+      resolveChildSessionPath: _resolveChildSessionPath,
       rolesResolver: rolesResolver,
       childSessionFactory: childSessionFactory,
     ),
@@ -281,6 +296,66 @@ extension AgentServiceHostBuilder on AgentService {
         ),
     },
   );
+
+  Future<void> _persistSubagentRegistry(
+    List<Map<String, dynamic>> registry,
+  ) async {
+    final session = this.session;
+    if (session == null) return;
+    await session.appendCustomEntry(
+      customType: subagentRegistryRecordType,
+      data: registry,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadSubagentRegistry() async {
+    final session = this.session;
+    final repo = this.repo;
+    if (session == null) return const [];
+    // Raw file scan: the windowed boot open drops side-leaf custom
+    // records out of getEntries (the CLI's #488 lesson).
+    return subagentRegistryRows(
+      repo: repo,
+      parent: await session.getMetadata(),
+    );
+  }
+
+  Future<void> _persistDeliverableArtifact(
+    Map<String, dynamic> artifact,
+  ) async {
+    final session = this.session;
+    if (session == null) return;
+    await session.appendCustomEntry(
+      customType: deliverableArtifactRecordType,
+      data: artifact,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadDeliverableArtifacts() async {
+    final session = this.session;
+    final repo = this.repo;
+    if (session == null) return const [];
+    return deliverableArtifactRows(
+      repo: repo,
+      parent: await session.getMetadata(),
+    );
+  }
+
+  String Function(String)? get _deliverableRedactor {
+    final pipeline = redactionPipeline;
+    return pipeline == null ? null : (text) => pipeline.redact(text);
+  }
+
+  Future<String?> _resolveChildSessionPath(String childId) async {
+    final session = this.session;
+    final repo = this.repo;
+    if (session == null) return null;
+    return resolveChildSessionPath(
+      repo: repo,
+      parent: await session.getMetadata(),
+      childId: childId,
+    );
+  }
 }
 
 /// Whether the on-device inference runtimes ship with THIS build

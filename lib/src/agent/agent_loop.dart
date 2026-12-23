@@ -99,7 +99,8 @@ export 'agent_loop_events.dart'
         ToolPairingRepairEvent,
         MessageCapRepairEvent,
         ToolCallBudgetEvent,
-        ImagePayloadRecoveryEvent;
+        ImagePayloadRecoveryEvent,
+        SteeringInterruptAbortEvent;
 export 'agent_loop_message_cap.dart'
     show MessageCapRelief, applyMessageCapCoalesce;
 

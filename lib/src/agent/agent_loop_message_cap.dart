@@ -654,6 +654,15 @@ Future<FinishedPartialAddedPartial> _consumeResponseStream(
         addedPartial = true;
         await emit(MessageStartEvent(partialMessage));
       case DoneEvent() || ErrorEvent():
+        // Issue #1923: the steering-interrupt watch cancelled THIS attempt
+        // itself — the aborted terminal is not a failure. Flag it BEFORE
+        // the MessageEnd so hosts suppress the aborted-run error for this
+        // turn while the loop resubmits with the steering injected.
+        if (event is ErrorEvent &&
+            event.reason == StopReason.aborted &&
+            (progress?.steeringInterrupted ?? false)) {
+          await emit(const SteeringInterruptAbortEvent());
+        }
         return (
           finished: await finishStreamed(context, emit, addedPartial, event),
           partial: partialMessage,

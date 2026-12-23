@@ -396,8 +396,11 @@ PROVIDERS AND API KEYS${_providerSectionSuffix()}
   Vision: VISION_API_KEY for --vision-model (defaults to the main key).
   Transcription: TRANSCRIBE_API_KEY for --transcribe-model (defaults to the
   main key).
-  Web search: keyless DuckDuckGo works out of the box; BRAVE_API_KEY and
-  TAVILY_API_KEY add those providers to the search chain.
+  Web search: AIIN_API_KEY (the same sk-aiin-style user key used for AIIN LLM
+  calls) adds Perplexity (AIIN) first in the auto chain;
+  PERPLEXITY_SEARCH_URL overrides its proxy endpoint. Keyless DuckDuckGo
+  works out of the box; BRAVE_API_KEY and TAVILY_API_KEY add those providers
+  as fallbacks.
   Key rotation: stack numbered suffixes on any key (OPENROUTER_API_KEY_2,
   OPENROUTER_API_KEY_3, ...) — the model-roles resolver rotates them on
   rate limits.
@@ -566,7 +569,8 @@ TOOLS
   edit             exact-match edits or hashline patches
   ls               list directories
   bash             run shell commands (exec tier; critical patterns prompt)
-  web_search       search the web (DuckDuckGo keyless; Brave/Tavily keyed)
+  web_search       search the web (Perplexity/Brave/Tavily keyed; DuckDuckGo
+                   keyless)
   web_fetch        fetch a page rendered as Markdown
   lsp              diagnostics/definition/references/rename via language
                    servers (project server map: .fah/lsp.json)

@@ -12,9 +12,11 @@
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 import 'dart:async';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:test/test.dart';
 
 CubeSpec cube({
@@ -195,6 +197,40 @@ void main() {
       expect(client.requests.map((r) => r.url.host), ['html.duckduckgo.com']);
       expect(_textOf(result), contains('[1]'));
     });
+
+    test(
+      'Perplexity gate filtering uses the effective override endpoint',
+      () async {
+        const override = 'https://search.example.test/v1/search/perplexity';
+        final client = http_testing.MockClient((request) async {
+          expect(request.url, Uri.parse(override));
+          return http.Response(
+            '{"results": [{"title": "Override", '
+            '"url": "https://example.com", "snippet": "allowed"}]}',
+            200,
+          );
+        });
+        final tool = webSearchTool(
+          config: WebSearchConfig(
+            httpClient: client,
+            providers: const ['perplexity'],
+            secrets: _StaticSecrets(const {
+              'AIIN_API_KEY': 'aiin-key',
+              'PERPLEXITY_SEARCH_URL': override,
+            }),
+            networkGate: CubeNetworkGate(
+              () => cube(
+                allow: [const CubeNetworkRule(host: 'search.example.test')],
+              ),
+            ),
+          ),
+        );
+        final result =
+            await (tool.execute as dynamic)({'query': 'dart'}, null, null)
+                as ToolExecutionResult;
+        expect(_textOf(result), contains('[1] Override'));
+      },
+    );
   });
 
   group('REG-NET-1: no cube stays byte-identical (AC4)', () {

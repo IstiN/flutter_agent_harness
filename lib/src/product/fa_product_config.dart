@@ -1727,11 +1727,16 @@ final class CloudIdentity {
 final class HostMediaSlotConfig {
   const HostMediaSlotConfig._({
     required this.model,
+    this.voice,
     this.wire = TranscriptionWire.whisperMultipart,
   });
 
   /// Opaque model id (the same rule as [HostConnectionConfig.defaultModel]).
   final String model;
+
+  /// Default TTS voice (`mediaSlots.audioTts.voice`). Omitted for every other
+  /// media modality and when the model's own default should be used.
+  final String? voice;
 
   /// Transcription transport. Omitted for every other media modality and
   /// for the legacy multipart default.
@@ -2024,20 +2029,29 @@ final class HostConnectionConfig {
           );
         }
         final rawWire = value['wire'];
-        final allowedKeys = entry.key == 'transcription'
-            ? const {'model', 'wire'}
-            : const {'model'};
+        final rawVoice = value['voice'];
+        final allowedKeys = <String>{
+          'model',
+          if (entry.key == 'transcription') 'wire',
+          if (entry.key == 'audioTts') 'voice',
+        };
+        final voiceValid =
+            !value.containsKey('voice') ||
+            (rawVoice is String && rawVoice.trim().isNotEmpty);
         if (value.keys.any((key) => !allowedKeys.contains(key)) ||
+            !voiceValid ||
             (value.containsKey('wire') &&
                 (rawWire is! String ||
                     !transcriptionWireNames.contains(rawWire)))) {
           throw FormatException(
             'mediaSlots.${entry.key} supports only model'
-            '${entry.key == 'transcription' ? ' and wire (${transcriptionWireNames.join(' / ')})' : ''}',
+            '${entry.key == 'transcription' ? ' and wire (${transcriptionWireNames.join(' / ')})' : ''}'
+            '${entry.key == 'audioTts' ? ' and voice' : ''}',
           );
         }
         slots[entry.key as String] = HostMediaSlotConfig._(
           model: _modelId(value['model'], 'mediaSlots.${entry.key}.model'),
+          voice: rawVoice is String ? rawVoice.trim() : null,
           wire: transcriptionWireFromName(rawWire),
         );
       }

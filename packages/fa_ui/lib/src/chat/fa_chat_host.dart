@@ -95,15 +95,33 @@ abstract interface class FaChatSpeech {
   Future<Uint8List> synthesize(String text);
 }
 
+/// Optional streaming extension of [FaChatSpeech]: yields audio chunks in
+/// playback order so the first one can start before the whole utterance is
+/// synthesized (the pipeline pulls the next chunk while the current plays).
+abstract interface class FaChatStreamingSpeech implements FaChatSpeech {
+  /// Synthesizes [text] as a sequence of playable audio chunks.
+  Stream<Uint8List> synthesizeChunks(String text);
+}
+
 /// Plays synthesized speech bytes. Null uses [FaSpeechPlayback.playBytes].
 typedef FaSpeechPlayer =
     Future<void> Function(Uint8List bytes, {Object? owner});
+
+/// Plays a stream of synthesized speech chunks. Null uses
+/// [FaSpeechPlayback.playStream].
+typedef FaSpeechStreamPlayer =
+    Future<void> Function(Stream<Uint8List> chunks, {Object? owner});
 
 /// Stops the currently playing speech (tests inject a no-plugin stub).
 typedef FaSpeechStopper = Future<void> Function();
 
 /// Launches a js mini-app referenced by a tool result (fa-only feature).
 typedef FaChatAppLauncher = void Function(BuildContext context, String appId);
+
+/// Opens a subagent's chat by its id/display name (the picker's row flow).
+/// Null hides the "open subagent" chips on task tool tiles.
+typedef FaChatSubagentOpener =
+    Future<void> Function(BuildContext context, String subagentId);
 
 /// One OS drop delivered to the chat surface (issue #465). [files] are
 /// filesystem paths or in-memory items to stage as attachments; [rawText]
@@ -203,12 +221,15 @@ abstract final class FaChatHost {
 
   /// Saves a chat media asset (image/video) bytes under [name]; null hides
   /// the download icon in the message action row.
-  static Future<bool> Function(String name, Uint8List bytes)?
-  mediaDownloader;
+  static Future<bool> Function(String name, Uint8List bytes)? mediaDownloader;
 
   /// Playback override for synthesized speech bytes (tests/goldens); null
   /// uses the built-in audioplayers-backed [FaSpeechPlayback.playBytes].
   static FaSpeechPlayer? speechPlayer;
+
+  /// Playback override for streaming speech chunks (tests/goldens); null
+  /// uses the built-in audioplayers-backed [FaSpeechPlayback.playStream].
+  static FaSpeechStreamPlayer? speechStreamPlayer;
 
   /// Stop override for tests/goldens; null uses [FaSpeechPlayback.stop].
   static FaSpeechStopper? speechStopper;
@@ -225,6 +246,21 @@ abstract final class FaChatHost {
     await FaSpeechPlayback.playBytes(bytes, owner: owner);
   }
 
+  /// Plays a stream of speech chunks through the installed stream player
+  /// (or the default), publishing [owner] as the speaking action.
+  static Future<void> playSpeechStream(
+    Stream<Uint8List> chunks, {
+    Object? owner,
+  }) async {
+    final player = speechStreamPlayer;
+    if (player != null) {
+      FaSpeechPlayback.activeOwner.value = owner;
+      await player(chunks, owner: owner);
+      return;
+    }
+    await FaSpeechPlayback.playStream(chunks, owner: owner);
+  }
+
   /// Stops the current speech playback and resets the speaking icon.
   static Future<void> stopSpeech() async {
     final stopper = speechStopper;
@@ -238,6 +274,11 @@ abstract final class FaChatHost {
 
   /// Mini-app launcher for js-app tool results; null hides the affordance.
   static FaChatAppLauncher? appLauncher;
+
+  /// Subagent chat opener for `task*` tool results: the tile renders one
+  /// jump chip per subagent id it finds (`agent://<id>`, `id: <id>`, the
+  /// batch headings, `child "<id>"`); null hides the chips.
+  static FaChatSubagentOpener? subagentOpener;
 
   /// The Navigator key of the Apps section on wide screens. Set by the
   /// host's wide layout shell and cleared on dispose. `pushJsApp` reveals

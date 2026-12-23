@@ -631,18 +631,46 @@ bool _sameOrigin(Uri a, Uri b) {
       effectivePort(a) == effectivePort(b);
 }
 
+/// Builds an adapter's provider request. With [cancelToken] the request is
+/// ABORTABLE: package:http aborts the underlying fetch/socket the moment the
+/// token fires (`AbortableRequest`), so a cancelled attempt — user stop,
+/// idle watchdog or the loop's steering interrupt — stops the generation
+/// instead of leaving it running in parallel with the resubmit (the
+/// browser kept both streams alive and billed).
+http.Request newProviderRequest(
+  String method,
+  Uri url, {
+  CancelToken? cancelToken,
+}) {
+  if (cancelToken == null) return http.Request(method, url);
+  return http.AbortableRequest(method, url, abortTrigger: cancelToken.onCancel);
+}
+
 /// Re-issues [previous] at [target] for a same-origin redirect hop:
 /// method, body and headers ride along (credentials stay on-origin) —
 /// except `303 See Other`, which RFC 9110 (and dart:io's prior
-/// auto-follow on this path) downgrades to a body-less GET.
+/// auto-follow on this path) downgrades to a body-less GET. An abortable
+/// previous keeps its abort trigger on the reissued hop.
 http.Request _reissue(http.Request previous, Uri target, int statusCode) {
   final switchToGet = statusCode == 303;
-  final reissued = http.Request(switchToGet ? 'GET' : previous.method, target)
-    ..followRedirects = false
-    ..headers.addAll({
-      for (final entry in previous.headers.entries)
-        if (entry.key.toLowerCase() != 'content-length') entry.key: entry.value,
-    });
+  final abortable = previous is http.Abortable
+      ? previous as http.Abortable
+      : null;
+  final method = switchToGet ? 'GET' : previous.method;
+  final reissued =
+      (abortable?.abortTrigger == null
+            ? http.Request(method, target)
+            : http.AbortableRequest(
+                method,
+                target,
+                abortTrigger: abortable!.abortTrigger,
+              ))
+        ..followRedirects = false
+        ..headers.addAll({
+          for (final entry in previous.headers.entries)
+            if (entry.key.toLowerCase() != 'content-length')
+              entry.key: entry.value,
+        });
   if (!switchToGet) reissued.bodyBytes = previous.bodyBytes;
   return reissued;
 }

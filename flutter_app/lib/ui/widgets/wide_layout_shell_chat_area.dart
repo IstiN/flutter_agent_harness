@@ -123,10 +123,14 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
         // owner pass): one compact icon with the running count;
         // tapping it opens the anchored picker popover. Rows run
         // the SAME open flow a chat list row uses, and mark the
-        // row read.
+        // row read. The live registry feed (SubagentManager handles +
+        // events) feeds the running state: persisted session rows cannot
+        // tell a background child from a finished one.
         controller: chatController,
         sessionId: active.id,
         onOpen: openLocalEntry,
+        liveEvents: active.service.subagentManager?.events,
+        liveHandles: () => active.service.subagentManager?.handles,
       ),
       registry: widget.registry,
       lastConnectionStore: widget.lastConnectionStore,
