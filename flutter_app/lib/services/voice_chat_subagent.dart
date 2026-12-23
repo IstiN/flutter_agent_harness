@@ -34,6 +34,7 @@ class VoiceChatSubagent {
     this.playbackStatus,
     this.liveAgentsSummary,
     this.voiceStreamControl,
+    this.peerMessageSender,
   }) {
     final leg = _resolveLeg();
     final manager = service.subagentManager;
@@ -88,6 +89,11 @@ class VoiceChatSubagent {
   /// Optional host callback for the voice_stream tool (pause/resume/stop
   /// this agent's playback).
   final Future<String> Function(String action)? voiceStreamControl;
+
+  /// Delivers `agent_message` straight to another LIVE voice agent in the
+  /// same call (matched by folder/title/`<sessionId>/voice` address). Returns
+  /// true when a live peer received it; false falls back to the mailbox.
+  final Future<bool> Function(String to, String message)? peerMessageSender;
 
   /// Voice mode must never block on a synchronous shell call: the main
   /// agent's `bash` tool is wrapped so it always starts a detached job
@@ -697,6 +703,18 @@ class VoiceChatSubagent {
         await service.sendAgentMessageToMain(fromId: subagentId, text: message);
         return ToolExecutionResult.text('message sent to main');
       }
+      final liveSender = peerMessageSender;
+      if (liveSender != null) {
+        try {
+          if (await liveSender(to, message)) {
+            return ToolExecutionResult.text(
+              'message delivered live to voice agent "$to"',
+            );
+          }
+        } on Object catch (error) {
+          AppLog.i('voice', 'live peer message failed: $error');
+        }
+      }
       final target = manager.mailboxOf(to);
       await manager.enqueueMessage(
         to,
@@ -833,7 +851,10 @@ Rules:
   have their own main sessions and histories. You may talk to another voice
   agent directly with `agent_message(to: "<otherSessionId>/voice", ...)`;
   when a peer message arrives, tell the user briefly and reply to the peer
-  with agent_message if a reply is needed.
+  with agent_message if a reply is needed. When the live room section lists
+  a peer's address, use that exact address (or its folder label) for
+  `agent_message`: `agent_directory` can be stale and list an old voice
+  mailbox for the same folder — the room address is the live one.
 - The compact main-session context below is your window into what the user
   is working on; use it instead of saying you have no context.
 - Keep replies short, natural, and speakable. NEVER use Markdown in voice
@@ -888,8 +909,10 @@ Rules:
 - Do NOT answer every peer line and do NOT keep an acknowledgement loop
   going. Replying just «На связи», «Ок», «Понял», «До связи», «Буду рядом»
   and similar ping-pong phrases to another agent is forbidden. Answer a peer
-  only when it asks you a direct question, asks you to do something, or the
-  user is waiting for a real action. A farewell/goodbye or "ending the
+  when it directly addresses you — a greeting by name after the user asked
+  you two to talk, a direct question, a request to do something, or a live
+  `agent_message` delivered to you — but answer ONCE, then let the user
+  speak; do not produce a second acknowledgement loop. A farewell/goodbye or "ending the
   conversation" line from a peer closes the exchange: do not answer it with
   another farewell — reply with exactly [[IGNORE]] and stay silent. The
   same applies to your own previous words if they come back through the

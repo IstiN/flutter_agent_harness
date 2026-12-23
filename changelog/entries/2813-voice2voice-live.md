@@ -669,3 +669,16 @@ issue: 2813
   id, rebuilding the voice-processing engine/tap (keeping the same take
   file) when headphones/another input are selected mid-call or between
   takes; logs `fa.mic rebuilt fmt=... device=...`.
+- fix(voice): **two voice agents could not talk to each other** — the live
+  room summary now prints each peer's live voice address
+  (`<mainSessionId>/voice`); `agent_message` to a live peer folder/title/
+  address is delivered directly into that peer's voice session instead of
+  the shared mailbox (the old path could queue into a stale 8h-old dmtools
+  voice mailbox because `agent_directory` listed an old session; the first
+  attempt `to:"dmtools"` failed with `unknown subagent`). Direct peer
+  delivery logs `[voice] direct peer message` / `[voice] peer message from`
+  + `peer_message_sent/received` archive events. Prompt: use the live room
+  address (agent_directory may be stale), and answer a peer that directly
+  addresses you (greeting by name / direct question / live direct message)
+  once, then let the user speak — meta lines like "сейчас ему напишу" stay
+  [[IGNORE]] so the ack-loop guard still holds.

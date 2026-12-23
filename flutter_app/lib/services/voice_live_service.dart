@@ -511,6 +511,7 @@ class VoiceLiveService extends ChangeNotifier {
       playbackStatus: () => _session?.playbackStatus() ?? 'idle',
       liveAgentsSummary: _buildLiveAgentsSummary,
       voiceStreamControl: _handleVoiceStreamAction,
+      peerMessageSender: _deliverPeerMessage,
     );
     _ownedVoiceSubagent = subagent;
     _attachToolEvents(subagent);
@@ -1704,7 +1705,9 @@ class VoiceLiveService extends ChangeNotifier {
               VoiceTurnState.speaking => 'speaking',
             };
       final muted = peer.muted ? ', muted' : '';
-      peers.add('- $name — $status$muted');
+      final address = peer._roomVoiceAddress;
+      final addr = address.isEmpty ? '' : ' — address: `$address`';
+      peers.add('- $name — $status$muted$addr');
     }
     final buffer = StringBuffer()
       ..writeln('## Live voice agents in this call')
@@ -1721,10 +1724,86 @@ class VoiceLiveService extends ChangeNotifier {
           'Treat those lines as another agent speaking in the call — not as '
           'the user; lines without that prefix (including [voice from user]) '
           'are the user. If two agents speak at '
-          'once, both labeled lines may arrive.',
+          'once, both labeled lines may arrive. To message a peer directly, '
+          'call agent_message with the live address above (or its folder '
+          'label); it is delivered straight into the peer voice agent.',
         );
     }
     return buffer.toString().trimRight();
+  }
+
+  String get _roomVoiceAddress {
+    final sid = service?.sessionId?.trim() ?? '';
+    if (sid.isEmpty) return '';
+    return '$sid/voice';
+  }
+
+  bool _matchesPeerAddress(String to) {
+    final target = to.trim().toLowerCase();
+    if (target.isEmpty) return false;
+    final folder = _roomFolder.trim().toLowerCase();
+    final title = _roomTitle.trim().toLowerCase();
+    final address = _roomVoiceAddress.toLowerCase();
+    final sid = (service?.sessionId ?? '').trim().toLowerCase();
+    if (folder.isNotEmpty && folder == target) return true;
+    if (title.isNotEmpty && title == target) return true;
+    if (address.isNotEmpty && address == target) return true;
+    if (sid.isNotEmpty && sid == target) return true;
+    if (target == 'voice' && address.isNotEmpty) return true;
+    return false;
+  }
+
+  Future<bool> _deliverPeerMessage(String to, String message) async {
+    final clean = message.trim();
+    if (clean.isEmpty) return false;
+    VoiceLiveService? target;
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      if (peer._matchesPeerAddress(to)) {
+        target = peer;
+        break;
+      }
+    }
+    if (target == null) return false;
+    debugPrint(
+      '[voice] direct peer message $roomLabel -> ${target.roomLabel} '
+      'chars=${clean.length}',
+    );
+    _archiveVoiceEvent('peer_message_sent', {
+      'from': roomLabel,
+      'to': target.roomLabel,
+      'address': target._roomVoiceAddress,
+      'chars': clean.length,
+    });
+    target._receivePeerDirectMessage(roomLabel, clean);
+    return true;
+  }
+
+  void _receivePeerDirectMessage(String fromLabel, String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final session = _session;
+    if (!_active || session == null) return;
+    _recentPeerSpeech.removeWhere(
+      (entry) =>
+          DateTime.now().difference(entry.at) > const Duration(seconds: 30),
+    );
+    _recentPeerSpeech.add((text: clean, at: DateTime.now()));
+    debugPrint(
+      '[voice] peer message from $fromLabel -> $roomLabel chars=${clean.length}',
+    );
+    _archiveVoiceEvent('peer_message_received', {
+      'from': fromLabel,
+      'to': roomLabel,
+      'chars': clean.length,
+    });
+    _markTurnSubmitted();
+    unawaited(
+      session.submitTranscript(
+        '[voice agent "$fromLabel"] (direct message to you) $clean',
+        userUtterance: false,
+      ),
+    );
   }
 
   void _broadcastSpokenText(String text) {
