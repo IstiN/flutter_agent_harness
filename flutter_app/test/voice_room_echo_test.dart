@@ -33,4 +33,39 @@ void main() {
     expect(looksLikeSpokenEcho('Вот именно', spoken), isTrue);
     expect(looksLikeSpokenEcho('вот именна всё по местам', spoken), isTrue);
   });
+
+  test('strips a leading echo from a mixed interruption transcript', () {
+    const spoken = 'Сейчас поздороваюсь с обоими — гляну адреса и напишу.';
+    expect(
+      stripLeadingVoiceEcho(
+        'Сейчас поздороваюсь с обоими подожди стоп',
+        [spoken],
+      ),
+      'подожди стоп',
+    );
+    expect(
+      stripLeadingVoiceEcho('Сейчас поздороваюсь с обоими', [spoken]),
+      '',
+    );
+    expect(
+      stripLeadingVoiceEcho('Продолжай', [spoken]),
+      'Продолжай',
+    );
+  });
+
+  test('ignores a long self-echo partial with an ASR typo', () {
+    const spoken =
+        'Ага, понял. Классическая картина: гигабит держится до первого '
+        'AX55, а на участке до второго — ровно сотня. Такое «падение до '
+        'сотни» почти всегда означает, что линк поднялся как Fast Ethernet.';
+    const partial =
+        'Ага понял Классическая картина Гигабит держится до первого AX5, '
+        'а на участке до второго, ровно сотня. Такое падение до сотни';
+    expect(looksLikeSpokenEcho(partial, spoken), isTrue);
+    expect(stripLeadingVoiceEcho(partial, [spoken]), '');
+    expect(
+      stripLeadingVoiceEcho('$partial стоп подожди', [spoken]),
+      'стоп подожди',
+    );
+  });
 }

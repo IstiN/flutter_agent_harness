@@ -154,6 +154,7 @@ class VoiceLiveService extends ChangeNotifier {
   bool _bargeInMonitor = false;
   bool _continuationMonitor = false;
   bool _continuationInterrupted = false;
+  bool _interruptionDetected = false;
   final List<({String text, DateTime at})> _recentSelfSpoken = [];
 
   /// Active voice-room services in this process (each live call registers).
@@ -596,6 +597,22 @@ class VoiceLiveService extends ChangeNotifier {
     return false;
   }
 
+  /// Removes the leading acoustic echo of this agent's own speech from a
+  /// transcript (playback can continue during an interruption, so STT may
+  /// mix the agent's words followed by the user's words). Returns the
+  /// remaining user speech, or '' when the transcript is pure echo.
+  String _stripSelfEcho(String text) {
+    final now = DateTime.now();
+    _recentSelfSpoken.removeWhere(
+      (entry) => now.difference(entry.at) > const Duration(seconds: 30),
+    );
+    final spoken = <String>[
+      for (final entry in _recentSelfSpoken) entry.text,
+      if (_currentSpokenText.trim().isNotEmpty) _currentSpokenText,
+    ];
+    return stripLeadingVoiceEcho(text, spoken);
+  }
+
   void _cancelMonitorTake() {
     _bargeInMonitor = false;
     _continuationMonitor = false;
@@ -668,7 +685,17 @@ class VoiceLiveService extends ChangeNotifier {
             (bargeIn && _state == VoiceTurnState.speaking) ||
             (continuation && _state == VoiceTurnState.thinking) ||
             (!bargeIn && !continuation && _canListenNow));
-    if (!_micLease.acquire(this)) return;
+    if (!_micLease.acquire(this)) {
+      if ((bargeIn || continuation) &&
+          _active &&
+          !_muted &&
+          !_micSuspended &&
+          !needsModelSetup &&
+          _error == null) {
+        _scheduleMonitorForState();
+      }
+      return;
+    }
     try {
       final ok = await _asr.requestAccess();
       if (!ok) {
@@ -700,6 +727,7 @@ class VoiceLiveService extends ChangeNotifier {
       _bargeInMonitor = bargeIn;
       _continuationMonitor = continuation;
       _continuationInterrupted = false;
+      _interruptionDetected = false;
       _recordingWatch = Stopwatch()..start();
       _transcript = '';
       _error = null;
@@ -758,17 +786,25 @@ class VoiceLiveService extends ChangeNotifier {
     debugPrint('[voice] live transcript partial="$partial"');
     if (_bargeInMonitor) {
       if (compactVoiceSpeech(partial).length < 3) return;
-      if (_looksLikeSelfEcho(partial)) return;
+      final userPart = _stripSelfEcho(partial);
+      if (compactVoiceSpeech(userPart).length < 3) return;
+      if (userPart == partial && _looksLikeSelfEcho(partial)) return;
       _bargeInMonitor = false;
-      debugPrint('[voice] user barge-in during speech; stopping playback');
+      _interruptionDetected = true;
+      debugPrint(
+        '[voice] user barge-in during speech; keeping audio stream and '
+        'recording the utterance',
+      );
       _rememberInterruptedSpeech();
-      _playbackPaused = false;
-      _pausedWhileSpeaking = false;
-      _session?.interrupt();
       return;
     }
     if (_continuationMonitor) {
-      if (partial.trim().isNotEmpty && !_continuationInterrupted) {
+      if (partial.trim().isEmpty) return;
+      final userPart = _stripSelfEcho(partial);
+      if (compactVoiceSpeech(userPart).length < 3) return;
+      if (userPart == partial && _looksLikeSelfEcho(partial)) return;
+      if (_looksLikePeerEcho(userPart)) return;
+      if (!_continuationInterrupted) {
         _continuationInterrupted = true;
         debugPrint(
           '[voice] user continues while thinking; cancelling previous request',
@@ -859,10 +895,26 @@ class VoiceLiveService extends ChangeNotifier {
         notifyListeners();
         try {
           await liveTap.finish();
-          final text = await liveStt.finish();
+          var text = await liveStt.finish();
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
+          if (_interruptionDetected) {
+            final spoken = <String>[
+              for (final entry in _recentSelfSpoken) entry.text,
+              if (_currentSpokenText.trim().isNotEmpty) _currentSpokenText,
+            ];
+            final stripped = stripLeadingVoiceEcho(text, spoken);
+            if (stripped != text) {
+              debugPrint(
+                '[voice] interruption transcript echo-stripped: '
+                '"$text" -> "$stripped"',
+              );
+            }
+            text = stripped;
+            _interruptionDetected = false;
+            if (_interruptedSpeech != null) _rememberInterruptedSpeech();
+          }
           if (wasContinuationMonitor) {
             _continuationMonitor = false;
             _continuationInterrupted = false;
@@ -876,9 +928,23 @@ class VoiceLiveService extends ChangeNotifier {
             await session.continueTranscript(text);
             return;
           }
+          if (text.trim().isNotEmpty && !wasContinuationMonitor) {
+            final userPart = _stripSelfEcho(text);
+            if (userPart != text) {
+              debugPrint(
+                '[voice] stripped self echo from transcript: '
+                '"$text" -> "$userPart"',
+              );
+              text = userPart;
+            } else if (_looksLikeSelfEcho(text)) {
+              text = '';
+            }
+          }
           if (text.trim().isEmpty) {
+            _interruptedSpeech = null;
             debugPrint('[voice] AIN STT live transcript empty — listening');
-          } else if (_looksLikeSelfEcho(text) || _looksLikePeerEcho(text)) {
+          } else if (_looksLikePeerEcho(text)) {
+            _interruptedSpeech = null;
             debugPrint(
               '[voice] ignoring acoustic echo of agent speech: "$text"',
             );
@@ -913,6 +979,10 @@ class VoiceLiveService extends ChangeNotifier {
         notifyListeners();
         _scheduleAutoListen();
         return;
+      }
+      if (_interruptionDetected) {
+        _interruptionDetected = false;
+        if (_interruptedSpeech != null) _rememberInterruptedSpeech();
       }
       _state = VoiceTurnState.thinking;
       notifyListeners();
@@ -1023,14 +1093,19 @@ class VoiceLiveService extends ChangeNotifier {
     final interrupted = _interruptedSpeech?.trim();
     if (interrupted == null || interrupted.isEmpty) return text;
     _interruptedSpeech = null;
-    return '[voice interruption] Your previous speech was interrupted by the '
-        'user while you were saying:\n"$interrupted"\n\n'
+    return '[voice interruption] The user interrupted you while you were '
+        'saying:\n"$interrupted"\n\n'
         '[user utterance]\n$text\n\n'
-        'Decide what the user wants: if they asked you to continue, continue '
-        'the interrupted answer from the exact point where it stopped and do '
-        'not repeat the beginning; if they said stop/wait/quiet, reply '
-        'exactly [[IGNORE]] and stay silent; if they changed topic, follow '
-        'the new request and drop the interrupted answer.';
+        'Your audio stream was NOT stopped automatically and keeps playing. '
+        'Decide what the user wants: if they asked you to continue, reply '
+        'exactly [[IGNORE]] so the current playback continues (or call '
+        'voice_stream action "resume" if playback is paused) and do not '
+        'repeat the beginning; if they said stop/wait/quiet, call '
+        'voice_stream action "stop" (when available) and reply exactly '
+        '[[IGNORE]] to stay silent; if they changed topic or asked something '
+        'new, start your reply with /break followed by the new speakable '
+        'answer to replace the current audio, and drop the interrupted '
+        'answer.';
   }
 
   Future<String> _handleVoiceStreamAction(String action) async {
@@ -1256,6 +1331,7 @@ class VoiceLiveService extends ChangeNotifier {
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
+    _interruptionDetected = false;
     _micLease.cancelWaiter(this);
     if (!_recording) {
       // A pending _startRecording may still own the lease (e.g. it is
@@ -1438,6 +1514,7 @@ class VoiceLiveService extends ChangeNotifier {
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
+    _interruptionDetected = false;
     _interruptedSpeech = null;
     _monitorTimer?.cancel();
     _monitorTimer = null;

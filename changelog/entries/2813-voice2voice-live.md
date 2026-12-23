@@ -581,3 +581,18 @@ issue: 2813
   and `voice_stream`. Tests: fa_voice transcript decorator (63 pass),
   bridge `[voice interruption]` passthrough (5 pass), subagent
   voice_stream tool + prompt (24 app voice pass).
+- fix(voice): **soft voice interruption + microphone-transcript prompt** —
+  barge-in no longer stops the speaking agent's audio stream immediately:
+  the stream keeps playing while the user's phrase is recorded, the next
+  model input carries `[voice interruption]` and the prompt tells the agent
+  to act (`[[IGNORE]]` for "continue", `voice_stream stop` + `[[IGNORE]]`
+  for "stop/wait", `/break` + new answer for a new request). The prompt now
+  states that user lines are automatic speech-to-text transcripts from the
+  live microphone and that the subagent is a voice agent. Self-echo
+  detection was hardened for long spoken sentences with ASR typos (e.g.
+  `AX5` vs `AX55`), removing the leading echo before barge-in/final
+  checks via `stripLeadingVoiceEcho` (edit-distance prefix alignment with
+  character-budget mapping to whole words); the barge-in monitor retries
+  when the mic lease is momentarily still held. This fixes both the false
+  self-interruptions and the miss of a real user interruption mixed with
+  the agent's own echo.

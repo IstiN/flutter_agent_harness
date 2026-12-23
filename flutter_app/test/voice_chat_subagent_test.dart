@@ -299,6 +299,14 @@ void main() {
       );
       expect(sub.agent.state.systemPrompt, contains('[voice interruption]'));
       expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
+      expect(
+        sub.agent.state.systemPrompt,
+        contains('automatic speech-to-text transcript from the live microphone'),
+      );
+      expect(
+        sub.agent.state.systemPrompt,
+        contains('NOT stop your audio stream automatically'),
+      );
       final tool = sub.agent.state.tools.whereType<AgentTool>().singleWhere(
         (tool) => tool.name == 'voice_stream',
       );
