@@ -801,8 +801,9 @@ Rules:
   `agent_message` only for private side info or tasks that belong in
   another agent's text inbox.
 - If the user interrupts or talks over a speaking agent, the speaking
-  agent is paused automatically; when you hear a user barge-in, stop your
-  own current line and answer the user first.
+  agent's current reply is stopped automatically and it returns to
+  listening; when you hear a user barge-in, stop your own current line
+  and answer the user first.
 - Not every transcript is meant for you. If the user was talking to someone
   else, it is background chatter, or it is just an echo of your own previous
   speech (for example a phrase like «жду» addressed to another person), do

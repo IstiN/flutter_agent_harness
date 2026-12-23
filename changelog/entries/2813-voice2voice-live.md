@@ -536,3 +536,16 @@ issue: 2813
   peers automatically (`pausePlayback`). Tests: voice mic-lease direct
   delivery label, subagent prompt roster/loop rules, bridge label
   passthrough; fa_voice 62 pass, app voice tests 24 pass.
+- fix(voice): **barge-in no longer false-pauses speakers; pause/resume
+  recover cleanly** — the live-partial echo check compared word tokens, so
+  ASR splitting a spoken word (`поздороваюсь` → `по здоровой`) looked like
+  a user interruption and left the speaker paused forever. New
+  `voice_room_echo.dart` matches compact (space-free) character bigrams +
+  common-prefix ratio, tolerating partial words and garbled STT; echo is
+  never a barge-in. Confirmed barge-in now calls `stopPlayback` (stops the
+  current reply and returns the speaker to listening) instead of leaving a
+  persistent `paused` state. Manual pause/resume restores speaking state
+  and cancels any listening take before resuming; a paused speaker may take
+  the microphone as a listener so the user can always interrupt the other
+  agent when one is paused. Tests: new `voice_room_echo_test` (log cases),
+  mic-lease pause/resume; app voice tests 27 pass.

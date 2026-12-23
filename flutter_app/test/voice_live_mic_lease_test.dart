@@ -208,6 +208,16 @@ void main() {
       // folder label (works with headphones / no acoustic path).
       expect(chatB.steered, contains('[voice agent "dmtools"] Hi from A.'));
 
+      // Manual pause/resume toggles cleanly and restores speaking state.
+      await liveA.pausePlayback();
+      expect(liveA.playbackPaused, isTrue);
+      expect(liveB.isRecording, isTrue);
+      await liveA.resumePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(liveA.playbackPaused, isFalse);
+      expect(liveA.state, VoiceTurnState.speaking);
+      expect(liveA.error, isNull);
+
       // Switching selection is UI-only: it must not stop B's listening.
       hub.select('sess-a');
       await Future<void>.delayed(const Duration(milliseconds: 20));

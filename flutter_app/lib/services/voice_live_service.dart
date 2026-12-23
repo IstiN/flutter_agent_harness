@@ -8,6 +8,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
+import 'package:fa/services/voice_room_echo.dart';
 import 'package:fa_stream_audio/fa_stream_audio.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -146,6 +147,7 @@ class VoiceLiveService extends ChangeNotifier {
   final VoicePauseDetector _pauseDetector;
   _FlutterVoiceAudioSink? _flutterSink;
   bool _playbackPaused = false;
+  bool _pausedWhileSpeaking = false;
 
   /// Active voice-room services in this process (each live call registers).
   static final List<VoiceLiveService> _room = [];
@@ -567,18 +569,22 @@ class VoiceLiveService extends ChangeNotifier {
     return _oneLine(text, 140);
   }
 
+  bool get _canListenNow =>
+      _state == VoiceTurnState.listening ||
+      (_playbackPaused && _state == VoiceTurnState.speaking);
+
   Future<void> _startRecording({bool manual = false}) async {
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
     if (!_active || _recording || _muted || _micSuspended) return;
-    if (!manual && _state != VoiceTurnState.listening) return;
+    if (!manual && !_canListenNow) return;
     final request = ++_micRequest;
     bool stillWanted() =>
         _active &&
         !_muted &&
         !_micSuspended &&
         request == _micRequest &&
-        (manual || _state == VoiceTurnState.listening);
+        (manual || _canListenNow);
     if (!_micLease.acquire(this)) return;
     try {
       final ok = await _asr.requestAccess();
@@ -924,35 +930,20 @@ class VoiceLiveService extends ChangeNotifier {
     unawaited(session.submitTranscript('[voice agent "$fromLabel"] $text'));
   }
 
-  String _normalizeSpeech(String text) => text
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-      .trim();
-
   bool _looksLikePeerEcho(String text) {
-    final clean = _normalizeSpeech(text);
-    if (clean.length < 3) return false;
+    if (compactVoiceSpeech(text).length < 3) return false;
     final now = DateTime.now();
     _recentPeerSpeech.removeWhere(
       (entry) => now.difference(entry.at) > const Duration(seconds: 30),
     );
-    final words = clean.split(' ').where((w) => w.length >= 2).toList();
-    if (words.isEmpty) return false;
     for (final entry in _recentPeerSpeech) {
-      final peer = _normalizeSpeech(entry.text);
-      if (peer.isEmpty) continue;
-      if (peer.contains(clean) || clean.contains(peer)) return true;
-      final peerWords = peer.split(' ').where((w) => w.length >= 2).toSet();
-      if (peerWords.isEmpty) continue;
-      final matched = words.where(peerWords.contains).length;
-      if (matched / words.length >= 0.75) return true;
+      if (looksLikeSpokenEcho(text, entry.text)) return true;
     }
     return false;
   }
 
   void _maybeBargeInFromPartial(String partial) {
-    final clean = _normalizeSpeech(partial);
-    if (clean.length < 4) return;
+    if (compactVoiceSpeech(partial).length < 4) return;
     final speakers = _room
         .where(
           (peer) =>
@@ -965,29 +956,20 @@ class VoiceLiveService extends ChangeNotifier {
         .toList();
     if (speakers.isEmpty) return;
     for (final speaker in speakers) {
-      final spoken = _normalizeSpeech(speaker._currentSpokenText);
-      if (spoken.isEmpty) continue;
-      final echo =
-          spoken.contains(clean) ||
-          clean.contains(spoken) ||
-          _sharedWordRatio(clean, spoken) >= 0.6;
-      if (echo) return;
+      if (looksLikeSpokenEcho(partial, speaker._currentSpokenText)) return;
     }
-    // The live transcript does not match any speaking peer: the user is
-    // talking over them. Pause every active speaker so the user is heard.
+    // Also treat speech matching any recently broadcast peer line as echo
+    // (the speaker may have moved to its next queued sentence already).
+    if (_looksLikePeerEcho(partial)) return;
+    // The live transcript does not match a speaking peer: the user is
+    // talking over them. Stop the current reply instead of leaving the
+    // speaker in a permanent paused state; it returns to listening.
     for (final speaker in speakers) {
       debugPrint(
-        '[voice] user barge-in over "${speaker.roomLabel}"; pausing speaker',
+        '[voice] user barge-in over "${speaker.roomLabel}"; stopping speaker',
       );
-      unawaited(speaker.pausePlayback());
+      unawaited(speaker.stopPlayback());
     }
-  }
-
-  double _sharedWordRatio(String a, String b) {
-    final aw = a.split(' ').where((w) => w.length >= 2).toSet();
-    final bw = b.split(' ').where((w) => w.length >= 2).toSet();
-    if (aw.isEmpty) return 0;
-    return aw.where(bw.contains).length / aw.length;
   }
 
   /// Whether this agent's spoken playback is currently paused.
@@ -997,14 +979,34 @@ class VoiceLiveService extends ChangeNotifier {
   Future<void> pausePlayback() async {
     if (!_active || _playbackPaused) return;
     _playbackPaused = true;
+    _pausedWhileSpeaking = _state == VoiceTurnState.speaking;
     notifyListeners();
     await _flutterSink?.pause();
+    // A paused speaker is silent, so it may take the microphone as a
+    // listener: the user must always be able to interrupt the other agent.
+    if (_canListenNow &&
+        !_recording &&
+        !_muted &&
+        !_micSuspended &&
+        !needsModelSetup &&
+        _error == null) {
+      _scheduleAutoListen();
+    }
   }
 
   /// Resumes this agent's paused playback (buffered chunks flush in order).
   Future<void> resumePlayback() async {
     if (!_active || !_playbackPaused) return;
     _playbackPaused = false;
+    final wasSpeaking = _pausedWhileSpeaking;
+    _pausedWhileSpeaking = false;
+    if (_recording) {
+      // Never record this agent's own resumed TTS.
+      _cancelTakeForAssistantSpeech();
+    }
+    if (wasSpeaking && _state != VoiceTurnState.speaking) {
+      _state = VoiceTurnState.speaking;
+    }
     notifyListeners();
     await _flutterSink?.resume();
   }
@@ -1018,6 +1020,7 @@ class VoiceLiveService extends ChangeNotifier {
   Future<void> stopPlayback() async {
     if (!_active) return;
     _playbackPaused = false;
+    _pausedWhileSpeaking = false;
     _session?.interrupt();
     notifyListeners();
   }
@@ -1216,6 +1219,7 @@ class VoiceLiveService extends ChangeNotifier {
     _pendingAudioFilename = null;
     _micRequest++;
     _playbackPaused = false;
+    _pausedWhileSpeaking = false;
     _flutterSink = null;
     _stopLevelPolling();
     _micLease.cancelWaiter(this);
