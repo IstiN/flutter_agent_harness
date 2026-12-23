@@ -156,6 +156,7 @@ class VoiceLiveService extends ChangeNotifier {
   bool _continuationInterrupted = false;
   bool _interruptionDetected = false;
   bool _monitorDucked = false;
+  String _pendingBargeText = '';
   final List<({String text, DateTime at})> _recentSelfSpoken = [];
 
   /// Active voice-room services in this process (each live call registers).
@@ -622,6 +623,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   void _cancelMonitorTake() {
     _setBargeInDucked(false);
+    _pendingBargeText = '';
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;
@@ -737,6 +739,7 @@ class VoiceLiveService extends ChangeNotifier {
       _continuationMonitor = continuation;
       _continuationInterrupted = false;
       _interruptionDetected = false;
+      _pendingBargeText = '';
       _recordingWatch = Stopwatch()..start();
       _transcript = '';
       _error = null;
@@ -796,8 +799,20 @@ class VoiceLiveService extends ChangeNotifier {
     if (_bargeInMonitor) {
       if (compactVoiceSpeech(partial).length < 3) return;
       final userPart = _stripSelfEcho(partial);
-      if (compactVoiceSpeech(userPart).length < 3) return;
+      final compactUser = compactVoiceSpeech(userPart);
+      if (compactUser.length < 3) {
+        _pendingBargeText = '';
+        return;
+      }
       if (userPart == partial && _looksLikeSelfEcho(partial)) return;
+      if (!looksLikeUserBargeIn(
+        userPart,
+        pending: _pendingBargeText.isEmpty ? null : _pendingBargeText,
+      )) {
+        _pendingBargeText = compactUser;
+        return;
+      }
+      _pendingBargeText = '';
       _bargeInMonitor = false;
       _interruptionDetected = true;
       _setBargeInDucked(false);
@@ -913,6 +928,7 @@ class VoiceLiveService extends ChangeNotifier {
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
           debugPrint('[voice] AIN STT live transcript="$text"');
+          final hadInterruption = _interruptionDetected;
           if (_interruptionDetected) {
             final spoken = <String>[
               for (final entry in _recentSelfSpoken) entry.text,
@@ -942,15 +958,10 @@ class VoiceLiveService extends ChangeNotifier {
             await session.continueTranscript(text);
             return;
           }
-          if (text.trim().isNotEmpty && !wasContinuationMonitor) {
-            final userPart = _stripSelfEcho(text);
-            if (userPart != text) {
-              debugPrint(
-                '[voice] stripped self echo from transcript: '
-                '"$text" -> "$userPart"',
-              );
-              text = userPart;
-            } else if (_looksLikeSelfEcho(text)) {
+          if (text.trim().isNotEmpty &&
+              !wasContinuationMonitor &&
+              !hadInterruption) {
+            if (_looksLikeSelfEcho(text)) {
               text = '';
             }
           }
@@ -1337,6 +1348,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   void _cancelTakeForAssistantSpeech() {
     _setBargeInDucked(false);
+    _pendingBargeText = '';
     _micRequest++;
     _bargeInMonitor = false;
     _continuationMonitor = false;
@@ -1522,6 +1534,7 @@ class VoiceLiveService extends ChangeNotifier {
     _playbackPaused = false;
     _pausedWhileSpeaking = false;
     _setBargeInDucked(false);
+    _pendingBargeText = '';
     _bargeInMonitor = false;
     _continuationMonitor = false;
     _continuationInterrupted = false;

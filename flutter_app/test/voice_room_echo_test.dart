@@ -53,6 +53,22 @@ void main() {
     );
   });
 
+  test('classifies filler tails vs real user barge-in', () {
+    expect(looksLikeUserBargeIn('стоп'), isTrue);
+    expect(looksLikeUserBargeIn('подожди'), isTrue);
+    expect(looksLikeUserBargeIn('эту'), isFalse);
+    expect(looksLikeUserBargeIn('Динтурз адженс'), isFalse);
+    expect(
+      looksLikeUserBargeIn('Динтурз адженс', pending: 'динтурзадженс'),
+      isTrue,
+    );
+    expect(looksLikeUserBargeIn('я хочу сказать'), isFalse);
+    expect(
+      looksLikeUserBargeIn('я хочу сказать', pending: 'яхочу'),
+      isTrue,
+    );
+  });
+
   test('ignores a long self-echo partial with an ASR typo', () {
     const spoken =
         'Ага, понял. Классическая картина: гигабит держится до первого '

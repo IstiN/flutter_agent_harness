@@ -134,3 +134,38 @@ bool _echoWordMatches(String word, String spokenToken) {
   }
   return voiceSpeechSimilarity(word, spokenToken) >= 0.6;
 }
+
+
+/// Whether [userPart] (already stripped of self-echo) looks like a real user
+/// barge-in worth stopping the agent for, instead of a short ASR/echo
+/// mismatch or background noise. [pending] is the previous partial's compact
+/// user text — a short suffix must persist/expand on the next partial.
+bool looksLikeUserBargeIn(String userPart, {String? pending}) {
+  final normalized = normalizeVoiceSpeech(userPart);
+  if (normalized.isEmpty) return false;
+  final words = normalized.split(' ').where((w) => w.isNotEmpty).toSet();
+  const commands = {
+    'стоп',
+    'хватит',
+    'подожди',
+    'погоди',
+    'продолжай',
+    'замолчи',
+    'тихо',
+    'стой',
+    'stop',
+    'wait',
+    'continue',
+    'hold',
+    'cancel',
+  };
+  if (words.any(commands.contains)) return true;
+  final compact = compactVoiceSpeech(userPart);
+  if (compact.length >= 18) return true;
+  if (pending != null &&
+      compact.length >= 6 &&
+      (compact == pending || compact.startsWith(pending))) {
+    return true;
+  }
+  return false;
+}
