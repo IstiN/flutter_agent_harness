@@ -739,3 +739,28 @@ issue: 2813
     `app_launcher_screen_test`. Voice/app goldens updated and reviewed
     (`voice_chat_panel`, `voice_chat_app_chrome`, desktop apps goldens);
     golden suite still has pre-existing unrelated drift on this machine.
+
+- perf(voice): AIIN instant-start streaming integration (PR aiin#468):
+  - **Prewarm**: when an AIIN streaming voice call starts, the persistent
+    TTS WebSocket is connected and `session.update` (voice) sent in the
+    background while the user is still speaking (`AinTtsSession.prewarm`,
+    `MediaGateway.prewarmAiinTtsSession`; `_ensureConnection` is now
+    single-flight so prewarm races never open a second socket). Best effort —
+    a failed prewarm leaves lazy reconnect intact.
+  - **Live text streaming**: the assistant's visible deltas are forwarded to
+    the AIN TTS WebSocket as `text.delta` **while the LLM is still
+    generating**, with `text.done` at turn end (`AinTtsSession.startLive` /
+    `AiinLiveTurn`, new `VoiceLiveTextTtsClient` / `VoiceTtsTurnStream`
+    capabilities in `fa_voice`; `_GatewayVoiceTts` wraps raw PCM frames in
+    WAV envelopes for both the native PCM graph and the legacy player).
+    Previously the whole answer waited for `assistantTurnCompletes` before
+    one request; now audio can start after the first clause (verified
+    against prod after deploy: first 8 KB frame ~0.7 s after first delta,
+    `audio.done` ~1.3 s for a 6.6 s utterance, on a prewarmed socket).
+  - `fa_voice` live path: `_feedLiveVisible` / `_enqueueLiveTurn` /
+    `_flushPendingSpeech` finish the turn; barge-in, `/break`, stop and
+    new-turn resets cancel the live turn; session-level transcript still
+    receives assistant deltas and the spoken event at first audio.
+  - tests: `fa_voice` live-text turn test (audio before `text.done`),
+    `AiinTtsSession` live delta test, prewarm test; existing voice/panel
+    tests green.

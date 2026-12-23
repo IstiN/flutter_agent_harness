@@ -336,6 +336,96 @@ void main() {
     expect(socket.closed, isTrue);
   });
 
+  test('AiinTtsSession prewarms the socket and voice before a call', () async {
+    var connects = 0;
+    late _FakeWs socket;
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      connects++;
+      socket = _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList([1, 2]));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+      return socket;
+    };
+    final session = AiinTtsSession(
+      baseUrl: 'https://api.aiin.by/v1',
+      apiKey: 'test-key',
+      modelId: 'ain/ain_tts',
+      connector: connector,
+    );
+    await session.prewarm(voice: 'adam');
+    expect(connects, 1);
+    expect(socket.closed, isFalse);
+    final first = await session.synthesize('Привет', voice: 'adam').toList();
+    expect(connects, 1);
+    expect(first.expand((chunk) => chunk), [1, 2]);
+    final added = socket.added
+        .map((message) => jsonDecode(message) as Map<String, dynamic>)
+        .toList();
+    // Prewarm already sent session.update for this voice; the phrase only
+    // sends text.delta/text.done on the warm socket.
+    expect(added.map((json) => json['type']).toList(), [
+      'session.update',
+      'text.delta',
+      'text.done',
+    ]);
+    await session.close();
+  });
+
+  test('AiinTtsSession streams live text deltas before text.done', () async {
+    var connects = 0;
+    late _FakeWs socket;
+    final connector = (Uri uri, {Map<String, String>? headers}) async {
+      connects++;
+      socket = _FakeWs((ws, message) {
+        final json = jsonDecode(message) as Map<String, dynamic>;
+        if (json['type'] == 'text.delta') {
+          ws.emit(Uint8List.fromList([1, 2]));
+        }
+        if (json['type'] == 'text.done') {
+          ws.emit(Uint8List.fromList([3]));
+          ws.emit(jsonEncode({'type': 'audio.done'}));
+        }
+      });
+      return socket;
+    };
+    final session = AiinTtsSession(
+      baseUrl: 'https://api.aiin.by/v1',
+      apiKey: 'test-key',
+      modelId: 'ain/ain_tts',
+      connector: connector,
+    );
+    final turn = session.startLive(voice: 'adam');
+    final audio = <int>[];
+    final done = turn.audio
+        .listen((chunk) => audio.addAll(chunk))
+        .asFuture<void>();
+    // Deltas arrive before the connection is ready -> buffered, then sent.
+    turn.addText('Привет, ');
+    turn.addText('мир');
+    await Future<void>.delayed(Duration.zero);
+    turn.finish();
+    await done;
+    expect(connects, 1);
+    expect(audio, [1, 2, 1, 2, 3]);
+    final added = socket.added
+        .map((message) => jsonDecode(message) as Map<String, dynamic>)
+        .toList();
+    expect(added.map((json) => json['type']).toList(), [
+      'session.update',
+      'text.delta',
+      'text.delta',
+      'text.done',
+    ]);
+    expect(added[1]['text'], 'Привет, ');
+    expect(added[2]['text'], 'мир');
+    expect(session.isIdle, isTrue);
+    await session.close();
+  });
+
   test('MediaGateway reuses AIIN TTS session across live replies', () async {
     var connects = 0;
     late _FakeWs socket;

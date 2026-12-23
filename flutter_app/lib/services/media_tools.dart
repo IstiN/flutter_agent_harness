@@ -123,6 +123,11 @@ final class MediaGateway {
   String? _ainTtsSessionKey;
   int _ainTtsSessionCursor = 0;
 
+  /// Public accessor for the live-text voice path: returns a persistent
+  /// AIIN TTS session for [endpoint] (created/reused).
+  AiinTtsSession ainTtsSessionFor(MediaEndpoint endpoint) =>
+      _ainTtsSessionFor(endpoint);
+
   AiinTtsSession _ainTtsSessionFor(MediaEndpoint endpoint) {
     final key = '${endpoint.baseUrl}\n${endpoint.modelId}\n${endpoint.apiKey}';
     if (_ainTtsSessionKey != key) {
@@ -148,6 +153,17 @@ final class MediaGateway {
     final session =
         _ainTtsSessions[_ainTtsSessionCursor++ % _ainTtsSessions.length];
     return session;
+  }
+
+  /// Opens the persistent AIIN TTS WebSocket ahead of the first voice
+  /// reply (voice call start) so the WS/TLS handshake overlaps the user's
+  /// speech. Best effort — failures retry lazily in [speakStream].
+  Future<void> prewarmAiinTtsSession(
+    MediaEndpoint endpoint, {
+    String? voice,
+  }) async {
+    if (!useAiinTtsStreamEndpoint(endpoint)) return;
+    await _ainTtsSessionFor(endpoint).prewarm(voice: voice);
   }
 
   /// Closes the persistent AIIN TTS WebSockets (voice call end / provider

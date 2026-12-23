@@ -96,6 +96,32 @@ abstract interface class VoiceContinuationChatBridge {
   void continueUserText(String text);
 }
 
+/// Optional TTS capability: assistant text deltas are forwarded to the
+/// endpoint while the LLM is still streaming, and one continuous audio
+/// stream is returned for the whole turn (AIIN live-text WebSocket).
+abstract interface class VoiceLiveTextTtsClient {
+  /// Whether [startLiveTurn] is supported by this endpoint.
+  bool get streamsLiveText;
+
+  /// Starts one assistant turn fed incrementally via [VoiceTtsTurnStream].
+  VoiceTtsTurnStream startLiveTurn({String? voice});
+}
+
+/// One assistant turn streamed into a live-text TTS endpoint.
+abstract interface class VoiceTtsTurnStream {
+  /// Appends a visible assistant text delta.
+  void addText(String text);
+
+  /// Marks the assistant text complete (`text.done`).
+  void finish();
+
+  /// Audio chunks for the turn (PCM/WAV frames) as they arrive.
+  Stream<Uint8List> get audio;
+
+  /// Cancels the turn and closes its audio stream.
+  Future<void> cancel();
+}
+
 /// Optional host capability: abort the active assistant run on barge-in.
 abstract interface class VoiceChatInterrupt {
   /// Cancels the in-flight assistant generation/stream.
@@ -323,6 +349,10 @@ final class VoiceLiveSession {
   var _deltaBuffer = '';
   var _heldFirstChunk = '';
   var _wholeText = '';
+  VoiceTtsTurnStream? _liveTurn;
+  final StringBuffer _liveText = StringBuffer();
+  final List<String> _livePending = [];
+  var _liveTurnFinished = false;
   var _replyPrefix = '';
   var _replyPrefixDone = false;
   var _breakRequested = false;
@@ -335,15 +365,28 @@ final class VoiceLiveSession {
   bool get _wholeTextTts =>
       tts is VoiceStreamingTtsClient &&
       (tts as VoiceStreamingTtsClient).streamsWholeText;
+  bool get _liveTextTts =>
+      tts is VoiceLiveTextTtsClient &&
+      (tts as VoiceLiveTextTtsClient).streamsLiveText;
   var _activeTtsStarts = 0;
   final _ttsStartWaiters = <Completer<void>>[];
 
   void _resetControlState() {
     _deltaBuffer = '';
     _wholeText = '';
+    _cancelLiveTurn();
     _endCallEmitted = false;
     _ignoreEmitted = false;
     _resetReplyCommand();
+  }
+
+  void _cancelLiveTurn() {
+    final turn = _liveTurn;
+    _liveTurn = null;
+    _liveTurnFinished = false;
+    _liveText.clear();
+    _livePending.clear();
+    if (turn != null) unawaited(turn.cancel());
   }
 
   void _resetReplyCommand() {
@@ -699,6 +742,10 @@ final class VoiceLiveSession {
   void _handleVisible(String visible) {
     if (visible.isEmpty) return;
     _emit(VoiceLiveAssistantDeltaEvent(visible));
+    if (_liveTextTts) {
+      _feedLiveVisible(visible);
+      return;
+    }
     if (_wholeTextTts) {
       _wholeText += visible;
       return;
@@ -707,6 +754,147 @@ final class VoiceLiveSession {
     for (final chunk in chunks) {
       _enqueueOrHoldFirst(chunk);
     }
+  }
+
+  String _sanitizeLiveDelta(String raw) {
+    if (raw.isEmpty) return '';
+    var text = raw
+        .replaceAll('**', '')
+        .replaceAll('__', '')
+        .replaceAll('~~', '')
+        .replaceAll('`', '');
+    text = text.replaceAll(RegExp(r'\s*\n+\s*'), ', ');
+    text = text.replaceAll(RegExp(r'[ \t]+'), ' ');
+    if (text.trim().isEmpty) return '';
+    return text;
+  }
+
+  void _feedLiveVisible(String visible) {
+    _liveText.write(visible);
+    final cleaned = _sanitizeLiveDelta(visible);
+    if (cleaned.isEmpty) return;
+    if (_liveTurnFinished) return;
+    var turn = _liveTurn;
+    if (turn == null) {
+      final client = tts as VoiceLiveTextTtsClient;
+      turn = client.startLiveTurn(voice: config.voice);
+      _liveTurn = turn;
+      _enqueueLiveTurn(turn);
+      for (final pending in _livePending) {
+        turn.addText(pending);
+      }
+      _livePending.clear();
+    }
+    if (_liveTurnFinished) return;
+    turn.addText(cleaned);
+  }
+
+  void _enqueueLiveTurn(VoiceTtsTurnStream liveTurn) {
+    final generation = _generation;
+    final seq = ++_speechSeq;
+    final enqueuedAt = DateTime.now();
+    _log('tts live enqueue #$seq');
+    final iterator = StreamIterator<Uint8List>(liveTurn.audio);
+    _ttsIterators.add(iterator);
+    final firstChunk = _acquireTtsStart().then((_) async {
+      try {
+        return await _nextChunk(iterator);
+      } finally {
+        _releaseTtsStart();
+      }
+    });
+    _pendingSpeech++;
+    _speakChain = _speakChain.then((_) async {
+      try {
+        if (!_isActive(generation)) return;
+        final first = await firstChunk;
+        final firstMs = DateTime.now().difference(enqueuedAt).inMilliseconds;
+        if (!_isActive(generation)) return;
+        if (first is! bool) {
+          _emitTtsError(generation, first);
+          return;
+        }
+        if (!first) {
+          _log('tts live empty #$seq after_ms=$firstMs');
+          return;
+        }
+        final text = _liveText.toString().trim();
+        _log('tts live first chunk #$seq after_ms=$firstMs');
+        turn.markSpeaking();
+        _currentSpeechText = text.isEmpty ? '…' : text;
+        _emit(VoiceLiveSpokenEvent(text));
+        _speechPlayedMs = 0;
+        _speechPlayStartedAt = DateTime.now();
+        final playStarted = DateTime.now();
+        _log(
+          'play start #$seq queue_wait_ms='
+          '${playStarted.difference(enqueuedAt).inMilliseconds}',
+        );
+        final streamingSink = sink is VoiceStreamingAudioSink
+            ? sink as VoiceStreamingAudioSink
+            : null;
+        if (streamingSink != null) {
+          await streamingSink.enqueue(iterator.current);
+          while (true) {
+            final next = await _nextChunk(iterator);
+            if (!_isActive(generation)) break;
+            if (next is! bool) {
+              _emitTtsError(generation, next);
+              break;
+            }
+            if (!next) break;
+            await streamingSink.enqueue(iterator.current);
+          }
+          await streamingSink.drain();
+          if (_speechPlayStartedAt != null) {
+            _speechPlayedMs += DateTime.now()
+                .difference(_speechPlayStartedAt!)
+                .inMilliseconds;
+            _speechPlayStartedAt = null;
+          }
+          _log(
+            'play done #$seq ms='
+            '${DateTime.now().difference(playStarted).inMilliseconds} '
+            'streamed=true',
+          );
+        } else {
+          final chunkWatch = Stopwatch()..start();
+          await sink.play(iterator.current);
+          _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+          _speechPlayStartedAt = null;
+          _log(
+            'play done #$seq ms='
+            '${DateTime.now().difference(playStarted).inMilliseconds}',
+          );
+          while (true) {
+            final next = await _nextChunk(iterator);
+            if (!_isActive(generation)) break;
+            if (next is! bool) {
+              _emitTtsError(generation, next);
+              break;
+            }
+            if (!next) break;
+            chunkWatch.reset();
+            _speechPlayStartedAt = DateTime.now();
+            await sink.play(iterator.current);
+            _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+            _speechPlayStartedAt = null;
+          }
+        }
+      } on Object catch (error) {
+        _emitTtsError(generation, error);
+      } finally {
+        _ttsIterators.remove(iterator);
+        await iterator.cancel();
+        if (_isActive(generation)) {
+          if (_pendingSpeech > 0) _pendingSpeech--;
+          if (_pendingSpeech == 0) {
+            _clearPlaybackPosition();
+            turn.startListening();
+          }
+        }
+      }
+    });
   }
 
   /// Consumes a leading [`voiceBreakCommand`] from the assistant reply (it
@@ -758,6 +946,12 @@ final class VoiceLiveSession {
     _chunker.clear();
     _heldFirstChunk = '';
     _wholeText = '';
+    final live = _liveTurn;
+    _liveTurn = null;
+    _liveTurnFinished = false;
+    _liveText.clear();
+    _livePending.clear();
+    if (live != null) unawaited(live.cancel());
     _speakChain = Future<void>.value();
     _clearPlaybackPosition();
     unawaited(_cancelTts());
@@ -791,7 +985,10 @@ final class VoiceLiveSession {
       }
     }
     _flushReplyPrefix();
-    if (_wholeTextTts) {
+    if (_liveTextTts) {
+      _liveTurnFinished = true;
+      _liveTurn?.finish();
+    } else if (_wholeTextTts) {
       final whole = _wholeText.trim();
       _wholeText = '';
       if (whole.isNotEmpty) _enqueueSpeech(whole);

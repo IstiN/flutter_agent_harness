@@ -715,6 +715,7 @@ final class AiinTtsSession {
   final Duration timeout;
 
   AiinWsConnection? _connection;
+  Future<AiinWsConnection>? _connecting;
   StreamSubscription<dynamic>? _subscription;
   int _generation = 0;
   String? _sessionVoice;
@@ -749,6 +750,85 @@ final class AiinTtsSession {
         unawaited(_enqueue(request, trimmed, voice));
     request.controller.onCancel = () => _cancel(request);
     return request.controller.stream;
+  }
+
+  /// Starts one live assistant turn on the persistent socket: [turn] buffers
+  /// text deltas until the connection is ready, forwards them as
+  /// `text.delta` messages and finishes with `text.done`; the server starts
+  /// emitting audio frames as soon as the first clause is ready.
+  AiinLiveTurn startLive({String? voice}) {
+    final turn = AiinLiveTurn._(this, voice);
+    _pending++;
+    unawaited(_enqueueLive(turn));
+    return turn;
+  }
+
+  Future<void> _enqueueLive(AiinLiveTurn turn) async {
+    final previous = _queue;
+    final gate = Completer<void>();
+    _queue = gate.future;
+    try {
+      await previous;
+      if (turn._cancelled) return;
+      if (_closed) {
+        _failRequest(turn._request, StateError('AIIN TTS session is closed'));
+        return;
+      }
+      final connection = await _ensureConnection();
+      if (turn._cancelled) return;
+      final usedVoice = aiinVoiceName(turn._voice);
+      if (_sessionVoice != usedVoice) {
+        _sendSessionUpdate(connection, usedVoice);
+        _sessionVoice = usedVoice;
+      }
+      final request = turn._request;
+      request.watch.start();
+      _current = request;
+      turn._activate(connection);
+      debugPrint(
+        '[voice] AIIN TTS live turn chars=${turn._bufferedChars} '
+        'voice=$usedVoice',
+      );
+      try {
+        await request.done.future.timeout(timeout);
+      } on TimeoutException {
+        _failRequest(
+          request,
+          TimeoutException('AIIN TTS stream timed out', timeout),
+          StackTrace.current,
+        );
+        await _dropConnection();
+      }
+    } on Object catch (error, stack) {
+      _failRequest(turn._request, error, stack);
+      await _dropConnection();
+    } finally {
+      if (identical(_current, turn._request)) _current = null;
+      _releaseRequest(turn._request);
+      gate.complete();
+      turn._close();
+    }
+  }
+
+  void _cancelLiveTurn(AiinLiveTurn turn) {
+    final request = turn._request;
+    request.cancelled = true;
+    _releaseRequest(request);
+    if (!request.done.isCompleted) request.done.complete();
+    if (identical(_current, request)) {
+      _current = null;
+      unawaited(_dropConnection());
+    }
+  }
+
+  void _sendTextDelta(AiinWsConnection connection, String text) {
+    connection.add(
+      jsonEncode({'type': 'text.delta', 'text': text, 'delta': text}),
+    );
+  }
+
+  void _sendTextDone(AiinWsConnection connection) {
+    connection.add(jsonEncode({'type': 'text.done'}));
   }
 
   Future<void> _enqueue(
@@ -825,10 +905,43 @@ final class AiinTtsSession {
     }
   }
 
-  Future<AiinWsConnection> _ensureConnection() async {
-    if (_closed) throw StateError('AIIN TTS session is closed');
+  /// Opens the WebSocket and configures the session voice ahead of the
+  /// first reply (called when a voice call starts so the TLS/WS handshake
+  /// overlaps the user's first utterance). Best effort: a failed prewarm
+  /// leaves the session lazy — the first [synthesize] reconnects.
+  Future<void> prewarm({String? voice}) async {
+    if (_closed || _connection != null) return;
+    try {
+      final connection = await _ensureConnection();
+      final usedVoice = aiinVoiceName(voice);
+      if (_sessionVoice != usedVoice) {
+        _sendSessionUpdate(connection, usedVoice);
+        _sessionVoice = usedVoice;
+      }
+    } on Object catch (error) {
+      debugPrint('[voice] AIIN TTS prewarm failed ($error)');
+    }
+  }
+
+  Future<AiinWsConnection> _ensureConnection() {
+    if (_closed) {
+      return Future<AiinWsConnection>.error(
+        StateError('AIIN TTS session is closed'),
+      );
+    }
     final existing = _connection;
-    if (existing != null) return existing;
+    if (existing != null) return Future<AiinWsConnection>.value(existing);
+    final inFlight = _connecting;
+    if (inFlight != null) return inFlight;
+    final future = _openConnection();
+    _connecting = future;
+    return future.whenComplete(() {
+      if (identical(_connecting, future)) _connecting = null;
+    });
+  }
+
+  Future<AiinWsConnection> _openConnection() async {
+    if (_closed) throw StateError('AIIN TTS session is closed');
     final uri = _aiinWsUri(
       baseUrl: baseUrl,
       path: aiinTtsStreamPath,
@@ -1009,6 +1122,75 @@ final class AiinTtsSession {
       request.done.complete();
     }
     await _dropConnection();
+  }
+}
+
+/// Live text turn over [AiinTtsSession]'s persistent WebSocket.
+final class AiinLiveTurn implements VoiceTtsTurnStream {
+  AiinLiveTurn._(this._session, this._voice) {
+    _request.controller.onCancel = () {
+      if (!_cancelled && !_finished) unawaited(cancel());
+    };
+  }
+
+  final AiinTtsSession _session;
+  final String? _voice;
+  final _AiinTtsRequest _request = _AiinTtsRequest();
+  final List<String> _buffered = [];
+  AiinWsConnection? _connection;
+  bool _finished = false;
+  bool _cancelled = false;
+  bool _closed = false;
+
+  int get _bufferedChars =>
+      _buffered.fold<int>(0, (sum, text) => sum + text.length);
+
+  @override
+  Stream<Uint8List> get audio => _request.controller.stream;
+
+  @override
+  void addText(String text) {
+    if (_cancelled || _finished || text.isEmpty) return;
+    final connection = _connection;
+    if (connection != null) {
+      _session._sendTextDelta(connection, text);
+    } else {
+      _buffered.add(text);
+    }
+  }
+
+  @override
+  void finish() {
+    if (_cancelled || _finished) return;
+    _finished = true;
+    final connection = _connection;
+    if (connection != null) _session._sendTextDone(connection);
+  }
+
+  void _activate(AiinWsConnection connection) {
+    _connection = connection;
+    for (final text in _buffered) {
+      _session._sendTextDelta(connection, text);
+    }
+    _buffered.clear();
+    if (_finished) _session._sendTextDone(connection);
+  }
+
+  @override
+  Future<void> cancel() async {
+    if (_cancelled) return;
+    _cancelled = true;
+    _buffered.clear();
+    _session._cancelLiveTurn(this);
+    _close();
+  }
+
+  void _close() {
+    if (_closed) return;
+    _closed = true;
+    if (!_request.controller.isClosed) {
+      unawaited(_request.controller.close());
+    }
   }
 }
 

@@ -185,6 +185,7 @@ class VoiceLiveService extends ChangeNotifier {
   VoiceActivityScorer? _vadScorer;
   bool _vadInitStarted = false;
   bool _vadActive = false;
+  bool _liveTextTts = false;
   final VoiceVadDetector _vadDetector = VoiceVadDetector();
   final List<int> _vadBytes = [];
   final List<Uint8List> _vadQueue = [];
@@ -464,10 +465,20 @@ class VoiceLiveService extends ChangeNotifier {
     final ttsSlot = mediaStore?.overrideFor(MediaSlot.audioTts);
     final sessionVoice = mediaStore?.voiceSessionSettings(service?.sessionId);
     var streamingTts = false;
+    MediaEndpoint? ttsEndpoint;
     final gateway = service?.mediaGateway;
     if (_ttsOverride == null && gateway != null) {
-      final endpoint = await gateway.endpointFor(MediaSlot.audioTts);
-      streamingTts = endpoint != null && useAiinTtsStreamEndpoint(endpoint);
+      ttsEndpoint = await gateway.endpointFor(MediaSlot.audioTts);
+      streamingTts =
+          ttsEndpoint != null && useAiinTtsStreamEndpoint(ttsEndpoint);
+    }
+    _liveTextTts = streamingTts;
+    if (streamingTts && gateway != null && ttsEndpoint != null) {
+      final warmVoice =
+          (sessionVoice?.voice != null && sessionVoice!.voice!.isNotEmpty)
+          ? sessionVoice.voice
+          : ttsSlot?.voice;
+      unawaited(gateway.prewarmAiinTtsSession(ttsEndpoint, voice: warmVoice));
     }
     final flutterSink = _sinkOverride == null
         ? _FlutterVoiceAudioSink(
@@ -493,6 +504,7 @@ class VoiceLiveService extends ChangeNotifier {
           _GatewayVoiceTts(
             service!,
             wholeTextStreaming: streamingTts,
+            liveTtsEndpoint: streamingTts ? ttsEndpoint : null,
             onEvent: _onTtsSideEvent,
           ),
       chat: chat,
@@ -2238,6 +2250,20 @@ class VoiceLiveService extends ChangeNotifier {
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         _assistant += delta;
+        if (_liveTextTts && _transcriptLines.isNotEmpty) {
+          final last = _transcriptLines.last;
+          final full = _assistant.trim();
+          if (last.role == 'assistant' &&
+              full.isNotEmpty &&
+              last.text != full) {
+            _transcriptLines[_transcriptLines.length -
+                1] = VoiceTranscriptEntry(
+              role: 'assistant',
+              text: full,
+              at: last.at,
+            );
+          }
+        }
         if (!_firstDeltaLatencyLogged &&
             delta.trim().isNotEmpty &&
             _turnSubmittedAt != null) {
@@ -2582,10 +2608,15 @@ final class _GatewayVoiceStt implements VoiceSttClient {
 
 /// TTS client over the existing `audioTts` media gateway.
 final class _GatewayVoiceTts
-    implements VoiceTtsClient, VoiceStreamingTtsClient, VoiceTtsLifecycle {
+    implements
+        VoiceTtsClient,
+        VoiceStreamingTtsClient,
+        VoiceLiveTextTtsClient,
+        VoiceTtsLifecycle {
   _GatewayVoiceTts(
     this.service, {
     this.wholeTextStreaming = false,
+    this.liveTtsEndpoint,
     this.onEvent,
   });
 
@@ -2596,8 +2627,38 @@ final class _GatewayVoiceTts
   /// request must carry the whole assistant turn text (no sentence splits).
   final bool wholeTextStreaming;
 
+  /// Resolved AIIN endpoint for the live-text turn path (null for other
+  /// streaming TTS endpoints).
+  final MediaEndpoint? liveTtsEndpoint;
+
   @override
   bool get streamsWholeText => wholeTextStreaming;
+
+  @override
+  bool get streamsLiveText => liveTtsEndpoint != null;
+
+  @override
+  VoiceTtsTurnStream startLiveTurn({String? voice}) {
+    final endpoint = liveTtsEndpoint;
+    final gateway = service.mediaGateway;
+    if (endpoint == null || gateway == null) {
+      throw StateError('Live text TTS is not configured for this session.');
+    }
+    final sessionVoice = service.mediaModelsStore
+        ?.voiceSessionSettings(service.sessionId)
+        ?.voice;
+    final effectiveVoice = (sessionVoice != null && sessionVoice.isNotEmpty)
+        ? sessionVoice
+        : voice;
+    final inner = gateway
+        .ainTtsSessionFor(endpoint)
+        .startLive(voice: effectiveVoice);
+    debugPrint(
+      '[voice] tts live request voice=${effectiveVoice ?? '-'} '
+      'model=${endpoint.modelId}',
+    );
+    return _GatewayLiveTurn(inner, onEvent);
+  }
 
   @override
   Future<void> close() async {
@@ -2659,6 +2720,65 @@ final class _GatewayVoiceTts
 /// (`fah/stream_audio`: one AVAudioEngine/AudioTrack per streamId) and falls
 /// back to the chunked [FaChatHost] playback on hosts without the channel
 /// (web/older builds).
+/// Wraps one AIIN live-text turn with the same diagnostics as the
+/// sentence-stream path (`tts_first_audio` / `tts_stream_done`).
+final class _GatewayLiveTurn implements VoiceTtsTurnStream {
+  _GatewayLiveTurn(this._inner, this._onEvent);
+
+  final VoiceTtsTurnStream _inner;
+  final void Function(String, [Map<String, Object?>])? _onEvent;
+  final Stopwatch _watch = Stopwatch()..start();
+  Stream<Uint8List>? _audio;
+  var _chunks = 0;
+  var _bytes = 0;
+
+  @override
+  void addText(String text) => _inner.addText(text);
+
+  @override
+  void finish() {
+    debugPrint('[voice] tts live text done ms=${_watch.elapsedMilliseconds}');
+    _inner.finish();
+  }
+
+  @override
+  Future<void> cancel() => _inner.cancel();
+
+  @override
+  Stream<Uint8List> get audio => _audio ??= _wrap();
+
+  Stream<Uint8List> _wrap() async* {
+    var first = true;
+    await for (final chunk in _inner.audio) {
+      if (first) {
+        first = false;
+        debugPrint(
+          '[voice] tts first audio ms=${_watch.elapsedMilliseconds} '
+          'bytes=${chunk.length}',
+        );
+        _onEvent?.call('tts_first_audio', {
+          'ms': _watch.elapsedMilliseconds,
+          'bytes': chunk.length,
+        });
+      }
+      _chunks++;
+      _bytes += chunk.length;
+      // Wrap each raw PCM frame in a playable WAV envelope: the native
+      // sink strips the header and the legacy chunked player needs it.
+      yield aiinPcm24kToWav(chunk);
+    }
+    debugPrint(
+      '[voice] tts stream done ms=${_watch.elapsedMilliseconds} '
+      'chunks=$_chunks bytes=$_bytes',
+    );
+    _onEvent?.call('tts_stream_done', {
+      'ms': _watch.elapsedMilliseconds,
+      'chunks': _chunks,
+      'bytes': _bytes,
+    });
+  }
+}
+
 final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   _FlutterVoiceAudioSink({this.speed, this.onPcm, this.onEvent})
     : _player = PcmStreamPlayer(streamId: 'voice-${_nextStreamId++}');

@@ -113,6 +113,59 @@ final class FakeWholeTts extends FakeTts implements VoiceStreamingTtsClient {
   bool get streamsWholeText => true;
 }
 
+final class FakeLiveTts
+    implements VoiceTtsClient, VoiceStreamingTtsClient, VoiceLiveTextTtsClient {
+  final turns = <FakeLiveTurn>[];
+
+  @override
+  bool get streamsWholeText => true;
+
+  @override
+  bool get streamsLiveText => true;
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String? voice}) =>
+      throw UnimplementedError();
+
+  @override
+  VoiceTtsTurnStream startLiveTurn({String? voice}) {
+    final turn = FakeLiveTurn();
+    turns.add(turn);
+    return turn;
+  }
+}
+
+final class FakeLiveTurn implements VoiceTtsTurnStream {
+  final texts = <String>[];
+  final controller = StreamController<Uint8List>();
+  var finished = false;
+  var cancelled = false;
+
+  @override
+  Stream<Uint8List> get audio => controller.stream;
+
+  @override
+  void addText(String text) {
+    texts.add(text);
+    if (texts.length == 1) {
+      controller.add(Uint8List.fromList([1, 2]));
+    }
+  }
+
+  @override
+  void finish() {
+    finished = true;
+    controller.add(Uint8List.fromList([3]));
+    controller.close();
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelled = true;
+    if (!controller.isClosed) await controller.close();
+  }
+}
+
 final class FakeChat
     implements VoiceChatBridge, VoiceChatInterrupt, VoiceAudioChatBridge {
   final steered = <String>[];
@@ -668,6 +721,47 @@ void main() {
       expect(transcripts.last, 'продолжай');
       await session.dispose();
       await sub.cancel();
+    },
+  );
+  test(
+    'live text TTS receives deltas while the assistant is still streaming',
+    () async {
+      final liveTts = FakeLiveTts();
+      final session = VoiceLiveSession(
+        source: source,
+        sink: sink,
+        stt: stt,
+        tts: liveTts,
+        chat: chat,
+        config: const VoiceLiveConfig(),
+      );
+      await session.start();
+      feedUtterance(source);
+      await _flush();
+      expect(chat.steered, ['hello']);
+
+      chat.controller.add('Привет, ');
+      await _flush();
+      expect(liveTts.turns, hasLength(1));
+      final live = liveTts.turns.single;
+      expect(live.texts, ['Привет, ']);
+      // The first audio chunk reaches the speaker BEFORE text.done.
+      expect(sink.played, [
+        [1, 2],
+      ]);
+      expect(live.finished, isFalse);
+
+      chat.controller.add('как дела?');
+      await _flush();
+      expect(live.texts, ['Привет, ', 'как дела?']);
+      chat.completes.add(());
+      await _flush();
+      expect(live.finished, isTrue);
+      expect(sink.played, [
+        [1, 2],
+        [3],
+      ]);
+      await session.dispose();
     },
   );
 }
