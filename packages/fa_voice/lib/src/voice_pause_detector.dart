@@ -56,6 +56,16 @@ final class VoicePauseDetector {
     _heardSpeech = false;
   }
 
+  /// Marks speech confirmed by another signal (the live STT transcript
+  /// arriving), so a quiet mic level or a couple of low samples can still
+  /// close the take after the trailing silence.
+  void noteSpeech() {
+    _heardSpeech = true;
+    _silence = Duration.zero;
+    if (_speech < minSpeech) _speech = minSpeech;
+    if (_peak < minPeak) _peak = minPeak;
+  }
+
   /// Feeds one normalized [level] covering [elapsed].
   ///
   /// Returns true once the take has heard enough speech and then stayed

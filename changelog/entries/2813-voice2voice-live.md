@@ -660,3 +660,12 @@ issue: 2813
   auto-minimizes the live Voice Chat app (user minimizes/closes explicitly).
   Running-apps dock exit is debounced 300 ms so hover near the edge no
   longer blinks the mic app icon in an expand/collapse loop.
+- fix(voice): **phrase never ending (hung in listening) + headphones mic
+  silently dead** — the pause detector now treats a live STT partial as
+  speech (`VoicePauseDetector.noteSpeech`) and uses lower level thresholds
+  (0.18/0.16 s/0.28), so a quiet phrase closes after the trailing silence
+  instead of waiting for a loud peak or the 120 s cap. macOS mic: observe
+  `AVAudioEngineConfigurationChange` and compare the default input device
+  id, rebuilding the voice-processing engine/tap (keeping the same take
+  file) when headphones/another input are selected mid-call or between
+  takes; logs `fa.mic rebuilt fmt=... device=...`.

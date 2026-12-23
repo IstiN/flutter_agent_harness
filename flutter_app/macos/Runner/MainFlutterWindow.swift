@@ -1,6 +1,7 @@
 import AVFoundation
 import Cocoa
 import Contacts
+import CoreAudio
 import EventKit
 import FlutterMacOS
 import UserNotifications
@@ -1049,6 +1050,28 @@ private var micLastLevel: Float = 0
 private var micResamplePos: Double = 0
 private var micInputFormat: AVAudioFormat?
 private var micTapInstalled = false
+private var micConfigObserver: NSObjectProtocol?
+private var micRebuilding = false
+private var micInputDeviceID: AudioDeviceID = 0
+
+private func micDefaultInputDeviceID() -> AudioDeviceID {
+  var deviceID = AudioDeviceID(0)
+  var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  let status = AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject),
+    &address,
+    0,
+    nil,
+    &size,
+    &deviceID
+  )
+  return status == noErr ? deviceID : 0
+}
 private let micWriteQueue = DispatchQueue(label: "fa.mic.aec.write")
 private let micTargetFormat = AVAudioFormat(
   commonFormat: .pcmFormatInt16,
@@ -1082,6 +1105,92 @@ private func micWavHeader(dataBytes: UInt32) -> Data {
   return header
 }
 
+/// Creates an AVAudioEngine wired for acoustic echo cancellation (channel 0
+/// is the mic; the remaining channels carry Apple's far-end reference).
+private func micCreateEngine() -> (AVAudioEngine, AVAudioFormat)? {
+  let created = AVAudioEngine()
+  let input = created.inputNode
+  do {
+    try input.setVoiceProcessingEnabled(true)
+    if #available(macOS 14.0, *) {
+      input.voiceProcessingOtherAudioDuckingConfiguration =
+        AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+          enableAdvancedDucking: false,
+          duckingLevel: .min
+        )
+    }
+  } catch {
+    NSLog("fa.mic voice processing unavailable: \(error)")
+  }
+  let fmt = input.outputFormat(forBus: 0)
+  guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return nil }
+  created.prepare()
+  return (created, fmt)
+}
+
+private func micInstallTap(_ engine: AVAudioEngine, _ fmt: AVAudioFormat) {
+  if micTapInstalled {
+    engine.inputNode.removeTap(onBus: 0)
+  }
+  engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: fmt) {
+    buffer, _ in
+    micConsumeInput(buffer, sampleRate: fmt.sampleRate)
+  }
+  micTapInstalled = true
+}
+
+private func micRemoveConfigObserver() {
+  if let observer = micConfigObserver {
+    NotificationCenter.default.removeObserver(observer)
+    micConfigObserver = nil
+  }
+}
+
+private func micAddConfigObserver(_ engine: AVAudioEngine) {
+  micRemoveConfigObserver()
+  micConfigObserver = NotificationCenter.default.addObserver(
+    forName: .AVAudioEngineConfigurationChange,
+    object: engine,
+    queue: .main
+  ) { _ in
+    micHandleConfigurationChange()
+  }
+}
+
+/// macOS fires AVAudioEngineConfigurationChange when the default input
+/// device changes (e.g. switching to headphones) or the hardware format
+/// changes. The old engine/tap keeps "running" but delivers silence, so
+/// rebuild the graph with the new input format and keep recording into the
+/// same take file.
+private func micHandleConfigurationChange() {
+  guard micFileURL != nil, !micRebuilding else { return }
+  micRebuilding = true
+  defer { micRebuilding = false }
+  NSLog("fa.mic config change — rebuilding engine")
+  micCleanupEngine(removeTap: micTapInstalled)
+  guard let (engine, fmt) = micCreateEngine() else {
+    NSLog("fa.mic rebuild failed: invalid microphone format")
+    return
+  }
+  micEngine = engine
+  micInputFormat = fmt
+  micInputDeviceID = micDefaultInputDeviceID()
+  micResamplePos = 0
+  micLastLevel = 0
+  micInstallTap(engine, fmt)
+  micAddConfigObserver(engine)
+  do {
+    try engine.start()
+  } catch {
+    NSLog("fa.mic rebuild start failed: \(error)")
+    return
+  }
+  NSLog(
+    "fa.mic rebuilt fmt=\(fmt.channelCount)ch@\(Int(fmt.sampleRate)) "
+      + "running=\(engine.isRunning) device=\(micInputDeviceID)"
+  )
+}
+
 private func micStartRecording() -> Any {
   guard micFileURL == nil else {
     return FlutterError(
@@ -1098,29 +1207,22 @@ private func micStartRecording() -> Any {
     handle.write(micWavHeader(dataBytes: 0))
     let engine: AVAudioEngine
     let tapFormat: AVAudioFormat
+    let deviceID = micDefaultInputDeviceID()
+    var reuse = false
     if let existing = micEngine, let existingFormat = micInputFormat {
+      let current = existing.inputNode.outputFormat(forBus: 0)
+      reuse =
+        deviceID == micInputDeviceID &&
+        current.sampleRate > 0 &&
+        current.sampleRate == existingFormat.sampleRate &&
+        current.channelCount == existingFormat.channelCount
+    }
+    if reuse, let existing = micEngine, let existingFormat = micInputFormat {
       engine = existing
       tapFormat = existingFormat
     } else {
-      let created = AVAudioEngine()
-      let input = created.inputNode
-      // Apple's VoiceProcessingIO applies acoustic echo cancellation using
-      // the speaker output as the far-end reference, so TTS does not reach
-      // VAD/STT as "user speech".
-      do {
-        try input.setVoiceProcessingEnabled(true)
-        if #available(macOS 14.0, *) {
-          input.voiceProcessingOtherAudioDuckingConfiguration =
-            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-              enableAdvancedDucking: false,
-              duckingLevel: .min
-            )
-        }
-      } catch {
-        NSLog("fa.mic voice processing unavailable: \(error)")
-      }
-      let fmt = input.outputFormat(forBus: 0)
-      guard fmt.sampleRate > 0 else {
+      micCleanupEngine(removeTap: micTapInstalled)
+      guard let (created, fmt) = micCreateEngine() else {
         try? handle.close()
         try? FileManager.default.removeItem(at: url)
         return FlutterError(
@@ -1129,9 +1231,9 @@ private func micStartRecording() -> Any {
           details: nil,
         )
       }
-      created.prepare()
       micEngine = created
       micInputFormat = fmt
+      micInputDeviceID = deviceID
       engine = created
       tapFormat = fmt
     }
@@ -1144,18 +1246,14 @@ private func micStartRecording() -> Any {
     micSampleCount = 0
     micLastLevel = 0
     micResamplePos = 0
-    let input = engine.inputNode
-    input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) {
-      buffer, _ in
-      micConsumeInput(buffer, sampleRate: tapFormat.sampleRate)
-    }
-    micTapInstalled = true
+    micInstallTap(engine, tapFormat)
+    micAddConfigObserver(engine)
     if !engine.isRunning {
       try engine.start()
     }
     NSLog(
       "fa.mic start fmt=\(tapFormat.channelCount)ch@\(Int(tapFormat.sampleRate)) "
-        + "running=\(engine.isRunning)"
+        + "running=\(engine.isRunning) reuse=\(reuse) device=\(deviceID)"
     )
     let work = DispatchWorkItem { _ = micStopRecording() }
     micAutoStopWork = work
@@ -1176,6 +1274,7 @@ private func micStartRecording() -> Any {
 }
 
 private func micCleanupEngine(removeTap: Bool) {
+  micRemoveConfigObserver()
   if let engine = micEngine {
     if removeTap && micTapInstalled {
       engine.inputNode.removeTap(onBus: 0)

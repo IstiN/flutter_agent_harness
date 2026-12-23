@@ -141,7 +141,12 @@ class VoiceLiveService extends ChangeNotifier {
        _chatOverride = chat,
        _pauseDetector =
            pauseDetector ??
-           VoicePauseDetector(silence: const Duration(milliseconds: 1800));
+           VoicePauseDetector(
+             speechThreshold: 0.18,
+             minSpeech: const Duration(milliseconds: 160),
+             minPeak: 0.28,
+             silence: const Duration(milliseconds: 1800),
+           );
 
   /// The active chat service (null in unit tests supplying all overrides).
   final AgentService? service;
@@ -1015,6 +1020,7 @@ class VoiceLiveService extends ChangeNotifier {
     _transcript = partial;
     notifyListeners();
     debugPrint('[voice] live transcript partial="$partial"');
+    if (partial.trim().isNotEmpty) _pauseDetector.noteSpeech();
     if (_bargeInMonitor || _continuationMonitor) {
       _archiveVoiceEvent('stt_partial', {
         'text': partial,

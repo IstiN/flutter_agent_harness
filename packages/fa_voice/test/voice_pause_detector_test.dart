@@ -78,6 +78,25 @@ void main() {
     expect(detector.addSample(0.0, const Duration(milliseconds: 250)), isFalse);
     expect(detector.addSample(0.0, const Duration(milliseconds: 50)), isTrue);
   });
+  test('transcript-confirmed speech closes after trailing silence', () {
+    final detector = VoicePauseDetector(
+      speechThreshold: 0.35,
+      minSpeech: const Duration(milliseconds: 300),
+      minPeak: 0.45,
+      silence: const Duration(milliseconds: 500),
+    );
+    // The mic level never crossed the speech threshold (quiet take), but
+    // the live STT transcript proved speech.
+    detector.noteSpeech();
+    expect(detector.heardSpeech, isTrue);
+    expect(
+      detector.addSample(0.01, const Duration(milliseconds: 300)),
+      isFalse,
+    );
+    expect(detector.addSample(0.01, const Duration(milliseconds: 200)), isTrue);
+    expect(detector.silenceDuration, const Duration(milliseconds: 500));
+  });
+
   test('a noise-only take below minPeak never ends the recording', () {
     final detector = VoicePauseDetector(
       speechThreshold: 0.25,
