@@ -19,7 +19,8 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
           if (call.method == 'push') {
-            expect(call.arguments, isA<Uint8List>());
+            final args = call.arguments as Map;
+            expect(args['pcm'], isA<Uint8List>());
           }
           return null;
         });
@@ -45,7 +46,33 @@ void main() {
       'stop',
     ]);
     expect((calls.first.arguments as Map)['speed'], 1.25);
+    expect((calls.first.arguments as Map)['streamId'], 'default');
+    expect((calls[1].arguments as Map)['streamId'], 'default');
     expect((calls[2].arguments as Map)['speed'], 2.0);
+    expect((calls[3].arguments as Map)['streamId'], 'default');
+    expect((calls[4].arguments as Map)['streamId'], 'default');
+  });
+
+  test('separate players send independent stream ids', () async {
+    final a = PcmStreamPlayer(channel: channel, streamId: 'voice-a');
+    final b = PcmStreamPlayer(channel: channel, streamId: 'voice-b');
+    await a.start();
+    await b.start();
+    await a.push(Uint8List.fromList([1, 2]));
+    await b.push(Uint8List.fromList([3, 4]));
+    await a.stop();
+    await b.stop();
+    final streamIds = [
+      for (final call in calls) (call.arguments as Map)['streamId'],
+    ];
+    expect(streamIds, [
+      'voice-a',
+      'voice-b',
+      'voice-a',
+      'voice-b',
+      'voice-a',
+      'voice-b',
+    ]);
   });
 
   test(

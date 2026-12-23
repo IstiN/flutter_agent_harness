@@ -173,40 +173,65 @@ private class StreamAudioPlayer {
         }
     }
 
-    fun stop(result: MethodChannel.Result) {
+    fun stopInternal() {
         started = false
         totalFrames = 0L
         completeDrains()
         executor.execute { releaseTrack() }
+    }
+
+    fun stop(result: MethodChannel.Result) {
+        stopInternal()
         result.success(null)
     }
 }
 
 fun registerStreamAudioChannel(messenger: BinaryMessenger) {
-    val player = StreamAudioPlayer()
+    // One AudioTrack per streamId: two live voice agents push into separate
+    // tracks and Android mixes them concurrently instead of appending both
+    // voices into one sequential track.
+    val players = mutableMapOf<String, StreamAudioPlayer>()
+    fun player(streamId: String): StreamAudioPlayer =
+        players.getOrPut(streamId) { StreamAudioPlayer() }
+
     val channel = MethodChannel(messenger, "fah/stream_audio")
     channel.setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
+        val streamId = call.argument<String>("streamId") ?: "default"
         when (call.method) {
-            "start" -> player.start(
+            "start" -> player(streamId).start(
                 call.argument<Int>("sampleRate") ?: 24000,
                 call.argument<Int>("channels") ?: 1,
                 call.argument<Double>("speed") ?: 1.0,
                 result,
             )
             "push" -> {
-                val bytes = call.arguments as? ByteArray
+                val raw = call.arguments
+                val bytes = when (raw) {
+                    is Map<*, *> -> raw["pcm"] as? ByteArray
+                    is ByteArray -> raw
+                    else -> null
+                }
                 if (bytes == null) {
                     result.success(null)
                 } else {
-                    player.push(bytes, result)
+                    player(streamId).push(bytes, result)
                 }
             }
-            "drain" -> player.drain(result)
-            "setSpeed" -> player.setSpeed(
+            "drain" -> player(streamId).drain(result)
+            "setSpeed" -> player(streamId).setSpeed(
                 call.argument<Double>("speed") ?: 1.0,
                 result,
             )
-            "stop" -> player.stop(result)
+            "stop" -> {
+                val explicit = call.argument<String>("streamId")
+                if (explicit == null) {
+                    for (p in players.values) p.stopInternal()
+                    players.clear()
+                    result.success(null)
+                } else {
+                    players.remove(explicit)?.stop(result) ?: result.success(null)
+                }
+            }
             else -> result.notImplemented()
         }
     }

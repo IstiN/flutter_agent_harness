@@ -60,10 +60,17 @@ Uint8List pcmPayloadFromChunk(Uint8List bytes) {
 /// [start] once per utterance/session, [push] as frames arrive, [drain] at
 /// the end of the utterance, and [stop] on barge-in/teardown.
 class PcmStreamPlayer {
-  PcmStreamPlayer({MethodChannel? channel})
+  PcmStreamPlayer({MethodChannel? channel, this.streamId = 'default'})
     : _channel = channel ?? const MethodChannel('fah/stream_audio');
 
   final MethodChannel _channel;
+
+  /// Independent playback stream id. Voice agents each own one so two live
+  /// agents can speak concurrently (the native host keeps a separate graph
+  /// per stream and mixes them, instead of appending both PCM feeds into
+  /// one sequential queue).
+  final String streamId;
+
   var _started = false;
 
   /// True after [start] succeeded on this player instance.
@@ -87,6 +94,7 @@ class PcmStreamPlayer {
       'sampleRate': sampleRate,
       'channels': channels,
       'speed': speed,
+      'streamId': streamId,
     });
     _started = true;
   }
@@ -96,20 +104,23 @@ class PcmStreamPlayer {
     if (!_started) {
       await start();
     }
-    await _invoke('push', pcm16);
+    await _invoke('push', {'streamId': streamId, 'pcm': pcm16});
   }
 
   /// Resolves when every frame pushed so far has finished playing.
-  Future<void> drain() => _invoke('drain');
+  Future<void> drain() => _invoke('drain', {'streamId': streamId});
 
   /// Stops playback immediately and drops queued frames (barge-in).
   Future<void> stop() async {
     _started = false;
-    await _invoke('stop');
+    await _invoke('stop', {'streamId': streamId});
   }
 
   /// Updates the live playback rate (0.5–2.0×).
   Future<void> setSpeed(double speed) async {
-    await _invoke('setSpeed', {'speed': speed.clamp(0.5, 2.0)});
+    await _invoke('setSpeed', {
+      'speed': speed.clamp(0.5, 2.0),
+      'streamId': streamId,
+    });
   }
 }

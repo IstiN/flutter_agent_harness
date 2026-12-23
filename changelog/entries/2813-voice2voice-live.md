@@ -493,3 +493,16 @@ issue: 2813
   `onPrimaryContainer` text, and the voice settings popover shadow uses
   `colorScheme.shadow` instead of hardcoded `Colors.black`. Regenerated
   voice goldens.
+- fix(voice): **multi-stream TTS playback** — the `fah/stream_audio`
+  channel had one global native player, so two live voice agents appended
+  their PCM frames into one sequential queue (and one agent's `start`
+  stopped the other's graph), making their speech sound chopped/sequential.
+  `PcmStreamPlayer` now carries a `streamId`; Dart sinks get a unique id per
+  agent; macOS/iOS `StreamAudioHub` keeps one `AVAudioEngine` per stream
+  (mixed concurrently by the OS/engine) and Android keeps one `AudioTrack`
+  per stream. Legacy payloads without `streamId` still stop all streams.
+  Updated `pcm_stream_player_test` (independent stream ids). Also fixed the
+  mic-start race: `VoiceLiveService` uses a `_micRequest` epoch + manual
+  flag so a pending `startRecording` is cancelled/stopped cleanly when the
+  agent enters `speaking` or is muted/stopped, and it no longer errors or
+  leaks the mic lease (which could leave every agent deaf).

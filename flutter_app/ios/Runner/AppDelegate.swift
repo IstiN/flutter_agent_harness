@@ -2624,8 +2624,58 @@ private final class StreamAudioEnginePlayer {
   }
 }
 
+/// Owns one independent [StreamAudioEnginePlayer] per `streamId`. Live voice
+/// agents each push their own stream, so their TTS graphs run in parallel
+/// (mixed by the OS/audio engine) instead of interleaving frames into a
+/// single sequential queue. `stop` without a streamId tears down all streams
+/// for older Dart callers.
+private final class StreamAudioHub {
+  private var players: [String: StreamAudioEnginePlayer] = [:]
+
+  private func player(_ streamId: String) -> StreamAudioEnginePlayer {
+    if let existing = players[streamId] { return existing }
+    let created = StreamAudioEnginePlayer()
+    players[streamId] = created
+    return created
+  }
+
+  func start(
+    streamId: String,
+    sampleRate: Double,
+    channels: AVAudioChannelCount,
+    speed: Double
+  ) throws {
+    try player(streamId).start(sampleRate: sampleRate, channels: channels, speed: speed)
+  }
+
+  func push(streamId: String, data: Data) {
+    players[streamId]?.push(data)
+  }
+
+  func drain(streamId: String, _ result: @escaping FlutterResult) {
+    if let existing = players[streamId] {
+      existing.drain(result)
+    } else {
+      result(nil)
+    }
+  }
+
+  func setSpeed(streamId: String, speed: Double) {
+    players[streamId]?.setSpeed(speed)
+  }
+
+  func stop(streamId: String?) {
+    guard let streamId else {
+      for player in players.values { player.stop() }
+      players.removeAll()
+      return
+    }
+    players.removeValue(forKey: streamId)?.stop()
+  }
+}
+
 private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
-  let audio = StreamAudioEnginePlayer()
+  let audio = StreamAudioHub()
   let channel = FlutterMethodChannel(
     name: "fah/stream_audio",
     binaryMessenger: messenger,
@@ -2634,31 +2684,45 @@ private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
     switch call.method {
     case "start":
       let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
       let sampleRate = (args["sampleRate"] as? NSNumber)?.doubleValue ?? 24000
       let channels = AVAudioChannelCount((args["channels"] as? NSNumber)?.intValue ?? 1)
       let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
       do {
-        try audio.start(sampleRate: sampleRate, channels: channels, speed: speed)
+        try audio.start(streamId: streamId, sampleRate: sampleRate, channels: channels, speed: speed)
         result(nil)
       } catch {
         result(FlutterError(code: "start_failed", message: "\(error)", details: nil))
       }
     case "push":
-      guard let typed = call.arguments as? FlutterStandardTypedData else {
-        result(FlutterError(code: "bad_args", message: "push expects bytes", details: nil))
+      if let map = call.arguments as? [String: Any],
+        let typed = map["pcm"] as? FlutterStandardTypedData
+      {
+        let streamId = map["streamId"] as? String ?? "default"
+        audio.push(streamId: streamId, data: typed.data)
+        result(nil)
         return
       }
-      audio.push(typed.data)
+      // Legacy raw-bytes payload.
+      guard let typed = call.arguments as? FlutterStandardTypedData else {
+        result(FlutterError(code: "bad_args", message: "push expects pcm bytes", details: nil))
+        return
+      }
+      audio.push(streamId: "default", data: typed.data)
       result(nil)
     case "drain":
-      audio.drain(result)
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.drain(streamId: streamId, result)
     case "setSpeed":
       let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
       let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
-      audio.setSpeed(speed)
+      audio.setSpeed(streamId: streamId, speed: speed)
       result(nil)
     case "stop":
-      audio.stop()
+      let args = call.arguments as? [String: Any] ?? [:]
+      audio.stop(streamId: args["streamId"] as? String)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)

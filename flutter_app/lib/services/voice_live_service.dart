@@ -188,6 +188,7 @@ class VoiceLiveService extends ChangeNotifier {
   AsrLivePcmTap? _livePcmTap;
   var _turnGeneration = 0;
   var _micSuspended = false;
+  var _micRequest = 0;
   List<VoiceToolActivity> _toolActivities = const [];
   void Function()? _toolUnsubscribe;
 
@@ -207,6 +208,7 @@ class VoiceLiveService extends ChangeNotifier {
     if (_micSuspended == suspended) return;
     _micSuspended = suspended;
     if (suspended) {
+      _micRequest++;
       _autoListenTimer?.cancel();
       _autoListenTimer = null;
       _micLease.cancelWaiter(this);
@@ -526,10 +528,18 @@ class VoiceLiveService extends ChangeNotifier {
     return _oneLine(text, 140);
   }
 
-  Future<void> _startRecording() async {
+  Future<void> _startRecording({bool manual = false}) async {
     _autoListenTimer?.cancel();
     _autoListenTimer = null;
     if (!_active || _recording || _muted || _micSuspended) return;
+    if (!manual && _state != VoiceTurnState.listening) return;
+    final request = ++_micRequest;
+    bool stillWanted() =>
+        _active &&
+        !_muted &&
+        !_micSuspended &&
+        request == _micRequest &&
+        (manual || _state == VoiceTurnState.listening);
     if (!_micLease.acquire(this)) return;
     try {
       final ok = await _asr.requestAccess();
@@ -539,16 +549,16 @@ class VoiceLiveService extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      if (!_active || _muted || _micSuspended) {
+      if (!stillWanted()) {
         _micLease.release(this);
         return;
       }
       await _asr.startRecording();
-      if (!_active || _muted || _micSuspended) {
+      if (!stillWanted()) {
         try {
           await _asr.stopRecording();
         } on Object {
-          // Best effort — the agent was parked while the mic opened.
+          // Best effort — the turn was cancelled while the mic opened.
         }
         _micLease.release(this);
         return;
@@ -823,11 +833,19 @@ class VoiceLiveService extends ChangeNotifier {
       _assistant = '';
       notifyListeners();
     }
-    await _startRecording();
+    await _startRecording(manual: true);
   }
 
   void _cancelTakeForAssistantSpeech() {
-    if (!_recording) return;
+    _micRequest++;
+    _micLease.cancelWaiter(this);
+    if (!_recording) {
+      // A pending _startRecording may still own the lease (e.g. it is
+      // awaiting requestAccess); releasing + the request epoch make it
+      // abort cleanly instead of opening the mic while we speak.
+      _micLease.release(this);
+      return;
+    }
     debugPrint('[voice] assistant speech started — cancelling take');
     _recording = false;
     _transcript = '';
@@ -836,7 +854,7 @@ class VoiceLiveService extends ChangeNotifier {
     unawaited(
       _asr
           .stopRecording()
-          .then<void>((_) {}, onError: (Object _) {})
+          .then<void>((_) {}, onError: (Object) {})
           .whenComplete(() => _micLease.release(this)),
     );
   }
@@ -857,6 +875,7 @@ class VoiceLiveService extends ChangeNotifier {
   void setMuted(bool muted) {
     if (_muted == muted) return;
     _muted = muted;
+    if (_muted) _micRequest++;
     if (_muted && _recording) {
       _recording = false;
       _stopLevelPolling();
@@ -971,6 +990,7 @@ class VoiceLiveService extends ChangeNotifier {
     _callStartedAt = null;
     _pendingAudioBytes = null;
     _pendingAudioFilename = null;
+    _micRequest++;
     _stopLevelPolling();
     _micLease.cancelWaiter(this);
     _detachToolEvents();
@@ -1268,12 +1288,14 @@ final class _GatewayVoiceTts
 /// chunked [FaChatHost] playback on hosts without the channel (web/older
 /// builds).
 final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
-  _FlutterVoiceAudioSink({this.speed});
+  _FlutterVoiceAudioSink({this.speed})
+    : _player = PcmStreamPlayer(streamId: 'voice-${_nextStreamId++}');
 
   /// Live TTS speaking-rate getter (audioTts slot's `voiceSpeed`, 1.0 default).
   final double Function()? speed;
 
-  final PcmStreamPlayer _player = PcmStreamPlayer();
+  static int _nextStreamId = 0;
+  final PcmStreamPlayer _player;
   var _nativeUnavailable = false;
   double? _appliedSpeed;
   Future<void> _legacyChain = Future<void>.value();
