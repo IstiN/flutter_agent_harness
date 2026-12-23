@@ -204,9 +204,27 @@ void main() {
         findsOneWidget,
       );
       expect(
+        find.byKey(const ValueKey('voice-agent-pause-sess-a')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('voice-agent-stop-sess-a')),
+        findsOneWidget,
+      );
+      expect(
         find.byKey(const ValueKey('voice-agent-start-sess-b')),
         findsOneWidget,
       );
+      await tester.tap(find.byKey(const ValueKey('voice-agent-pause-sess-a')));
+      await tester.pump();
+      expect(liveA.playbackPaused, isTrue);
+      expect(find.text('Paused'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('voice-agent-pause-sess-a')));
+      await tester.pump();
+      expect(liveA.playbackPaused, isFalse);
+      await tester.tap(find.byKey(const ValueKey('voice-agent-stop-sess-a')));
+      await tester.pump();
+      expect(liveA.playbackPaused, isFalse);
       await tester.tap(find.byKey(const ValueKey('voice-agent-mute-sess-a')));
       await tester.pump();
       expect(liveA.muted, isTrue);

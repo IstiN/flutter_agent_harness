@@ -173,6 +173,32 @@ private class StreamAudioPlayer {
         }
     }
 
+    fun pause(result: MethodChannel.Result) {
+        executor.execute {
+            try {
+                track?.pause()
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+        result.success(null)
+    }
+
+    fun resume(result: MethodChannel.Result) {
+        executor.execute {
+            val t = track
+            if (t != null) {
+                try {
+                    t.play()
+                    applySpeed(t)
+                } catch (_: Exception) {
+                    // Best effort.
+                }
+            }
+        }
+        result.success(null)
+    }
+
     fun stopInternal() {
         started = false
         totalFrames = 0L
@@ -222,6 +248,8 @@ fun registerStreamAudioChannel(messenger: BinaryMessenger) {
                 call.argument<Double>("speed") ?: 1.0,
                 result,
             )
+            "pause" -> player(streamId).pause(result)
+            "resume" -> player(streamId).resume(result)
             "stop" -> {
                 val explicit = call.argument<String>("streamId")
                 if (explicit == null) {

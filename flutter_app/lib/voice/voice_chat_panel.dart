@@ -224,6 +224,7 @@ String _agentStatus(VoiceAgentEntry entry) {
   final runningTool = service.toolActivities
       .where((activity) => activity.running)
       .firstOrNull;
+  if (service.playbackPaused) return 'Paused';
   if (runningTool != null) return 'Running ${runningTool.name}…';
   return switch (service.state) {
     VoiceTurnState.idle => 'Starting…',
@@ -380,6 +381,26 @@ class _VoiceAgentCard extends StatelessWidget {
                         : const SizedBox(height: 24),
                   ),
                   if (service.isActive) ...[
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-pause-${entry.sessionId}'),
+                      tooltip: service.playbackPaused
+                          ? 'Resume playback'
+                          : 'Pause playback',
+                      icon: service.playbackPaused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                      active: service.playbackPaused,
+                      onPressed: () =>
+                          unawaited(service.togglePlaybackPaused()),
+                    ),
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-stop-${entry.sessionId}'),
+                      tooltip: 'Stop playback',
+                      icon: Icons.stop_rounded,
+                      onPressed: () => unawaited(service.stopPlayback()),
+                    ),
                     const SizedBox(width: 4),
                     _MiniCallAction(
                       key: ValueKey('voice-agent-mute-${entry.sessionId}'),
@@ -913,6 +934,26 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (active) ...[
+                _CallControl(
+                  key: ValueKey('voice-chat-pause-$_sessionId'),
+                  tooltip: service.playbackPaused
+                      ? 'Resume playback'
+                      : 'Pause playback',
+                  icon: service.playbackPaused
+                      ? Icons.play_arrow_rounded
+                      : Icons.pause_rounded,
+                  active: service.playbackPaused,
+                  onPressed: () => unawaited(service.togglePlaybackPaused()),
+                ),
+                const SizedBox(width: 10),
+                _CallControl(
+                  key: ValueKey('voice-chat-stop-$_sessionId'),
+                  tooltip: 'Stop playback',
+                  icon: Icons.stop_rounded,
+                  active: false,
+                  onPressed: () => unawaited(service.stopPlayback()),
+                ),
+                const SizedBox(width: 10),
                 _CallControl(
                   key: ValueKey('voice-chat-mute-$_sessionId'),
                   tooltip: service.muted ? 'Unmute' : 'Mute',

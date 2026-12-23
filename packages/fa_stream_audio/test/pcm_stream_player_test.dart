@@ -35,12 +35,16 @@ void main() {
     final player = PcmStreamPlayer(channel: channel);
     await player.start(sampleRate: 24000, channels: 1, speed: 1.25);
     await player.push(Uint8List.fromList([1, 2, 3, 4]));
+    await player.pause();
+    await player.resume();
     await player.setSpeed(2.0);
     await player.drain();
     await player.stop();
     expect(calls.map((c) => c.method).toList(), [
       'start',
       'push',
+      'pause',
+      'resume',
       'setSpeed',
       'drain',
       'stop',
@@ -48,9 +52,11 @@ void main() {
     expect((calls.first.arguments as Map)['speed'], 1.25);
     expect((calls.first.arguments as Map)['streamId'], 'default');
     expect((calls[1].arguments as Map)['streamId'], 'default');
-    expect((calls[2].arguments as Map)['speed'], 2.0);
+    expect((calls[2].arguments as Map)['streamId'], 'default');
     expect((calls[3].arguments as Map)['streamId'], 'default');
-    expect((calls[4].arguments as Map)['streamId'], 'default');
+    expect((calls[4].arguments as Map)['speed'], 2.0);
+    expect((calls[5].arguments as Map)['streamId'], 'default');
+    expect((calls[6].arguments as Map)['streamId'], 'default');
   });
 
   test('separate players send independent stream ids', () async {

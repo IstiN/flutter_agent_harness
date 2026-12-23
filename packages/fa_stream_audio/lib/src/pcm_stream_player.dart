@@ -99,6 +99,12 @@ class PcmStreamPlayer {
     _started = true;
   }
 
+  /// Pauses this stream's playback, keeping already-enqueued frames queued.
+  Future<void> pause() => _invoke('pause', {'streamId': streamId});
+
+  /// Resumes this stream after [pause], continuing queued frames.
+  Future<void> resume() => _invoke('resume', {'streamId': streamId});
+
   /// Enqueues one PCM16 LE frame without waiting for it to play.
   Future<void> push(Uint8List pcm16) async {
     if (!_started) {

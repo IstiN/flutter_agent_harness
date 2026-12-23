@@ -1371,6 +1371,7 @@ private final class StreamAudioEnginePlayer {
   private var format: AVAudioFormat?
   private var pending = 0
   private var generation = 0
+  private var paused = false
   private var drainResults: [FlutterResult] = []
 
   func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
@@ -1404,6 +1405,7 @@ private final class StreamAudioEnginePlayer {
     self.varispeed = varispeed
     self.format = format
     self.pending = 0
+    self.paused = false
   }
 
   func push(_ data: Data) {
@@ -1437,7 +1439,7 @@ private final class StreamAudioEnginePlayer {
     // an `if !isPlaying` guard left later chunks silently queued and their
     // completion handlers never fired (voice stuck in speaking until stop).
     if let engine = self.engine, !engine.isRunning { try? engine.start() }
-    if !player.isPlaying || pending <= 1 { player.play() }
+    if !paused && (!player.isPlaying || pending <= 1) { player.play() }
   }
 
   func drain(_ result: @escaping FlutterResult) {
@@ -1459,7 +1461,19 @@ private final class StreamAudioEnginePlayer {
     varispeed?.rate = Float(max(0.5, min(2.0, speed)))
   }
 
+  func pause() {
+    paused = true
+    player?.pause()
+  }
+
+  func resume() {
+    paused = false
+    if let engine = self.engine, !engine.isRunning { try? engine.start() }
+    player?.play()
+  }
+
   func stop() {
+    paused = false
     generation += 1
     pending = 0
     player?.stop()
@@ -1512,6 +1526,14 @@ private final class StreamAudioHub {
 
   func setSpeed(streamId: String, speed: Double) {
     players[streamId]?.setSpeed(speed)
+  }
+
+  func pause(streamId: String) {
+    players[streamId]?.pause()
+  }
+
+  func resume(streamId: String) {
+    players[streamId]?.resume()
   }
 
   func stop(streamId: String?) {
@@ -1569,6 +1591,16 @@ private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
       let streamId = args["streamId"] as? String ?? "default"
       let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
       audio.setSpeed(streamId: streamId, speed: speed)
+      result(nil)
+    case "pause":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.pause(streamId: streamId)
+      result(nil)
+    case "resume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.resume(streamId: streamId)
       result(nil)
     case "stop":
       let args = call.arguments as? [String: Any] ?? [:]

@@ -506,3 +506,14 @@ issue: 2813
   flag so a pending `startRecording` is cancelled/stopped cleanly when the
   agent enters `speaking` or is muted/stopped, and it no longer errors or
   leaks the mic lease (which could leave every agent deaf).
+- feat(voice): **per-agent playback pause/resume + stop** — each voice
+  agent can now pause its TTS playback (audio buffered in Dart, no native
+  Android track deadlock; other agents keep talking), resume it (buffered
+  chunks flush in order), or stop the current response entirely (drops
+  queued speech and returns the session to listening). Added `pause`/`resume`
+  to `PcmStreamPlayer` and the `fah/stream_audio` native channels
+  (macOS/iOS `StreamAudioHub`, Android per-stream `AudioTrack`). UI: mini
+  roster tiles and the stage control bar carry pause/resume and stop
+  buttons (`voice-agent-pause/stop-<sid>`, `voice-chat-pause/stop-<sid>`),
+  tile/stage status shows `Paused`. Refreshed `voice_chat_panel` /
+  `voice_chat_app_chrome` goldens and extended panel test.

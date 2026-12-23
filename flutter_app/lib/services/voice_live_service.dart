@@ -144,6 +144,8 @@ class VoiceLiveService extends ChangeNotifier {
   final VoiceTtsClient? _ttsOverride;
   final VoiceChatBridge? _chatOverride;
   final VoicePauseDetector _pauseDetector;
+  _FlutterVoiceAudioSink? _flutterSink;
+  bool _playbackPaused = false;
 
   /// Test override for the "transcription = same as main connection"
   /// direct-audio mode; null reads the live transcription slot.
@@ -361,10 +363,8 @@ class VoiceLiveService extends ChangeNotifier {
       final endpoint = await gateway.endpointFor(MediaSlot.audioTts);
       streamingTts = endpoint != null && useAiinTtsStreamEndpoint(endpoint);
     }
-    final session = VoiceLiveSession(
-      sink:
-          _sinkOverride ??
-          _FlutterVoiceAudioSink(
+    final flutterSink = _sinkOverride == null
+        ? _FlutterVoiceAudioSink(
             speed: () {
               final store = service?.mediaModelsStore;
               return store
@@ -373,7 +373,12 @@ class VoiceLiveService extends ChangeNotifier {
                   store?.overrideFor(MediaSlot.audioTts)?.voiceSpeed ??
                   1.0;
             },
-          ),
+          )
+        : null;
+    _flutterSink = flutterSink;
+    _playbackPaused = false;
+    final session = VoiceLiveSession(
+      sink: _sinkOverride ?? flutterSink!,
       stt: _sttOverride ?? _GatewayVoiceStt(service!),
       tts:
           _ttsOverride ??
@@ -808,6 +813,38 @@ class VoiceLiveService extends ChangeNotifier {
     });
   }
 
+  /// Whether this agent's spoken playback is currently paused.
+  bool get playbackPaused => _playbackPaused;
+
+  /// Pauses this agent's TTS playback/queue (other agents keep talking).
+  Future<void> pausePlayback() async {
+    if (!_active || _playbackPaused) return;
+    _playbackPaused = true;
+    notifyListeners();
+    await _flutterSink?.pause();
+  }
+
+  /// Resumes this agent's paused playback (buffered chunks flush in order).
+  Future<void> resumePlayback() async {
+    if (!_active || !_playbackPaused) return;
+    _playbackPaused = false;
+    notifyListeners();
+    await _flutterSink?.resume();
+  }
+
+  /// Toggles this agent's playback pause flag.
+  Future<void> togglePlaybackPaused() =>
+      _playbackPaused ? resumePlayback() : pausePlayback();
+
+  /// Cancels this agent's current spoken response and drops queued speech,
+  /// returning the session to listening (does not end the call).
+  Future<void> stopPlayback() async {
+    if (!_active) return;
+    _playbackPaused = false;
+    _session?.interrupt();
+    notifyListeners();
+  }
+
   /// Mic affordance: start/stop a recording turn, or barge in on playback.
   Future<void> onMicTap() async {
     debugPrint(
@@ -828,6 +865,7 @@ class VoiceLiveService extends ChangeNotifier {
     }
     if (_state == VoiceTurnState.speaking ||
         _state == VoiceTurnState.thinking) {
+      _playbackPaused = false;
       _turnGeneration++;
       _session?.interrupt();
       _assistant = '';
@@ -854,7 +892,7 @@ class VoiceLiveService extends ChangeNotifier {
     unawaited(
       _asr
           .stopRecording()
-          .then<void>((_) {}, onError: (Object) {})
+          .then<void>((_) {}, onError: (Object _) {})
           .whenComplete(() => _micLease.release(this)),
     );
   }
@@ -946,6 +984,7 @@ class VoiceLiveService extends ChangeNotifier {
         _assistant += delta;
         notifyListeners();
       case VoiceLiveBargeInEvent():
+        _playbackPaused = false;
         _assistant = '';
         notifyListeners();
       case VoiceLiveEndCallEvent():
@@ -991,6 +1030,8 @@ class VoiceLiveService extends ChangeNotifier {
     _pendingAudioBytes = null;
     _pendingAudioFilename = null;
     _micRequest++;
+    _playbackPaused = false;
+    _flutterSink = null;
     _stopLevelPolling();
     _micLease.cancelWaiter(this);
     _detachToolEvents();
@@ -1283,10 +1324,10 @@ final class _GatewayVoiceTts
   }
 }
 
-/// Streaming PCM sink: pushes frames into one native graph
-/// (`fah/stream_audio`: AVAudioEngine/AudioTrack) and falls back to the
-/// chunked [FaChatHost] playback on hosts without the channel (web/older
-/// builds).
+/// Streaming PCM sink: pushes frames into this agent's native graph
+/// (`fah/stream_audio`: one AVAudioEngine/AudioTrack per streamId) and falls
+/// back to the chunked [FaChatHost] playback on hosts without the channel
+/// (web/older builds).
 final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   _FlutterVoiceAudioSink({this.speed})
     : _player = PcmStreamPlayer(streamId: 'voice-${_nextStreamId++}');
@@ -1299,6 +1340,11 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   var _nativeUnavailable = false;
   double? _appliedSpeed;
   Future<void> _legacyChain = Future<void>.value();
+  var _paused = false;
+  Completer<void>? _resumeCompleter;
+  Future<void>? _resumeInFlight;
+  final List<Uint8List> _pausedPcm = [];
+  int _clearGeneration = 0;
 
   double get _rate => (speed?.call() ?? 1.0).clamp(0.5, 2.0).toDouble();
 
@@ -1327,8 +1373,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
     }
   }
 
-  @override
-  Future<void> enqueue(Uint8List pcm16) async {
+  Future<void> _pushNative(Uint8List pcm16) async {
     final rate = _rate;
     if (await _ensureNative(rate)) {
       try {
@@ -1362,6 +1407,71 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   }
 
   @override
+  Future<void> enqueue(Uint8List pcm16) async {
+    // While paused (or flushing the pause buffer) keep chunks in Dart instead
+    // of writing them into a paused native track: a full Android AudioTrack
+    // buffer would block its executor and make stop/resume deadlock.
+    if (_paused || _resumeInFlight != null) {
+      _pausedPcm.add(pcm16);
+      return;
+    }
+    await _pushNative(pcm16);
+  }
+
+  /// Pauses this agent's audio output; new chunks stay buffered in Dart.
+  Future<void> pause() async {
+    if (_paused) return;
+    _paused = true;
+    _resumeCompleter = Completer<void>();
+    if (!_nativeUnavailable && _player.isStarted) {
+      try {
+        await _player.pause();
+      } on Object {
+        // Best effort — buffering in Dart still pauses future chunks.
+      }
+    }
+    debugPrint('[voice] stream pause');
+  }
+
+  /// Resumes playback and flushes chunks buffered while paused.
+  Future<void> resume() async {
+    if (!_paused) return;
+    _paused = false;
+    final op = _resumeAndFlush();
+    _resumeInFlight = op;
+    try {
+      await op;
+    } finally {
+      if (identical(_resumeInFlight, op)) _resumeInFlight = null;
+    }
+  }
+
+  Future<void> _resumeAndFlush() async {
+    final generation = _clearGeneration;
+    final pausedCompleter = _resumeCompleter;
+    if (!_nativeUnavailable && _player.isStarted) {
+      try {
+        await _player.resume();
+      } on Object {
+        // Best effort.
+      }
+    }
+    while (_pausedPcm.isNotEmpty &&
+        generation == _clearGeneration &&
+        !_paused) {
+      final chunk = _pausedPcm.removeAt(0);
+      await _pushNative(chunk);
+    }
+    if (generation == _clearGeneration) {
+      if (identical(_resumeCompleter, pausedCompleter)) {
+        _resumeCompleter = null;
+      }
+      pausedCompleter?.complete();
+    }
+    debugPrint('[voice] stream resume');
+  }
+
+  @override
   Future<void> play(Uint8List pcm16) async {
     await enqueue(pcm16);
     await drain();
@@ -1369,6 +1479,21 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
 
   @override
   Future<void> drain() async {
+    while (true) {
+      if (_paused) {
+        final completer = _resumeCompleter;
+        if (completer != null) {
+          await completer.future;
+          continue;
+        }
+      }
+      final resumeOp = _resumeInFlight;
+      if (resumeOp != null) {
+        await resumeOp;
+        continue;
+      }
+      break;
+    }
     if (!_nativeUnavailable && _player.isStarted) {
       final watch = Stopwatch()..start();
       await _player.drain();
@@ -1380,6 +1505,13 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
 
   @override
   Future<void> clear() async {
+    _clearGeneration++;
+    _paused = false;
+    _pausedPcm.clear();
+    _resumeInFlight = null;
+    final completer = _resumeCompleter;
+    _resumeCompleter = null;
+    completer?.complete();
     _appliedSpeed = null;
     if (!_nativeUnavailable && _player.isStarted) {
       try {
