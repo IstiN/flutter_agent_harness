@@ -576,6 +576,13 @@ final class VoiceLiveSession {
     }
   }
 
+  /// Updates the live partial transcript used by the end-of-turn heuristic
+  /// (so the extended-silence window engages on unfinished phrases).
+  void updatePartialTranscript(String text) {
+    if (!_started) return;
+    turn.updatePartialTranscript(text);
+  }
+
   /// Submits an already-transcribed user utterance (used by the live
   /// streaming-STT edge while the user is still finishing the phrase).
   Future<void> submitTranscript(String raw, {bool userUtterance = true}) async {
@@ -648,10 +655,16 @@ final class VoiceLiveSession {
         language: config.language,
         filename: filename,
       );
-      if (!_isActive(generation)) return;
-      _log('stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length}');
       final rawText = sanitizeVoiceTranscript(raw);
       final text = config.transcriptFilter?.call(rawText) ?? rawText;
+      if (!_isActive(generation)) {
+        // Barge-in/stop invalidated this STT request while it was in
+        // flight. Never drop a non-empty transcription silently: surface
+        // it in the transcript so the host/UI can show what was heard.
+        if (text.isNotEmpty) _emit(VoiceLiveTranscriptEvent(text));
+        return;
+      }
+      _log('stt done ms=${sttWatch.elapsedMilliseconds} rawLen=${raw.length}');
       if (text.isEmpty) {
         _emit(const VoiceLiveTranscriptEvent(''));
         turn.startListening();

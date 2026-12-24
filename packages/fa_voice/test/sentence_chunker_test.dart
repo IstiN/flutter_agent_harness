@@ -56,6 +56,17 @@ void main() {
     final out = c.add('m78 Больше всего люблю код.');
     expect(out, ['Больше всего люблю код.']);
     expect(c.add('m65 Вторая фраза.'), ['Вторая фраза.']);
+    expect(c.add('[m12] Третья фраза.'), ['Третья фраза.']);
+    expect(c.add('<M9> Четвёртая фраза.'), ['Четвёртая фраза.']);
+  });
+  test('keeps legitimate M4 / M12 product names', () {
+    final c = SentenceChunker();
+    expect(c.add('M4 Mac mini starts at \$599.'), [
+      'M4 Mac mini starts at \$599.',
+    ]);
+    expect(c.add('M12 bolts are metric.'), ['M12 bolts are metric.']);
+    final out = c.flush();
+    expect(out, isNull);
   });
   test('long sentence splits at a clause boundary after the soft limit', () {
     final c = SentenceChunker(softChunkChars: 20);

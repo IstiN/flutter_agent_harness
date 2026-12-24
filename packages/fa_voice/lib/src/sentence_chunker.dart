@@ -77,7 +77,9 @@ final class SentenceChunker {
 
   /// Strips stray citation/memory markers (e.g. `m78 `) the model sometimes
   /// prepends to streamed text; they must never be spoken aloud.
-  static final _leadingMarker = RegExp(r'^\s*[\[【<]?[mM]\d+[\]】>]?\s*');
+  static final _leadingMarker = RegExp(
+    r'^\s*(?:[\[【<]\s*[mM]\d+\s*[\]】>]|m\d{2})\s+',
+  );
 
   String _emit(String raw) => raw.replaceFirst(_leadingMarker, '').trim();
 

@@ -1,5 +1,5 @@
 ---
-type: feature
+type: feat
 scope: voice
 issue: 2813
 ---
@@ -1068,3 +1068,16 @@ issue: 2813
   findings in `asr_service_io.dart` / `media_tools.dart`. Verified
   `crap4dart check` (app: 8 passed / 7 warned; core: 8 passed / 4 warned),
   voice tests 39 green.
+- fix(voice): address review threads — changelog entry `type: feat`;
+  `downgradeUnsupportedAudio` now passes audio through unless the model
+  explicitly declares text-only input (fixes the OpenAI-completions
+  `input_audio` wire tests and the direct-audio voice path);
+  `SentenceChunker` only strips artifact-shaped `m<2 digits>` markers
+  (keeps `M4`/`M12` product names); `VoiceLiveSession.updatePartialTranscript`
+  is fed by live STT partials (enables the extended end-of-turn silence)
+  and invalidated in-flight STT transcripts are surfaced instead of dropped;
+  live-voice logs no longer persist transcript content (lengths only,
+  `kDebugMode` logger gate); `playBytesAndWait` releases on
+  stopped/completed playback state so async playback failures cannot park
+  the sentence queue; chat screen rebuilds only the composer on voice-live
+  changes instead of the whole chat.

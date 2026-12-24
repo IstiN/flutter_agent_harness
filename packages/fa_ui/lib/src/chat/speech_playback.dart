@@ -67,10 +67,13 @@ final class FaSpeechPlayback {
   );
 
   static StreamSubscription<void>? _completeSub;
+  static StreamSubscription<PlayerState>? _stateSub;
   static Completer<void>? _playDone;
   static var _playing = false;
+  static var _playStarted = false;
 
   static void _completePlayback() {
+    _playStarted = false;
     final done = _playDone;
     _playDone = null;
     if (done != null && !done.isCompleted) done.complete();
@@ -81,6 +84,19 @@ final class FaSpeechPlayback {
       _playing = false;
       _completePlayback();
       activeOwner.value = null;
+    });
+    _stateSub ??= _player.onPlayerStateChanged.listen((state) {
+      // An async playback failure (route change, audio-session
+      // interruption, codec error) reaches stopped/completed WITHOUT
+      // onPlayerComplete; release the waiter so the sentence queue and
+      // turn do not park forever. Ignore pre-start stopped events emitted
+      // while setSource() is still loading the bytes.
+      if (!_playing || !_playStarted || _playDone == null) return;
+      if (state == PlayerState.stopped || state == PlayerState.completed) {
+        _playing = false;
+        _completePlayback();
+        activeOwner.value = null;
+      }
     });
   }
 
@@ -124,6 +140,7 @@ final class FaSpeechPlayback {
     // Only an actually playing owner is interrupted (barge-in/new source).
     if (_playing) await _player.stop();
     _playing = true;
+    _playStarted = false;
     final done = Completer<void>();
     _playDone = done;
     activeOwner.value = owner;
@@ -155,6 +172,7 @@ final class FaSpeechPlayback {
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
     }
+    _playStarted = true;
     debugPrint(
       '[speech] audio_start set_source_ms=$setMs '
       'resume_ms=${sw.elapsedMilliseconds - setMs} '

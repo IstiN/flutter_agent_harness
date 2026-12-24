@@ -179,7 +179,13 @@ List<Message> downgradeUnsupportedImages(List<Message> messages, Model model) {
 /// the provider rejects the whole request (OpenRouter 404 "No endpoints found
 /// that support input audio").
 List<Message> downgradeUnsupportedAudio(List<Message> messages, Model model) {
-  if (model.input.contains('audio')) return messages;
+  // Pass through by default: an unknown/partial modality list is not proof
+  // that the endpoint rejects audio (most OpenRouter audio models declare
+  // only text/image, and the voice path sends audio to them deliberately).
+  // Strip only when the model explicitly declares text-only input; the
+  // provider-rejection retry path calls downgradeAllAudio(...) explicitly.
+  if (model.input.isEmpty || model.input.contains('audio')) return messages;
+  if (!model.input.every((modality) => modality == 'text')) return messages;
   return _replaceAudio(messages);
 }
 

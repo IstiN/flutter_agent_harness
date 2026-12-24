@@ -461,7 +461,7 @@ class VoiceLiveService extends ChangeNotifier {
         voice: (sessionVoice?.voice?.isNotEmpty ?? false)
             ? sessionVoice!.voice
             : ttsSlot?.voice,
-        logger: debugPrint,
+        logger: kDebugMode ? debugPrint : null,
         minFirstChunkChars: 24,
         transcriptFilter: (text) => _looksLikePeerEcho(text) ? '' : text,
         transcriptDecorator: _decorateUserTranscript,
@@ -1043,8 +1043,9 @@ class VoiceLiveService extends ChangeNotifier {
       );
     }
     _transcript = partial;
+    _session?.updatePartialTranscript(partial);
     notifyListeners();
-    debugPrint('[voice] live transcript partial="$partial"');
+    debugPrint('[voice] live transcript partial chars=${partial.length}');
     if (partial.trim().isNotEmpty) _pauseDetector.noteSpeech();
     if (_bargeInMonitor || _continuationMonitor) {
       _archiveVoiceEvent('stt_partial', {
@@ -1252,7 +1253,7 @@ class VoiceLiveService extends ChangeNotifier {
           var text = await liveStt.finish();
           _clearLiveHandles(liveStt, liveTap);
           if (!_active || generation != _turnGeneration) return;
-          debugPrint('[voice] AIN STT live transcript="$text"');
+          debugPrint('[voice] AIN STT live transcript chars=${text.length}');
           _archiveVoiceEvent('stt_final', {
             'raw': text,
             'hadInterruption': _interruptionDetected,
@@ -1987,11 +1988,13 @@ class VoiceLiveService extends ChangeNotifier {
         _looksLikePeerEcho(text)) {
       debugPrint(
         '[voice] shared mic transcript ignored for $roomLabel '
-        '(echo): "$raw"',
+        '(echo) chars=${raw.length}',
       );
       return;
     }
-    debugPrint('[voice] shared mic transcript -> $roomLabel: "$text"');
+    debugPrint(
+      '[voice] shared mic transcript -> $roomLabel chars=${text.length}',
+    );
     if (_recording) {
       // Another agent's take already captured this utterance; drop our
       // duplicate recording and its mic lease before handling the shared turn.

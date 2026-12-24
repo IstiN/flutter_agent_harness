@@ -354,12 +354,9 @@ Future<String> aiinTranscribeStream({
       final json = Map<String, dynamic>.from(decoded);
       final type = _eventType(json);
       final text = _eventText(json);
-      final rawPreview = frame.length > 400
-          ? '${frame.substring(0, 400)}…'
-          : frame;
       debugPrint(
         '[voice] AIIN STT ws event type=$type '
-        'text_chars=${text?.length ?? 0} raw=$rawPreview',
+        'text_chars=${text?.length ?? 0} raw_chars=${frame.length}',
       );
       if (type == 'partial_transcript' ||
           type == 'transcript.delta' ||
@@ -579,19 +576,16 @@ final class AiinRealtimeStSession {
     final json = Map<String, dynamic>.from(decoded);
     final type = _eventType(json);
     final text = _eventText(json);
-    final rawPreview = frame.length > 400
-        ? '${frame.substring(0, 400)}…'
-        : frame;
     debugPrint(
       '[voice] AIIN STT live event type=$type '
-      'text_chars=${text?.length ?? 0} raw=$rawPreview',
+      'text_chars=${text?.length ?? 0} raw_chars=${frame.length}',
     );
     if (type == 'partial_transcript' ||
         type == 'transcript.delta' ||
         type == 'response.audio_transcript.delta') {
       if (text != null) {
         _partial = text;
-        debugPrint('[voice] AIIN STT live partial="$text"');
+        debugPrint('[voice] AIIN STT live partial chars=${text.length}');
         _onPartial?.call(text);
       }
       return;
