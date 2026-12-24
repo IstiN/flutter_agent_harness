@@ -8,7 +8,6 @@ library;
 
 import 'dart:async';
 
-import 'package:fa_llm/fa_llm.dart';
 import 'package:http/http.dart' as http;
 
 import '../voice/voice_live.dart';

@@ -5,5 +5,6 @@ library;
 export 'package:fa_voice/fa_voice.dart';
 
 export 'agent_voice_chat_bridge.dart';
+export 'openrouter_audio.dart';
 export 'openrouter_voice_clients.dart';
 export 'voice_cli_edge.dart';

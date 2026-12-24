@@ -1,5 +1,5 @@
-/// Adapters from the `fa_llm` OpenRouter audio wire to the `fa_voice`
-/// session contracts.
+/// Adapters from the core OpenRouter audio wire to the `fa_voice` session
+/// contracts.
 library;
 
 // ignore_for_file: prefer_initializing_formals
@@ -7,11 +7,12 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:fa_llm/fa_llm.dart';
 import 'package:fa_voice/fa_voice.dart';
+
+import 'openrouter_audio.dart';
 import 'package:http/http.dart' as http;
 
-/// STT adapter: `fa_voice.VoiceSttClient` → `fa_llm.OpenRouterSttClient`.
+/// STT adapter: `fa_voice.VoiceSttClient` → [OpenRouterSttClient].
 final class OpenRouterVoiceSttAdapter implements VoiceSttClient {
   /// Creates an adapter over [config], optionally injecting an HTTP [client].
   OpenRouterVoiceSttAdapter(
@@ -40,7 +41,7 @@ final class OpenRouterVoiceSttAdapter implements VoiceSttClient {
   );
 }
 
-/// TTS adapter: `fa_voice.VoiceTtsClient` → `fa_llm.OpenRouterTtsClient`.
+/// TTS adapter: `fa_voice.VoiceTtsClient` → [OpenRouterTtsClient].
 final class OpenRouterVoiceTtsAdapter implements VoiceTtsClient {
   /// Creates an adapter over [config], optionally injecting an HTTP [client].
   OpenRouterVoiceTtsAdapter(

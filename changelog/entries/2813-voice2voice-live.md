@@ -1087,3 +1087,10 @@ issue: 2813
   exclude its generated `build/`), update `test/publish_staging_test.dart`
   for the explicit negation allowlist, and add the mirrored
   `publish-fa-voice.yml` tag workflow (`fa_voice-v*`).
+- fix(deps): unblock validation — vendor the OpenRouter audio wire into
+  `lib/src/voice/openrouter_audio.dart` and drop the core's direct
+  `fa_llm` dependency, resolving the hosted `flutter_agent_memory ^0.3.1`
+  (`fa_llm ^0.1.0`) conflict in the dependency audit/static/office-addin
+  legs; restore the Dart-3.14 `test`/`test_api`/`test_core`/`listen` lock
+  entries from main in `flutter_app/pubspec.lock` while keeping the new
+  `fa_stream_audio`/`fa_voice`/`onnxruntime` additions.

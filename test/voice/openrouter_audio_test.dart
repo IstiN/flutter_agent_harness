@@ -1,16 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fa_llm/fa_llm.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
-
-Future<void> _flush() async {
-  for (var i = 0; i < 4; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-}
 
 void main() {
   final config = OpenRouterAudioConfig(
@@ -41,7 +35,7 @@ void main() {
     test('sends input_audio and parses string or list content', () async {
       final requests = <http.Request>[];
       final client = MockClient((request) async {
-        requests.add(request as http.Request);
+        requests.add(request);
         return http.Response(
           jsonEncode({
             'choices': [
@@ -78,8 +72,7 @@ void main() {
     test('uses default prompt and parses list content', () async {
       late Map<String, Object?> sent;
       final client = MockClient((request) async {
-        sent =
-            jsonDecode((request as http.Request).body) as Map<String, Object?>;
+        sent = jsonDecode((request).body) as Map<String, Object?>;
         return http.Response(
           jsonEncode({
             'choices': [
@@ -108,8 +101,7 @@ void main() {
     test('language hint in default instruction', () async {
       late String instruction;
       final client = MockClient((request) async {
-        final body =
-            jsonDecode((request as http.Request).body) as Map<String, Object?>;
+        final body = jsonDecode((request).body) as Map<String, Object?>;
         final messages = body['messages'] as List;
         instruction =
             (((messages.first as Map)['content'] as List).first as Map)['text']
@@ -191,7 +183,7 @@ void main() {
         ..writeln('data: {"choices":[]}')
         ..writeln('data: {"choices":[{"delta":{"audio":{"data":""}}}]}');
       final client = MockClient((r) async {
-        request = r as http.Request;
+        request = r;
         return http.Response(body.toString(), 200);
       });
       final tts = OpenRouterTtsClient(config, client: client);
