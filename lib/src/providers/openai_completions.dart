@@ -303,7 +303,7 @@ final class _OpenAICompletionsSession {
     final url =
         options?.urlBuilder?.call(model) ??
         Uri.parse('${normalizeAiinBaseUrl(model.baseUrl)}/chat/completions');
-    final request = http.Request('POST', url)
+    final request = newProviderRequest('POST', url, cancelToken: cancelToken)
       ..headers.addAll(_buildHeaders(model, options))
       ..body = jsonEncode(params);
 
@@ -1022,9 +1022,15 @@ Map<String, String> _buildHeaders(
       if (!customAuth && apiKey != null && apiKey.isNotEmpty)
         'authorization': 'Bearer $apiKey',
       if (customAuth) authHeaderName: apiKey,
+      // The session-affinity header is an OpenRouter protocol extension
+      // and must only ride an actual OpenRouter endpoint: other gateways
+      // (AIIN, custom OpenAI-compatible) reject it at CORS preflight, and
+      // a model LABELLED openrouter by a generic role spec still points
+      // at such a gateway.
       if (sessionId != null &&
           sessionId.isNotEmpty &&
-          _isOpenRouterModel(model))
+          _isOpenRouterModel(model) &&
+          model.baseUrl.contains('openrouter.ai'))
         'x-session-id': sessionId,
     },
     model.headers,

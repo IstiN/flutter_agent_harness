@@ -341,6 +341,34 @@ void main() {
     },
   );
 
+  test('a placeholder whose bytes already exist locally reads local — '
+      'no hydrate behind the drive queue', () async {
+    final provider = LazyFakeProvider()
+      ..seed(DrivePath.parse('/drive/report.md'), bytesOf('remote'));
+    final (engine, store, inner) = await wired(provider: provider);
+    await engine.pull(scope, identity);
+    final env = envFor(inner, engine);
+    // The snapshot row is still a placeholder (a local capture/pull race),
+    // but this device holds the bytes at the mapped inner path.
+    (await inner.writeFile('/drive/report.md', 'local-bytes')).getOrThrow();
+    expect(
+      (await store.load(
+        scope.mountKey,
+      )).files['/drive/report.md']!.contentLocal,
+      isFalse,
+    );
+
+    final content = (await env.readTextFile(
+      '/sessions/report.md',
+    )).getOrThrow();
+    expect(content, 'local-bytes');
+    expect(
+      provider.downloadCalls,
+      0,
+      reason: 'local bytes are what the read returns — never wait on hydrate',
+    );
+  });
+
   test('readBinaryFile and readRange of a placeholder hydrate first', () async {
     final provider = LazyFakeProvider()
       ..seed(DrivePath.parse('/drive/blob.bin'), bytesOf('0123456789'));

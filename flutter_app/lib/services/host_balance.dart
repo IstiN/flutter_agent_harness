@@ -81,20 +81,28 @@ class HostBalanceController extends ChangeNotifier {
     notifyListeners();
     try {
       final config = loadInjectedProductConfig();
+      final headers =
+          _headersOverride?.call(uri) ??
+          withAdoptedHostSessionAuth(
+            productConfig: config,
+            requestUrl: uri,
+            headers: const {'Accept': 'application/json'},
+            // Product chrome (not a JSR app): the adopted session is
+            // used natively, exactly like the JSR keys:true bridge.
+            allowed: true,
+          );
+      // Signed-out / no adopted host session: never poll the balance
+      // endpoint anonymously (it would 401 on every auto-refresh tick).
+      if (_headersOverride == null &&
+          !headers.keys.any((key) => key.toLowerCase() == 'authorization')) {
+        _amountByn = null;
+        _error = null;
+        _loading = false;
+        notifyListeners();
+        return;
+      }
       final response = await _client
-          .get(
-            uri,
-            headers:
-                _headersOverride?.call(uri) ??
-                withAdoptedHostSessionAuth(
-                  productConfig: config,
-                  requestUrl: uri,
-                  headers: const {'Accept': 'application/json'},
-                  // Product chrome (not a JSR app): the adopted session is
-                  // used natively, exactly like the JSR keys:true bridge.
-                  allowed: true,
-                ),
-          )
+          .get(uri, headers: headers)
           .timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
         _error = 'HTTP ${response.statusCode}';

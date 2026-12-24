@@ -320,12 +320,18 @@ final class HydratingEnv extends ForwardingFs
     final state = await _stateFor(path);
     if (state == null || state.isDirectory) return const Ok(null);
     if (await _isPendingDelete(path)) return const Ok(null);
+    // Local bytes win: a file this device already holds is what the read
+    // below returns anyway. A snapshot row may still call it a placeholder
+    // (a local capture that has not landed in the snapshot yet, or a pull
+    // racing it) — hydrating then serialized the read behind the engine's
+    // queue (a multi-MB session flush ran 17s and opening a running child's
+    // session waited 23s for nothing).
+    final present = await delegate.exists(mapPath(_sandboxPath(path)));
+    if (present.isOk && present.valueOrNull == true) return const Ok(null);
     if (state.contentLocal) {
       // A stale cache claim is not proof of bytes. Let the engine's own
       // self-heal re-download when the inner file disappeared; otherwise
       // listing shows nothing and the read dies with a plain notFound.
-      final local = await delegate.exists(mapPath(_sandboxPath(path)));
-      if (local.isOk && local.valueOrNull == true) return const Ok(null);
       // remoteSha256==null is the deleted fence: keep the local notFound.
       if (state.remoteSha256 == null) return const Ok(null);
     }

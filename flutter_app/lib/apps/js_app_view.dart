@@ -62,7 +62,18 @@ typedef PhoneBarTitlebarTopToolbarHeight = ({
 /// unbounded height (commonly a non-flex row inside a column). Keep stretch
 /// semantics wherever they are valid, but fall back to centered children at
 /// the intrinsic row height instead of failing the entire JS app's layout.
-Widget _finishJsAppNode(Map<String, dynamic> node, Widget built) {
+Widget finishJsAppNode(Map<String, dynamic> node, Widget built) {
+  if (node['type'] == 'flChart') {
+    final height = node['height'];
+    final width = node['width'];
+    if (height is num || width is num) {
+      return SizedBox(
+        width: width is num ? width.toDouble() : null,
+        height: height is num ? height.toDouble() : null,
+        child: built,
+      );
+    }
+  }
   if (node['type'] != 'row' || built is! Row) return built;
   return _finishStretchJsRow(built);
 }
@@ -1528,7 +1539,7 @@ class _JsAppViewState extends State<JsAppView> {
           return const Center(child: CircularProgressIndicator());
         }
         final renderer = JsonWidgetRenderer(
-          buildHooks: const JsonWidgetBuildHooks(finishNode: _finishJsAppNode),
+          buildHooks: const JsonWidgetBuildHooks(finishNode: finishJsAppNode),
           theme: JsonWidgetTheme.fromAccent(
             theme.colorScheme.primary,
             brightness: theme.brightness,

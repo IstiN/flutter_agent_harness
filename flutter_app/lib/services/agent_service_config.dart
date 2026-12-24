@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
+import 'context_window_config.dart';
 import 'agent_service.dart';
 
 extension AgentServiceAppConfig on AgentService {
@@ -28,8 +29,7 @@ extension AgentServiceAppConfig on AgentService {
   /// pipeline's switch, else the yaml intent, else the core default (on).
   /// The settings Redaction section reads this.
   bool get redactionEnabled =>
-      redactionPipeline?.config.enabled ??
-      (yamlRedactConfig?.enabled ?? true);
+      redactionPipeline?.config.enabled ?? (yamlRedactConfig?.enabled ?? true);
 
   /// Attaches the ttsr controller when the yaml section ships rules
   /// (issue #1078 AC3) — the CLI's exact pair ([TtsrManager] over
@@ -114,5 +114,48 @@ extension AgentServiceAppConfig on AgentService {
       return;
     }
     pipeline.config = pipeline.config.copyWith(enabled: enabled);
+  }
+}
+
+extension AgentServiceWindowCapOps on AgentService {
+  /// Applies the owner cap live (gh-2479): the compaction wiring re-reads
+  /// the field on the next build and the loop's over-window guard picks
+  /// the new cap up on the next run ([Agent.contextWindowCap] is a
+  /// late-wirable knob). The caller persists the value through
+  /// [writeAppContextWindowCap] first — this seam is the in-memory apply.
+  void applyContextWindowCap(int? cap) {
+    contextWindowCap = cap;
+    agent.contextWindowCap = cap;
+    notify();
+  }
+}
+
+extension AgentServiceModelWindowOps on AgentService {
+  /// Re-applies the per-model override layer after a config write
+  /// (gh-2479): reinstalls the process-wide layer from the user config
+  /// and rebuilds the ACTIVE model's window when its identity is the
+  /// edited one — the same reload-after-write semantics as the CLI's
+  /// model-caps flow (last writer wins; no stale resolved capabilities).
+  /// [layer] overrides the re-read (tests inject the persisted layer; the
+  /// production caller omits it — the fresh config read wins).
+  void applyModelWindowOverride(
+    String provider,
+    String modelId, {
+    ModelCapabilityOverrides? layer,
+  }) {
+    modelCapabilityOverrides =
+        layer ?? capabilityOverridesLayer ?? loadAppCapabilityOverrides();
+    final model = agent.state.model;
+    final pinned = modelCapabilityOverrides
+        ?.lookup(provider, modelId)
+        ?.contextWindow;
+    if (model.provider == provider && model.id == modelId) {
+      final base = pinned ?? activeConfigWindow ?? model.contextWindow;
+      final window = effectiveContextWindow(base, contextWindowCap);
+      if (window != model.contextWindow) {
+        agent.state.model = model.copyWith(contextWindow: window);
+      }
+    }
+    notify();
   }
 }

@@ -367,7 +367,24 @@ final class ModelRolesResolver {
     // writes) is KNOWN to this version and must not be skipped as unknown.
     // honorBuildFilter: roles are a user-facing surface — the filter the
     // old name-only + kind-loop pair applied, now in the one seam.
-    var spec = resolveCliProviderSpec(ref.provider, honorBuildFilter: true);
+    // The entry's baseUrl rides the spec lookup: a generic
+    // `openai-completions` kind pointed at a custom endpoint must resolve
+    // to the plain openai spec, not the OpenRouter one — the OpenRouter
+    // labelling stamped `x-session-id` (and the OpenRouter compat shape)
+    // onto every custom endpoint, and browsers fail that request at CORS
+    // preflight (the header is not allowed on other gateways).
+    // Preserve the pre-PR credential acceptance set for a generic
+    // `openai-completions`/`openrouter` entry pinned to a custom endpoint:
+    // the wire spec switches to plain `openai`, but a role that used to
+    // authenticate via OPENROUTER_API_KEY must keep resolving.
+    final legacyCredentialSpec = ref.baseUrl == null
+        ? null
+        : resolveCliProviderSpec(ref.provider, honorBuildFilter: true);
+    var spec = resolveCliProviderSpec(
+      ref.provider,
+      baseUrl: ref.baseUrl,
+      honorBuildFilter: true,
+    );
     if (spec == null) {
       // Issue #1552: the catalog missed — a hand-written config may name
       // a `customProviders:` entry (`provider: aiai`). The registry leg
@@ -395,6 +412,7 @@ final class ModelRolesResolver {
     // captured local that is assigned more than once, so the closure must
     // read a final.
     final resolvedSpec = spec;
+    final keyEnvNames = _credentialEnvNames(resolvedSpec, legacyCredentialSpec);
     // gh-1570 (AC8): a keyless ref needs NO credential — a localhost
     // bench endpoint or an unauthenticated gateway. The check PREEMPTS
     // key discovery: no env name is probed, and the stream factory
@@ -407,10 +425,10 @@ final class ModelRolesResolver {
         credentials: const [ApiKeyCredential('', '')],
       );
     } else {
-      final keyBase = _keyBaseName(ref, resolvedSpec);
+      final keyBase = _keyBaseName(ref, resolvedSpec, keyEnvNames);
       if (keyBase == null) {
         skipped.add(
-          '${ref.label} (missing API key: ${_missingKeyHint(ref, resolvedSpec)})',
+          '${ref.label} (missing API key: ${_missingKeyHint(ref, resolvedSpec, keyEnvNames)})',
         );
         return null;
       }
@@ -606,13 +624,31 @@ final class ModelRolesResolver {
     );
   }
 
+  /// Credential env names accepted for a chain entry: the resolved wire
+  /// spec's names plus the legacy kind's names when a custom baseUrl
+  /// narrowed the spec (`openai-completions` → `openrouter` → `openai`).
+  /// Keeps previously-valid credentials working without restoring the
+  /// OpenRouter wire label on the request.
+  static List<String> _credentialEnvNames(
+    ProviderSpec spec,
+    ProviderSpec? legacySpec,
+  ) {
+    if (legacySpec == null || legacySpec.name == spec.name) {
+      return spec.apiKeyEnvNames;
+    }
+    return <String>{
+      ...legacySpec.apiKeyEnvNames,
+      ...spec.apiKeyEnvNames,
+    }.toList(growable: false);
+  }
+
   /// The key base name for [ref]: its explicit `apiKeyName`, else — for a
   /// chain entry pinned to a CUSTOM endpoint — the endpoint-scoped
   /// `FA_KEY_<HOST>` slot (the same source a manual provider switch
   /// resolves; gh-1000 AC5), else the first of the provider's env names
   /// present in the secrets snapshot. `null` when no candidate resolves
   /// to a configured key.
-  String? _keyBaseName(ModelRef ref, ProviderSpec spec) {
+  String? _keyBaseName(ModelRef ref, ProviderSpec spec, List<String> envNames) {
     final explicit = ref.apiKeyName;
     if (explicit != null) {
       if (collectKeyStack(_secrets, explicit).isNotEmpty) return explicit;
@@ -623,9 +659,9 @@ final class ModelRolesResolver {
       // The pin stays first choice; an empty pin falls back to the
       // endpoint's own slot family (canonical + host-scoped) before the
       // ref is declared key-missing.
-      return _firstConfigured(ref, spec) ?? _missingPinFallback(ref);
+      return _firstConfigured(ref, spec, envNames) ?? _missingPinFallback(ref);
     }
-    return _firstConfigured(ref, spec);
+    return _firstConfigured(ref, spec, envNames);
   }
 
   /// The endpoint-scoped candidate slots (gh-1570 cross-version set,
@@ -644,11 +680,15 @@ final class ModelRolesResolver {
   /// The pre-gh-1570 resolution order for an unpinned ref: the
   /// endpoint-scoped slots (cross-version set), then the provider's env
   /// names — the first base with a configured key wins.
-  String? _firstConfigured(ModelRef ref, ProviderSpec spec) {
+  String? _firstConfigured(
+    ModelRef ref,
+    ProviderSpec spec,
+    List<String> envNames,
+  ) {
     for (final scoped in _endpointScopedKeyNames(ref, spec)) {
       if (collectKeyStack(_secrets, scoped).isNotEmpty) return scoped;
     }
-    for (final candidate in spec.apiKeyEnvNames) {
+    for (final candidate in envNames) {
       if (collectKeyStack(_secrets, candidate).isNotEmpty) return candidate;
     }
     return null;
@@ -682,7 +722,11 @@ final class ModelRolesResolver {
   /// AC2), a custom endpoint names its `/key set` fix (the catalog env
   /// name would point at the DEFAULT endpoint — the wrong slot, gh-1000
   /// AC2/AC5), a default endpoint names its env var.
-  String _missingKeyHint(ModelRef ref, ProviderSpec spec) {
+  String _missingKeyHint(
+    ModelRef ref,
+    ProviderSpec spec,
+    List<String> envNames,
+  ) {
     final explicit = ref.apiKeyName;
     if (explicit != null) {
       return '/key set $explicit <value>';
@@ -691,7 +735,7 @@ final class ModelRolesResolver {
     if (scopedName != null) {
       return '/key set $scopedName <value>';
     }
-    return 'set ${spec.apiKeyEnvNames.first}';
+    return 'set ${envNames.first}';
   }
 
   /// The cached [FallbackStreamFunction] for [role] (entry cooldowns and

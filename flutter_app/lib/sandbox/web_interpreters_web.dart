@@ -5,7 +5,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
-import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:fa/sandbox/sandbox_pip.dart';
@@ -33,290 +32,114 @@ typedef PipInterpreterResult = ({
   int exitCode,
 });
 
-@JS('__fahQjsRun')
-external JSPromise _fahQjsRun(String code);
-
-@JS('__fahPyRun')
-external JSPromise _fahPyRun(String code);
-
-@JS('__fahPyPip')
-external JSPromise _fahPyPip(String code);
-
-@JS('__fahSqlRun')
-external JSPromise _fahSqlRun(String payloadJson);
-
 /// Browser-hosted Python (pyodide) and JavaScript (quickjs-emscripten)
-/// interpreters for the web sandbox.
+/// interpreters for the web sandbox — executed inside a dedicated Web
+/// Worker, NEVER on the page's main thread.
 ///
-/// Engine scripts come from [interpreterAssets] (gh-1630 I3/I4): hosted
-/// web builds load them from public CDNs; the extension build resolves the
-/// SAME engines from the package-local, sha-verified `vendor/interpreters/`
-/// dir (no remote code — CWS Blue Argon; CSP forbids it anyway). Assets are
-/// cached on `window` after first use. quickjs-emscripten is the same
-/// QuickJS engine that runs as WASM on iOS/Android; pyodide is CPython
-/// compiled to WebAssembly for the browser.
+/// The worker is not an optimization: pyodide runs synchronously in
+/// whatever thread owns it, so a single `time.sleep(60)` (a subagent asked
+/// to "sleep 60 seconds" does exactly that) froze the whole app — UI,
+/// timers, drive sync, streaming — for the full minute when the engine ran
+/// on the main thread. One lazily-created worker hosts all three engines;
+/// every call is a JSON postMessage round-trip, so the main thread stays
+/// responsive while an interpreter runs.
 class WebInterpreters {
   /// Engine script URLs for this build (CDN on the hosted web / Office
   /// builds, package-local vendor dir in the extension build — gh-1630).
   static InterpreterAssets get _assets => interpreterAssets();
 
-  static Future<void>? _quickJsLoading;
-  static Future<void>? _pyodideLoading;
-  static Future<void>? _sqlJsLoading;
+  static html.Worker? _worker;
+  static int _nextId = 1;
+  static final Map<int, Completer<Map<String, dynamic>>> _pending = {};
 
-  static Future<void> _ensureScript(String id, String url) {
-    if (html.document.getElementById(id) != null) {
-      return Future.value();
+  /// Resolves package-relative asset paths against the page base: a worker
+  /// created from a blob: URL cannot resolve `../../vendor/...` itself
+  /// (absolute CDN URLs pass through unchanged).
+  static String _absolute(String url) {
+    final base = html.document.baseUri;
+    if (base == null || base.isEmpty) return url;
+    try {
+      return Uri.parse(base).resolve(url).toString();
+    } catch (_) {
+      return url;
     }
-    final completer = Completer<void>();
-    final script = html.ScriptElement()
-      ..id = id
-      ..src = url
-      ..type = 'text/javascript';
-    script.onLoad.first.then((_) {
-      if (!completer.isCompleted) completer.complete();
-    });
-    script.onError.first.then((_) {
-      if (!completer.isCompleted) {
-        completer.completeError(StateError('failed to load $url'));
-      }
-    });
-    html.document.head!.append(script);
-    return completer.future;
   }
 
-  /// Installs a runner script. The code rides a blob: URL, not inline
-  /// text — the Outlook taskpane page pins a CSP without 'unsafe-inline'
-  /// (issue #182), and a src-less <script> body would be blocked there.
-  /// Resolves when the script has EXECUTED (a src-based script is async,
-  /// unlike the old inline body — callers must not race the helper).
-  static Future<void> _injectHelperScript(String id, String code) {
-    if (html.document.getElementById(id) != null) return Future.value();
-    final completer = Completer<void>();
-    final blob = html.Blob([code], 'text/javascript');
+  static html.Worker _ensureWorker() {
+    final existing = _worker;
+    if (existing != null) return existing;
+    final assets = _assets;
+    final source = _workerSource
+        .replaceAll('__QJS_SCRIPT__', _absolute(assets.quickJsScript))
+        .replaceAll('__PYODIDE_SCRIPT__', _absolute(assets.pyodideScript))
+        .replaceAll('__PYODIDE_INDEX_URL__', _absolute(assets.pyodideIndex))
+        .replaceAll('__SQLJS_SCRIPT__', _absolute(assets.sqlJsScript))
+        .replaceAll('__SQLJS_DIST_BASE__', _absolute(assets.sqlJsDist));
+    final blob = html.Blob([source], 'text/javascript');
     final url = html.Url.createObjectUrlFromBlob(blob);
-    final script = html.ScriptElement()
-      ..id = id
-      ..type = 'text/javascript'
-      ..src = url;
-    script.onLoad.first.then((_) {
-      html.Url.revokeObjectUrl(url);
-      if (!completer.isCompleted) completer.complete();
-    });
-    script.onError.first.then((_) {
-      html.Url.revokeObjectUrl(url);
-      if (!completer.isCompleted) {
-        completer.completeError(StateError('failed to run helper $id'));
-      }
-    });
-    html.document.head!.append(script);
-    return completer.future;
-  }
-
-  static Future<void> _ensureQuickJs() {
-    return _quickJsLoading ??= _ensureScript(
-      'fah-quickjs-cdn',
-      _assets.quickJsScript,
-    ).then((_) => _injectHelperScript('fah-quickjs-runner', _qjsRunnerSource));
-  }
-
-  static Future<void> _ensurePyodide() {
-    // The runner gets an EXPLICIT indexURL in both builds: the web CDN
-    // full dir, or the package-local vendor dir — a wrong base fails the
-    // load loudly naming the missing asset instead of silently falling
-    // back to a remote default (gh-1630 E2).
-    final runner = _pyRunnerSource.replaceAll(
-      '__PYODIDE_INDEX_URL__',
-      _assets.pyodideIndex,
-    );
-    return _pyodideLoading ??= _ensureScript(
-      'fah-pyodide-cdn',
-      _assets.pyodideScript,
-    ).then((_) => _injectHelperScript('fah-pyodide-runner', runner));
-  }
-
-  static Future<void> _ensureSqlJs() {
-    return _sqlJsLoading ??= _ensureScript(
-      'fah-sqljs-cdn',
-      _assets.sqlJsScript,
-    ).then(
-      (_) => _injectHelperScript(
-        'fah-sqljs-runner',
-        _sqlRunnerSource.replaceAll('__SQLJS_DIST_BASE__', _assets.sqlJsDist),
-      ),
-    );
-  }
-
-  /// Installs `window.__fahQjsRun(code)`, a stdout-capturing QuickJS runner
-  /// that reuses one engine instance.
-  static const _qjsRunnerSource = r'''
-window.__fahQjsRun = function(code) {
-  if (!window.__fahQjsPromise) {
-    var g = window.QJS || window.quickjs || window;
-    window.__fahQjsPromise = g.getQuickJS();
-  }
-  return window.__fahQjsPromise.then(function(qjs) {
-    if (!window.__fahQjsCtx) {
-      var ctx = qjs.newContext ? qjs.newContext() : qjs;
-      window.__fahQjsCtx = ctx;
-      window.__fahQjsOut = [];
-      window.__fahQjsPrint = ctx.newFunction('__fahQjsPrint', function() {
-        var parts = [];
-        for (var i = 0; i < arguments.length; i++) {
-          var v = arguments[i];
-          if (v && typeof v === 'object') {
-            try { v = ctx.dump(v); } catch (e) {}
-          }
-          parts.push(String(v));
-        }
-        window.__fahQjsOut.push(parts.join(' '));
-      });
-      ctx.setProp(ctx.global, '__fahQjsPrint', window.__fahQjsPrint);
-    }
-    var ctx = window.__fahQjsCtx;
-    window.__fahQjsOut = [];
-    var error = null;
-    try {
-      var result = ctx.evalCode(
-        'var console = { log: function() { __fahQjsPrint.apply(null, arguments); },' +
-        ' error: function() { __fahQjsPrint.apply(null, arguments); },' +
-        ' warn: function() { __fahQjsPrint.apply(null, arguments); } };\n' + code
-      );
-      if (result && result.error) {
-        var dumped = ctx.dump(result.error);
-        if (dumped && typeof dumped === 'object') {
-          error = String(dumped.name || 'Error') + ': ' +
-            String(dumped.message || dumped) +
-            (dumped.stack ? '\n' + dumped.stack : '');
-        } else {
-          error = String(dumped);
-        }
-        if (result.error.dispose) result.error.dispose();
-      }
-      if (result && result.value && result.value.dispose) result.value.dispose();
-    } catch (e) {
-      error = String((e && e.stack) || e);
-    }
-    return JSON.stringify({ stdout: window.__fahQjsOut.join('\n'), error: error });
-  });
-};
-''';
-
-  /// Installs `window.__fahPyRun(code)`, a stdout/stderr-capturing pyodide
-  /// runner that reuses one interpreter instance, and
-  /// `window.__fahPyPip(code)`, the micropip-backed `pip` runner (loads the
-  /// micropip package from the pyodide CDN, then runs [code] with
-  /// `runPythonAsync` so snippets can use top-level `await`).
-  static const _pyRunnerSource = r'''
-window.__fahPyRun = function(code) {
-  if (!window.__fahPyPromise) {
-    window.__fahPyPromise = loadPyodide({ indexURL: '__PYODIDE_INDEX_URL__' });
-  }
-  return window.__fahPyPromise.then(function(py) {
-    var out = [];
-    var err = [];
-    py.setStdout({ batched: function(s) { out.push(s); } });
-    py.setStderr({ batched: function(s) { err.push(s); } });
-    var error = null;
-    try {
-      py.runPython(code);
-    } catch (e) {
-      error = String((e && e.message) || e);
-    }
-    return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: error });
-  });
-};
-window.__fahPyPip = function(code) {
-  if (!window.__fahPyPromise) {
-    window.__fahPyPromise = loadPyodide({ indexURL: '__PYODIDE_INDEX_URL__' });
-  }
-  return window.__fahPyPromise.then(function(py) {
-    return py.loadPackage('micropip').then(function() {
-      var out = [];
-      var err = [];
-      py.setStdout({ batched: function(s) { out.push(s); } });
-      py.setStderr({ batched: function(s) { err.push(s); } });
-      return py.runPythonAsync(code).then(function() {
-        return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: null });
-      }, function(e) {
-        return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: String((e && e.message) || e) });
-      });
-    }, function(e) {
-      return JSON.stringify({ stdout: '', stderr: '', error: 'failed to load micropip: ' + String((e && e.message) || e) });
-    });
-  });
-};
-''';
-
-  /// Installs `window.__fahSqlRun(payloadJson)`, a sql.js runner that loads
-  /// the database from base64 bytes, executes all statements, and returns
-  /// the rows (`|`-separated, like the sqlite3 CLI list mode) plus the
-  /// re-exported database bytes so the caller can persist them.
-  static const _sqlRunnerSource = r'''
-window.__fahSqlRun = function(payloadJson) {
-  var payload = JSON.parse(payloadJson);
-  if (!window.__fahSqlPromise) {
-    window.__fahSqlPromise = initSqlJs({
-      locateFile: function(file) { return '__SQLJS_DIST_BASE__' + file; }
-    });
-  }
-  return window.__fahSqlPromise.then(function(SQL) {
-    var db = null;
-    var error = null;
-    var out = [];
-    var exported = null;
-    try {
-      if (payload.dbBase64) {
-        var bin = atob(payload.dbBase64);
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        db = new SQL.Database(bytes);
-      } else {
-        db = new SQL.Database();
-      }
-      var results = db.exec(payload.sql);
-      for (var r = 0; r < results.length; r++) {
-        var res = results[r];
-        for (var v = 0; v < res.values.length; v++) {
-          out.push(res.values[v].map(function(x) {
-            if (x === null || x === undefined) return '';
-            if (x instanceof Uint8Array) return '[blob ' + x.length + ' bytes]';
-            return String(x);
-          }).join('|'));
-        }
-      }
-    } catch (e) {
-      error = String((e && e.message) || e);
-    }
-    if (db) {
-      // Export even after an error: statements before the failing one were
-      // applied, matching the sqlite3 CLI.
+    final worker = html.Worker(url);
+    worker.onMessage.listen((event) {
+      final raw = event.data;
+      if (raw is! String) return;
+      final Map<String, dynamic> message;
       try {
-        var data = db.export();
-        var chunks = [];
-        for (var i = 0; i < data.length; i += 0x8000) {
-          chunks.push(String.fromCharCode.apply(null, data.subarray(i, i + 0x8000)));
+        message = jsonDecode(raw) as Map<String, dynamic>;
+      } catch (_) {
+        return;
+      }
+      final id = (message['id'] as num?)?.toInt();
+      if (id == null) return;
+      final completer = _pending.remove(id);
+      if (completer == null) return;
+      if (message['ok'] == true) {
+        try {
+          final result = message['result'];
+          completer.complete(
+            result is String
+                ? (jsonDecode(result) as Map<String, dynamic>)
+                : <String, dynamic>{},
+          );
+        } catch (error) {
+          completer.completeError(StateError('$error'));
         }
-        exported = btoa(chunks.join(''));
-      } catch (exportError) {}
-      try { db.close(); } catch (closeError) {}
-    }
-    return JSON.stringify({ stdout: out.join('\n'), error: error, dbBase64: exported });
-  });
-};
-''';
+      } else {
+        completer.completeError(StateError('${message['error']}'));
+      }
+    });
+    worker.onError.listen((_) {
+      _failPending('interpreter worker crashed');
+      _worker = null;
+      try {
+        worker.terminate();
+      } catch (_) {}
+    });
+    _worker = worker;
+    return worker;
+  }
 
-  static Future<Map<String, dynamic>> _parse(JSPromise promise) async {
-    final result = await promise.toDart;
-    final json = (result as JSString).toDart;
-    return jsonDecode(json) as Map<String, dynamic>;
+  static void _failPending(String reason) {
+    final pending = List.of(_pending.values);
+    _pending.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError(reason));
+      }
+    }
+  }
+
+  static Future<Map<String, dynamic>> _call(Map<String, Object?> message) {
+    final worker = _ensureWorker();
+    final id = _nextId++;
+    final completer = Completer<Map<String, dynamic>>();
+    _pending[id] = completer;
+    worker.postMessage(jsonEncode({...message, 'id': id}));
+    return completer.future;
   }
 
   /// Runs QuickJS [code] (console.log/error/warn captured into stdout).
   static Future<InterpreterResult> runQjs(String code) async {
     try {
-      await _ensureQuickJs();
-      final result = await _parse(_fahQjsRun(code));
+      final result = await _call({'kind': 'qjs', 'code': code});
       final error = result['error'] as String?;
       return (
         available: true,
@@ -331,8 +154,7 @@ window.__fahSqlRun = function(payloadJson) {
   /// Runs Python [code] (print/tracebacks captured).
   static Future<InterpreterResult> runPython(String code) async {
     try {
-      await _ensurePyodide();
-      final result = await _parse(_fahPyRun(code));
+      final result = await _call({'kind': 'py', 'code': code});
       final error = result['error'] as String?;
       final stderr = (result['stderr'] as String?) ?? '';
       return (
@@ -351,8 +173,7 @@ window.__fahSqlRun = function(payloadJson) {
   static Future<PipInterpreterResult> runPip(List<String> args) async {
     try {
       final result = await runMicropipPip(args, (code) async {
-        await _ensurePyodide();
-        final r = await _parse(_fahPyPip(code));
+        final r = await _call({'kind': 'pip', 'code': code});
         return (
           stdout: (r['stdout'] as String?) ?? '',
           stderr: (r['stderr'] as String?) ?? '',
@@ -392,12 +213,11 @@ window.__fahSqlRun = function(payloadJson) {
     Uint8List? dbBytes,
   ) async {
     try {
-      await _ensureSqlJs();
       final payload = jsonEncode({
         'sql': sql,
         if (dbBytes != null) 'dbBase64': base64Encode(dbBytes),
       });
-      final result = await _parse(_fahSqlRun(payload));
+      final result = await _call({'kind': 'sql', 'payload': payload});
       final error = result['error'] as String?;
       final exported = result['dbBase64'] as String?;
       return (
@@ -417,4 +237,126 @@ window.__fahSqlRun = function(payloadJson) {
     if (!result.available || result.stderr.isNotEmpty) return null;
     return result.stdout.trim();
   }
+
+  /// The worker script: lazily importScripts the engines (CDN in hosted
+  /// builds, package-local vendor files in the extension build) and runs
+  /// one snippet per message. Payloads are JSON strings both ways — the
+  /// structured-clone edge never has to agree on a JS object shape.
+  static const _workerSource = r''''use strict';
+var __loaded = {};
+function __load(key, url) {
+  if (!__loaded[key]) {
+    __loaded[key] = new Promise(function(resolve, reject) {
+      try { importScripts(url); resolve(); } catch (e) { reject(e); }
+    });
+  }
+  return __loaded[key];
+}
+var __qjsPromise = null, __qjsCtx = null, __qjsOut = [], __qjsPrint = null;
+function __runQjs(code) {
+  return __load('qjs', '__QJS_SCRIPT__').then(function() {
+    if (!__qjsPromise) {
+      var g = globalThis.QJS || globalThis.quickjs || globalThis;
+      __qjsPromise = g.getQuickJS();
+    }
+    return __qjsPromise;
+  }).then(function(qjs) {
+    if (!__qjsCtx) {
+      var ctx = qjs.newContext ? qjs.newContext() : qjs;
+      __qjsCtx = ctx;
+      __qjsOut = [];
+      __qjsPrint = ctx.newFunction('__fahQjsPrint', function() {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) {
+          var v = arguments[i];
+          if (v && typeof v === 'object') { try { v = ctx.dump(v); } catch (e) {} }
+          parts.push(String(v));
+        }
+        __qjsOut.push(parts.join(' '));
+      });
+      ctx.setProp(ctx.global, '__fahQjsPrint', __qjsPrint);
+    }
+    var ctx = __qjsCtx;
+    __qjsOut = [];
+    var error = null;
+    try {
+      var result = ctx.evalCode('var console = { log: function() { __fahQjsPrint.apply(null, arguments); }, error: function() { __fahQjsPrint.apply(null, arguments); }, warn: function() { __fahQjsPrint.apply(null, arguments); } };\n' + code);
+      if (result && result.error) {
+        var dumped = ctx.dump(result.error);
+        if (dumped && typeof dumped === 'object') {
+          error = String(dumped.name || 'Error') + ': ' + String(dumped.message || dumped) + (dumped.stack ? '\n' + dumped.stack : '');
+        } else { error = String(dumped); }
+        if (result.error.dispose) result.error.dispose();
+      }
+      if (result && result.value && result.value.dispose) result.value.dispose();
+    } catch (e) { error = String((e && e.stack) || e); }
+    return JSON.stringify({ stdout: __qjsOut.join('\n'), error: error });
+  });
+}
+var __pyPromise = null;
+function __runPy(code) {
+  return __load('pyodide', '__PYODIDE_SCRIPT__').then(function() {
+    if (!__pyPromise) __pyPromise = loadPyodide({ indexURL: '__PYODIDE_INDEX_URL__' });
+    return __pyPromise;
+  }).then(function(py) {
+    var out = [], err = [], error = null;
+    py.setStdout({ batched: function(s) { out.push(s); } });
+    py.setStderr({ batched: function(s) { err.push(s); } });
+    try { py.runPython(code); } catch (e) { error = String((e && e.message) || e); }
+    return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: error });
+  });
+}
+
+function __runPip(code) {
+  return __load('pyodide', '__PYODIDE_SCRIPT__').then(function() {
+    if (!__pyPromise) __pyPromise = loadPyodide({ indexURL: '__PYODIDE_INDEX_URL__' });
+    return __pyPromise;
+  }).then(function(py) {
+    return py.loadPackage('micropip').then(function() {
+      var out = [], err = [];
+      py.setStdout({ batched: function(s) { out.push(s); } });
+      py.setStderr({ batched: function(s) { err.push(s); } });
+      return py.runPythonAsync(code).then(function() {
+        return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: null });
+      }, function(e) {
+        return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: String((e && e.message) || e) });
+      });
+    }, function(e) {
+      return JSON.stringify({ stdout: '', stderr: '', error: 'failed to load micropip: ' + String((e && e.message) || e) });
+    });
+  });
+}
+var __sqlPromise = null;
+function __runSql(payloadJson) {
+  var payload = JSON.parse(payloadJson);
+  return __load('sqljs', '__SQLJS_SCRIPT__').then(function() {
+    if (!__sqlPromise) __sqlPromise = initSqlJs({ locateFile: function(file) { return '__SQLJS_DIST_BASE__' + file; } });
+    return __sqlPromise;
+  }).then(function(SQL) {
+    var db = new SQL.Database(); var out = []; var error = null;
+    try {
+      var results = db.exec(payload.sql);
+      for (var r = 0; r < results.length; r++) {
+        var res = results[r];
+        for (var v = 0; v < res.values.length; v++) {
+          out.push(res.values[v].map(function(x) { return x === null || x === undefined ? '' : String(x); }).join('|'));
+        }
+      }
+    } catch (e) { error = String((e && e.message) || e); }
+    try { db.close(); } catch (e) {}
+    return JSON.stringify({ stdout: out.join('\n'), error: error });
+  });
+}
+self.onmessage = function(ev) {
+  var m = JSON.parse(ev.data);
+  var task;
+  if (m.kind === 'qjs') task = __runQjs(m.code);
+  else if (m.kind === 'py') task = __runPy(m.code);
+  else if (m.kind === 'pip') task = __runPip(m.code);
+  else if (m.kind === 'sql') task = __runSql(m.payload);
+  else task = Promise.reject(new Error('unknown kind ' + m.kind));
+  task.then(function(result) { self.postMessage(JSON.stringify({ id: m.id, ok: true, result: result })); },
+    function(e) { self.postMessage(JSON.stringify({ id: m.id, ok: false, error: String((e && e.message) || e) })); });
+};
+''';
 }

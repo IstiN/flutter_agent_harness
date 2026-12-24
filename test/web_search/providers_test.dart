@@ -1,6 +1,6 @@
-/// Tests for the keyed providers (Brave, Tavily): request shape (auth
-/// header/param, query fields), response parsing, availability against the
-/// secrets map, and error surfacing.
+/// Tests for the keyed providers (Perplexity, Brave, Tavily): request shape
+/// (auth header/param, query fields), response parsing, availability against
+/// the secrets map, endpoint overrides, and error surfacing.
 library;
 
 import 'dart:convert';
@@ -26,6 +26,144 @@ WebSearchRequest _request(
 }
 
 void main() {
+  group('PerplexitySearchProvider', () {
+    const key = 'sk-aiin-search-test-key';
+    const secrets = {'AIIN_API_KEY': key};
+
+    test('requires AIIN_API_KEY and uses the AIIN proxy by default', () {
+      const provider = PerplexitySearchProvider();
+      expect(provider.id, 'perplexity');
+      expect(provider.label, 'Perplexity (AIIN)');
+      expect(provider.apiKeyName, 'AIIN_API_KEY');
+      expect(provider.endpoint, Uri.parse(perplexitySearchUrl));
+      expect(isWebSearchProviderAvailable(provider, const {}), isFalse);
+      expect(
+        isWebSearchProviderAvailable(provider, const {'AIIN_API_KEY': ''}),
+        isFalse,
+      );
+      expect(isWebSearchProviderAvailable(provider, secrets), isTrue);
+    });
+
+    test('fails fast without the AIIN key', () async {
+      final client = http_testing.MockClient(
+        (request) async => throw StateError('must not send'),
+      );
+      const provider = PerplexitySearchProvider();
+      await expectLater(
+        provider.search(_request(client, secrets: const {})),
+        throwsA(
+          isA<WebSearchException>().having(
+            (e) => e.message,
+            'message',
+            contains('AIIN_API_KEY'),
+          ),
+        ),
+      );
+    });
+
+    test('posts bearer auth and the query body, then maps results', () async {
+      String? seenAuth;
+      Map<String, dynamic>? seenBody;
+      final client = http_testing.MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url, Uri.parse(perplexitySearchUrl));
+        expect(request.headers['Content-Type'], 'application/json');
+        expect(request.headers['Accept'], 'application/json');
+        seenAuth = request.headers['Authorization'];
+        seenBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {
+                'title': 'http | Dart Package',
+                'url': 'https://pub.dev/packages/http',
+                'snippet': '  A composable HTTP API.  ',
+                'date': '2026-01-01',
+              },
+              {'url': 'https://dart.dev', 'snippet': null},
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      const provider = PerplexitySearchProvider();
+      final response = await provider.search(
+        _request(client, secrets: secrets, count: 7),
+      );
+
+      expect(seenAuth, 'Bearer $key');
+      expect(seenBody, {'query': 'dart http', 'max_results': 7});
+      expect(response.provider, 'perplexity');
+      expect(response.answer, isNull);
+      expect(response.sources, hasLength(2));
+      expect(response.sources[0].title, 'http | Dart Package');
+      expect(response.sources[0].url, 'https://pub.dev/packages/http');
+      expect(response.sources[0].snippet, 'A composable HTTP API.');
+      expect(response.sources[1].title, 'https://dart.dev');
+      expect(response.sources[1].snippet, isNull);
+    });
+
+    test('uses an explicitly configured endpoint override', () async {
+      const override = 'https://search.example.test/v1/perplexity';
+      final client = http_testing.MockClient((request) async {
+        expect(request.url, Uri.parse(override));
+        return http.Response('{"results": []}', 200);
+      });
+      const provider = PerplexitySearchProvider(proxyUrl: override);
+      expect(provider.endpoint, Uri.parse(override));
+      final response = await provider.search(
+        _request(client, secrets: secrets),
+      );
+      expect(response.sources, isEmpty);
+    });
+
+    test('bounds non-2xx details and redacts an echoed client key', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response('$key ${'x' * 400}', 502),
+      );
+      const provider = PerplexitySearchProvider();
+      await expectLater(
+        provider.search(_request(client, secrets: secrets)),
+        throwsA(
+          isA<WebSearchException>()
+              .having((e) => e.provider, 'provider', 'perplexity')
+              .having((e) => e.statusCode, 'statusCode', 502)
+              .having((e) => e.message, 'message', contains('502'))
+              .having((e) => e.message, 'message', isNot(contains(key)))
+              .having((e) => e.message.length, 'bounded length', lessThan(300)),
+        ),
+      );
+    });
+
+    test('malformed JSON and result shapes throw WebSearchException', () async {
+      for (final body in [
+        'not json',
+        '[]',
+        '{}',
+        '{"results": {}}',
+        '{"results": [{"url": 42}]}',
+      ]) {
+        final client = http_testing.MockClient(
+          (request) async => http.Response(body, 200),
+        );
+        const provider = PerplexitySearchProvider();
+        await expectLater(
+          provider.search(_request(client, secrets: secrets)),
+          throwsA(
+            isA<WebSearchException>().having(
+              (e) => e.provider,
+              'provider',
+              'perplexity',
+            ),
+          ),
+          reason: 'body: $body',
+        );
+      }
+    });
+  });
+
   group('BraveSearchProvider', () {
     test('requires BRAVE_API_KEY for availability', () {
       const provider = BraveSearchProvider();

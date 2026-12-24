@@ -988,6 +988,90 @@ void main() {
       expect(service.error, contains('something broke'));
     });
 
+    test('a steering interrupt mid-stream shows NO aborted error '
+        '(issue #1923)', () async {
+      // First provider call hangs with zero bytes — the loop's steering
+      // interrupt cancels it the moment a steering message arrives, then
+      // resubmits. The self-inflicted abort is not a failure: no error
+      // banner and no error tile.
+      var calls = 0;
+      AssistantMessageEventStream streamFunction(
+        Model model,
+        Context context, {
+        CancelToken? cancelToken,
+      }) {
+        calls++;
+        final stream = AssistantMessageEventStream();
+        if (calls == 1) {
+          final empty = AssistantMessage(
+            content: const [],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: Usage.zero,
+            stopReason: StopReason.stop,
+            timestamp: DateTime(2026),
+          );
+          cancelToken?.onCancel.then((_) {
+            stream.push(
+              ErrorEvent(
+                reason: StopReason.aborted,
+                error: empty.copyWith(
+                  stopReason: StopReason.aborted,
+                  errorMessage: 'Request was aborted',
+                ),
+              ),
+            );
+            stream.end();
+          });
+          return stream;
+        }
+        final answer = AssistantMessage(
+          content: const [TextContent(text: 'steered answer')],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime(2026),
+        );
+        stream.push(DoneEvent(reason: StopReason.stop, message: answer));
+        stream.end();
+        return stream;
+      }
+
+      final env = MemoryExecutionEnv();
+      final service = AgentService(
+        agent: _createAgent(streamFunction),
+        env: env,
+        sessionsRoot: '/sessions',
+      );
+      await service.initialize();
+
+      final first = service.sendText('start');
+      // Let the run reach the provider call before steering into it — a
+      // steer queued BEFORE the attempt subscribes to notifications would
+      // land at the boundary instead of interrupting the hung submit.
+      for (var i = 0; i < 200 && calls < 1; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls, 1);
+      await service.sendText('steer now');
+      await first;
+      await service.waitForIdle();
+
+      expect(calls, greaterThanOrEqualTo(2));
+      expect(service.error, isNull);
+      expect(
+        service.messages.where((m) => m.isError && m.toolName == 'error'),
+        isEmpty,
+      );
+      expect(
+        service.messages.where((m) => m.role == 'assistant').last.content,
+        contains('steered answer'),
+      );
+    });
+
     test('a provider error settles the run once: banner shown, send '
         're-enabled, the next message works', () async {
       final env = MemoryExecutionEnv();

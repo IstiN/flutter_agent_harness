@@ -5924,6 +5924,54 @@ abstract class AppLocalizations {
   /// **'Done ({count})'**
   String chatSubagentFilterDone(Object count);
 
+  /// No description provided for @chatSubagentsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Subagents'**
+  String get chatSubagentsTitle;
+
+  /// No description provided for @chatSubagentsNoActive.
+  ///
+  /// In en, this message translates to:
+  /// **'No active subagents'**
+  String get chatSubagentsNoActive;
+
+  /// No description provided for @chatSubagentStatusRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Running'**
+  String get chatSubagentStatusRunning;
+
+  /// No description provided for @chatSubagentStatusQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Qued'**
+  String get chatSubagentStatusQueued;
+
+  /// No description provided for @chatSubagentStatusIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for message'**
+  String get chatSubagentStatusIdle;
+
+  /// No description provided for @chatSubagentStatusCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get chatSubagentStatusCompleted;
+
+  /// No description provided for @chatSubagentStatusFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get chatSubagentStatusFailed;
+
+  /// No description provided for @chatSubagentStatusAborted.
+  ///
+  /// In en, this message translates to:
+  /// **'Aborted'**
+  String get chatSubagentStatusAborted;
+
   /// Onboarding header step 1 label
   ///
   /// In en, this message translates to:

@@ -1,6 +1,8 @@
 /// Web search providers for the `web_search` tool, ported from oh-my-pi
 /// `packages/coding-agent/src/web/search/providers/`:
 ///
+/// - [PerplexitySearchProvider] — Perplexity Search through the AIIN proxy,
+///   behind `AIIN_API_KEY` (first in `auto` when configured).
 /// - [DuckDuckGoSearchProvider] — keyless, scrapes DDG's no-JS HTML frontend
 ///   (`duckduckgo.ts`). omp tried the Instant Answer API first and dropped
 ///   it: it only answers Wikipedia/Wolfram-Alpha-style topics and returns
@@ -96,9 +98,12 @@ bool isWebSearchProviderAvailable(
   return secrets[keyName]?.isNotEmpty ?? false;
 }
 
-/// The default provider set in chain order: keyless DuckDuckGo first, then
-/// the keyed providers (filtered by key availability when the chain runs).
+/// The default provider set in chain order: AIIN-hosted Perplexity first
+/// when its key is configured (an explicit owner choice to prefer the paid
+/// service), then keyless DuckDuckGo and the other keyed providers. Keyed
+/// providers are filtered by key availability when the chain runs.
 final defaultWebSearchProviders = <WebSearchProvider>[
+  const PerplexitySearchProvider(),
   const DuckDuckGoSearchProvider(),
   const BraveSearchProvider(),
   const TavilySearchProvider(),
@@ -133,6 +138,102 @@ Future<http.Response> _send(
       provider.id,
       '${provider.label} request failed: ${error.message}',
     );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Perplexity Search through AIIN (AIIN_API_KEY)
+// ---------------------------------------------------------------------------
+
+/// Default AIIN-hosted Perplexity Search proxy endpoint.
+const perplexitySearchUrl = 'https://api.aiin.by/v1/search/perplexity';
+
+/// Environment/secrets-map entry that overrides [perplexitySearchUrl].
+const perplexitySearchUrlKey = 'PERPLEXITY_SEARCH_URL';
+
+/// Perplexity Search via the AIIN proxy, keyed by `AIIN_API_KEY`.
+///
+/// The proxy holds the upstream Perplexity credential; clients send the same
+/// AIIN user API key to [endpoint] that they use for AIIN LLM calls.
+final class PerplexitySearchProvider implements WebSearchProvider {
+  /// Creates a provider, optionally with an explicit proxy endpoint.
+  const PerplexitySearchProvider({this.proxyUrl = perplexitySearchUrl});
+
+  /// Effective proxy URL. Chain resolution applies `PERPLEXITY_SEARCH_URL`.
+  final String proxyUrl;
+
+  @override
+  String get id => 'perplexity';
+
+  @override
+  String get label => 'Perplexity (AIIN)';
+
+  @override
+  String get apiKeyName => 'AIIN_API_KEY';
+
+  @override
+  Uri get endpoint => Uri.parse(proxyUrl);
+
+  @override
+  Future<WebSearchResponse> search(WebSearchRequest request) async {
+    final apiKey = request.secrets[apiKeyName];
+    if (apiKey == null || apiKey.isEmpty) {
+      throw WebSearchException(id, 'AIIN_API_KEY not found in secrets');
+    }
+
+    final response = await _send(
+      this,
+      request,
+      () => request.client.post(
+        endpoint,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $apiKey',
+        },
+        body: jsonEncode({
+          'query': request.query,
+          'max_results': request.count,
+        }),
+      ),
+    );
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      // A misbehaving proxy might echo the client credential. Keep details
+      // useful but bounded, and never propagate that credential in an error.
+      final detail = _truncateErrorBody(
+        response.body.replaceAll(apiKey, '[redacted]'),
+      );
+      throw WebSearchException(
+        id,
+        'Perplexity proxy error (${response.statusCode}): $detail',
+        response.statusCode,
+      );
+    }
+
+    try {
+      final Object? data = jsonDecode(response.body);
+      if (data is! Map || data['results'] is! List) {
+        throw WebSearchException(
+          id,
+          'Perplexity proxy returned a malformed response',
+        );
+      }
+      final sources = _mapJsonResults(data['results'], request.count, (item) {
+        final snippet = item['snippet'];
+        return snippet is String && snippet.trim().isNotEmpty
+            ? snippet.trim()
+            : null;
+      });
+      return WebSearchResponse(provider: id, sources: sources);
+    } on FormatException {
+      throw WebSearchException(id, 'Perplexity proxy returned malformed JSON');
+    } on TypeError {
+      throw WebSearchException(
+        id,
+        'Perplexity proxy returned malformed results',
+      );
+    }
   }
 }
 
@@ -207,8 +308,8 @@ final class DuckDuckGoSearchProvider implements WebSearchProvider {
       throw const WebSearchException(
         'duckduckgo',
         'DuckDuckGo blocked the request with a bot-detection challenge. '
-            'Configure a keyed provider (BRAVE_API_KEY, TAVILY_API_KEY) for '
-            'reliable web search.',
+            'Configure a keyed provider (AIIN_API_KEY, BRAVE_API_KEY, '
+            'TAVILY_API_KEY) for reliable web search.',
         429,
       );
     }

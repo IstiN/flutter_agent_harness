@@ -185,12 +185,13 @@ AssistantMessageEventStream streamGoogle(
         );
 
         http.Request buildRequest(Map<String, dynamic> params) =>
-            http.Request(
+            newProviderRequest(
                 'POST',
                 Uri.parse(
                   '${model.baseUrl}/models/${model.id}'
                   ':streamGenerateContent?alt=sse',
                 ),
+                cancelToken: cancelToken,
               )
               ..headers.addAll(_buildHeaders(model, options, apiKey))
               ..body = jsonEncode(params);

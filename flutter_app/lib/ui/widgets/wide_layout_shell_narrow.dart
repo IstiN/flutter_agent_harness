@@ -48,6 +48,32 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
     await openCollapsedChatEntry(entry);
   }
 
+  /// Opens a subagent's chat from its id (a `task*` tool tile's jump chip):
+  /// resolves the projected subagent row by its title (= the subagent id)
+  /// or session id, re-listing once when the row is not projected yet, and
+  /// runs the same open flow the picker rows use.
+  Future<void> openSubagentById(String id) async {
+    final wanted = id.trim();
+    if (wanted.isEmpty) return;
+    ChatListEntry? resolve() {
+      for (final entry in chatController.localEntries) {
+        if (!entry.isSubagent) continue;
+        if (entry.title.trim() == wanted || entry.id.value == wanted) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    var entry = resolve();
+    if (entry == null) {
+      await chatController.load();
+      entry = resolve();
+    }
+    if (entry == null) return;
+    await openLocalEntry(entry);
+  }
+
   /// Internal: shared across the wide_layout_shell facade files.
   Future<void> openCollapsedChatEntry(ChatListEntry entry) async {
     await openChatEntry(entry);

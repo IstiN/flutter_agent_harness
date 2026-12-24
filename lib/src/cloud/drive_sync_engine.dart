@@ -142,15 +142,31 @@ final class DriveSyncEngine {
         break;
       }
     }
-    final operation = _newOperation(
-      scope: scope,
-      path: path,
-      bytes: bytes,
-      baseRevision: previous?.remoteRevision,
-      localRevision: revision,
-      authGeneration: identity.authGeneration,
-      operationId: coalesceAt >= 0 ? pending[coalesceAt].operationId : null,
-    );
+    final appendOffset = _appendSuffixOffset(path, bytes, previous);
+    final operation = appendOffset == null
+        ? _newOperation(
+            scope: scope,
+            path: path,
+            bytes: bytes,
+            baseRevision: previous?.remoteRevision,
+            localRevision: revision,
+            authGeneration: identity.authGeneration,
+            operationId: coalesceAt >= 0
+                ? pending[coalesceAt].operationId
+                : null,
+          )
+        : _newAppendOperation(
+            scope: scope,
+            path: path,
+            fullBytes: bytes,
+            suffixOffset: appendOffset,
+            baseRevision: previous?.remoteRevision,
+            localRevision: revision,
+            authGeneration: identity.authGeneration,
+            operationId: coalesceAt >= 0
+                ? pending[coalesceAt].operationId
+                : null,
+          );
     if (coalesceAt >= 0) {
       pending[coalesceAt] = operation;
     } else {
@@ -422,7 +438,11 @@ final class DriveSyncEngine {
         path: operation.path,
         revision: operation.baseRevision,
         sha256: operation.sha256,
-        size: operation.bytes.length,
+        // A suffix operation stores only the tail — the remote size is the
+        // full file's (the remote already holds the identical full content).
+        size:
+            file?.remoteSize ??
+            (operation.appendOffset ?? 0) + operation.bytes.length,
         modifiedAt: now(),
       ),
       resolution: 'identical content already on Drive',
@@ -494,6 +514,13 @@ final class DriveSyncEngine {
     );
   }
 
+  static bool _isSessionLog(DrivePath path) {
+    final segments = path.segments;
+    return segments.length >= 2 &&
+        segments[segments.length - 2] == 'sessions' &&
+        segments.last.endsWith('.jsonl');
+  }
+
   Future<DriveResult<RemoteDriveItem>> _uploadPendingFile({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -501,42 +528,160 @@ final class DriveSyncEngine {
     required DriveFileState? file,
     required String? baseRevision,
   }) async {
-    DriveResult<RemoteDriveItem>? appended;
     final appendProvider = provider is DriveAppendProvider
         ? provider as DriveAppendProvider
         : null;
-    final remoteSize = file?.remoteSize;
-    final remoteSha = file?.remoteSha256;
     final parsedBase = _driveRevisionNumber(baseRevision);
-    if (appendProvider != null &&
-        parsedBase != null &&
-        remoteSize != null &&
-        remoteSize > 0 &&
-        remoteSha != null &&
-        operation.bytes.length > remoteSize &&
-        cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) ==
-            remoteSha) {
-      appended = await appendProvider.append(
-        DriveAppendRequest(
-          scope: scope,
-          path: operation.path,
-          bytes: Uint8List.sublistView(operation.bytes, remoteSize),
-          baseRevision: parsedBase,
-          authGeneration: identity.authGeneration,
+    // Suffix operation (captured append-only session log): the payload is
+    // ONLY the appended tail, verified against the remote base at capture
+    // time — send it straight through the append API, never the whole file.
+    if (operation.appendOffset != null) {
+      return _uploadSuffixOperation(
+        scope: scope,
+        identity: identity,
+        operation: operation,
+        baseRevision: baseRevision,
+        parsedBase: parsedBase,
+        appendProvider: appendProvider,
+      );
+    }
+    if (_isShorterSessionLog(operation, file)) {
+      return DriveResult.failure(
+        const DriveProviderException(
+          DriveErrorKind.preconditionFailed,
+          'local session log is shorter than the remote revision',
         ),
       );
     }
+    final appended = await _appendTailIfPossible(
+      scope: scope,
+      identity: identity,
+      operation: operation,
+      file: file,
+      parsedBase: parsedBase,
+      appendProvider: appendProvider,
+    );
     // A failed append (older extension without the method, file moved,
     // transient error) must never block the whole-file upload fallback —
     // otherwise the outbox retries the same stale append forever.
     if (appended != null && appended.isOk) return appended;
-    return provider.upload(
-      DriveUploadRequest(
+    return _uploadWholeOperation(
+      scope: scope,
+      identity: identity,
+      operation: operation,
+      bytes: operation.bytes,
+      baseRevision: baseRevision,
+    );
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _uploadSuffixOperation({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required String? baseRevision,
+    required int? parsedBase,
+    required DriveAppendProvider? appendProvider,
+  }) async {
+    if (appendProvider != null && parsedBase != null) {
+      final appended = await appendProvider.append(
+        DriveAppendRequest(
+          scope: scope,
+          path: operation.path,
+          bytes: operation.bytes,
+          baseRevision: parsedBase,
+          authGeneration: identity.authGeneration,
+        ),
+      );
+      if (appended.isOk) return appended;
+    }
+    // Fallback: the full local content is still on disk (same sha) —
+    // upload it whole so an append-less provider or a lost append still
+    // converges.
+    final full = await _localFullBytesFor(operation);
+    if (full != null) {
+      return _uploadWholeOperation(
+        scope: scope,
+        identity: identity,
+        operation: operation,
+        bytes: full,
+        baseRevision: baseRevision,
+      );
+    }
+    return DriveResult.failure(
+      const DriveProviderException(
+        DriveErrorKind.preconditionFailed,
+        'append-only pending operation — local bytes no longer match',
+      ),
+    );
+  }
+
+  Future<DriveResult<RemoteDriveItem>> _uploadWholeOperation({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required Uint8List bytes,
+    required String? baseRevision,
+  }) => provider.upload(
+    DriveUploadRequest(
+      scope: scope,
+      path: operation.path,
+      bytes: bytes,
+      operationId: operation.operationId,
+      baseRevision: baseRevision,
+      authGeneration: identity.authGeneration,
+    ),
+  );
+
+  static bool _isShorterSessionLog(
+    DriveOperationRecord operation,
+    DriveFileState? file,
+  ) {
+    if (!_isSessionLog(operation.path)) return false;
+    final remoteSize = file?.remoteSize;
+    final remoteSha = file?.remoteSha256;
+    if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
+      return false;
+    }
+    return operation.bytes.length < remoteSize &&
+        cryptoSha256(operation.bytes) != remoteSha;
+  }
+
+  static bool _canAppendTail(
+    DriveAppendProvider? appendProvider,
+    int? parsedBase,
+    int? remoteSize,
+    String? remoteSha,
+  ) =>
+      appendProvider != null &&
+      parsedBase != null &&
+      remoteSize != null &&
+      remoteSize > 0 &&
+      remoteSha != null;
+
+  Future<DriveResult<RemoteDriveItem>?> _appendTailIfPossible({
+    required DriveMountScope scope,
+    required CloudIdentity identity,
+    required DriveOperationRecord operation,
+    required DriveFileState? file,
+    required int? parsedBase,
+    required DriveAppendProvider? appendProvider,
+  }) async {
+    final remoteSize = file?.remoteSize;
+    final remoteSha = file?.remoteSha256;
+    if (!_canAppendTail(appendProvider, parsedBase, remoteSize, remoteSha)) {
+      return null;
+    }
+    if (operation.bytes.length <= remoteSize!) return null;
+    if (cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) !=
+        remoteSha) {
+      return null;
+    }
+    return appendProvider!.append(
+      DriveAppendRequest(
         scope: scope,
         path: operation.path,
-        bytes: operation.bytes,
-        operationId: operation.operationId,
-        baseRevision: baseRevision,
+        bytes: Uint8List.sublistView(operation.bytes, remoteSize),
+        baseRevision: parsedBase!,
         authGeneration: identity.authGeneration,
       ),
     );
@@ -987,6 +1132,10 @@ final class DriveSyncEngine {
       if (operation.path.absolute == path.absolute) pending = operation;
     }
     if (pending == null || pending.delete) return null;
+    // A suffix operation carries only the appended tail: writing it back
+    // as the file would truncate the session. The full local bytes are the
+    // truth for repair, and the head-repair path never needs them.
+    if (pending.appendOffset != null) return null;
     final local = await env.readBinaryFile(path.absolute);
     final bytes = local.valueOrNull;
     if (bytes != null) {
@@ -1438,6 +1587,77 @@ final class DriveSyncEngine {
       snapshot.copyWith(files: files),
       expectedStorageRevision: snapshot.storageRevision,
     );
+  }
+
+  /// Whether [bytes] (the full new local content of [path]) is a pure
+  /// append over the known remote revision: an append-only session log
+  /// whose prefix hashes to the remote sha. Null = a full-content
+  /// operation (the legacy shape).
+  int? _appendSuffixOffset(
+    DrivePath path,
+    Uint8List bytes,
+    DriveFileState? previous,
+  ) {
+    if (provider is! DriveAppendProvider) return null;
+    if (!_isSessionLog(path) || previous == null) return null;
+    final remoteSize = previous.remoteSize;
+    final remoteSha = previous.remoteSha256;
+    if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
+      return null;
+    }
+    if (bytes.length <= remoteSize) return null;
+    if (_driveRevisionNumber(previous.remoteRevision) == null) return null;
+    if (cryptoSha256(Uint8List.sublistView(bytes, 0, remoteSize)) !=
+        remoteSha) {
+      return null;
+    }
+    return remoteSize;
+  }
+
+  /// The suffix operation: `bytes` is ONLY the appended tail while `sha256`
+  /// stays the FULL local content hash.
+  DriveOperationRecord _newAppendOperation({
+    required DriveMountScope scope,
+    required DrivePath path,
+    required Uint8List fullBytes,
+    required int suffixOffset,
+    required String? baseRevision,
+    required int localRevision,
+    required int authGeneration,
+    String? operationId,
+  }) {
+    final id = operationId ?? this.operationId();
+    final request = DriveUploadRequest(
+      scope: scope,
+      path: path,
+      bytes: fullBytes,
+      operationId: id,
+      baseRevision: baseRevision,
+      authGeneration: authGeneration,
+    );
+    final suffix = Uint8List.sublistView(fullBytes, suffixOffset);
+    return DriveOperationRecord(
+      operationId: id,
+      path: path,
+      bytes: suffix,
+      sha256: request.sha256,
+      payloadSha256: cryptoSha256(suffix),
+      appendOffset: suffixOffset,
+      fingerprint: driveOperationFingerprint(request),
+      baseRevision: baseRevision,
+      localRevision: localRevision,
+      authGeneration: authGeneration,
+      createdAt: now(),
+    );
+  }
+
+  /// The full local bytes behind a suffix operation, re-read from the
+  /// sandbox and verified against the operation's full-content hash.
+  Future<Uint8List?> _localFullBytesFor(DriveOperationRecord operation) async {
+    final local = await env.readBinaryFile(operation.path.absolute);
+    final bytes = local.valueOrNull;
+    if (bytes == null || cryptoSha256(bytes) != operation.sha256) return null;
+    return bytes;
   }
 
   DriveOperationRecord _newOperation({

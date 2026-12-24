@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -72,6 +71,14 @@ final class FaSpeechPlayback {
   static var _playing = false;
   static var _playStarted = false;
 
+  /// Identity of the utterance currently playing: a new play/stop mints a
+  /// fresh token so an in-flight chunk pipeline stops pulling the stream.
+  static Object? _playToken;
+
+  /// Completed by `onPlayerComplete` (or by a cancel) for the chunk that is
+  /// playing right now; null for a single-shot [playBytes] utterance.
+  static Completer<void>? _chunkDone;
+
   static void _completePlayback() {
     _playStarted = false;
     final done = _playDone;
@@ -79,8 +86,26 @@ final class FaSpeechPlayback {
     if (done != null && !done.isCompleted) done.complete();
   }
 
+  /// Cancels an in-flight chunk pipeline (wakes its wait for completion so
+  /// the loop exits on the token check), and releases any voice
+  /// [playBytesAndWait] waiter so a replacing utterance cannot park it.
+  static void _cancelPipeline() {
+    _playToken = null;
+    _playing = false;
+    final done = _chunkDone;
+    _chunkDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+    _completePlayback();
+  }
+
   static void _ensureListener() {
     _completeSub ??= _player.onPlayerComplete.listen((_) {
+      final done = _chunkDone;
+      if (done != null) {
+        _chunkDone = null;
+        if (!done.isCompleted) done.complete();
+        return;
+      }
       _playing = false;
       _completePlayback();
       activeOwner.value = null;
@@ -103,9 +128,8 @@ final class FaSpeechPlayback {
   /// Stops any current speech and plays [bytes] for [owner].
   static Future<void> playBytes(Uint8List bytes, {Object? owner}) async {
     _ensureListener();
-    _completePlayback();
-    if (_playing) await _player.stop();
-    _playing = true;
+    _cancelPipeline();
+    await _player.stop();
     activeOwner.value = owner;
     try {
       await _player.setSource(
@@ -118,9 +142,92 @@ final class FaSpeechPlayback {
         // Best effort — some backends reject rate changes.
       }
     } on Object {
-      _playing = false;
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
+    }
+  }
+
+  /// Plays a stream of audio chunks in order for [owner]: the first chunk
+  /// starts as soon as it arrives (the caller's busy state covers that
+  /// wait), and the remaining chunks are pulled lazily while the previous
+  /// one is playing. Returns after playback of the first chunk starts.
+  static Future<void> playStream(
+    Stream<Uint8List> chunks, {
+    Object? owner,
+  }) async {
+    _ensureListener();
+    _cancelPipeline();
+    await _player.stop();
+    final token = Object();
+    _playToken = token;
+    activeOwner.value = owner;
+    final iterator = StreamIterator<Uint8List>(chunks);
+    final hasFirst = await iterator.moveNext();
+    if (!identical(_playToken, token)) {
+      await iterator.cancel();
+      return;
+    }
+    if (!hasFirst) {
+      if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      await iterator.cancel();
+      return;
+    }
+    final done = Completer<void>();
+    _chunkDone = done;
+    try {
+      await _player.setSource(
+        BytesSource(
+          iterator.current,
+          mimeType: faSpeechMimeType(iterator.current),
+        ),
+      );
+      await _player.resume();
+    } on Object {
+      _cancelPipeline();
+      await iterator.cancel();
+      if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      rethrow;
+    }
+    unawaited(_playRest(iterator, token, owner, done));
+  }
+
+  static Future<void> _playRest(
+    StreamIterator<Uint8List> iterator,
+    Object token,
+    Object? owner,
+    Completer<void> firstDone,
+  ) async {
+    try {
+      var done = firstDone;
+      while (identical(_playToken, token)) {
+        await done.future;
+        if (!identical(_playToken, token)) break;
+        final hasNext = await iterator.moveNext();
+        if (!identical(_playToken, token)) break;
+        if (!hasNext) {
+          _playToken = null;
+          if (identical(activeOwner.value, owner)) activeOwner.value = null;
+          break;
+        }
+        done = Completer<void>();
+        _chunkDone = done;
+        await _player.setSource(
+          BytesSource(
+            iterator.current,
+            mimeType: faSpeechMimeType(iterator.current),
+          ),
+        );
+        await _player.resume();
+      }
+    } on Object {
+      // Mid-stream playback/synthesis failure: reset the state silently; the
+      // message action falls back to the idle speaker icon.
+      if (identical(_playToken, token)) {
+        _playToken = null;
+        if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      }
+    } finally {
+      await iterator.cancel();
     }
   }
 
@@ -134,11 +241,12 @@ final class FaSpeechPlayback {
     double speed = 1.0,
   }) async {
     _ensureListener();
-    _completePlayback();
+    final wasPlaying = _playing;
+    _cancelPipeline();
     // The previous chunk normally ended naturally: skip the costly stop()
     // round-trip so consecutive voice chunks butt up against each other.
     // Only an actually playing owner is interrupted (barge-in/new source).
-    if (_playing) await _player.stop();
+    if (wasPlaying) await _player.stop();
     _playing = true;
     _playStarted = false;
     final done = Completer<void>();
@@ -187,9 +295,8 @@ final class FaSpeechPlayback {
   /// Stops the current speech utterance (no-op when idle) and clears the
   /// active owner so the speaker icon returns to idle.
   static Future<void> stop() async {
-    _playing = false;
+    _cancelPipeline();
     await _player.stop();
-    _completePlayback();
     activeOwner.value = null;
   }
 }

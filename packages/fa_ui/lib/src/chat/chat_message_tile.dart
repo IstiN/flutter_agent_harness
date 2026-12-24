@@ -3,6 +3,7 @@ import 'dart:async';
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -742,6 +743,7 @@ class ChatMessageTile extends StatelessWidget {
     // speak/generate_music (and any non-read tool result mentioning a
     // media path) get an inline audio/video player under the tile.
     final toolMedia = _toolMedia(toolName, content, isError);
+    final subagentIds = _taskSubagentIds(toolName, content);
     return Container(
       margin: _tileMargin,
       padding: const EdgeInsets.all(12),
@@ -769,6 +771,8 @@ class ChatMessageTile extends StatelessWidget {
                       ? toolMedia!.path
                       : null),
             ),
+          if (subagentIds.isNotEmpty && FaChatHost.subagentOpener != null)
+            _subagentJumpRow(context, palette, subagentIds),
           _toolTileBody(context, palette, toolName, content, isError),
           ..._toolTileMedia(
             context,
@@ -1092,6 +1096,16 @@ class _HoverMessageActionsState extends State<_HoverMessageActions> {
     if (speech == null || _busy) return;
     setState(() => _busy = true);
     try {
+      final streaming = speech is FaChatStreamingSpeech ? speech : null;
+      if (streaming != null) {
+        // Streaming backend: the first chunk starts playing as soon as it
+        // is synthesized; the rest stream in while it plays.
+        await FaChatHost.playSpeechStream(
+          streaming.synthesizeChunks(widget.speakText),
+          owner: this,
+        );
+        return;
+      }
       final bytes = await speech.synthesize(widget.speakText);
       if (!mounted) return;
       await FaChatHost.playSpeech(bytes, owner: this);
@@ -1439,6 +1453,126 @@ String? _generatedAudioPath(String toolName, String content) {
     return (kind: SandboxMediaKind.video, path: videoPath);
   }
   return null;
+}
+
+/// The subagent ids a `task*` tool result names: the batch headings
+/// (`## mini-hi (task) — completed`), `agent://<id>` artifact pointers,
+/// the `id: <id>` status line, and `child "<id>"` / `subagent "<id>"`
+/// follow-up messages. Non-task tools return const [].
+List<String> _taskSubagentIds(String? toolName, String content) {
+  if (toolName == null || !_taskSubagentToolNames.contains(toolName)) {
+    return const [];
+  }
+  final ids = <String>[];
+  void add(String raw) {
+    final id = raw.trim();
+    if (id.isEmpty || id.length > 64) return;
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$').hasMatch(id)) return;
+    if (!ids.contains(id)) ids.add(id);
+  }
+
+  for (final m in RegExp(
+    r'agent://([A-Za-z0-9][A-Za-z0-9._-]*)',
+  ).allMatches(content)) {
+    add(m.group(1)!);
+  }
+  for (final m in RegExp(
+    r'^##\s+(.+?)\s+\([a-z][a-z-]*\)\s+—',
+    multiLine: true,
+  ).allMatches(content)) {
+    add(m.group(1)!);
+  }
+  for (final m in RegExp(
+    r'^id:\s*(.+?)\s*$',
+    multiLine: true,
+  ).allMatches(content)) {
+    add(m.group(1)!);
+  }
+  for (final m in RegExp(
+    r'(?:child|subagent)\s+"([^"]+)"',
+  ).allMatches(content)) {
+    add(m.group(1)!);
+  }
+  return ids;
+}
+
+const _taskSubagentToolNames = <String>{
+  'task',
+  'task_status',
+  'task_send',
+  'task_resume',
+  'task_cancel',
+  'task_list',
+};
+
+/// The jump chips under a task tool tile header: one per subagent the
+/// result names, tapping opens that subagent's chat.
+Widget _subagentJumpRow(
+  BuildContext context,
+  FahColors palette,
+  List<String> ids,
+) {
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final id in ids) _SubagentJumpChip(id: id, palette: palette),
+      ],
+    ),
+  );
+}
+
+/// One clickable «open this subagent's chat» chip on a task tool tile.
+class _SubagentJumpChip extends StatelessWidget {
+  const _SubagentJumpChip({required this.id, required this.palette});
+
+  final String id;
+  final FahColors palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = FaChatStrings.of(context);
+    final accent = palette.indigo;
+    return Tooltip(
+      message: strings.chatOpenSubagentTooltip(id),
+      child: Material(
+        color: palette.panel,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(color: palette.borderBright),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('chatOpenSubagent-$id'),
+          onTap: () => unawaited(
+            FaChatHost.subagentOpener?.call(context, id) ?? Future.value(),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.account_tree_outlined, size: 13, color: accent),
+                const SizedBox(width: 5),
+                Text(
+                  id,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.text,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.arrow_forward, size: 13, color: accent),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Converts a tool name to a prototype-style display string:

@@ -1,6 +1,5 @@
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
-import 'package:flutter_agent_harness/src/task/child_session_io.dart';
 
 /// Issue #488 AC2: a parent restart must not orphan its children.
 ///

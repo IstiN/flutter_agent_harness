@@ -18,7 +18,6 @@ import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/prompts/prompts.g.dart';
-import 'package:flutter_agent_harness/src/task/child_session_io.dart';
 import 'package:test/test.dart';
 
 /// The catalog window the "endpoint" advertises (the fictitious one).

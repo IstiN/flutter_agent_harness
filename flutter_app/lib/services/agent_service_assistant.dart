@@ -158,6 +158,13 @@ extension AgentServiceAssistant on AgentService {
         ),
       );
     } else if (message.stopReason == StopReason.aborted) {
+      if (steeringAbortPending) {
+        // Issue #1923: the loop itself cancelled an unproductive attempt to
+        // deliver pending steering — the run resubmits, so this is not a
+        // failure and shows no aborted error.
+        steeringAbortPending = false;
+        return;
+      }
       final raw = message.errorMessage;
       error = (raw == null || raw.toLowerCase().contains('abort'))
           ? processL10n().errorRequestAborted

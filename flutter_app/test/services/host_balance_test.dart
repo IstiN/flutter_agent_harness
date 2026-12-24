@@ -95,6 +95,22 @@ void main() {
       controller.dispose();
     });
 
+    test('skips the request when no adopted session is authorized', () async {
+      var calls = 0;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        client: MockClient((request) async {
+          calls++;
+          return http.Response('{"balance_byn":"1.25"}', 200);
+        }),
+      );
+      await controller.refresh();
+      expect(calls, 0);
+      expect(controller.amountByn, isNull);
+      expect(controller.error, isNull);
+      controller.dispose();
+    });
+
     test('transport failure is contained', () async {
       final controller = HostBalanceController(
         endpointOverride: endpoint,
