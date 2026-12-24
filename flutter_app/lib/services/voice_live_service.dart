@@ -808,12 +808,14 @@ class VoiceLiveService extends ChangeNotifier {
   Future<void> _ensureVad() async {
     if (_vadInitStarted) return;
     _vadInitStarted = true;
-    final hasNativeAec =
+    final hasNativeAudio =
         defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.iOS;
-    if (_vadScorerOverride == null && !hasNativeAec) {
-      // Native AEC is wired for macOS/iOS; other platforms keep the text
-      // echo fallback until their AEC capture lands.
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.windows;
+    if (_vadScorerOverride == null && !hasNativeAudio) {
+      // Native capture is wired for macOS/iOS/Android/Windows; other
+      // platforms keep the text echo fallback until their capture lands.
       _vadActive = false;
       return;
     }

@@ -1110,3 +1110,20 @@ issue: 2813
 - fix(ci): bump the repo Flutter pin to latest 3.50.4 across workflows and
   guard tests/docs (local + CI SDK synced to Flutter 3.50.4 / Dart 3.14.4);
   refresh iOS pods lock (GoogleUtilities/GoogleDataTransport patches).
+
+- feat(voice): **AEC + Silero VAD on Android and Windows** — Android `fah/mic`
+  (`MicChannel.kt`) now captures PCM16 16 kHz WAV with `AudioRecord`
+  `VOICE_COMMUNICATION` + `AcousticEchoCanceler`/`NoiseSuppressor`, sets
+  `MODE_IN_COMMUNICATION`/speakerphone during a take, requests
+  `RECORD_AUDIO` at runtime and streams live bytes for the Dart PCM tap;
+  `RECORD_AUDIO`/`MODIFY_AUDIO_SETTINGS` are declared in the manifest.
+  Windows `voice_audio_channels.cpp` adds `fah/mic` (WinMM `waveIn`, PCM16
+  16 kHz WAV, level/path/auto-stop, UTF-8 path) and `fah/stream_audio`
+  (per-stream `waveOut` PCM16 player with queue, volume, speed resampling,
+  pause/resume/stop and drain), wired into `FlutterWindow`. Voice live
+  now enables Silero VAD on macOS/iOS/Android/Windows; Android/Windows
+  native ONNX Runtime comes from `onnxruntime_v2`.
+- fix(ui): localize the voice call panel copy (`context.l10n`, en+ru arb),
+  route its controls through `FaButton`/`FaIcon`/`FaSemanticIcon`, and
+  refresh the two voice-panel goldens (clears the l10n and styleguide
+  ratchets).

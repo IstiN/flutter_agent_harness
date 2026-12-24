@@ -11,9 +11,14 @@ import 'package:flutter/services.dart';
 import 'package:fa/services/asr_service.dart';
 
 /// Whether the current platform has a native microphone backend: the
-/// `fah/mic` channel is wired up on macOS and iOS only (see
-/// `MainFlutterWindow.swift` / `AppDelegate.swift`).
-bool get asrPlatformSupported => Platform.isMacOS || Platform.isIOS;
+/// `fah/mic` channel is wired up on macOS/iOS/Android/Windows (see
+/// `MainFlutterWindow.swift`, `AppDelegate.swift`, `MicChannel.kt`,
+/// `voice_audio_channels.cpp`).
+bool get asrPlatformSupported =>
+    Platform.isMacOS ||
+    Platform.isIOS ||
+    Platform.isAndroid ||
+    Platform.isWindows;
 
 /// Creates the method-channel-backed [AsrApi] (IO platforms).
 AsrApi createAsrService() => const MethodChannelAsrApi();
