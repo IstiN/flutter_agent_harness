@@ -21,8 +21,8 @@ typedef VoiceSlotSettingsOpener =
 typedef VoiceModelsSettingsOpener = Future<void> Function(AgentService service);
 
 /// The Voice Chat panel's content: a call roster of voice agents (one per
-/// main session) and the selected agent's Teams/Zoom-style call stage with
-/// its own controls and per-session settings popover.
+/// main session) and the shared call stage + shared microphone/transcript
+/// controls. There is no selected agent — the call is group-wide.
 class VoiceChatPanelView extends StatelessWidget {
   /// Creates the view.
   const VoiceChatPanelView({
@@ -59,7 +59,10 @@ class VoiceChatPanelView extends StatelessWidget {
         if (agents.isEmpty) {
           return _VoiceEmptyState(onStartActiveVoice: onStartActiveVoice);
         }
-        final selected = hub.selected ?? agents.first;
+        final anchor = agents.firstWhere(
+          (agent) => agent.service.isActive,
+          orElse: () => agents.first,
+        );
         return LayoutBuilder(
           builder: (context, constraints) {
             final columns = agents.length == 1
@@ -70,10 +73,10 @@ class VoiceChatPanelView extends StatelessWidget {
                 ? 2
                 : 1;
             final stage = _VoiceAgentStage(
-              key: ValueKey('voice-stage-${selected.sessionId}'),
-              entry: selected,
+              key: const ValueKey('voice-stage'),
+              entry: anchor,
               hub: hub,
-              onStartGroupCall: agents.length > 1 ? hub.startGroupCall : null,
+              onStartGroupCall: hub.startGroupCall,
               onOpenSlotSettings: onOpenSlotSettings,
               onOpenModelsSettings: onOpenModelsSettings,
             );
@@ -147,8 +150,6 @@ class VoiceChatPanelView extends StatelessWidget {
                           final agent = agents[index];
                           return _VoiceAgentCard(
                             entry: agent,
-                            selected: agent.sessionId == selected.sessionId,
-                            onTap: () => hub.select(agent.sessionId),
                             onSettings: () => unawaited(
                               _showVoiceSettingsDialog(
                                 context,
@@ -264,17 +265,9 @@ String _agentStatus(VoiceAgentEntry entry) {
 }
 
 class _VoiceAgentCard extends StatelessWidget {
-  const _VoiceAgentCard({
-    required this.entry,
-    required this.selected,
-    required this.onTap,
-    this.onSettings,
-    this.onRemove,
-  });
+  const _VoiceAgentCard({required this.entry, this.onSettings, this.onRemove});
 
   final VoiceAgentEntry entry;
-  final bool selected;
-  final VoidCallback onTap;
   final VoidCallback? onSettings;
   final VoidCallback? onRemove;
 
@@ -286,214 +279,199 @@ class _VoiceAgentCard extends StatelessWidget {
     final runningTool = service.toolActivities
         .where((activity) => activity.running)
         .firstOrNull;
-    final titleColor = selected ? scheme.onPrimaryContainer : scheme.onSurface;
-    final mutedColor = selected
-        ? scheme.onPrimaryContainer.withValues(alpha: 0.8)
-        : scheme.onSurfaceVariant;
+    final titleColor = scheme.onSurface;
+    final mutedColor = scheme.onSurfaceVariant;
     return Material(
-      color: selected
-          ? scheme.primaryContainer.withValues(alpha: 0.58)
-          : scheme.surfaceContainerHighest.withValues(alpha: 0.48),
+      key: ValueKey('voice-agent-${entry.sessionId}'),
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.48),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: selected ? scheme.primary : scheme.outlineVariant,
-          width: selected ? 1.5 : 1,
-        ),
+        side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: ValueKey('voice-agent-${entry.sessionId}'),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _AgentAvatar(active: service.isActive, selected: selected),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          entry.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: titleColor,
-                            fontWeight: FontWeight.w600,
-                          ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _AgentAvatar(active: service.isActive),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: titleColor,
+                          fontWeight: FontWeight.w600,
                         ),
-                        Row(
-                          children: [
-                            if (entry.folder.isNotEmpty &&
-                                entry.folder != entry.title) ...[
-                              Icon(
-                                Icons.folder_outlined,
-                                size: 12,
-                                color: mutedColor,
-                              ),
-                              const SizedBox(width: 3),
-                              Flexible(
-                                child: Text(
-                                  entry.folder,
-                                  key: ValueKey(
-                                    'voice-agent-folder-${entry.sessionId}',
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: mutedColor,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '·',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: mutedColor,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                            ],
+                      ),
+                      Row(
+                        children: [
+                          if (entry.folder.isNotEmpty &&
+                              entry.folder != entry.title) ...[
+                            Icon(
+                              Icons.folder_outlined,
+                              size: 12,
+                              color: mutedColor,
+                            ),
+                            const SizedBox(width: 3),
                             Flexible(
                               child: Text(
-                                _agentStatus(entry),
+                                entry.folder,
                                 key: ValueKey(
-                                  'voice-agent-status-${entry.sessionId}',
+                                  'voice-agent-folder-${entry.sessionId}',
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: selected
-                                      ? scheme.onPrimaryContainer
-                                      : service.isActive
-                                      ? scheme.primary
-                                      : scheme.onSurfaceVariant,
-                                  fontWeight: service.isActive
-                                      ? FontWeight.w600
-                                      : null,
+                                  color: mutedColor,
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '·',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: mutedColor,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
                           ],
-                        ),
-                      ],
-                    ),
+                          Flexible(
+                            child: Text(
+                              _agentStatus(entry),
+                              key: ValueKey(
+                                'voice-agent-status-${entry.sessionId}',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: service.isActive
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: service.isActive
+                                    ? FontWeight.w600
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  if (onRemove != null) ...[
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-remove-${entry.sessionId}'),
-                      tooltip: 'Remove from call',
-                      icon: Icons.close_rounded,
-                      destructive: true,
-                      onPressed: onRemove!,
-                    ),
-                  ],
+                ),
+                if (onRemove != null) ...[
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-remove-${entry.sessionId}'),
+                    tooltip: 'Remove from call',
+                    icon: Icons.close_rounded,
+                    destructive: true,
+                    onPressed: onRemove!,
+                  ),
                 ],
-              ),
-              const Spacer(),
+              ],
+            ),
+            const Spacer(),
+            Row(
+              children: [
+                Expanded(
+                  child: service.isActive
+                      ? SizedBox(
+                          key: ValueKey('voice-agent-wave-${entry.sessionId}'),
+                          height: 24,
+                          child: _AgentWave(
+                            service: service,
+                            color: scheme.primary,
+                          ),
+                        )
+                      : const SizedBox(height: 24),
+                ),
+                if (onSettings != null) ...[
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-settings-${entry.sessionId}'),
+                    tooltip: 'Voice settings',
+                    icon: Icons.tune_rounded,
+                    onPressed: onSettings!,
+                  ),
+                ],
+                if (service.isActive) ...[
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-pause-${entry.sessionId}'),
+                    tooltip: service.playbackPaused
+                        ? 'Resume playback'
+                        : 'Pause playback',
+                    icon: service.playbackPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                    active: service.playbackPaused,
+                    onPressed: () => unawaited(service.togglePlaybackPaused()),
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-stop-${entry.sessionId}'),
+                    tooltip: 'Stop playback',
+                    icon: Icons.stop_rounded,
+                    onPressed: () => unawaited(service.stopPlayback()),
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-mute-${entry.sessionId}'),
+                    tooltip: service.muted ? 'Unmute' : 'Mute',
+                    icon: service.muted
+                        ? Icons.mic_off_rounded
+                        : Icons.mic_rounded,
+                    active: service.muted,
+                    onPressed: service.toggleMute,
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-end-${entry.sessionId}'),
+                    tooltip: 'End call',
+                    icon: Icons.call_end_rounded,
+                    destructive: true,
+                    onPressed: () => unawaited(service.stop()),
+                  ),
+                ] else ...[
+                  const SizedBox(width: 4),
+                  _MiniCallAction(
+                    key: ValueKey('voice-agent-start-${entry.sessionId}'),
+                    tooltip: 'Start call',
+                    icon: Icons.call_rounded,
+                    onPressed: () => unawaited(service.toggle()),
+                  ),
+                ],
+              ],
+            ),
+            if (runningTool != null)
               Row(
                 children: [
+                  Icon(Icons.build_rounded, size: 13, color: scheme.primary),
+                  const SizedBox(width: 4),
                   Expanded(
-                    child: service.isActive
-                        ? SizedBox(
-                            key: ValueKey(
-                              'voice-agent-wave-${entry.sessionId}',
-                            ),
-                            height: 24,
-                            child: _AgentWave(
-                              service: service,
-                              color: scheme.primary,
-                            ),
-                          )
-                        : const SizedBox(height: 24),
-                  ),
-                  if (onSettings != null) ...[
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-settings-${entry.sessionId}'),
-                      tooltip: 'Voice settings',
-                      icon: Icons.tune_rounded,
-                      onPressed: onSettings!,
-                    ),
-                  ],
-                  if (service.isActive) ...[
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-pause-${entry.sessionId}'),
-                      tooltip: service.playbackPaused
-                          ? 'Resume playback'
-                          : 'Pause playback',
-                      icon: service.playbackPaused
-                          ? Icons.play_arrow_rounded
-                          : Icons.pause_rounded,
-                      active: service.playbackPaused,
-                      onPressed: () =>
-                          unawaited(service.togglePlaybackPaused()),
-                    ),
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-stop-${entry.sessionId}'),
-                      tooltip: 'Stop playback',
-                      icon: Icons.stop_rounded,
-                      onPressed: () => unawaited(service.stopPlayback()),
-                    ),
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-mute-${entry.sessionId}'),
-                      tooltip: service.muted ? 'Unmute' : 'Mute',
-                      icon: service.muted
-                          ? Icons.mic_off_rounded
-                          : Icons.mic_rounded,
-                      active: service.muted,
-                      onPressed: service.toggleMute,
-                    ),
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-end-${entry.sessionId}'),
-                      tooltip: 'End call',
-                      icon: Icons.call_end_rounded,
-                      destructive: true,
-                      onPressed: () => unawaited(service.stop()),
-                    ),
-                  ] else ...[
-                    const SizedBox(width: 4),
-                    _MiniCallAction(
-                      key: ValueKey('voice-agent-start-${entry.sessionId}'),
-                      tooltip: 'Start call',
-                      icon: Icons.call_rounded,
-                      onPressed: () => unawaited(service.toggle()),
-                    ),
-                  ],
-                ],
-              ),
-              if (runningTool != null)
-                Row(
-                  children: [
-                    Icon(Icons.build_rounded, size: 13, color: scheme.primary),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        runningTool.name,
-                        key: ValueKey('voice-agent-tool-${entry.sessionId}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    child: Text(
+                      runningTool.name,
+                      key: ValueKey('voice-agent-tool-${entry.sessionId}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
-            ],
-          ),
+                  ),
+                ],
+              ),
+          ],
         ),
       ),
     );
@@ -549,10 +527,9 @@ class _MiniCallAction extends StatelessWidget {
 }
 
 class _AgentAvatar extends StatelessWidget {
-  const _AgentAvatar({required this.active, required this.selected});
+  const _AgentAvatar({required this.active});
 
   final bool active;
-  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -590,13 +567,11 @@ class _VoiceSharedLine {
 class _VoiceSharedTranscript extends StatelessWidget {
   const _VoiceSharedTranscript({
     required this.hub,
-    required this.selected,
     required this.scheme,
     required this.theme,
   });
 
   final VoiceAgentsHub hub;
-  final VoiceAgentEntry selected;
   final ColorScheme scheme;
   final ThemeData theme;
 
@@ -664,11 +639,7 @@ class _VoiceSharedTranscript extends StatelessWidget {
       itemBuilder: (context, index) {
         final lineIndex = lines.length - 1 - index;
         final line = lines[lineIndex];
-        final color = line.isUser
-            ? scheme.onSurfaceVariant
-            : line.sessionId == selected.sessionId
-            ? scheme.primary
-            : scheme.tertiary;
+        final color = line.isUser ? scheme.onSurfaceVariant : scheme.tertiary;
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(
@@ -861,11 +832,6 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
                       final sid = session.sessionId;
                       if (sid != null && widget.onOpenSession != null) {
                         widget.onOpenSession!(sid);
-                      } else {
-                        final agent = widget.hub.agents
-                            .where((a) => a.title == session.agentTitle)
-                            .firstOrNull;
-                        if (agent != null) widget.hub.select(agent.sessionId);
                       }
                     },
                     child: Padding(
@@ -934,6 +900,19 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
     super.initState();
     _agent.mediaModelsStore?.addListener(_onMediaChanged);
     _syncPresets();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceAgentStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entry.sessionId != widget.entry.sessionId ||
+        !identical(oldWidget.entry.agentService, _agent)) {
+      oldWidget.entry.agentService.mediaModelsStore?.removeListener(
+        _onMediaChanged,
+      );
+      _agent.mediaModelsStore?.addListener(_onMediaChanged);
+      _syncPresets();
+    }
   }
 
   @override
@@ -1009,7 +988,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               child: Column(
                 children: [
                   Expanded(child: _buildStage(context, service)),
-                  _buildControls(context, service),
+                  _buildControls(context),
                 ],
               ),
             ),
@@ -1246,7 +1225,6 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
           Expanded(
             child: _VoiceSharedTranscript(
               hub: widget.hub,
-              selected: widget.entry,
               scheme: scheme,
               theme: theme,
             ),
@@ -1256,10 +1234,11 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
     );
   }
 
-  Widget _buildControls(BuildContext context, VoiceLiveService service) {
-    final active = service.isActive;
+  Widget _buildControls(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final anyActive = widget.hub.agents.any((entry) => entry.service.isActive);
+    final anyActive = widget.hub.anyActive;
+    final anyPaused = widget.hub.anyPlaybackPaused;
+    final muted = widget.hub.allActiveMuted;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Column(
@@ -1298,49 +1277,45 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (active) ...[
+              if (anyActive) ...[
                 _CallControl(
-                  key: ValueKey('voice-chat-pause-$_sessionId'),
-                  tooltip: service.playbackPaused
-                      ? 'Resume playback'
-                      : 'Pause playback',
-                  icon: service.playbackPaused
+                  key: const ValueKey('voice-chat-pause'),
+                  tooltip: anyPaused ? 'Resume playback' : 'Pause playback',
+                  icon: anyPaused
                       ? Icons.play_arrow_rounded
                       : Icons.pause_rounded,
-                  active: service.playbackPaused,
-                  onPressed: () => unawaited(service.togglePlaybackPaused()),
+                  active: anyPaused,
+                  onPressed: () => unawaited(widget.hub.togglePauseAll()),
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
-                  key: ValueKey('voice-chat-stop-$_sessionId'),
+                  key: const ValueKey('voice-chat-stop'),
                   tooltip: 'Stop playback',
                   icon: Icons.stop_rounded,
                   active: false,
-                  onPressed: () => unawaited(service.stopPlayback()),
+                  onPressed: () => unawaited(widget.hub.stopPlaybackAll()),
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
-                  key: ValueKey('voice-chat-mute-$_sessionId'),
-                  tooltip: service.muted ? 'Unmute' : 'Mute',
-                  icon: service.muted
-                      ? Icons.mic_off_rounded
-                      : Icons.mic_rounded,
-                  active: service.muted,
-                  onPressed: service.toggleMute,
+                  key: const ValueKey('voice-chat-mute'),
+                  tooltip: muted ? 'Unmute all' : 'Mute all',
+                  icon: muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                  active: muted,
+                  onPressed: widget.hub.toggleMuteAll,
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
-                  key: ValueKey('voice-chat-mic-$_sessionId'),
+                  key: const ValueKey('voice-chat-mic'),
                   tooltip: 'Speak / interrupt',
                   icon: Icons.graphic_eq_rounded,
-                  active: service.isRecording,
-                  onPressed: () => unawaited(service.onMicTap()),
+                  active: widget.hub.userMicActive,
+                  onPressed: () => unawaited(widget.hub.onSharedMicTap()),
                 ),
                 const SizedBox(width: 10),
               ],
-              if (active)
+              if (anyActive)
                 _CallControl(
-                  key: ValueKey('voice-chat-end-$_sessionId'),
+                  key: const ValueKey('voice-chat-end'),
                   tooltip: 'End call',
                   icon: Icons.call_end_rounded,
                   active: false,
@@ -1349,13 +1324,13 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                 )
               else
                 FilledButton.icon(
-                  key: ValueKey('voice-chat-start-$_sessionId'),
+                  key: const ValueKey('voice-chat-start'),
                   onPressed: () {
                     final group = widget.onStartGroupCall;
                     if (group != null) {
                       group();
                     } else {
-                      unawaited(service.toggle());
+                      widget.hub.startGroupCall();
                     }
                   },
                   icon: const Icon(Icons.call_rounded, size: 18),

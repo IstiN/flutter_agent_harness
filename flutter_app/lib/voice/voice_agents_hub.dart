@@ -40,8 +40,9 @@ class VoiceAgentEntry {
 }
 
 /// The shell's voice-agent registry: one entry per main session whose voice
-/// agent exists, the currently selected agent (the Voice Chat panel's
-/// roster navigation) and change notifications for the panel and rail.
+/// agent exists and change notifications for the panel and rail. There is
+/// no selected agent: the call is shared (one microphone fan-out + one
+/// shared transcript), so panel controls act on the whole group.
 ///
 /// Listens to every [VoiceLiveService] so the panel/rail re-render on
 /// listening/speaking/transcript changes without owning or disposing the
@@ -49,22 +50,9 @@ class VoiceAgentEntry {
 class VoiceAgentsHub extends ChangeNotifier {
   final Map<String, VoiceAgentEntry> _entries = {};
   final Map<String, VoidCallback> _serviceListeners = {};
-  String? _selectedSessionId;
 
   /// All known voice agents, in registration order.
   List<VoiceAgentEntry> get agents => List.unmodifiable(_entries.values);
-
-  /// The selected agent (falls back to the first registered agent).
-  VoiceAgentEntry? get selected {
-    final id = _selectedSessionId;
-    final byId = id == null ? null : _entries[id];
-    if (byId != null) return byId;
-    if (_entries.isEmpty) return null;
-    return _entries.values.first;
-  }
-
-  /// Currently selected main-session id, when set.
-  String? get selectedSessionId => _selectedSessionId;
 
   /// The agent entry for [sessionId], when it exists.
   VoiceAgentEntry? entry(String sessionId) => _entries[sessionId];
@@ -102,10 +90,6 @@ class VoiceAgentsHub extends ChangeNotifier {
     void onServiceChanged() => notifyListeners();
     _serviceListeners[sessionId] = onServiceChanged;
     service.addListener(onServiceChanged);
-    if (_selectedSessionId == null ||
-        !_entries.containsKey(_selectedSessionId)) {
-      _selectedSessionId = sessionId;
-    }
     notifyListeners();
     return entry;
   }
@@ -135,6 +119,51 @@ class VoiceAgentsHub extends ChangeNotifier {
     final active = _entries.values.where((entry) => entry.service.isActive);
     if (active.isEmpty) return false;
     return active.every((entry) => entry.service.muted);
+  }
+
+  /// Whether any voice agent currently has an active call.
+  bool get anyActive => _entries.values.any((entry) => entry.service.isActive);
+
+  /// Whether any active agent is paused.
+  bool get anyPlaybackPaused => _entries.values.any(
+    (entry) => entry.service.isActive && entry.service.playbackPaused,
+  );
+
+  /// Pauses every active agent if any is playing; otherwise resumes all.
+  Future<void> togglePauseAll() async {
+    final active = _entries.values
+        .where((entry) => entry.service.isActive)
+        .toList(growable: false);
+    if (active.isEmpty) return;
+    final pause = active.any((entry) => !entry.service.playbackPaused);
+    await Future.wait(
+      active.map(
+        (entry) => pause
+            ? entry.service.pausePlayback()
+            : entry.service.resumePlayback(),
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// Stops playback on every active agent without ending the calls.
+  Future<void> stopPlaybackAll() async {
+    final active = _entries.values
+        .where((entry) => entry.service.isActive)
+        .toList(growable: false);
+    await Future.wait(active.map((entry) => entry.service.stopPlayback()));
+    notifyListeners();
+  }
+
+  /// Speaks/interrupts through whichever agent currently owns the shared
+  /// microphone (falls back to the first active agent).
+  Future<void> onSharedMicTap() async {
+    final entry =
+        _recordingEntry ??
+        _entries.values.where((entry) => entry.service.isActive).firstOrNull;
+    if (entry == null) return;
+    await entry.service.onMicTap();
+    notifyListeners();
   }
 
   /// Mute-all / unmute-all: if any active agent is unmuted, mute every
@@ -176,22 +205,11 @@ class VoiceAgentsHub extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Selects the agent for [sessionId] (roster navigation).
-  void select(String sessionId) {
-    if (!_entries.containsKey(sessionId)) return;
-    if (_selectedSessionId == sessionId) return;
-    _selectedSessionId = sessionId;
-    notifyListeners();
-  }
-
   /// Removes the agent for [sessionId] (its main session was closed).
   void remove(String sessionId) {
     final entry = _entries.remove(sessionId);
     if (entry == null) return;
     _unbindService(sessionId);
-    if (_selectedSessionId == sessionId) {
-      _selectedSessionId = _entries.keys.firstOrNull;
-    }
     notifyListeners();
   }
 
@@ -210,7 +228,6 @@ class VoiceAgentsHub extends ChangeNotifier {
       _unbindService(id);
     }
     _entries.clear();
-    _selectedSessionId = null;
   }
 
   @override

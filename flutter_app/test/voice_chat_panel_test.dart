@@ -199,10 +199,7 @@ void main() {
       expect(find.text('VOICE AGENTS'), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-agent-sess-a')), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-agent-sess-b')), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('voice-chat-end-sess-a')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('voice-chat-end')), findsOneWidget);
       // Mini call tiles carry per-agent mute/end actions, and the header
       // carries mute-all/unmute-all for the whole group.
       expect(
@@ -248,17 +245,16 @@ void main() {
       expect(liveA.muted, isFalse);
       expect(find.text('Mute all'), findsOneWidget);
 
-      // Select the second agent: its own stage renders, idle call.
+      // There is no selected-agent state: tapping a tile does not switch
+      // the stage; the stage and bottom controls are group-wide.
       await tester.tap(find.byKey(const ValueKey('voice-agent-sess-b')));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('voice-chat-start-sess-b')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('voice-chat-mute')), findsOneWidget);
 
-      // Per-agent settings popover writes only this session's store.
+      // Per-agent settings live on the tile and edit only that session's
+      // store; the stage popover edits the active anchor.
       await tester.tap(
-        find.byKey(const ValueKey('voice-chat-settings-sess-b')),
+        find.byKey(const ValueKey('voice-agent-settings-sess-b')),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('voice-live-voice-af_bella')));
@@ -268,17 +264,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('voice-live-voice-reset')));
       await tester.pump();
       expect(storeB.voiceSessionSettings('sess-b'), isNull);
-
-      // Back to the active agent: its stage still owns the live call.
-      await tester.tap(find.byKey(const ValueKey('voice-agent-sess-a')));
+      Navigator.of(tester.element(find.byType(Dialog).last)).pop();
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('voice-chat-mute-sess-a')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('voice-chat-mute-sess-a')));
+
+      // Group mute on the bottom controls covers all active agents.
+      await tester.tap(find.byKey(const ValueKey('voice-chat-mute')));
       await tester.pump();
       expect(liveA.muted, isTrue);
+      await tester.tap(find.byKey(const ValueKey('voice-chat-mute')));
+      await tester.pump();
+      expect(liveA.muted, isFalse);
       await tester.runAsync(() => liveA.stop());
     },
   );
@@ -407,7 +402,7 @@ void main() {
 
       // The central Start call starts the whole group (both agents); the
       // tile phone buttons remain individual.
-      await tester.tap(find.byKey(const ValueKey('voice-chat-start-sess-a')));
+      await tester.tap(find.byKey(const ValueKey('voice-chat-start')));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 80)),
@@ -416,7 +411,7 @@ void main() {
       expect(liveA.isActive, isTrue);
       expect(liveB.isActive, isTrue);
       // The central End call ends the WHOLE group (both agents go idle).
-      await tester.tap(find.byKey(const ValueKey('voice-chat-end-sess-a')));
+      await tester.tap(find.byKey(const ValueKey('voice-chat-end')));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 80)),

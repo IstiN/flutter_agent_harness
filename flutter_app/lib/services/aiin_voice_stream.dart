@@ -810,16 +810,7 @@ final class AiinTtsSession {
         '[voice] AIIN TTS live turn chars=${turn._bufferedChars} '
         'voice=$usedVoice',
       );
-      try {
-        await request.done.future.timeout(timeout);
-      } on TimeoutException {
-        _failRequest(
-          request,
-          TimeoutException('AIIN TTS stream timed out', timeout),
-          StackTrace.current,
-        );
-        await _dropConnection();
-      }
+      await _waitTtsDone(request);
     } on Object catch (error, stack) {
       _failRequest(turn._request, error, stack);
       await _dropConnection();
@@ -828,6 +819,34 @@ final class AiinTtsSession {
       _releaseRequest(turn._request);
       gate.complete();
       turn._close();
+    }
+  }
+
+  /// Waits for `audio.done` with an INACTIVITY watchdog: every audio frame
+  /// resets the timer, so a long answer streams to completion while a
+  /// genuinely stalled socket still fails after [timeout].
+  Future<void> _waitTtsDone(_AiinTtsRequest request) async {
+    Timer? timer;
+    void arm() {
+      timer?.cancel();
+      timer = Timer(timeout, () {
+        if (request.done.isCompleted) return;
+        _failRequest(
+          request,
+          TimeoutException('AIIN TTS stream timed out', timeout),
+          StackTrace.current,
+        );
+        unawaited(_dropConnection());
+      });
+    }
+
+    request.onActivity = arm;
+    arm();
+    try {
+      await request.done.future;
+    } finally {
+      timer?.cancel();
+      request.onActivity = null;
     }
   }
 
@@ -902,16 +921,7 @@ final class AiinTtsSession {
         jsonEncode({'type': 'text.delta', 'text': text, 'delta': text}),
       );
       connection.add(jsonEncode({'type': 'text.done'}));
-      try {
-        await request.done.future.timeout(timeout);
-      } on TimeoutException {
-        _failRequest(
-          request,
-          TimeoutException('AIIN TTS stream timed out', timeout),
-          StackTrace.current,
-        );
-        await _dropConnection();
-      }
+      await _waitTtsDone(request);
       if (request.error != null && !request.controller.isClosed) {
         // Errors raised by the socket listener were already added there;
         // errors from the timeout/ensure path are added in the catch below.
@@ -1019,6 +1029,7 @@ final class AiinTtsSession {
       if (request == null || frame.isEmpty || request.cancelled) return;
       request.frames++;
       request.bytes += frame.length;
+      request.onActivity?.call();
       if (request.frames <= 2 || request.frames % 25 == 0) {
         debugPrint(
           '[voice] AIIN TTS ws frame #${request.frames} '
@@ -1226,6 +1237,11 @@ final class _AiinTtsRequest {
   bool cancelled = false;
   bool completedNormally = false;
   bool released = false;
+
+  /// Called on every audio frame so the per-request watchdog measures
+  /// INACTIVITY, not total synthesis time (a long multi-sentence reply can
+  /// legitimately stream audio for more than the old fixed 45 s window).
+  void Function()? onActivity;
 }
 
 /// Streams raw PCM16 24 kHz mono chunks from AIIN's TTS WebSocket

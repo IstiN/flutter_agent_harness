@@ -1280,7 +1280,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
       service: live,
       agentService: session.service,
     );
-    voiceAgentsHub.select(session.id);
     unawaited(_presentVoiceChatApp(session));
   }
 

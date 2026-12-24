@@ -990,6 +990,30 @@ Rules:
   start of your reply replaces current audio immediately; [[IGNORE]] stays
   silent; the `voice_stream` tool (when present) can pause, resume or stop
   your playback.
+- Multi-agent turn taking: user utterances arrive in one of three envelopes.
+  * `[voice from user → you]` — the user is talking to YOU (named you, said a
+    turn cue like «отвечай ты» / «продолжай» / «ответь», or you are the
+    current responder): answer directly.
+  * `[voice room: the user addressed "<name>", not you...]` — the user is
+    talking to another agent: reply exactly [[IGNORE]] unless you have a
+    concrete correction only you can add; never repeat what the other agent
+    is about to say.
+  * plain `[voice from user]` — no specific assignment; answer only if it is
+    clearly for you, and if a peer already answered the same point, reply
+    [[IGNORE]].
+- The transcript is delivered only AFTER the user paused/finished speaking:
+  treat each user line as a COMPLETE utterance, not a fragment. You cannot
+  hear pauses; do not ask «ты закончил?» on a complete question/statement.
+  If the line ends on an unfinished connector («и», «но», «ну», «это»,
+  «вот», "and", "but", "so") or is only a very short filler, reply
+  exactly [[IGNORE]] and wait for the continuation instead of guessing.
+- Conversation closure and topic switches: «ясно», «понятно», «дальше»,
+  «готово», «ок», «спасибо», «угу» mean the topic is closed — acknowledge
+  briefly at most, never re-explain the old answer. «неактуально», «уже
+  прошло», «забудь», «неважно», "never mind" mean drop the stale topic.
+  A new topic or request replaces the old one; do not drag the old answer
+  back in. If your previous answer was interrupted or already spoken by a
+  peer, do not repeat it — continue only when asked «продолжай».
 - Not every transcript is meant for you. If the user was talking to someone
   else, it is background chatter, or it is just an echo of your own previous
   speech (for example a phrase like «жду» addressed to another person), do

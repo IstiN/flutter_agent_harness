@@ -922,3 +922,34 @@ issue: 2813
     two long words — `«Ні ти»` during dmtools playback now interrupts.
   - tests: voice panel 7, fa_voice 66, golden voice panel refreshed
     (bottom `You` waveform visible).
+- feat(voice): remove selected-agent state, assign shared user turns, idle
+  TTS watchdog, room prompt rules:
+  - **No selected agent**: `VoiceAgentsHub.selected/selectedSessionId/select`
+    removed; tiles are no longer selectable/highlighted; the stage is a
+    shared surface (anchor = first active agent for settings/tool/error
+    only) and bottom controls are group-wide (`voice-chat-pause/stop/mute/`
+    `mic/end/start` call `togglePauseAll/stopPlaybackAll/toggleMuteAll/`
+    `onSharedMicTap/endGroupCall/startGroupCall`).
+  - **Turn assignment** (agent feedback): `_resolveUserAddressee` matches
+    the agent name/folder in the utterance, then explicit cues («отвечай
+    ты», «продолжай», «ответь», "your turn"), then the agent who answered
+    last, then the first active agent; the resolved agent gets
+    `[voice from user → you]`, others get `[voice room: the user addressed
+    "<name>", not you … [[IGNORE]]]`; single-agent calls keep raw text.
+    `AgentVoiceChatBridge` preserves `[voice …]` envelopes (no double
+    prefix).
+  - **Room prompt rules** (`voiceChatSubagentSystemPrompt`): treat user
+    transcript as a complete utterance delivered after the pause; ignore
+    lines ending on unfinished connectors; closure cues («ясно»,
+    «дальше», «готово») close the topic; «неактуально»/«уже прошло» drop
+    stale topic; don't repeat a peer's answer or your interrupted answer
+    (continue only on «продолжай»).
+  - **Long TTS answers finish**: `AiinTtsSession` live/batch watchdog is
+    now an INACTIVITY timer reset on every audio frame (`onActivity` +
+    `_waitTtsDone`) instead of a fixed 45 s wall timeout — a 5-point reply
+    that streamed >45 s previously died with `AIIN TTS stream timed out`
+    and cut off the last point (owner report «пятое не дочитал»).
+  - tests: voice panel/mic lease/shell 18, voice_live_service 10,
+    aiin_voice_stream 16 (new streaming-past-timeout test), fa_voice 66;
+    voice panel golden refreshed (no selected highlight, bottom group
+    controls + You wave).

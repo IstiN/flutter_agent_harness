@@ -426,6 +426,51 @@ void main() {
     await session.close();
   });
 
+  test(
+    'AiinTtsSession live turn treats timeout as idle: frames keep it alive',
+    () async {
+      late _FakeWs socket;
+      Timer? ticker;
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'text.done') {
+            var sent = 0;
+            ticker = Timer.periodic(const Duration(milliseconds: 15), (timer) {
+              ws.emit(Uint8List.fromList([7]));
+              sent++;
+              if (sent >= 5) {
+                timer.cancel();
+                ws.emit(jsonEncode({'type': 'audio.done'}));
+              }
+            });
+          }
+        });
+        return socket;
+      };
+      final session = AiinTtsSession(
+        baseUrl: 'https://api.aiin.by/v1',
+        apiKey: '[REDACTED:Sensitive-Value]',
+        modelId: 'ain/ain_tts',
+        timeout: const Duration(milliseconds: 40),
+        connector: connector,
+      );
+      final turn = session.startLive(voice: 'adam');
+      final chunks = <int>[];
+      final done = turn.audio
+          .listen((chunk) => chunks.addAll(chunk))
+          .asFuture<void>();
+      turn.addText('A long five-point answer.');
+      turn.finish();
+      // Total synthesis is ~75ms — longer than the 40ms watchdog — but
+      // audio frames arrive every 15ms, so the watchdog must not fire.
+      await done;
+      ticker?.cancel();
+      expect(chunks, [7, 7, 7, 7, 7]);
+      await session.close();
+    },
+  );
+
   test('MediaGateway reuses AIIN TTS session across live replies', () async {
     var connects = 0;
     late _FakeWs socket;

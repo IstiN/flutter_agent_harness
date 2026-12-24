@@ -83,8 +83,10 @@ final class AgentVoiceChatBridge
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;
     final payload =
-        trimmed.startsWith('[voice agent "') ||
-            trimmed.startsWith('[voice interruption]')
+        trimmed.startsWith('[voice ') ||
+            trimmed.startsWith('[voice agent "') ||
+            trimmed.startsWith('[agent message]') ||
+            trimmed.startsWith('[system notice')
         ? trimmed
         : '$attributionPrefix$trimmed';
     unawaited(

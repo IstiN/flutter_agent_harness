@@ -195,17 +195,11 @@ void main() {
       state.openVoiceChatPanelFor('voice-a');
       await tester.pumpAndSettle();
       expect(find.text('Voice Chat'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('voice-chat-start-voice-a')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
       // Switching sessions keeps the live call surface open.
       await state.openLiveSession('voice-b');
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('voice-chat-start-voice-a')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
       expect(manager.active?.id, 'voice-b');
       // Hosted in the SAME presented-app chrome as JSR apps: leading
       // minimize, full/pin/close/overflow header actions, view stays in

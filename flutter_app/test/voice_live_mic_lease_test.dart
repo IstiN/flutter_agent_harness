@@ -208,7 +208,11 @@ void main() {
       // The shared microphone broadcasts the captured user utterance to
       // every active agent (B got the same 'hello'), while A's spoken reply
       // is still buffered as a peer turn until A finishes speaking.
-      expect(chatB.steered, contains('hello'));
+      expect(chatB.steered.any((t) => t.contains('hello')), isTrue);
+      // One shared turn has ONE responder (addressed envelope) while the
+      // other agent gets a room notice asking it to stay silent.
+      expect(chatB.steered.last, contains('[voice from user → you]'));
+      expect(chatA.steered.last, contains('[voice room:'));
 
       // Manual pause/resume toggles cleanly and restores speaking state.
       await liveA.pausePlayback();
@@ -219,12 +223,6 @@ void main() {
       expect(liveA.playbackPaused, isFalse);
       expect(liveA.state, VoiceTurnState.speaking);
       expect(liveA.error, isNull);
-
-      // Selection is UI-only in the shared-mic model.
-      hub.select('sess-a');
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(liveA.error, isNull);
-      expect(liveB.error, isNull);
 
       // Mute all / unmute all covers every active agent.
       hub.toggleMuteAll();
@@ -252,7 +250,7 @@ void main() {
       chatB.deltas.add('B reply.');
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(liveB.error, isNull);
-      expect(chatB.steered, contains('hello'));
+      expect(chatB.steered.any((t) => t.contains('hello')), isTrue);
     },
   );
 }
