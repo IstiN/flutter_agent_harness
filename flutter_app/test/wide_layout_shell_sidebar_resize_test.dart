@@ -183,8 +183,10 @@ void main() {
     (tester) async {
       final env = MemoryExecutionEnv();
       final service = _fakeService(env);
+      final serviceB = _fakeService(env);
       final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
-        ..addSession('voice-a', service);
+        ..addSession('voice-a', service)
+        ..addSession('voice-b', serviceB);
       await manager.switchTo('voice-a');
       await pumpShell(tester, manager: manager);
       final state = tester.state<WideLayoutShellState>(
@@ -197,6 +199,14 @@ void main() {
         find.byKey(const ValueKey('voice-chat-start-voice-a')),
         findsOneWidget,
       );
+      // Switching sessions keeps the live call surface open.
+      await state.openLiveSession('voice-b');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('voice-chat-start-voice-a')),
+        findsOneWidget,
+      );
+      expect(manager.active?.id, 'voice-b');
       // Hosted in the SAME presented-app chrome as JSR apps: leading
       // minimize, full/pin/close/overflow header actions, view stays in
       // the presented apps stack (no gh-2620 panel error slate).
@@ -210,6 +220,7 @@ void main() {
       expect(find.byKey(const ValueKey('appOverflow')), findsOneWidget);
       expect(find.byKey(const ValueKey('messengerAppPanel')), findsOneWidget);
       addTearDown(service.dispose);
+      addTearDown(serviceB.dispose);
     },
   );
 

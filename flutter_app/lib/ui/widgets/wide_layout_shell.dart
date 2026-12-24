@@ -2400,7 +2400,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (activeNetworkEntry != null) {
       setState(() => activeNetworkEntry = null);
     }
-    if (appPresentation?.pinned != true) {
+    // The Voice Chat app is a live conversation: switching sessions must
+    // not hide it — the user minimizes/closes it explicitly.
+    if (appPresentation?.pinned != true &&
+        appPresentation?.app.id != voiceChatPanelAppId) {
       unawaited(minimizePresentedApp());
     }
     final relayOpen = active.service.openSessionAction;
@@ -2425,7 +2428,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (activeNetworkEntry != null) {
       setState(() => activeNetworkEntry = null);
     }
-    if (appPresentation?.pinned != true) {
+    if (appPresentation?.pinned != true &&
+        appPresentation?.app.id != voiceChatPanelAppId) {
       unawaited(minimizePresentedApp());
     }
     final relayOpen = service.openSessionAction;
