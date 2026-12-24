@@ -226,7 +226,9 @@ dependencies:
   firebase_crashlytics: 5.2.6
   # WS channel abstraction for the fa_network realtime socket.
   stream_channel: ^2.1.0
-  onnxruntime: ^1.4.1
+  # Latest maintained ONNX Runtime FFI plugin (native 1.23.x): the old
+  # onnxruntime 1.4.1 package pulled dead onnxruntime-objc 1.15.1 iOS binaries.
+  onnxruntime_v2: ^1.23.2+2
 
 dev_dependencies:
   # Settled-memory probe (flutter_app/test/memory_probe.dart, issue #1850):

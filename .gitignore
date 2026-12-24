@@ -268,3 +268,6 @@ coverage2/
 cov*/
 cov2/
 cov3/
+
+# Local ONNX Runtime iOS pod payload (fetched from official NuGet by ios/Podfile)
+flutter_app/ios/.onnxruntime/

@@ -156,7 +156,12 @@ PODS:
     - nanopb/encode (= 3.30910.0)
   - nanopb/decode (3.30910.0)
   - nanopb/encode (3.30910.0)
-  - onnxruntime (0.0.1)
+  - onnxruntime-c (1.23.0)
+  - onnxruntime-objc (1.23.0):
+    - onnxruntime-c (= 1.23.0)
+  - onnxruntime_v2 (0.0.1):
+    - Flutter
+    - onnxruntime-objc (= 1.23.0)
   - pasteboard (0.0.1):
     - Flutter
   - PromisesObjC (2.4.1)
@@ -206,7 +211,9 @@ DEPENDENCIES:
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - integration_test (from `.symlinks/plugins/integration_test/ios`)
   - liquid_glass_widgets (from `.symlinks/plugins/liquid_glass_widgets/ios`)
-  - onnxruntime (from `onnxruntime_stub`)
+  - onnxruntime-c (from `.onnxruntime/onnxruntime-c`)
+  - onnxruntime-objc (from `.onnxruntime/onnxruntime-objc`)
+  - onnxruntime_v2 (from `.symlinks/plugins/onnxruntime_v2/ios`)
   - pasteboard (from `.symlinks/plugins/pasteboard/ios`)
   - shared_preferences_foundation (from `.symlinks/plugins/shared_preferences_foundation/darwin`)
   - url_launcher_ios (from `.symlinks/plugins/url_launcher_ios/ios`)
@@ -264,8 +271,12 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/integration_test/ios"
   liquid_glass_widgets:
     :path: ".symlinks/plugins/liquid_glass_widgets/ios"
-  onnxruntime:
-    :path: onnxruntime_stub
+  onnxruntime-c:
+    :path: ".onnxruntime/onnxruntime-c"
+  onnxruntime-objc:
+    :path: ".onnxruntime/onnxruntime-objc"
+  onnxruntime_v2:
+    :path: ".symlinks/plugins/onnxruntime_v2/ios"
   pasteboard:
     :path: ".symlinks/plugins/pasteboard/ios"
   shared_preferences_foundation:
@@ -309,7 +320,9 @@ SPEC CHECKSUMS:
   InternalCollectionsUtilities: af3f471602c4a67cbcb0bee0a80f6f55a33ae453
   liquid_glass_widgets: b18ae3ebb4ddb3c58b0b8552566362fcc9791e22
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
-  onnxruntime: 16c14305b9378bc7901da7fc0f53c9495011095f
+  onnxruntime-c: 1f2d53e7109a5f754fa082d2fa2679c0ae0afff5
+  onnxruntime-objc: 29d427d05f4331bddfce9aecbaa2f90188fa6ed9
+  onnxruntime_v2: 4efe47858784a1fd65b5fc6d71d179f1d82b029d
   pasteboard: 3913b69d3f2be214970a8ae94e7e87fe76e47e98
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
   PromisesSwift: 217dea0fd5d2ad65222a109c48698add13cc1c5b
@@ -320,6 +333,6 @@ SPEC CHECKSUMS:
   wasm_run_flutter: 2f91e8869ddce786e92e3ec99175647fea2284a4
   webview_flutter_wkwebview: 8ebf4fded22593026f7dbff1fbff31ea98573c8d
 
-PODFILE CHECKSUM: 8ab9bb9a648f042f14db6d96c5477781d12ef074
+PODFILE CHECKSUM: 67423d2c1224256d022e65690fb3b0a22a0ab33d
 
 COCOAPODS: 1.17.0

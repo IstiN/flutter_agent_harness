@@ -29,17 +29,101 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 
 flutter_ios_podfile_setup
 
-# onnxruntime's iOS podspec pulls dead upstream binaries; the app only uses
-# Silero VAD on macOS (VoiceLiveService._ensureVad), so skip the plugin's
-# iOS spec during Flutter's plugin scan and install the local no-op pod.
-# See ios/onnxruntime_stub/onnxruntime.podspec for the upstream 404.
-class ::Object
-  alias_method :_orig_flutter_get_plugins_list, :flutter_get_plugins_list
-  def flutter_get_plugins_list(dependencies_hash, platform)
-    list = _orig_flutter_get_plugins_list(dependencies_hash, platform)
-    list.reject { |p| p['name'] == 'onnxruntime' }
+# ── ONNX Runtime iOS pod (real Silero VAD on iOS) ─────────────────────────
+# CocoaPods trunk's onnxruntime-objc/onnxruntime-c podspecs point at the
+# retired Azure CDN (404 / TLS mismatch). Microsoft publishes the same iOS
+# xcframework in the official Microsoft.ML.OnnxRuntime NuGet package, so
+# fetch it once into ios/.onnxruntime (gitignored), synthesize local C/ObjC
+# podspecs, and resolve onnxruntime_v2 against them. The version must match
+# the plugin's podspec dependency (onnxruntime_v2 1.23.2+2 -> 1.23.0).
+ONNXRUNTIME_IOS_VERSION = ENV['ONNXRUNTIME_IOS_VERSION'] || '1.23.0'
+
+def ensure_onnxruntime_ios_pods(version)
+  require 'fileutils'
+  root = File.expand_path('.onnxruntime', __dir__)
+  c_dir = File.join(root, 'onnxruntime-c')
+  objc_dir = File.join(root, 'onnxruntime-objc')
+  framework = File.join(c_dir, 'onnxruntime.xcframework')
+  unless Dir.exist?(framework)
+    FileUtils.mkdir_p(c_dir)
+    nupkg = File.join(root, "microsoft.ml.onnxruntime.#{version}.nupkg")
+    unless File.file?(nupkg) && File.size?(nupkg)
+      url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/#{version}/microsoft.ml.onnxruntime.#{version}.nupkg"
+      raise "failed to download ONNX Runtime NuGet #{url}" unless system(
+        'curl', '-fL', '--retry', '3', '--connect-timeout', '15', '-o', nupkg, url
+      )
+    end
+    zip = File.join(root, 'onnxruntime.xcframework.zip')
+    system('unzip', '-q', '-o', nupkg, 'runtimes/ios/native/onnxruntime.xcframework.zip', '-d', root) or
+      raise "failed to unpack #{nupkg}"
+    FileUtils.mv(File.join(root, 'runtimes/ios/native/onnxruntime.xcframework.zip'), zip, force: true)
+    system('unzip', '-q', '-o', zip, '-d', c_dir) or
+      raise "failed to unpack #{zip}"
+    headers = File.join(c_dir, 'Headers')
+    FileUtils.mkdir_p(headers)
+    Dir.glob(File.join(framework, 'ios-arm64', 'onnxruntime.framework', 'Headers', '*.h')).each do |h|
+      FileUtils.cp(h, headers)
+    end
+    File.write(File.join(c_dir, 'onnxruntime-c.podspec'), <<~PODSPEC)
+      Pod::Spec.new do |s|
+        s.name             = 'onnxruntime-c'
+        s.version          = '#{version}'
+        s.summary          = 'ONNX Runtime C/C++ Pod (NuGet xcframework)'
+        s.homepage         = 'https://github.com/microsoft/onnxruntime'
+        s.license          = { :type => 'MIT' }
+        s.author           = { 'Microsoft' => 'onnxruntime@microsoft.com' }
+        s.source           = { :http => 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/#{version}/microsoft.ml.onnxruntime.#{version}.nupkg' }
+        s.platform         = :ios, '15.1'
+        s.static_framework = true
+        s.source_files     = 'Headers/*.h'
+        s.preserve_paths   = 'onnxruntime.xcframework', 'Headers/*.h'
+        s.vendored_frameworks = 'onnxruntime.xcframework'
+        s.weak_frameworks  = 'CoreML'
+        s.libraries        = 'c++'
+        s.pod_target_xcconfig = {
+          'OTHER_CPLUSPLUSFLAGS' => '-fvisibility=hidden -fvisibility-inlines-hidden'
+        }
+      end
+    PODSPEC
   end
+  FileUtils.mkdir_p(objc_dir)
+  # An ObjC class in the objc facade keeps -ObjC from dead-stripping the
+  # static ONNX Runtime xcframework: the Dart FFI bindings look up
+  # OrtGetApiBase via DynamicLibrary.process(), so the symbol must be
+  # linked into the app binary even though no Swift/ObjC code calls it.
+  File.write(File.join(objc_dir, 'onnxruntime_objc_stub.m'), <<~OBJC)
+    #import <Foundation/Foundation.h>
+    #import "onnxruntime_c_api.h"
+
+    @interface FaOnnxRuntimeLinkAnchor : NSObject
+    + (const OrtApiBase *)apiBase;
+    @end
+
+    @implementation FaOnnxRuntimeLinkAnchor
+    + (const OrtApiBase *)apiBase { return OrtGetApiBase(); }
+    @end
+  OBJC
+  File.write(File.join(objc_dir, 'onnxruntime-objc.podspec'), <<~PODSPEC)
+    Pod::Spec.new do |s|
+      s.name             = 'onnxruntime-objc'
+      s.version          = '#{version}'
+      s.summary          = 'ONNX Runtime ObjC pod facade for the Dart FFI bindings'
+      s.homepage         = 'https://github.com/microsoft/onnxruntime'
+      s.license          = { :type => 'MIT' }
+      s.author           = { 'Microsoft' => 'onnxruntime@microsoft.com' }
+      s.source           = { :http => 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/#{version}/microsoft.ml.onnxruntime.#{version}.nupkg' }
+      s.platform         = :ios, '15.1'
+      s.static_framework = true
+      s.source_files     = 'onnxruntime_objc_stub.m'
+      s.dependency 'onnxruntime-c', '#{version}'
+      s.pod_target_xcconfig = {
+        'HEADER_SEARCH_PATHS' => '"${PODS_ROOT}/../.onnxruntime/onnxruntime-c/Headers"'
+      }
+    end
+  PODSPEC
 end
+
+ensure_onnxruntime_ios_pods(ONNXRUNTIME_IOS_VERSION)
 
 target 'Runner' do
   # Statically linked pods: the validated configuration for this app's
@@ -48,7 +132,8 @@ target 'Runner' do
   use_frameworks! :linkage => :static
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-  pod 'onnxruntime', :path => 'onnxruntime_stub'
+  pod 'onnxruntime-c', :path => '.onnxruntime/onnxruntime-c'
+  pod 'onnxruntime-objc', :path => '.onnxruntime/onnxruntime-objc'
   target 'RunnerTests' do
     inherit! :search_paths
   end

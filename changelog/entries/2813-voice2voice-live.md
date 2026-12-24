@@ -1094,11 +1094,19 @@ issue: 2813
   legs; restore the Dart-3.14 `test`/`test_api`/`test_core`/`listen` lock
   entries from main in `flutter_app/pubspec.lock` while keeping the new
   `fa_stream_audio`/`fa_voice`/`onnxruntime` additions.
-- fix(ci): restore the iOS Podfile.lock/pod-sync gate — add the onnxruntime
-  plugin pod to `ios/Podfile.lock` via a local no-op iOS pod
-  (`ios/onnxruntime_stub/onnxruntime.podspec` + Podfile plugin filter)
-  because onnxruntime 1.4.1's iOS podspec pulls retired upstream
-  onnxruntime-objc 1.15.1 binaries (404) and Silero VAD is macOS-only;
-  refresh the iOS pods lock (GoogleUtilities/GoogleDataTransport patches);
-  bump the repo Flutter pin to latest 3.50.4 across workflows and guard
-  tests/docs (local + CI SDK synced to Flutter 3.50.4 / Dart 3.14.4).
+- feat(voice): **AEC + Silero VAD on iOS** — port the macOS native
+  AVAudioEngine voice-processing (acoustic echo cancellation) capture to
+  the iOS `fah/mic` channel (16 kHz PCM16 WAV, route-change rebuild,
+  AVAudioRecorder removed) and enable the pipecat-style Silero VAD
+  barge-in on iOS (`_ensureVad` now treats macOS + iOS as native-AEC
+  platforms). `onnxruntime` 1.4.1 (dead `onnxruntime-objc 1.15.1` iOS pod
+  archives, 404) is replaced by latest `onnxruntime_v2` 1.23.2+2; iOS
+  `Podfile` fetches the official Microsoft.ML.OnnxRuntime 1.23.0 NuGet iOS
+  xcframework into gitignored `ios/.onnxruntime`, synthesizes local
+  `onnxruntime-c`/`onnxruntime-objc` pods (an ObjC anchor keeps
+  `OrtGetApiBase` linked for `DynamicLibrary.process()` FFI), and
+  regenerates the iOS/macOS Podfile locks. Silero ONNX loading is behind
+  a conditional import so web builds fall back to energy VAD.
+- fix(ci): bump the repo Flutter pin to latest 3.50.4 across workflows and
+  guard tests/docs (local + CI SDK synced to Flutter 3.50.4 / Dart 3.14.4);
+  refresh iOS pods lock (GoogleUtilities/GoogleDataTransport patches).
