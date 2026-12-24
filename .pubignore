@@ -44,6 +44,15 @@
 # is pinned by test/publish_staging_test.dart (explicit-allowlist +
 # anti-drift tests). fa_llm_flutter stays hidden: publish_to: none.
 !/packages/fa_llm/
+# fa_voice is a published sibling package too (PR #2814): its own dry-run
+# publish walks up to this root .pubignore, so /packages/* would hide its
+# pubspec/LICENSE. Same pubignore-only treatment as fa_llm (it is a hosted
+# dependency of the core package, not a staged path dep).
+!/packages/fa_voice/
+# The package's own test cache under packages/fa_voice/build is generated
+# and must never ride its publish payload (the root .gitignore rule does
+# not apply once .pubignore is present).
+/packages/fa_voice/build/
 
 # Workspace-only dart_tui vendor pin — never published (see its header);
 # shipped, it re-dangles dart_tui onto the excluded vendor dir (v0.1.407).

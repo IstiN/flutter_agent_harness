@@ -1081,3 +1081,9 @@ issue: 2813
   stopped/completed playback state so async playback failures cannot park
   the sentence queue; chat screen rebuilds only the composer on voice-live
   changes instead of the whole chat.
+- fix(release): publish `fa_voice` 0.1.0 to pub.dev (first manual upload;
+  hosted `fa_voice: ^0.1.0` now resolves for consumers), allow the
+  sub-package tree through the root `.pubignore` (`!/packages/fa_voice/`,
+  exclude its generated `build/`), update `test/publish_staging_test.dart`
+  for the explicit negation allowlist, and add the mirrored
+  `publish-fa-voice.yml` tag workflow (`fa_voice-v*`).
