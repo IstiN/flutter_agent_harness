@@ -21,6 +21,17 @@ import 'package:fa_ui/fa_ui.dart'
     show FaChatMessage, FaVoiceCallCard, FaVoiceCallTurn;
 import 'agent_service.dart';
 
+/// One turn in a persisted/live voice-call card.
+typedef VoiceCallTranscriptTurn = ({String role, String text});
+
+/// Summary row for the Voice Chat panel's recent-calls strip.
+typedef RecentVoiceCallSession = ({
+  String title,
+  Duration duration,
+  String? sessionId,
+  DateTime? at,
+});
+
 extension AgentServiceInbox on AgentService {
   /// Re-addresses the instance's mailboxes and re-arms scheduled-message
   /// delivery: records that came due under a previous session's mailbox
@@ -342,7 +353,7 @@ extension AgentServiceInbox on AgentService {
   static FaChatMessage voiceCallMessage({
     required String title,
     required Duration duration,
-    required List<({String role, String text})> transcript,
+    required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
   }) => FaChatMessage(
     role: 'voiceCall',
@@ -366,7 +377,7 @@ extension AgentServiceInbox on AgentService {
   Future<void> recordVoiceCall({
     required String title,
     required Duration duration,
-    required List<({String role, String text})> transcript,
+    required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
   }) async {
     messages.add(
@@ -450,18 +461,14 @@ extension AgentServiceInbox on AgentService {
 
   /// Recent persisted voice-call records for the Voice Chat panel's
   /// "Recent voice sessions" strip (newest first).
-  Future<
-    List<({String title, Duration duration, String? sessionId, DateTime? at})>
-  >
-  recentVoiceCallSessions({int limit = 5}) async {
+  Future<List<RecentVoiceCallSession>> recentVoiceCallSessions({
+    int limit = 5,
+  }) async {
     final s = session;
     if (s == null) return const [];
     try {
       final branch = await s.getBranch();
-      final rows =
-          <
-            ({String title, Duration duration, String? sessionId, DateTime? at})
-          >[];
+      final rows = <RecentVoiceCallSession>[];
       for (final record in branch) {
         if (record is! CustomRecord ||
             record.customType != voiceCallRecordType) {

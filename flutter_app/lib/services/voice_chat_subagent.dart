@@ -11,6 +11,9 @@ import 'package:fa/services/app_log.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+/// The resolved model + stream function leg used by a voice turn.
+typedef VoiceModelLeg = ({Model model, StreamFunction stream});
+
 /// The live voice-chat subagent: it talks to the user by voice on the
 /// `voice` routing model and forwards heavy operations to the main agent.
 ///
@@ -499,7 +502,7 @@ class VoiceChatSubagent {
   String? _appliedVoiceOverride;
   List<ModelRef>? _voiceChainBeforeStore;
 
-  ({Model model, StreamFunction stream}) _resolveLeg() {
+  VoiceModelLeg _resolveLeg() {
     try {
       final storeOverride = service.taskModelsStore?.overrideFor(
         voiceModelRole,
@@ -567,9 +570,7 @@ class VoiceChatSubagent {
   /// reasoning mode with HTTP 400. Voice routing needs the lightest legal
   /// rung in that case — `minimal` — otherwise every audio turn dies before
   /// the first token.
-  ({Model model, StreamFunction stream}) _normalizeVoiceLeg(
-    ({Model model, StreamFunction stream}) leg,
-  ) {
+  VoiceModelLeg _normalizeVoiceLeg(VoiceModelLeg leg) {
     final model = leg.model;
     final level = model.thinkingLevel;
     if (model.reasoning && (level == null || level.isEmpty || level == 'off')) {

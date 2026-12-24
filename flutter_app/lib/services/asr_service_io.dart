@@ -74,7 +74,8 @@ final class MethodChannelAsrApi
       return await _channel.invokeMethod<double>('recordingLevel');
     } on MissingPluginException {
       return null;
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      debugPrint('[voice] recordingLevel failed: $error');
       return null;
     }
   }
@@ -89,7 +90,8 @@ final class MethodChannelAsrApi
       path = await _channel.invokeMethod<String>('recordingPath');
     } on MissingPluginException {
       return null;
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      debugPrint('[voice] recordingPath failed: $error');
       return null;
     }
     if (path == null || path.isEmpty) return null;

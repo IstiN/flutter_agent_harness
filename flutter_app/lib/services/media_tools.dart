@@ -686,7 +686,7 @@ final class MediaGateway {
         .toString();
     final possibleExtensions = managed
         ? const ['wav', 'mp3', 'ogg', 'flac']
-        : [google ? 'wav' : 'wav', 'mp3'];
+        : const ['wav', 'mp3'];
     return _SpeechCachePlan(
       usedVoice: usedVoice,
       key: key,

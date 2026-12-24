@@ -9,6 +9,9 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_service.dart';
 
+/// Result of opening/recalling the voice child session.
+typedef OpenedVoiceChildSession = ({Session session, bool recalled});
+
 typedef StringStringPair = (String, String);
 
 /// Subagent observe/send surface of [AgentService] (the settings
@@ -60,7 +63,7 @@ extension AgentServiceSubagents on AgentService {
   /// session when one exists (recall across calls), otherwise creates a
   /// fresh one. The returned `recalled` flag tells the caller whether the
   /// session already carries history to restore into the live voice agent.
-  Future<({Session session, bool recalled})?> openOrCreateVoiceChildSession({
+  Future<OpenedVoiceChildSession?> openOrCreateVoiceChildSession({
     required String modelId,
   }) async {
     final manager = subagentManagerValue;

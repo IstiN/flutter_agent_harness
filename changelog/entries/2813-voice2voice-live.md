@@ -1056,3 +1056,15 @@ issue: 2813
   `continueUserText` and suppresses that run's completion events until its
   `AgentEndEvent`; the next real run still completes normally. Test added
   (`test/voice/agent_voice_chat_bridge_test.dart`, 6 green).
+- chore(voice): keep the app quality gates green after the voice work —
+  extracted the pure support classes (`VoiceToolActivity`, `VoiceTranscriptEntry`,
+  `GatewayVoiceStt/Tts/LiveTurn`, `FlutterVoiceAudioSink`) into
+  `voice_live_support.dart` and `appMemoryUserRoot` into
+  `agent_service_memory_root.dart` (re-exported, no API change) so
+  `voice_live_service.dart` (2783) and `agent_service.dart` (2794) fit the
+  ≤2800-line loc gate; named the inline record typedefs
+  (`VoiceCallTranscriptTurn`, `RecentVoiceCallSession`,
+  `OpenedVoiceChildSession`, `VoiceModelLeg`); fixed `identical_branches`
+  findings in `asr_service_io.dart` / `media_tools.dart`. Verified
+  `crap4dart check` (app: 8 passed / 7 warned; core: 8 passed / 4 warned),
+  voice tests 39 green.
