@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
@@ -102,30 +103,19 @@ class VoiceChatPanelView extends StatelessWidget {
                             ),
                           ),
                           if (agents.any((agent) => agent.service.isActive))
-                            TextButton.icon(
+                            FaButton(
                               key: const ValueKey('voice-agents-mute-all'),
                               onPressed: hub.toggleMuteAll,
-                              icon: Icon(
+                              icon: FaIconThemeData.of(context).resolve(
                                 hub.allActiveMuted
-                                    ? Icons.mic_rounded
-                                    : Icons.mic_off_rounded,
-                                size: 15,
+                                    ? FaSemanticIcon.mic
+                                    : FaSemanticIcon.micOff,
                               ),
-                              label: Text(
-                                hub.allActiveMuted ? 'Unmute all' : 'Mute all',
-                              ),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                textStyle: Theme.of(context)
-                                    .textTheme
-                                    .labelSmall
-                                    ?.copyWith(fontWeight: FontWeight.w600),
-                              ),
+                              label: hub.allActiveMuted
+                                  ? context.l10n.voicePanelUnmuteAll
+                                  : context.l10n.voicePanelMuteAll,
+                              variant: FaButtonVariant.ghost,
+                              dense: true,
                             ),
                         ],
                       ),
@@ -203,8 +193,8 @@ class _VoiceEmptyState extends StatelessWidget {
             CircleAvatar(
               radius: 34,
               backgroundColor: scheme.primaryContainer,
-              child: Icon(
-                Icons.record_voice_over_rounded,
+              child: FaIcon(
+                FaSemanticIcon.recordVoiceOver,
                 size: 32,
                 color: scheme.onPrimaryContainer,
               ),
@@ -229,11 +219,11 @@ class _VoiceEmptyState extends StatelessWidget {
             ),
             if (onStartActiveVoice != null) ...[
               const SizedBox(height: 16),
-              FilledButton.icon(
+              FaButton(
                 key: const ValueKey('voiceChatStartActive'),
                 onPressed: onStartActiveVoice,
-                icon: const Icon(Icons.mic_rounded, size: 18),
-                label: const Text('Start on active session'),
+                icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.mic),
+                label: context.l10n.voicePanelStartActive,
               ),
             ],
           ],
@@ -316,8 +306,8 @@ class _VoiceAgentCard extends StatelessWidget {
                         children: [
                           if (entry.folder.isNotEmpty &&
                               entry.folder != entry.title) ...[
-                            Icon(
-                              Icons.folder_outlined,
+                            FaIcon(
+                              FaSemanticIcon.folder,
                               size: 12,
                               color: mutedColor,
                             ),
@@ -371,8 +361,8 @@ class _VoiceAgentCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-remove-${entry.sessionId}'),
-                    tooltip: 'Remove from call',
-                    icon: Icons.close_rounded,
+                    tooltip: context.l10n.voicePanelRemoveFromCall,
+                    icon: FaSemanticIcon.close,
                     destructive: true,
                     onPressed: onRemove!,
                   ),
@@ -398,8 +388,8 @@ class _VoiceAgentCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-settings-${entry.sessionId}'),
-                    tooltip: 'Voice settings',
-                    icon: Icons.tune_rounded,
+                    tooltip: context.l10n.voicePanelVoiceSettings,
+                    icon: FaSemanticIcon.tune,
                     onPressed: onSettings!,
                   ),
                 ],
@@ -408,36 +398,38 @@ class _VoiceAgentCard extends StatelessWidget {
                   _MiniCallAction(
                     key: ValueKey('voice-agent-pause-${entry.sessionId}'),
                     tooltip: service.playbackPaused
-                        ? 'Resume playback'
-                        : 'Pause playback',
+                        ? context.l10n.voicePanelResumePlayback
+                        : context.l10n.voicePanelPausePlayback,
                     icon: service.playbackPaused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
+                        ? FaSemanticIcon.playArrow
+                        : FaSemanticIcon.pause,
                     active: service.playbackPaused,
                     onPressed: () => unawaited(service.togglePlaybackPaused()),
                   ),
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-stop-${entry.sessionId}'),
-                    tooltip: 'Stop playback',
-                    icon: Icons.stop_rounded,
+                    tooltip: context.l10n.voicePanelStopPlayback,
+                    icon: FaSemanticIcon.stop,
                     onPressed: () => unawaited(service.stopPlayback()),
                   ),
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-mute-${entry.sessionId}'),
-                    tooltip: service.muted ? 'Unmute' : 'Mute',
+                    tooltip: service.muted
+                        ? context.l10n.voicePanelUnmute
+                        : context.l10n.voicePanelMute,
                     icon: service.muted
-                        ? Icons.mic_off_rounded
-                        : Icons.mic_rounded,
+                        ? FaSemanticIcon.micOff
+                        : FaSemanticIcon.mic,
                     active: service.muted,
                     onPressed: service.toggleMute,
                   ),
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-end-${entry.sessionId}'),
-                    tooltip: 'End call',
-                    icon: Icons.call_end_rounded,
+                    tooltip: context.l10n.voicePanelEndCall,
+                    icon: FaSemanticIcon.callEnd,
                     destructive: true,
                     onPressed: () => unawaited(service.stop()),
                   ),
@@ -445,8 +437,8 @@ class _VoiceAgentCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   _MiniCallAction(
                     key: ValueKey('voice-agent-start-${entry.sessionId}'),
-                    tooltip: 'Start call',
-                    icon: Icons.call_rounded,
+                    tooltip: context.l10n.voicePanelStartCall,
+                    icon: FaSemanticIcon.call,
                     onPressed: () => unawaited(service.toggle()),
                   ),
                 ],
@@ -455,7 +447,7 @@ class _VoiceAgentCard extends StatelessWidget {
             if (runningTool != null)
               Row(
                 children: [
-                  Icon(Icons.build_rounded, size: 13, color: scheme.primary),
+                  FaIcon(FaSemanticIcon.build, size: 13, color: scheme.primary),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
@@ -489,7 +481,7 @@ class _MiniCallAction extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final FaSemanticIcon icon;
   final VoidCallback onPressed;
   final bool active;
   final bool destructive;
@@ -518,7 +510,7 @@ class _MiniCallAction extends StatelessWidget {
           child: SizedBox(
             width: 26,
             height: 26,
-            child: Icon(icon, size: 14, color: foreground),
+            child: FaIcon(icon, size: 14, color: foreground),
           ),
         ),
       ),
@@ -537,8 +529,8 @@ class _AgentAvatar extends StatelessWidget {
     return CircleAvatar(
       radius: 14,
       backgroundColor: active ? scheme.primary : scheme.surfaceContainerHighest,
-      child: Icon(
-        active ? Icons.graphic_eq_rounded : Icons.record_voice_over_rounded,
+      child: FaIcon(
+        active ? FaSemanticIcon.graphicEq : FaSemanticIcon.recordVoiceOver,
         size: 15,
         color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
       ),
@@ -839,8 +831,8 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            Icons.history_rounded,
+                          FaIcon(
+                            FaSemanticIcon.history,
                             size: 14,
                             color: scheme.primary,
                           ),
@@ -1107,8 +1099,8 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               CircleAvatar(
                 radius: 20,
                 backgroundColor: scheme.surfaceContainerHighest,
-                child: Icon(
-                  Icons.forum_rounded,
+                child: FaIcon(
+                  FaSemanticIcon.forum,
                   size: 20,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -1136,22 +1128,13 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                 ),
               ),
               const SizedBox(width: 8),
-              TextButton.icon(
+              FaButton(
                 key: ValueKey('voice-chat-settings-$_sessionId'),
                 onPressed: () => setState(() => _showSettings = !_showSettings),
-                icon: const Icon(Icons.tune_rounded, size: 16),
-                label: const Text('Voice settings'),
-                style: TextButton.styleFrom(
-                  foregroundColor: _showSettings
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                ),
+                icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.tune),
+                label: context.l10n.voicePanelVoiceSettings,
+                variant: FaButtonVariant.ghost,
+                dense: true,
               ),
             ],
           ),
@@ -1192,7 +1175,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               runSpacing: 8,
               alignment: WrapAlignment.center,
               children: [
-                OutlinedButton.icon(
+                FaButton(
                   key: ValueKey('voice-chat-choose-asr-$_sessionId'),
                   onPressed: widget.onOpenSlotSettings == null
                       ? null
@@ -1202,10 +1185,14 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                             MediaSlot.transcription,
                           ),
                         ),
-                  icon: const Icon(Icons.mic_none_rounded, size: 16),
-                  label: const Text('Choose ASR model'),
+                  icon: FaIconThemeData.of(
+                    context,
+                  ).resolve(FaSemanticIcon.micNone),
+                  label: context.l10n.voicePanelChooseAsr,
+                  variant: FaButtonVariant.secondary,
+                  dense: true,
                 ),
-                OutlinedButton.icon(
+                FaButton(
                   key: ValueKey('voice-chat-choose-tts-$_sessionId'),
                   onPressed: widget.onOpenSlotSettings == null
                       ? null
@@ -1215,8 +1202,12 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                             MediaSlot.audioTts,
                           ),
                         ),
-                  icon: const Icon(Icons.volume_up_rounded, size: 16),
-                  label: const Text('Choose TTS model'),
+                  icon: FaIconThemeData.of(
+                    context,
+                  ).resolve(FaSemanticIcon.volumeUp),
+                  label: context.l10n.voicePanelChooseTts,
+                  variant: FaButtonVariant.secondary,
+                  dense: true,
                 ),
               ],
             ),
@@ -1248,8 +1239,8 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
                 children: [
-                  Icon(
-                    Icons.mic_rounded,
+                  FaIcon(
+                    FaSemanticIcon.mic,
                     size: 14,
                     color: scheme.onSurfaceVariant,
                   ),
@@ -1280,34 +1271,38 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               if (anyActive) ...[
                 _CallControl(
                   key: const ValueKey('voice-chat-pause'),
-                  tooltip: anyPaused ? 'Resume playback' : 'Pause playback',
+                  tooltip: anyPaused
+                      ? context.l10n.voicePanelResumePlayback
+                      : context.l10n.voicePanelPausePlayback,
                   icon: anyPaused
-                      ? Icons.play_arrow_rounded
-                      : Icons.pause_rounded,
+                      ? FaSemanticIcon.playArrow
+                      : FaSemanticIcon.pause,
                   active: anyPaused,
                   onPressed: () => unawaited(widget.hub.togglePauseAll()),
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
                   key: const ValueKey('voice-chat-stop'),
-                  tooltip: 'Stop playback',
-                  icon: Icons.stop_rounded,
+                  tooltip: context.l10n.voicePanelStopPlayback,
+                  icon: FaSemanticIcon.stop,
                   active: false,
                   onPressed: () => unawaited(widget.hub.stopPlaybackAll()),
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
                   key: const ValueKey('voice-chat-mute'),
-                  tooltip: muted ? 'Unmute all' : 'Mute all',
-                  icon: muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                  tooltip: muted
+                      ? context.l10n.voicePanelUnmuteAll
+                      : context.l10n.voicePanelMuteAll,
+                  icon: muted ? FaSemanticIcon.micOff : FaSemanticIcon.mic,
                   active: muted,
                   onPressed: widget.hub.toggleMuteAll,
                 ),
                 const SizedBox(width: 10),
                 _CallControl(
                   key: const ValueKey('voice-chat-mic'),
-                  tooltip: 'Speak / interrupt',
-                  icon: Icons.graphic_eq_rounded,
+                  tooltip: context.l10n.voicePanelSpeakInterrupt,
+                  icon: FaSemanticIcon.graphicEq,
                   active: widget.hub.userMicActive,
                   onPressed: () => unawaited(widget.hub.onSharedMicTap()),
                 ),
@@ -1316,14 +1311,14 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               if (anyActive)
                 _CallControl(
                   key: const ValueKey('voice-chat-end'),
-                  tooltip: 'End call',
-                  icon: Icons.call_end_rounded,
+                  tooltip: context.l10n.voicePanelEndCall,
+                  icon: FaSemanticIcon.callEnd,
                   active: false,
                   destructive: true,
                   onPressed: () => unawaited(widget.hub.endGroupCall()),
                 )
               else
-                FilledButton.icon(
+                FaButton(
                   key: const ValueKey('voice-chat-start'),
                   onPressed: () {
                     final group = widget.onStartGroupCall;
@@ -1333,8 +1328,10 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                       widget.hub.startGroupCall();
                     }
                   },
-                  icon: const Icon(Icons.call_rounded, size: 18),
-                  label: const Text('Start call'),
+                  icon: FaIconThemeData.of(
+                    context,
+                  ).resolve(FaSemanticIcon.call),
+                  label: context.l10n.voicePanelStartCall,
                 ),
             ],
           ),
@@ -1486,12 +1483,12 @@ class _VoiceToolActivityList extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
+                  child: FaIcon(
                     activity.running
-                        ? Icons.build_rounded
+                        ? FaSemanticIcon.build
                         : activity.isError
-                        ? Icons.error_outline_rounded
-                        : Icons.check_circle_outline_rounded,
+                        ? FaSemanticIcon.errorOutline
+                        : FaSemanticIcon.checkCircleOutline,
                     size: 16,
                     color: activity.running
                         ? scheme.primary
@@ -1758,7 +1755,7 @@ class _CallControl extends StatelessWidget {
   });
 
   final String tooltip;
-  final IconData icon;
+  final FaSemanticIcon icon;
   final bool active;
   final bool destructive;
   final VoidCallback onPressed;
@@ -1787,7 +1784,7 @@ class _CallControl extends StatelessWidget {
           child: SizedBox(
             width: 42,
             height: 42,
-            child: Icon(icon, size: 20, color: foreground),
+            child: FaIcon(icon, size: 20, color: foreground),
           ),
         ),
       ),

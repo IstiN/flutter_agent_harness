@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -6787,6 +6784,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Others'**
   String get settingsCategoryOthers;
+
+  /// No description provided for @voicePanelStartActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Start on active session'**
+  String get voicePanelStartActive;
+
+  /// No description provided for @voicePanelRemoveFromCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from call'**
+  String get voicePanelRemoveFromCall;
+
+  /// No description provided for @voicePanelVoiceSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice settings'**
+  String get voicePanelVoiceSettings;
+
+  /// No description provided for @voicePanelStopPlayback.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop playback'**
+  String get voicePanelStopPlayback;
+
+  /// No description provided for @voicePanelEndCall.
+  ///
+  /// In en, this message translates to:
+  /// **'End call'**
+  String get voicePanelEndCall;
+
+  /// No description provided for @voicePanelStartCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Start call'**
+  String get voicePanelStartCall;
+
+  /// No description provided for @voicePanelChooseAsr.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose ASR model'**
+  String get voicePanelChooseAsr;
+
+  /// No description provided for @voicePanelChooseTts.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose TTS model'**
+  String get voicePanelChooseTts;
+
+  /// No description provided for @voicePanelSpeakInterrupt.
+  ///
+  /// In en, this message translates to:
+  /// **'Speak / interrupt'**
+  String get voicePanelSpeakInterrupt;
+
+  /// No description provided for @voicePanelPausePlayback.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause playback'**
+  String get voicePanelPausePlayback;
+
+  /// No description provided for @voicePanelResumePlayback.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume playback'**
+  String get voicePanelResumePlayback;
+
+  /// No description provided for @voicePanelMuteAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute all'**
+  String get voicePanelMuteAll;
+
+  /// No description provided for @voicePanelUnmuteAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute all'**
+  String get voicePanelUnmuteAll;
+
+  /// No description provided for @voicePanelMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get voicePanelMute;
+
+  /// No description provided for @voicePanelUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get voicePanelUnmute;
 }
 
 class _AppLocalizationsDelegate

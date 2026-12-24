@@ -23,6 +23,8 @@ import 'package:fa_ui/fa_ui.dart'
         FaHeaderAction,
         FaIconActionButton,
         FaIconActionBand,
+        FaIconThemeData,
+        FaSemanticIcon,
         FahColors;
 import 'package:flutter_map/flutter_map.dart' show TileProvider;
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -1134,7 +1136,9 @@ class _JsAppViewState extends State<JsAppView> {
       if (chrome?.onSecondaryMenu != null)
         _chromeMenuEntry(
           value: 'secondary',
-          icon: chrome?.secondaryMenuIcon ?? Icons.tune_rounded,
+          icon:
+              chrome?.secondaryMenuIcon ??
+              FaIconThemeData().resolve(FaSemanticIcon.tune),
           label: chrome?.secondaryMenuLabel ?? '',
         ),
       for (final action in denseChromeActions)
@@ -1410,7 +1414,9 @@ class _JsAppViewState extends State<JsAppView> {
       if (chrome?.onSecondaryMenu != null)
         _chromeMenuEntry(
           value: 'secondary',
-          icon: chrome?.secondaryMenuIcon ?? Icons.tune_rounded,
+          icon:
+              chrome?.secondaryMenuIcon ??
+              FaIconThemeData().resolve(FaSemanticIcon.tune),
           label: chrome?.secondaryMenuLabel ?? '',
         ),
       if (showAccess) ...[

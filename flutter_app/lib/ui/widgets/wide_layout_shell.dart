@@ -1325,7 +1325,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
               ),
               nativeBody: (_) => buildVoiceChatPanelView(),
               panelSecondaryMenuLabel: 'Voice models',
-              panelSecondaryMenuIcon: Icons.tune_rounded,
+              panelSecondaryMenuIcon: FaIconThemeData().resolve(
+                FaSemanticIcon.tune,
+              ),
               onPanelSecondaryMenu: openVoiceChatModelsSettings,
             );
         if (existing == null) runningApps.add(presentation);
