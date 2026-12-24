@@ -174,8 +174,8 @@ void main() {
         service: liveB,
         agentService: agentB,
       );
-      // Both agents start: no native-recorder race; one owns the mic and the
-      // other waits as a listener instead of erroring with `busy`.
+      // Both agents start: only the selected agent owns the call microphone;
+      // the other stays parked (no competing recorder, no AIN model busy).
       await liveA.start();
       await liveB.start();
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -184,17 +184,28 @@ void main() {
       expect(liveA.isRecording, isTrue);
       expect(liveB.isRecording, isFalse);
       expect(liveA.micSuspended, isFalse);
-      expect(liveB.micSuspended, isFalse);
+      expect(liveB.micSuspended, isTrue);
       expect(asr.active, isTrue);
 
-      // A finishes its listening take; the lease releases and B starts
-      // listening — including while A is thinking/speaking.
+      // A finishes its listening take; the selected agent keeps the mic
+      // (a continuation monitor, while B stays parked until selected).
       await liveA.onMicTap();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
-      expect(liveA.isRecording, isFalse);
+      expect(liveA.isRecording, isTrue);
+      expect(liveB.isRecording, isFalse);
+      expect(liveB.micSuspended, isTrue);
+      expect(asr.active, isTrue);
+
+      // Selecting B transfers the call microphone to it.
+      hub.select('sess-b');
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(liveB.error, isNull);
       expect(liveB.isRecording, isTrue);
+      expect(liveB.micSuspended, isFalse);
+      expect(liveA.micSuspended, isTrue);
+      expect(liveA.isRecording, isFalse);
       expect(asr.active, isTrue);
 
       chatA.deltas.add('Hi from A.');
@@ -220,11 +231,14 @@ void main() {
       expect(liveA.state, VoiceTurnState.speaking);
       expect(liveA.error, isNull);
 
-      // Switching selection is UI-only: it must not stop B's listening.
+      // Selecting the speaking agent moves the mic to it (barge-in monitor);
+      // B is parked and stops recording.
       hub.select('sess-a');
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(liveB.isRecording, isTrue);
-      expect(liveA.isRecording, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(liveB.isRecording, isFalse);
+      expect(liveB.micSuspended, isTrue);
+      expect(liveA.micSuspended, isFalse);
+      expect(liveA.isRecording, isTrue);
       expect(asr.active, isTrue);
 
       // Mute all / unmute all covers every active agent.

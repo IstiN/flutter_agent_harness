@@ -334,12 +334,16 @@ class VoiceLiveService extends ChangeNotifier {
     }
     notifyListeners();
     if (_active &&
-        _state == VoiceTurnState.listening &&
         !_recording &&
         !_muted &&
         !needsModelSetup &&
         _error == null) {
-      unawaited(_startRecording());
+      if (_state == VoiceTurnState.listening) {
+        unawaited(_startRecording());
+      } else if (_state == VoiceTurnState.speaking ||
+          _state == VoiceTurnState.thinking) {
+        _scheduleMonitorForState();
+      }
     }
   }
 

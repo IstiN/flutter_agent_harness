@@ -799,3 +799,30 @@ issue: 2813
   - tests: panel remove-button and 5-tool-cards-no-overflow tests; voice
     goldens refreshed (remove X visible); fa_voice 65 + flutter voice
     suite green.
+
+- fix(voice): shared-transcript stage, per-agent Voice settings, and
+  selected-agent microphone ownership:
+  - **Stage header**: the shared transcript stage no longer shows the
+    selected agent's name, folder, Listening status or waveform — it is
+    labelled `Shared transcript` / `All voice agents in this call`.
+  - **Voice settings** moved from the bottom call controls to the stage
+    header (`voice-chat-settings-<sid>`, per selected agent); the bottom
+    per-agent duration indicator and settings button were removed. Agent
+    tiles keep their own per-agent settings.
+  - **Selected agent owns the call microphone**: `VoiceAgentsHub` now
+    drives `VoiceLiveService.setMicSuspended` on register/select/remove/
+    start and on every service state change; only the selected active
+    agent (or first active when the selected is idle) records and opens
+    the AIN realtime STT stream, all other active agents stay parked
+    (they still receive peer turns and speak). Switching the selected
+    tile transfers the mic immediately; parked cards show `In call`
+    instead of a false `Listening…`.
+  - This fixes the group-call routing bug from the 12:00 log: ai_kb held
+    the mic, captured `Эй Дент Дулс проверил.`/`[clear throat]` and
+    stered them into ai_kb while dmtools never received a turn; now the
+    selected dmtools owns the mic, answers, and the second live STT
+    stream (AIN `model busy`) no longer races.
+  - tests: mic-lease test updated for selection-driven mic ownership
+    (select transfers mic, parked agent cancels take); panel tests
+    assert the neutral `Shared transcript` / `Voice settings` header;
+    voice goldens refreshed. fa_voice 65, panel/shell 16 green.

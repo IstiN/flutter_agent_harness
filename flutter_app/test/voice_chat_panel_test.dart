@@ -324,7 +324,12 @@ void main() {
     expect(find.text('Running tool'), findsOneWidget);
     expect(find.text('bash'), findsWidgets);
     expect(find.text('git status --short'), findsOneWidget);
-    expect(find.text('dmtools'), findsOneWidget);
+    expect(find.text('Shared transcript'), findsOneWidget);
+    expect(find.text('Voice settings'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('voice-chat-state-sess-tool')),
+      findsNothing,
+    );
 
     live.setTools(const [
       VoiceToolActivity(

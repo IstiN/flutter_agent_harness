@@ -250,18 +250,15 @@ String _agentStatus(VoiceAgentEntry entry) {
       .firstOrNull;
   if (service.playbackPaused) return 'Paused';
   if (runningTool != null) return 'Running ${runningTool.name}…';
+  if (service.micSuspended && service.state == VoiceTurnState.listening) {
+    return 'In call';
+  }
   return switch (service.state) {
     VoiceTurnState.idle => 'Starting…',
     VoiceTurnState.listening => 'Listening…',
     VoiceTurnState.thinking => 'Thinking…',
     VoiceTurnState.speaking => 'Speaking',
   };
-}
-
-String _formatCallElapsed(Duration duration) {
-  final minutes = duration.inMinutes;
-  final seconds = duration.inSeconds % 60;
-  return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
 class _VoiceAgentCard extends StatelessWidget {
@@ -1131,13 +1128,11 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
             children: [
               CircleAvatar(
                 radius: 20,
-                backgroundColor: active
-                    ? scheme.primary
-                    : scheme.surfaceContainerHighest,
+                backgroundColor: scheme.surfaceContainerHighest,
                 child: Icon(
-                  Icons.graphic_eq_rounded,
+                  Icons.forum_rounded,
                   size: 20,
-                  color: active ? scheme.onPrimary : scheme.onSurfaceVariant,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1147,68 +1142,39 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      widget.entry.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      'Shared transcript',
+                      key: const ValueKey('voice-chat-stage-title'),
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Row(
-                      children: [
-                        if (widget.entry.folder.isNotEmpty &&
-                            widget.entry.folder != widget.entry.title) ...[
-                          Icon(
-                            Icons.folder_outlined,
-                            size: 12,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(
-                              widget.entry.folder,
-                              key: ValueKey('voice-chat-folder-$_sessionId'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        Text(
-                          setupNeeded
-                              ? 'Choose voice models'
-                              : active
-                              ? _agentStatus(widget.entry)
-                              : 'Call ended',
-                          key: ValueKey('voice-chat-state-$_sessionId'),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: active
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    Text(
+                      'All voice agents in this call',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),
               ),
-              if (active)
-                SizedBox(
-                  height: 36,
-                  width: 86,
-                  child: CustomPaint(
-                    key: ValueKey('voice-chat-waveform-$_sessionId'),
-                    painter: FaVoiceWaveformPainter(
-                      level: service.meterLevel.clamp(0.0, 1.0),
-                      phase: service.wavePhase,
-                      color: scheme.primary,
-                    ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                key: ValueKey('voice-chat-settings-$_sessionId'),
+                onPressed: () => setState(() => _showSettings = !_showSettings),
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text('Voice settings'),
+                style: TextButton.styleFrom(
+                  foregroundColor: _showSettings
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
                   ),
                 ),
+              ),
             ],
           ),
           if (service.toolActivities.isNotEmpty) ...[
@@ -1292,25 +1258,11 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
   }
 
   Widget _buildControls(BuildContext context, VoiceLiveService service) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final active = service.isActive;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Column(
         children: [
-          if (active && service.callElapsed > Duration.zero)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                _formatCallElapsed(service.callElapsed),
-                key: ValueKey('voice-chat-duration-$_sessionId'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1354,14 +1306,6 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                 ),
                 const SizedBox(width: 10),
               ],
-              _CallControl(
-                key: ValueKey('voice-chat-settings-$_sessionId'),
-                tooltip: 'Voice settings',
-                icon: Icons.tune_rounded,
-                active: _showSettings,
-                onPressed: () => setState(() => _showSettings = !_showSettings),
-              ),
-              const SizedBox(width: 10),
               if (active)
                 _CallControl(
                   key: ValueKey('voice-chat-end-$_sessionId'),

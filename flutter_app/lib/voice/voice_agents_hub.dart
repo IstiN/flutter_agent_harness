@@ -84,6 +84,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (previous != null && identical(previous.service, service)) {
       previous.title = title;
       previous.folder = folder;
+      _syncMicOwnership();
       notifyListeners();
       return previous;
     }
@@ -99,15 +100,43 @@ class VoiceAgentsHub extends ChangeNotifier {
       folder: folder,
     );
     _entries[sessionId] = entry;
-    void onServiceChanged() => notifyListeners();
+    void onServiceChanged() {
+      _syncMicOwnership();
+      notifyListeners();
+    }
+
     _serviceListeners[sessionId] = onServiceChanged;
     service.addListener(onServiceChanged);
     if (_selectedSessionId == null ||
         !_entries.containsKey(_selectedSessionId)) {
       _selectedSessionId = sessionId;
     }
+    _syncMicOwnership();
     notifyListeners();
     return entry;
+  }
+
+  /// Exactly one voice agent owns the call microphone: the selected agent
+  /// when it is on the call, otherwise the first active agent. Other live
+  /// agents stay parked (they still hear peer turns and speak, but never
+  /// open a competing recorder — this also keeps a single AIN realtime STT
+  /// stream on the wire).
+  void _syncMicOwnership() {
+    final selected = _entries[_selectedSessionId];
+    String? ownerId;
+    if (selected != null && selected.service.isActive) {
+      ownerId = selected.sessionId;
+    } else {
+      for (final entry in _entries.values) {
+        if (entry.service.isActive) {
+          ownerId = entry.sessionId;
+          break;
+        }
+      }
+    }
+    for (final entry in _entries.values) {
+      entry.service.setMicSuspended(entry.sessionId != ownerId);
+    }
   }
 
   /// Whether every active voice agent is currently muted (false when no
@@ -144,6 +173,7 @@ class VoiceAgentsHub extends ChangeNotifier {
         unawaited(service.start());
       }
     }
+    _syncMicOwnership();
     notifyListeners();
   }
 
@@ -152,6 +182,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (!_entries.containsKey(sessionId)) return;
     if (_selectedSessionId == sessionId) return;
     _selectedSessionId = sessionId;
+    _syncMicOwnership();
     notifyListeners();
   }
 
@@ -163,6 +194,7 @@ class VoiceAgentsHub extends ChangeNotifier {
     if (_selectedSessionId == sessionId) {
       _selectedSessionId = _entries.keys.firstOrNull;
     }
+    _syncMicOwnership();
     notifyListeners();
   }
 
