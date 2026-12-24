@@ -220,4 +220,87 @@ void main() {
     await sub.cancel();
     await bridge.dispose();
   });
+  test('an aborted (interrupted) run does not complete the new turn', () async {
+    var calls = 0;
+    final abortedPartial = AssistantMessage(
+      content: [TextContent(text: 'partial answer')],
+      api: 'test',
+      provider: 'test',
+      model: 'voice-test',
+      usage: Usage.zero,
+      stopReason: StopReason.aborted,
+      timestamp: DateTime.now(),
+    );
+    final agent = _agent((model, context, {cancelToken}) {
+      final stream = AssistantMessageEventStream();
+      if (calls++ == 0) {
+        stream.push(StartEvent(partial: abortedPartial));
+        stream.push(
+          TextDeltaEvent(
+            contentIndex: 0,
+            delta: 'partial answer',
+            partial: abortedPartial,
+          ),
+        );
+        unawaited(
+          cancelToken!.onCancel.then((_) {
+            stream.push(
+              ErrorEvent(reason: StopReason.aborted, error: abortedPartial),
+            );
+            stream.end();
+          }),
+        );
+        return stream;
+      }
+      final partial = AssistantMessage(
+        content: [TextContent(text: 'fresh answer')],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: Usage.zero,
+        stopReason: StopReason.stop,
+        timestamp: DateTime.now(),
+      );
+      stream
+        ..push(StartEvent(partial: partial))
+        ..push(
+          TextDeltaEvent(
+            contentIndex: 0,
+            delta: 'fresh answer',
+            partial: partial,
+          ),
+        )
+        ..push(DoneEvent(reason: StopReason.stop, message: partial))
+        ..end();
+      return stream;
+    });
+    final bridge = AgentVoiceChatBridge(
+      agent: agent,
+      steer: (_) {},
+      continueText: (_) => agent.abort(),
+    );
+    var completes = 0;
+    final deltas = <String>[];
+    final doneSub = bridge.assistantTurnCompletes.listen((_) => completes++);
+    final deltaSub = bridge.assistantTextDeltas.listen(deltas.add);
+
+    final first = agent.prompt('first');
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(agent.state.isStreaming, isTrue);
+    bridge.continueUserText('cut in');
+    await first;
+    await Future<void>.delayed(Duration.zero);
+    expect(completes, 0, reason: 'aborted run has no completion');
+    expect(deltas, isNot(contains('fresh answer')));
+
+    // The next real run still completes normally.
+    await agent.prompt('second');
+    await Future<void>.delayed(Duration.zero);
+    expect(completes, greaterThan(0));
+    expect(deltas, contains('fresh answer'));
+
+    await doneSub.cancel();
+    await deltaSub.cancel();
+    await bridge.dispose();
+  });
 }

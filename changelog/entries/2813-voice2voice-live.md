@@ -1046,3 +1046,13 @@ issue: 2813
   fragments. Added a no-op guard: if the engine is running and the default
   input device + input format are unchanged, ignore the notification.
   Verified `flutter build macos --debug` succeeds.
+- fix(voice): interrupt/continue no longer reports "The voice model returned
+  no answer" and drops the turn. When a user barges in or continues, the
+  host aborts the in-flight run; the aborted run's trailing
+  `MessageEndEvent`/`AgentEndEvent` arrived after the new transcript reset
+  `_sawDelta`, so `VoiceLiveSession._flushPendingSpeech` treated it as an
+  empty answer and returned to listening. `AgentVoiceChatBridge` now marks
+  an abandoned run on `interruptAssistant` / `steerUserText` /
+  `continueUserText` and suppresses that run's completion events until its
+  `AgentEndEvent`; the next real run still completes normally. Test added
+  (`test/voice/agent_voice_chat_bridge_test.dart`, 6 green).

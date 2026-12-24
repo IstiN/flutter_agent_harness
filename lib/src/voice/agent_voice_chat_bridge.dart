@@ -65,6 +65,15 @@ final class AgentVoiceChatBridge
   late final void Function() _unsubscribe;
   var _disposed = false;
 
+  /// True when the current agent run is being abandoned on behalf of a new
+  /// voice turn (interrupt / user steer / continuation). Its trailing
+  /// `MessageEndEvent`/`AgentEndEvent` must NOT complete the NEW turn:
+  /// `VoiceLiveSession` resets its `_sawDelta` flag when it submits the new
+  /// transcript, so an aborted run's empty end would be misread as
+  /// "the voice model returned no answer" and return the turn to listening
+  /// before the new answer starts.
+  var _abortedRun = false;
+
   @override
   Stream<String> get assistantTextDeltas => _deltas.stream;
 
@@ -75,6 +84,7 @@ final class AgentVoiceChatBridge
   @override
   void interruptAssistant() {
     if (_disposed) return;
+    if (agent.state.isStreaming) _abortedRun = true;
     agent.abort();
   }
 
@@ -82,6 +92,9 @@ final class AgentVoiceChatBridge
   void steerUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;
+    // The host's voice steering aborts an in-flight run (the user cut in);
+    // never let that aborted run's end complete the turn it just replaced.
+    if (agent.state.isStreaming) _abortedRun = true;
     final payload =
         trimmed.startsWith('[voice ') ||
             trimmed.startsWith('[voice agent "') ||
@@ -101,6 +114,7 @@ final class AgentVoiceChatBridge
   void continueUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;
+    if (agent.state.isStreaming) _abortedRun = true;
     final handler = _continueText;
     if (handler == null) {
       steerUserText(trimmed);
@@ -131,6 +145,8 @@ final class AgentVoiceChatBridge
 
   void _onEvent(AgentEvent event, CancelToken cancelToken) {
     if (event is MessageEndEvent) {
+      // Ignore the tail of a run abandoned by interrupt/steer/continue.
+      if (_abortedRun) return;
       // An assistant message that carries speakable text completes the
       // current speech segment BEFORE any tool calls run: a linking phrase
       // said right before a tool must reach TTS while the tool executes,
@@ -145,6 +161,10 @@ final class AgentVoiceChatBridge
       return;
     }
     if (event is AgentEndEvent) {
+      if (_abortedRun) {
+        _abortedRun = false;
+        return;
+      }
       if (!_turnCompletes.isClosed) _turnCompletes.add(null);
       return;
     }
