@@ -29,6 +29,7 @@
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
+		FAEC000300000000000000A1 /* FAExceptionCatcher.m in Sources */ = {isa = PBXBuildFile; fileRef = FAEC000200000000000000A1 /* FAExceptionCatcher.m */; };
 		524FD68B2511760C563EC38D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E02607F18AB6F66B8A72A65A /* Pods_Runner.framework */; };
 		B0060A4D7AFDEF25E2C66564 /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C29A7F7308B388D81D3B9AFA /* HealthKit.framework */; };
 		D51D235E4058D8065E0A8F95 /* HealthChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1427D9A74E86A79362EE0037 /* HealthChannel.swift */; };
@@ -203,6 +204,9 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
+				FAEC000100000000000000A1 /* FAExceptionCatcher.h */,
+				FAEC000200000000000000A1 /* FAExceptionCatcher.m */,
+				FAEC000400000000000000A1 /* Runner-Bridging-Header.h */,
 				1427D9A74E86A79362EE0037 /* HealthChannel.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -480,6 +484,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
+				FAEC000300000000000000A1 /* FAExceptionCatcher.m in Sources */,
 				D51D235E4058D8065E0A8F95 /* HealthChannel.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
@@ -617,6 +622,7 @@
 				CODE_SIGN_ENTITLEMENTS = Runner/DebugProfile.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -891,6 +897,7 @@
 				CODE_SIGN_ENTITLEMENTS = Runner/Debug.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -915,6 +922,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1141,6 +1149,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

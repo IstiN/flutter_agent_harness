@@ -1052,6 +1052,8 @@ private var micInputFormat: AVAudioFormat?
 private var micTapInstalled = false
 private var micConfigObserver: NSObjectProtocol?
 private var micRebuilding = false
+private var micConfigWork: DispatchWorkItem?
+private var micRebuildWork: DispatchWorkItem?
 private var micInputDeviceID: AudioDeviceID = 0
 
 private func micDefaultInputDeviceID() -> AudioDeviceID {
@@ -1110,17 +1112,45 @@ private func micWavHeader(dataBytes: UInt32) -> Data {
 private func micCreateEngine() -> (AVAudioEngine, AVAudioFormat)? {
   let created = AVAudioEngine()
   let input = created.inputNode
-  do {
-    try input.setVoiceProcessingEnabled(true)
-    if #available(macOS 14.0, *) {
-      input.voiceProcessingOtherAudioDuckingConfiguration =
-        AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-          enableAdvancedDucking: false,
-          duckingLevel: .min
-        )
+  // Validate the hardware format BEFORE enabling voice processing: during an
+  // audio-route transition (AirPods plug-in) the input node can report an
+  // invalid format, and -[AVAudioIONode setVoiceProcessingEnabled:error:]
+  // raises an ObjC NSException (SIGABRT) instead of returning an error.
+  let rawIn = input.inputFormat(forBus: 0)
+  let rawOut = input.outputFormat(forBus: 0)
+  let rawUsable =
+    rawIn.sampleRate > 0 && rawIn.channelCount > 0 &&
+    rawOut.sampleRate > 0 && rawOut.channelCount > 0
+  if !rawUsable {
+    NSLog(
+      "fa.mic input format not ready yet (in=\(rawIn.sampleRate)Hz/\(rawIn.channelCount)ch "
+        + "out=\(rawOut.sampleRate)Hz/\(rawOut.channelCount)ch)"
+    )
+    return nil
+  }
+  // AVFAudio can still raise NSException here on some route transitions
+  // (Bluetooth/AirPods voice-processing IO creation). Catch it in ObjC so
+  // the app falls back to a plain input graph instead of aborting.
+  var vpError: NSString?
+  let vpEnabled = FACatchException({
+    do {
+      try input.setVoiceProcessingEnabled(true)
+      if #available(macOS 14.0, *) {
+        input.voiceProcessingOtherAudioDuckingConfiguration =
+          AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+            enableAdvancedDucking: false,
+            duckingLevel: .min
+          )
+      }
+    } catch {
+      NSLog("fa.mic voice processing unavailable: \(error)")
     }
-  } catch {
-    NSLog("fa.mic voice processing unavailable: \(error)")
+  }, &vpError)
+  if !vpEnabled {
+    NSLog(
+      "fa.mic voice processing exception: "
+        + (vpError.map { String(describing: $0) } ?? "unknown")
+    )
   }
   let fmt = input.outputFormat(forBus: 0)
   guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return nil }
@@ -1153,7 +1183,12 @@ private func micAddConfigObserver(_ engine: AVAudioEngine) {
     object: engine,
     queue: .main
   ) { _ in
-    micHandleConfigurationChange()
+    // AirPods/route switches fire a burst of config-change notifications;
+    // debounce the rebuild so the graph is not torn down mid-transition.
+    micConfigWork?.cancel()
+    let work = DispatchWorkItem { micHandleConfigurationChange() }
+    micConfigWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
   }
 }
 
@@ -1169,7 +1204,16 @@ private func micHandleConfigurationChange() {
   NSLog("fa.mic config change — rebuilding engine")
   micCleanupEngine(removeTap: micTapInstalled)
   guard let (engine, fmt) = micCreateEngine() else {
-    NSLog("fa.mic rebuild failed: invalid microphone format")
+    NSLog("fa.mic rebuild failed: invalid microphone format; retrying")
+    // AirPods may still be switching the route: retry until the input
+    // format is usable (or the take ends).
+    micRebuildWork?.cancel()
+    let retry = DispatchWorkItem {
+      guard micFileURL != nil else { return }
+      micHandleConfigurationChange()
+    }
+    micRebuildWork = retry
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: retry)
     return
   }
   micEngine = engine
@@ -1199,6 +1243,8 @@ private func micStartRecording() -> Any {
       details: nil,
     )
   }
+  micRebuildWork?.cancel()
+  micRebuildWork = nil
   let url = FileManager.default.temporaryDirectory
     .appendingPathComponent("fah-mic-\(UUID().uuidString).wav")
   do {
@@ -1625,6 +1671,7 @@ private final class StreamAudioEnginePlayer {
   private var volume: Float = 1.0
   private var drainResults: [FlutterResult] = []
   private var pendingPcm = Data()
+  private var configObserver: NSObjectProtocol?
   private let minBufferBytes = 24 * 1024
 
   func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
@@ -1660,6 +1707,39 @@ private final class StreamAudioEnginePlayer {
     self.format = format
     self.pending = 0
     self.paused = false
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    // Output-route changes (AirPods plug-in/out) stop the AVAudioEngine
+    // silently; rebuild the graph and keep playing the next chunks.
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: engine,
+      queue: .main
+    ) { [weak self] _ in
+      self?.handleConfigurationChange()
+    }
+  }
+
+  private func handleConfigurationChange() {
+    guard let fmt = format, engine != nil, player != nil else { return }
+    let speed = Double(varispeed?.rate ?? 1.0)
+    NSLog(
+      "fa.stream_audio config change — rebuilding graph "
+        + "(fmt=\(fmt.channelCount)ch@\(Int(fmt.sampleRate)) speed=\(speed))"
+    )
+    // Keep pendingPcm (not yet scheduled); already scheduled frames are
+    // dropped when the old engine stops. Any waiting drain completes so the
+    // Dart turn can finish and the next utterance uses the new route.
+    do {
+      try start(
+        sampleRate: fmt.sampleRate,
+        channels: fmt.channelCount,
+        speed: speed
+      )
+    } catch {
+      NSLog("fa.stream_audio rebuild failed: \(error)")
+    }
   }
 
   func push(_ data: Data) {
@@ -1760,6 +1840,10 @@ private final class StreamAudioEnginePlayer {
   func stop() {
     paused = false
     generation += 1
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+      configObserver = nil
+    }
     pendingPcm.removeAll(keepingCapacity: true)
     pending = 0
     player?.stop()

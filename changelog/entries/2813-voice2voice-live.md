@@ -1023,3 +1023,19 @@ issue: 2813
   now tracks `_lastActivityAt` and reconnects a socket idle longer than
   `idleReconnectAfter` (20 s default) before sending the next phrase; test
   added (aiin_voice_stream 18; voice prompt/service/mic-lease 45 total).
+- fix(voice/macos): crash SIGABRT when AirPods/route changes — micro
+  `micCreateEngine()` called `-[AVAudioIONode setVoiceProcessingEnabled:]`
+  which raises an ObjC NSException (not caught by Swift do/catch).
+  Added `FAExceptionCatcher` (ObjC @try/@catch + Runner bridging header),
+  pre-validate input/output format before voice processing, debounce
+  AVAudioEngineConfigurationChange (0.25 s), retry rebuild when the input
+  format is not ready yet (AirPods route transition, 0.6 s).
+- fix(voice/macos): TTS silence after AirPods plug-in — `StreamAudioEnginePlayer`
+  now observes `.AVAudioEngineConfigurationChange` and rebuilds the
+  AVAudioEngine graph (speed preserved, pendingPcm kept), matching the mic
+  route-change recovery.
+- fix(voice): room roster now also lists recently heard voice peers that are
+  not in the active `_room` (their speech still arrives in the transcript);
+  `_rememberPeerName` tracks `[voice from ...]` labels, and the prompt warns
+  they may have left / live in another window instead of claiming they are
+  unknown. Tests voice 29 green.

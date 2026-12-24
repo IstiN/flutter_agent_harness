@@ -229,6 +229,7 @@ class VoiceLiveService extends ChangeNotifier {
   String? _interruptedSpeech;
   int? _interruptedAtMs;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
+  final Map<String, String> _recentPeerNames = {};
   final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
 
   /// Updates the human identity of this voice agent for the room prompt and
@@ -1880,9 +1881,11 @@ class VoiceLiveService extends ChangeNotifier {
         ? '"$selfLabel"'
         : '"$selfTitle" (folder "$selfLabel")';
     final peers = <String>[];
+    final activeLabels = <String>{};
     for (final peer in _room) {
       if (identical(peer, this) || !peer.isActive) continue;
       final label = peer.roomLabel;
+      activeLabels.add(label);
       final title = peer._roomTitle.trim();
       final name = title.isEmpty || title == label
           ? '"$label"'
@@ -1905,11 +1908,28 @@ class VoiceLiveService extends ChangeNotifier {
       final addr = address.isEmpty ? '' : ' — address: `$address`';
       peers.add('- $name — $status$muted$saying$addr');
     }
+    final recentOthers = <String>[];
+    for (final entry in _recentPeerNames.entries) {
+      if (entry.key == selfLabel || activeLabels.contains(entry.key)) continue;
+      final name = entry.value == entry.key
+          ? '"${entry.key}"'
+          : '"${entry.value}" (folder "${entry.key}")';
+      recentOthers.add(
+        '- $name — recently heard in the transcript, but NOT in the current '
+        'active room roster (it may have left the call or live in another '
+        'window; do not assume it is listening now; if you must reach it, '
+        'use its address from agent_directory)',
+      );
+    }
     final buffer = StringBuffer()
       ..writeln('## Live voice agents in this call')
       ..writeln('You are $selfDesc.');
     if (peers.isEmpty) {
-      buffer.writeln('You are the only active voice agent in this call.');
+      buffer.writeln(
+        recentOthers.isEmpty
+            ? 'You are the only active voice agent in this call.'
+            : 'No other voice agent is active in the call right now.',
+      );
     } else {
       buffer
         ..writeln('Other active voice agents in this call:')
@@ -1928,6 +1948,14 @@ class VoiceLiveService extends ChangeNotifier {
           'call agent_message with the live address above (or its folder '
           'label); it is delivered straight into the peer voice agent.',
         );
+    }
+    if (recentOthers.isNotEmpty) {
+      buffer
+        ..writeln(
+          'Recently heard voice peers (speech arrived in your transcript — '
+          'they are NOT currently listed as active in this room):',
+        )
+        ..writeln(recentOthers.join('\n'));
     }
     return buffer.toString().trimRight();
   }
@@ -1982,6 +2010,7 @@ class VoiceLiveService extends ChangeNotifier {
   void _receivePeerDirectMessage(String fromLabel, String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
+    _rememberPeerName(fromLabel);
     final now = DateTime.now();
     _recentPeerSpeech.removeWhere(
       (entry) => now.difference(entry.at) > const Duration(seconds: 30),
@@ -2059,7 +2088,13 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  void _rememberPeerName(String label, [String? title]) {
+    final clean = (title ?? '').trim();
+    _recentPeerNames[label] = clean.isEmpty ? label : clean;
+  }
+
   void _receivePeerSpeech(String fromLabel, String text) {
+    _rememberPeerName(fromLabel);
     final now = DateTime.now();
     _recentPeerSpeech.removeWhere(
       (entry) => now.difference(entry.at) > const Duration(seconds: 30),
@@ -2132,6 +2167,7 @@ class VoiceLiveService extends ChangeNotifier {
     final peerName = peer != null && peer._roomTitle.trim().isNotEmpty
         ? peer._roomTitle.trim()
         : fromLabel;
+    _rememberPeerName(fromLabel, peerName);
     final label = entry.direct
         ? '[voice from $peerName agent] (direct message to you) '
         : '[voice from $peerName agent] ';
@@ -2616,6 +2652,7 @@ class VoiceLiveService extends ChangeNotifier {
     }
     _currentSpokenText = '';
     _recentPeerSpeech.clear();
+    _recentPeerNames.clear();
     _state = VoiceTurnState.idle;
     _needsAsrModel = false;
     _needsTtsModel = false;
