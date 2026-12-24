@@ -1094,3 +1094,11 @@ issue: 2813
   legs; restore the Dart-3.14 `test`/`test_api`/`test_core`/`listen` lock
   entries from main in `flutter_app/pubspec.lock` while keeping the new
   `fa_stream_audio`/`fa_voice`/`onnxruntime` additions.
+- fix(ci): restore the iOS Podfile.lock/pod-sync gate — add the onnxruntime
+  plugin pod to `ios/Podfile.lock` via a local no-op iOS pod
+  (`ios/onnxruntime_stub/onnxruntime.podspec` + Podfile plugin filter)
+  because onnxruntime 1.4.1's iOS podspec pulls retired upstream
+  onnxruntime-objc 1.15.1 binaries (404) and Silero VAD is macOS-only;
+  refresh the iOS pods lock (GoogleUtilities/GoogleDataTransport patches);
+  bump the repo Flutter pin to latest 3.50.4 across workflows and guard
+  tests/docs (local + CI SDK synced to Flutter 3.50.4 / Dart 3.14.4).

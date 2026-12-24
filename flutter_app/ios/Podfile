@@ -29,6 +29,18 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 
 flutter_ios_podfile_setup
 
+# onnxruntime's iOS podspec pulls dead upstream binaries; the app only uses
+# Silero VAD on macOS (VoiceLiveService._ensureVad), so skip the plugin's
+# iOS spec during Flutter's plugin scan and install the local no-op pod.
+# See ios/onnxruntime_stub/onnxruntime.podspec for the upstream 404.
+class ::Object
+  alias_method :_orig_flutter_get_plugins_list, :flutter_get_plugins_list
+  def flutter_get_plugins_list(dependencies_hash, platform)
+    list = _orig_flutter_get_plugins_list(dependencies_hash, platform)
+    list.reject { |p| p['name'] == 'onnxruntime' }
+  end
+end
+
 target 'Runner' do
   # Statically linked pods: the validated configuration for this app's
   # pods (kept after the on-device Gemma removal — gh-2004; its LiteRT-LM
@@ -36,6 +48,7 @@ target 'Runner' do
   use_frameworks! :linkage => :static
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  pod 'onnxruntime', :path => 'onnxruntime_stub'
   target 'RunnerTests' do
     inherit! :search_paths
   end

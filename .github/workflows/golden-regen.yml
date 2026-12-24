@@ -1,7 +1,7 @@
 name: 🖼 golden-regen
 # Verify the committed macOS golden baselines first. A green verify ends the
 # run without an artifact or commit; a red verify re-captures on the same
-# macos-m5 / Flutter 3.50.0 / TZ=UTC pinned-font contract (#1856), uploads the
+# macos-m5 / Flutter 3.50.4 / TZ=UTC pinned-font contract (#1856), uploads the
 # existing goldens-macos-350 artifact, and commits ONLY the pixel baselines
 # back to a same-repo PR branch. The [golden-regen] head-message guard breaks
 # the automation loop without suppressing any other CI on the auto-commit.
@@ -63,7 +63,7 @@ jobs:
           include: flutter_app/test/goldens/**
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
       - name: Create placeholder .env asset
         working-directory: flutter_app

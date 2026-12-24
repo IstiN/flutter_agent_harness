@@ -164,7 +164,7 @@ jobs:
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # gh-2126: EXACT patch pin (#1431 discipline, gh-1826). The
-          # committed flutter_app/pubspec.lock is a flutter_test@3.50.0
+          # committed flutter_app/pubspec.lock is a flutter_test@3.50.4
           # resolution (test_api 0.7.14, #2112); an unpinned
           # `channel: stable` float re-resolves a freshly released patch
           # whose flutter_test pin the lockfile does not carry and
@@ -173,7 +173,7 @@ jobs:
           # using pubspec.lock"). Same pin as this workflow's self-hosted
           # iOS lane and the office-addin-suite. Bump ONLY with the
           # regenerated lockfile, in the same PR.
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -375,7 +375,7 @@ jobs:
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # gh-2126: EXACT patch pin (#1431 discipline, gh-1826). The
-          # committed flutter_app/pubspec.lock is a flutter_test@3.50.0
+          # committed flutter_app/pubspec.lock is a flutter_test@3.50.4
           # resolution (test_api 0.7.14, #2112); an unpinned
           # `channel: stable` float re-resolves a freshly released patch
           # whose flutter_test pin the lockfile does not carry and
@@ -384,7 +384,7 @@ jobs:
           # using pubspec.lock"). Same pin as this workflow's self-hosted
           # iOS lane and the office-addin-suite. Bump ONLY with the
           # regenerated lockfile, in the same PR.
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -489,7 +489,7 @@ jobs:
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # gh-2126: EXACT patch pin (#1431 discipline, gh-1826). The
-          # committed flutter_app/pubspec.lock is a flutter_test@3.50.0
+          # committed flutter_app/pubspec.lock is a flutter_test@3.50.4
           # resolution (test_api 0.7.14, #2112); an unpinned
           # `channel: stable` float re-resolves a freshly released patch
           # whose flutter_test pin the lockfile does not carry and
@@ -498,7 +498,7 @@ jobs:
           # using pubspec.lock"). Same pin as this workflow's self-hosted
           # iOS lane and the office-addin-suite. Bump ONLY with the
           # regenerated lockfile, in the same PR.
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -691,7 +691,7 @@ jobs:
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # gh-2126: EXACT patch pin (#1431 discipline, gh-1826). The
-          # committed flutter_app/pubspec.lock is a flutter_test@3.50.0
+          # committed flutter_app/pubspec.lock is a flutter_test@3.50.4
           # resolution (test_api 0.7.14, #2112); an unpinned
           # `channel: stable` float re-resolves a freshly released patch
           # whose flutter_test pin the lockfile does not carry and
@@ -700,7 +700,7 @@ jobs:
           # using pubspec.lock"). Same pin as this workflow's self-hosted
           # iOS lane and the office-addin-suite. Bump ONLY with the
           # regenerated lockfile, in the same PR.
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: 'stable'
           cache: true
 
@@ -924,7 +924,7 @@ jobs:
       - name: Setup Flutter (self-hosted)
         uses: ./.github/actions/setup-flutter-selfhosted
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
 
       - name: Setup environment (self-hosted)
         run: |

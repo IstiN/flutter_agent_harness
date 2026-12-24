@@ -47,7 +47,7 @@ it reads the informational macOS comparison's outcome for the validated
 head, and whenever that comparison fails — on the first head or any later
 push — it removes and re-adds the label, which re-runs
 `golden-regen.yml` on exactly that head. `golden-regen.yml` uses the same
-self-hosted `macos-m5` pool, Flutter 3.50.0, bundled fonts, and `TZ=UTC`
+self-hosted `macos-m5` pool, Flutter 3.50.4, bundled fonts, and `TZ=UTC`
 contract for both verification and capture:
 
 - It first runs `flutter test test/goldens` against the committed baselines.

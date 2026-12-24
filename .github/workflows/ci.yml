@@ -903,7 +903,7 @@ jobs:
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         if: needs.changes.outputs.app == 'true' || needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -2018,10 +2018,10 @@ jobs:
       - name: Flutter SDK (arm64 git bootstrap)
         shell: bash
         run: |
-          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.0 after the
+          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.4 after the
           # 2026-11-11 channel float and failed enforce-lockfile against the
           # committed flutter_app lock.
-          git clone --depth 1 -b 3.50.0 https://github.com/flutter/flutter.git "$HOME/flutter"
+          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/flutter/bin:$PATH"
           flutter --version
@@ -2413,7 +2413,7 @@ jobs:
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -2504,10 +2504,10 @@ jobs:
       - name: Flutter SDK (arm64 git bootstrap)
         shell: bash
         run: |
-          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.0 after the
+          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.4 after the
           # 2026-11-11 channel float and failed enforce-lockfile against the
           # committed flutter_app lock.
-          git clone --depth 1 -b 3.50.0 https://github.com/flutter/flutter.git "$HOME/flutter"
+          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/flutter/bin:$PATH"
           flutter --version
@@ -2636,7 +2636,7 @@ jobs:
       # flutter-app-macos leg used (gh-1538).
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
       - name: Create placeholder .env asset
         working-directory: flutter_app
@@ -2707,10 +2707,10 @@ jobs:
         with:
           include: flutter_app/test/goldens/**
       # EXACT patch — the golden baselines are pixel-sensitive to the
-      # engine's text stack; capture and verification both pin 3.50.0.
+      # engine's text stack; capture and verification both pin 3.50.4.
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
       - name: Create placeholder .env asset
         working-directory: flutter_app
@@ -2962,9 +2962,9 @@ jobs:
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          # gh-2120: PINNED — floating stable (3.50.0) fails --enforce-lockfile
+          # gh-2120: PINNED — floating stable (3.50.4) fails --enforce-lockfile
           # against the committed flutter_app lock (deterministic skew).
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -3093,7 +3093,7 @@ jobs:
           # re-resolves a new engine build on every 3.47.x patch drop;
           # the rev normalization absorbs the path churn, the pin keeps
           # the builds comparable across legs).
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           # Same cache as the sibling legs (office-addin-suite et al):
           # the pin — not the cache — keeps the engine rev stable, and
@@ -3245,7 +3245,7 @@ jobs:
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -3416,10 +3416,10 @@ jobs:
       - name: Flutter SDK (arm64 git bootstrap)
         shell: bash
         run: |
-          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.0 after the
+          # gh-2120: PINNED to an exact tag — `-b stable` cloned 3.50.4 after the
           # 2026-11-11 channel float and failed enforce-lockfile against the
           # committed flutter_app lock.
-          git clone --depth 1 -b 3.50.0 https://github.com/flutter/flutter.git "$HOME/flutter"
+          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/flutter/bin:$PATH"
           flutter --version
@@ -3498,7 +3498,7 @@ jobs:
       # in a PR never restores a poisoned cache (E1).
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -3542,7 +3542,7 @@ jobs:
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -3665,7 +3665,7 @@ jobs:
       # nightly leg pin 3.47.4 — a release-path build must share it.
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
 
       - name: Create placeholder .env asset
@@ -4007,7 +4007,7 @@ jobs:
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
 
       - name: Create placeholder .env asset
@@ -5673,7 +5673,7 @@ jobs:
       # gates track. Bump consciously, with any floor reseed in the same PR.
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
@@ -5799,7 +5799,7 @@ jobs:
       # canvaskit/skwasm churn, the pin keeps every build comparable.
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
