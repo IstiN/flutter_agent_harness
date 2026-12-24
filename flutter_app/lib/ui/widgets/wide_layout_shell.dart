@@ -1258,8 +1258,18 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Flutter body, not a JSR app.
   void openVoiceChatPanelFor(String sessionId) {
     if (!mounted) return;
+    var resolvedId = sessionId;
+    // A subagent session (including a persisted voice-call child opened
+    // from Recent Voice Sessions) is NOT a main session and must never be
+    // registered as a voice agent; resolve its parent main session instead.
+    final entry = chatController.localEntryFor(sessionId);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      if (parentId == null) return;
+      resolvedId = parentId;
+    }
     final session = widget.manager.sessions
-        .where((s) => s.id == sessionId)
+        .where((s) => s.id == resolvedId)
         .firstOrNull;
     if (session == null) return;
     final live = _voiceLiveFor(session);
@@ -1331,7 +1341,23 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// starting a call (used by the launcher's Voice Chat tile).
   void openVoiceChatForActiveSession() {
     final active = widget.manager.active;
-    if (active != null) openVoiceChatPanelFor(active.id);
+    if (active == null) return;
+    final entry = chatController.localEntryFor(active.id);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      final parent = parentId == null
+          ? null
+          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
+      if (parent != null) {
+        openVoiceChatPanelFor(parent.id);
+        return;
+      }
+      // No loaded parent: keep the current roster; never register the
+      // child as an agent.
+      unawaited(_presentVoiceChatApp(active));
+      return;
+    }
+    openVoiceChatPanelFor(active.id);
   }
 
   /// Empty-state CTA in the Voice Chat panel: registers the active chat
@@ -1339,6 +1365,20 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void startVoiceForActiveSession() {
     final active = widget.manager.active;
     if (active == null) return;
+    final entry = chatController.localEntryFor(active.id);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      final parent = parentId == null
+          ? null
+          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
+      if (parent == null) return;
+      startVoiceForActiveSessionFor(parent);
+      return;
+    }
+    startVoiceForActiveSessionFor(active);
+  }
+
+  void startVoiceForActiveSessionFor(FlutterManagedSession active) {
     final live = _voiceLiveFor(active);
     openVoiceChatPanelFor(active.id);
     if (!live.isActive) unawaited(live.toggle());

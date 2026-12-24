@@ -466,6 +466,18 @@ final class AiinRealtimeStSession {
     this._onPartial,
   );
 
+  /// Number of live realtime STT sockets currently open in this process.
+  /// The AIN model allows one active stream; callers use this to avoid
+  /// opening a replay stream on top of a recording's monitor stream.
+  static int _activeStreams = 0;
+  static int get activeStreams => _activeStreams;
+  bool _counted = false;
+  bool _failed = false;
+
+  /// Whether the server rejected this stream (model busy / slots busy /
+  /// service unavailable) or the socket failed before commit.
+  bool get isFailed => _failed;
+
   final AiinWsConnection _connection;
   final Duration _timeout;
   final Stopwatch _watch;
@@ -517,6 +529,8 @@ final class AiinRealtimeStSession {
       watch,
       onPartial,
     );
+    session._counted = true;
+    _activeStreams++;
     // A protocol error can arrive before `finish()` attaches its awaiter
     // (e.g. the server rejects the second concurrent stream with model
     // busy). Mark the future handled now so Dart never reports it as an
@@ -525,6 +539,7 @@ final class AiinRealtimeStSession {
     session._sub = connection.stream.listen(
       session._onFrame,
       onError: (Object error, StackTrace stack) {
+        session._failed = true;
         debugPrint('[voice] AIIN STT live socket error $error');
         if (!session._done.isCompleted) {
           session._done.completeError(error, stack);
@@ -539,6 +554,7 @@ final class AiinRealtimeStSession {
         if (session._partial.trim().isNotEmpty) {
           session._done.complete(session._partial);
         } else {
+          session._failed = true;
           session._done.completeError(
             StateError(
               'AIIN STT live stream closed before committed transcript',
@@ -594,6 +610,7 @@ final class AiinRealtimeStSession {
         type == 'invalid_request_error' ||
         json['error'] != null) {
       final message = _eventError(json) ?? frame;
+      _failed = true;
       debugPrint('[voice] AIIN STT live error event type=$type $message');
       _done.completeError(StateError('AIIN STT error: $message'));
     }
@@ -671,6 +688,10 @@ final class AiinRealtimeStSession {
   Future<void> _close() async {
     if (_closed) return;
     _closed = true;
+    if (_counted) {
+      _counted = false;
+      _activeStreams = _activeStreams <= 0 ? 0 : _activeStreams - 1;
+    }
     await _sub.cancel();
     try {
       await _connection.close();

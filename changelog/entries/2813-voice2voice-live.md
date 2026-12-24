@@ -867,3 +867,38 @@ issue: 2813
     same synchronous fan-out (duplicate take cancelled, playback cancelled),
     so both agents show Thinking together when the user finishes speaking.
   - tests: panel 6, subagent 16, mic-lease 1, flutter voice suite green.
+- fix(voice): visible single-agent roster, no duplicate child voice agent,
+  real barge-in when live STT is down, spoken answers after tool calls:
+  - **Always show the roster/recent calls**: the `VOICE AGENTS` grid and
+    `RECENT VOICE SESSIONS` are no longer hidden when only one agent is
+    added (single agent gets a full-width tile); recent calls are visible
+    next to the roster so past speakers are reachable from Voice Chat.
+  - **Duplicate third agent**: persisted voice-call child sessions (opened
+    from Recent Voice Sessions) are subagents and must never be registered
+    as voice agents — `openVoiceChatPanelFor`/`openVoiceChatForActiveSession`
+    now resolve the parent main session (or keep the existing roster)
+    instead of registering the child; the child title `ai_kb` duplicate
+    disappears.
+  - **Barge-in with broken live STT**: `AiinRealtimeStSession` tracks
+    `isFailed`/`activeStreams`; `_transcribeLiveReplay` refuses to open a
+    replay stream while any live stream is active (no more `model busy`
+    retry storms). When the live STT died during a barge-in monitor or a
+    peer-speaking listen, VAD-confirmed speech now stops playback/speakers
+    immediately and keeps the take for batch transcription instead of
+    waiting for a transcript that will never arrive; stale continuation
+    monitor takes are cancelled when the turn returns to listening.
+  - **Final answer after tool calls is spoken**: `VoiceLiveSession` now
+    detaches and finishes the live TTS turn at each `assistantTurnCompletes`
+    boundary (e.g. the linking phrase before a tool) and starts a fresh
+    live turn with its own text buffer for the next assistant message —
+    previously `_liveTurnFinished` stayed true and dropped the final PR
+    summary from TTS (visible in transcript, never spoken).
+  - **Transcript cleanup**: user transcripts are sanitized
+    (`sanitizeVoiceTranscript`) before the shared log/broadcast, stripping
+    `<|speaker:0|>` / `[noise]` markers.
+  - **Voice Chat icon**: curated SVG (`552`/`AppIconArtwork._voiceChat`)
+    replacing the mic glyph for `voice_chat` — three headset agents +
+    waveform in a speech bubble on a blue plate, used in launcher, header
+    and nudge tiles.
+  - tests: panel single-agent visibility; fa_voice live-turn-after-tool
+    test; all voice suites 58 + fa_voice 66 + app goldens green.

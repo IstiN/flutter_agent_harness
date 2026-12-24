@@ -997,6 +997,17 @@ class VoiceLiveService extends ChangeNotifier {
         'rms': volume,
         'mode': 'peer',
       });
+      final liveDead = _liveStt == null || _liveStt!.isFailed;
+      if (liveDead && _speakingPeers.isNotEmpty) {
+        debugPrint(
+          '[voice] VAD-only peer barge-in (live STT unavailable); '
+          'stopping speaker',
+        );
+        _vadCandidate = true;
+        _interruptionDetected = true;
+        _rememberInterruptedSpeech();
+        _stopSpeakingPeersForUser();
+      }
       _vadDetector.reset();
       _vadBytes.clear();
       _vadQueue.clear();
@@ -1015,6 +1026,21 @@ class VoiceLiveService extends ChangeNotifier {
       'rms': volume,
       'mode': 'self',
     });
+    final liveDead = _liveStt == null || _liveStt!.isFailed;
+    if (liveDead) {
+      // No working transcript path: VAD-confirmed speech must still be able
+      // to interrupt playback. The take stays open and batch-transcribes
+      // the user's words on stop.
+      debugPrint(
+        '[voice] VAD-only barge-in (live STT unavailable); stopping playback',
+      );
+      _interruptionDetected = true;
+      _rememberInterruptedSpeech();
+      _playbackPaused = false;
+      _pausedWhileSpeaking = false;
+      _session?.interrupt();
+      notifyListeners();
+    }
     _vadDetector.reset();
     _vadQueue.clear();
     _vadBytes.clear();
@@ -1201,7 +1227,8 @@ class VoiceLiveService extends ChangeNotifier {
           _looksLikeSelfEcho(partial);
       final meaningful =
           compact.length >= 4 && !echoOnly && !_looksLikePeerEcho(userPart);
-      if (!meaningful) {
+      final vadConfirmed = _vadCandidate || _interruptionDetected;
+      if (!meaningful && !vadConfirmed) {
         _archiveVoiceEvent('monitor_discarded', {
           'transcript': partial,
           'stripped': userPart,
@@ -1229,16 +1256,19 @@ class VoiceLiveService extends ChangeNotifier {
         return;
       }
       // VAD/partial thresholds missed a short real utterance ("Че-то не
-      // мохранишь"): the user stopped talking, so the STT transcript is the
-      // confirmation — promote the monitor take to a real user turn instead
-      // of dropping it.
+      // мохранишь"), or the live STT died mid-take (model busy / slots
+      // busy): keep the take and transcribe it via the fallback path.
       debugPrint(
-        '[voice] monitor take confirmed by transcript at silence: "$partial"',
+        meaningful
+            ? '[voice] monitor take confirmed by transcript at silence: '
+                  '"$partial"'
+            : '[voice] monitor take confirmed by VAD (live STT unavailable); '
+                  'transcribing on stop',
       );
-      _archiveVoiceEvent('monitor_promoted', {
-        'transcript': partial,
-        'stripped': userPart,
-      });
+      _archiveVoiceEvent(
+        meaningful ? 'monitor_promoted' : 'monitor_promoted_vad',
+        {'transcript': partial, 'stripped': userPart},
+      );
       _setBargeInDucked(false);
       _vadCandidate = false;
       _bargeInMonitor = false;
@@ -1313,6 +1343,7 @@ class VoiceLiveService extends ChangeNotifier {
             _interruptionDetected = false;
             if (_interruptedSpeech != null) _rememberInterruptedSpeech();
           }
+          text = sanitizeVoiceTranscript(text);
           if (wasContinuationMonitor) {
             _continuationMonitor = false;
             _continuationInterrupted = false;
@@ -1447,7 +1478,7 @@ class VoiceLiveService extends ChangeNotifier {
         if (text == null) {
           await session.submitUtterance(bytes, filename: filename);
         } else {
-          var clean = _stripSelfEcho(text);
+          var clean = sanitizeVoiceTranscript(_stripSelfEcho(text));
           if (clean.trim().isNotEmpty &&
               !_looksLikeSelfEcho(clean) &&
               !_looksLikePeerEcho(clean)) {
@@ -1944,7 +1975,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   void _receiveSharedUserTranscript(String raw) {
     if (!_active || _session == null) return;
-    var text = _stripSelfEcho(raw);
+    var text = sanitizeVoiceTranscript(_stripSelfEcho(raw));
     if (text.trim().isEmpty ||
         _looksLikeSelfEcho(text) ||
         _looksLikePeerEcho(text)) {
@@ -2350,6 +2381,15 @@ class VoiceLiveService extends ChangeNotifier {
             }
             _cancelMonitorTake();
           }
+          if (_recording && _continuationMonitor) {
+            if (_transcript.trim().isNotEmpty) {
+              unawaited(_finishRecording());
+              notifyListeners();
+              _notifyPeersTurnSettled();
+              return;
+            }
+            _cancelMonitorTake();
+          }
           if (_active &&
               !_recording &&
               !_muted &&
@@ -2727,6 +2767,10 @@ final class _GatewayVoiceStt implements VoiceSttClient {
             ?.voiceLanguage ??
         language;
     for (var attempt = 0; attempt < 3; attempt++) {
+      // Never open a replay stream on top of an active recording/monitor
+      // stream: the AIN model allows one stream and would reject us with
+      // `model busy` (and the retry storm delays the real transcript).
+      if (AiinRealtimeStSession.activeStreams > 0) return null;
       AiinRealtimeStSession? live;
       try {
         live = await AiinRealtimeStSession.connect(

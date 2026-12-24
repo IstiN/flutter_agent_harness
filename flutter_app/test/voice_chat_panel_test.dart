@@ -486,6 +486,41 @@ void main() {
     expect(find.text('привет, слышишь?'), findsOneWidget);
     expect(find.text('Да, слышу.'), findsOneWidget);
   });
+  testWidgets('a single voice agent still shows its tile and recent calls', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 700);
+    addTearDown(tester.view.reset);
+    final env = MemoryExecutionEnv();
+    final agent = _agentService(env, await _store(), 'sess-only');
+    final hub = VoiceAgentsHub();
+    final live = _live(agent, _FakeAsr());
+    addTearDown(() async {
+      await live.stop();
+      hub.detach();
+      live.dispose();
+      agent.dispose();
+    });
+    hub.register(
+      sessionId: 'sess-only',
+      title: 'Only agent',
+      folder: 'dmtools',
+      service: live,
+      agentService: agent,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('VOICE AGENTS'), findsOneWidget);
+    expect(find.byKey(const ValueKey('voice-agent-sess-only')), findsOneWidget);
+    expect(find.text('Only agent'), findsOneWidget);
+    expect(find.text('Shared transcript'), findsOneWidget);
+  });
+
   testWidgets('agent tile remove button drops the agent from the call', (
     tester,
   ) async {

@@ -61,7 +61,9 @@ class VoiceChatPanelView extends StatelessWidget {
         final selected = hub.selected ?? agents.first;
         return LayoutBuilder(
           builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 640
+            final columns = agents.length == 1
+                ? 1
+                : constraints.maxWidth >= 640
                 ? 3
                 : constraints.maxWidth >= 300
                 ? 2
@@ -74,12 +76,11 @@ class VoiceChatPanelView extends StatelessWidget {
               onOpenSlotSettings: onOpenSlotSettings,
               onOpenModelsSettings: onOpenModelsSettings,
             );
-            final showGrid = agents.length > 1;
             return Container(
               color: scheme.surface,
               child: Column(
                 children: [
-                  if (showGrid) ...[
+                  ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
                       child: Row(

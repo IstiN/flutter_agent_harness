@@ -350,7 +350,7 @@ final class VoiceLiveSession {
   var _heldFirstChunk = '';
   var _wholeText = '';
   VoiceTtsTurnStream? _liveTurn;
-  final StringBuffer _liveText = StringBuffer();
+  StringBuffer? _liveTurnText;
   final List<String> _livePending = [];
   var _liveTurnFinished = false;
   var _replyPrefix = '';
@@ -384,7 +384,7 @@ final class VoiceLiveSession {
     final turn = _liveTurn;
     _liveTurn = null;
     _liveTurnFinished = false;
-    _liveText.clear();
+    _liveTurnText = null;
     _livePending.clear();
     if (turn != null) unawaited(turn.cancel());
   }
@@ -770,7 +770,6 @@ final class VoiceLiveSession {
   }
 
   void _feedLiveVisible(String visible) {
-    _liveText.write(visible);
     final cleaned = _sanitizeLiveDelta(visible);
     if (cleaned.isEmpty) return;
     if (_liveTurnFinished) return;
@@ -779,17 +778,21 @@ final class VoiceLiveSession {
       final client = tts as VoiceLiveTextTtsClient;
       turn = client.startLiveTurn(voice: config.voice);
       _liveTurn = turn;
-      _enqueueLiveTurn(turn);
+      final buffer = StringBuffer();
+      _liveTurnText = buffer;
+      _enqueueLiveTurn(turn, buffer);
       for (final pending in _livePending) {
+        buffer.write(pending);
         turn.addText(pending);
       }
       _livePending.clear();
     }
     if (_liveTurnFinished) return;
+    _liveTurnText?.write(cleaned);
     turn.addText(cleaned);
   }
 
-  void _enqueueLiveTurn(VoiceTtsTurnStream liveTurn) {
+  void _enqueueLiveTurn(VoiceTtsTurnStream liveTurn, StringBuffer liveText) {
     final generation = _generation;
     final seq = ++_speechSeq;
     final enqueuedAt = DateTime.now();
@@ -824,7 +827,7 @@ final class VoiceLiveSession {
           return;
         }
         try {
-          final text = _liveText.toString().trim();
+          final text = liveText.toString().trim();
           _log('tts live first chunk #$seq after_ms=$firstMs');
           turn.markSpeaking();
           _currentSpeechText = text.isEmpty ? '…' : text;
@@ -961,7 +964,7 @@ final class VoiceLiveSession {
     final live = _liveTurn;
     _liveTurn = null;
     _liveTurnFinished = false;
-    _liveText.clear();
+    _liveTurnText = null;
     _livePending.clear();
     if (live != null) unawaited(live.cancel());
     _speakChain = Future<void>.value();
@@ -998,8 +1001,14 @@ final class VoiceLiveSession {
     }
     _flushReplyPrefix();
     if (_liveTextTts) {
-      _liveTurnFinished = true;
-      _liveTurn?.finish();
+      // Finish THIS assistant segment and detach it so a later segment
+      // (e.g. the final answer after a tool call) starts a fresh live TTS
+      // turn instead of being dropped by a stale `_liveTurnFinished`.
+      final finishedTurn = _liveTurn;
+      _liveTurn = null;
+      _liveTurnText = null;
+      _liveTurnFinished = false;
+      finishedTurn?.finish();
     } else if (_wholeTextTts) {
       final whole = _wholeText.trim();
       _wholeText = '';

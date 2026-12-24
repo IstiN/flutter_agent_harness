@@ -764,4 +764,49 @@ void main() {
       await session.dispose();
     },
   );
+  test(
+    'live text TTS speaks the next assistant segment after a tool-call boundary',
+    () async {
+      final liveTts = FakeLiveTts();
+      final session = VoiceLiveSession(
+        source: source,
+        sink: sink,
+        stt: stt,
+        tts: liveTts,
+        chat: chat,
+        config: const VoiceLiveConfig(),
+      );
+      await session.start();
+      feedUtterance(source);
+      await _flush();
+      expect(chat.steered, ['hello']);
+
+      // Linking phrase before the tool call.
+      chat.controller.add('Сейчас гляну.');
+      await _flush();
+      expect(liveTts.turns, hasLength(1));
+      expect(liveTts.turns.first.finished, isFalse);
+      // MessageEndEvent before the tool call closes the segment.
+      chat.completes.add(());
+      await _flush();
+      expect(liveTts.turns.first.finished, isTrue);
+
+      // The final answer after the tool call must open a NEW live turn.
+      chat.controller.add('Проверил: открытых пулреквестов шесть.');
+      await _flush();
+      expect(liveTts.turns, hasLength(2));
+      expect(
+        liveTts.turns.last.texts.join(),
+        'Проверил: открытых пулреквестов шесть.',
+      );
+      expect(
+        sink.played.where((b) => b.length == 2 && b.first == 1),
+        isNotEmpty,
+      );
+      chat.completes.add(());
+      await _flush();
+      expect(liveTts.turns.last.finished, isTrue);
+      await session.dispose();
+    },
+  );
 }
