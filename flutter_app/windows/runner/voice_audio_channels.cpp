@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -646,7 +647,12 @@ class StreamAudioPlayer {
           } else {
             waveOutUnprepareHeader(wave_out_, &buffer->header,
                                    sizeof(WAVEHDR));
+            std::lock_guard<std::mutex> lock(mutex_);
+            completed_frames_ += buffer->samples.size();
           }
+        } else {
+          std::lock_guard<std::mutex> lock(mutex_);
+          completed_frames_ += buffer->samples.size();
         }
       }
 
