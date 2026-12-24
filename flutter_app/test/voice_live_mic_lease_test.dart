@@ -194,8 +194,11 @@ void main() {
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
       expect(liveA.isRecording, isFalse);
-      // The shared transcript cancels the other agent's duplicate take.
+      // The shared transcript cancels the other agent's duplicate take and
+      // flips both agents to thinking together.
       expect(liveB.isRecording, isFalse);
+      expect(liveA.state, VoiceTurnState.thinking);
+      expect(liveB.state, VoiceTurnState.thinking);
 
       chatA.deltas.add('Hi from A.');
       await Future<void>.delayed(const Duration(milliseconds: 40));

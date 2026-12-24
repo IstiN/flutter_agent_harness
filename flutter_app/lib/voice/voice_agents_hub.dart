@@ -147,6 +147,16 @@ class VoiceAgentsHub extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Ends the call for every active agent (the central End-call control):
+  /// all of them stop listening/speaking and return to idle.
+  Future<void> endGroupCall() async {
+    final active = _entries.values
+        .where((entry) => entry.service.isActive)
+        .toList(growable: false);
+    await Future.wait(active.map((entry) => entry.service.stop()));
+    notifyListeners();
+  }
+
   /// Selects the agent for [sessionId] (roster navigation).
   void select(String sessionId) {
     if (!_entries.containsKey(sessionId)) return;

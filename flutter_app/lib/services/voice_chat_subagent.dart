@@ -552,11 +552,17 @@ class VoiceChatSubagent {
     return leg;
   }
 
-  /// Steers a transcript turn into the voice subagent.
+  /// Steers a transcript turn into the voice subagent. A genuine user
+  /// utterance interrupts an in-flight model request instead of queueing
+  /// behind it (peer/system mail keeps the queueing steer).
   void steerUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    _submit(UserMessage.text(trimmed));
+    final peerOrSystem =
+        trimmed.startsWith('[voice agent "') ||
+        trimmed.startsWith('[agent message]') ||
+        trimmed.startsWith('[system notice');
+    _submit(UserMessage.text(trimmed), interrupt: !peerOrSystem);
   }
 
   /// Cancels the active turn, merges [addition] into the last user utterance
@@ -564,6 +570,7 @@ class VoiceChatSubagent {
   Future<void> continueUserText(String addition) async {
     final trimmed = addition.trim();
     if (trimmed.isEmpty) return;
+    _userInterruptSeq++;
     agent.abort();
     await agent.waitForIdle();
     final messages = agent.state.messages;
@@ -620,19 +627,47 @@ class VoiceChatSubagent {
         ],
         timestamp: DateTime.now(),
       ),
+      interrupt: true,
     );
   }
 
-  void _submit(UserMessage message) {
+  var _userInterruptSeq = 0;
+
+  void _submit(UserMessage message, {bool interrupt = false}) {
     // Refresh the compact session snapshot and the routing leg before each
     // turn — the main chat and the Settings' voice-router pick may have
     // moved on since the call started.
     _adoptVoiceLeg();
     agent.state.systemPrompt = _systemPrompt();
     if (agent.state.isStreaming) {
-      agent.steer(message);
+      if (!interrupt) {
+        agent.steer(message);
+        return;
+      }
+      // A user utterance cuts the in-flight request immediately: cancel
+      // the LLM/tool run, drop stale queued turns, then start the user turn
+      // as soon as the aborted run settles (so it never speaks the old
+      // answer first).
+      final seq = ++_userInterruptSeq;
+      agent.abort();
+      agent.clearSteeringQueue();
+      unawaited(
+        agent
+            .waitForIdle()
+            .then<void>((_) {
+              if (seq != _userInterruptSeq) return;
+              _adoptVoiceLeg();
+              agent.state.systemPrompt = _systemPrompt();
+              unawaited(_run(message));
+            })
+            .catchError((Object _) {
+              if (seq != _userInterruptSeq) return;
+              unawaited(_run(message));
+            }),
+      );
       return;
     }
+    _userInterruptSeq++;
     unawaited(_run(message));
   }
 

@@ -415,9 +415,15 @@ void main() {
       await tester.pump();
       expect(liveA.isActive, isTrue);
       expect(liveB.isActive, isTrue);
-      await tester.runAsync(() => liveA.stop());
-      await tester.runAsync(() => liveB.stop());
+      // The central End call ends the WHOLE group (both agents go idle).
+      await tester.tap(find.byKey(const ValueKey('voice-chat-end-sess-a')));
       await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(liveA.isActive, isFalse);
+      expect(liveB.isActive, isFalse);
 
       // A tile phone button starts ONLY that agent.
       await tester.tap(find.byKey(const ValueKey('voice-agent-start-sess-b')));

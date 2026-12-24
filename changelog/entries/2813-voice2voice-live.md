@@ -847,3 +847,23 @@ issue: 2813
   - tests: mic-lease test now asserts the shared-microphone broadcast
     (`hello` reaches both agents; duplicate take cancels) instead of
     selected-only ownership; flutter voice suite 46 + fa_voice 65 green.
+- fix(voice): group End call, user-turn LLM interrupt, simultaneous shared-input
+  indicator state:
+  - **End call ends the whole group**: `VoiceAgentsHub.endGroupCall()` stops
+    every active agent; the stage's bottom End-call control uses it, so both
+    dmtools and ai_kb return to idle (tile end-call stays per-agent). Test
+    asserts both agents are inactive after the bottom End call.
+  - **User speech interrupts in-flight LLM**: `VoiceChatSubagent.
+    steerUserText` now treats genuine user text as interrupting (peer/
+    system mail still queues): if `agent.state.isStreaming`, it calls
+    `agent.abort()`, clears stale steering, waits for the aborted run to
+    settle and starts the user turn immediately (latest user utterance wins
+    via a sequence counter). `_receiveSharedUserTranscript` also calls
+    `VoiceLiveSession.interrupt()` first (cancels TTS + stale deltas) before
+    submitting, so a processed peer reply never starts playing over the
+    user's new message. Test covers abort-and-replace ordering.
+  - **Shared input state**: the capturing agent sets `thinking` + shared
+    transcript before broadcasting, and receivers flip to `thinking` in the
+    same synchronous fan-out (duplicate take cancelled, playback cancelled),
+    so both agents show Thinking together when the user finishes speaking.
+  - tests: panel 6, subagent 16, mic-lease 1, flutter voice suite green.

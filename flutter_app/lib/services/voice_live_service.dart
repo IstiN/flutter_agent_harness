@@ -1377,6 +1377,11 @@ class VoiceLiveService extends ChangeNotifier {
               'audio': archivedAudio,
               'kind': hadInterruption ? 'interruption' : 'turn',
             });
+            // Both agents flip to thinking together: the shared mic turn is
+            // one utterance delivered to the whole room at once.
+            _state = VoiceTurnState.thinking;
+            _transcript = text;
+            notifyListeners();
             _broadcastSharedUserTranscript(text);
           }
           await session.submitTranscript(text);
@@ -1454,6 +1459,9 @@ class VoiceLiveService extends ChangeNotifier {
               'audio': archivedAudio,
               'kind': 'turn',
             });
+            _state = VoiceTurnState.thinking;
+            _transcript = clean;
+            notifyListeners();
             _broadcastSharedUserTranscript(clean);
             await session.submitTranscript(clean);
           } else {
@@ -1953,13 +1961,15 @@ class VoiceLiveService extends ChangeNotifier {
       _cancelMonitorTake();
     }
     _interruptedSpeech = null;
+    final session = _session!;
+    // User speech cuts any in-flight playback/LLM request instead of asking
+    // the model to queue behind the old answer: interrupt, then submit the
+    // shared user turn (the subagent aborts and immediately re-steers).
+    session.interrupt();
     _state = VoiceTurnState.thinking;
     _transcript = text;
     notifyListeners();
-    if (_session!.turn.state == VoiceTurnState.speaking) {
-      unawaited(stopPlayback());
-    }
-    unawaited(_session!.submitTranscript(text));
+    unawaited(session.submitTranscript(text));
   }
 
   void _broadcastSpokenText(String text) {

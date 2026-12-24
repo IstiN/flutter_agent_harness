@@ -1313,7 +1313,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   icon: Icons.call_end_rounded,
                   active: false,
                   destructive: true,
-                  onPressed: () => unawaited(service.stop()),
+                  onPressed: () => unawaited(widget.hub.endGroupCall()),
                 )
               else
                 FilledButton.icon(

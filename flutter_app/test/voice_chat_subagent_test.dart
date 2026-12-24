@@ -2,6 +2,8 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -277,6 +279,85 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(seenUsers.last, 'Скажи, что такое портянки');
       expect(sub.agent.state.messages.whereType<UserMessage>().length, 1);
+      sub.dispose();
+    },
+  );
+
+  test(
+    'user steer aborts an in-flight request and runs the new turn first',
+    () async {
+      final requests = <String>[];
+      final firstStarted = Completer<void>();
+      var call = 0;
+      final StreamFunction fn = (model, context, {cancelToken}) {
+        call++;
+        final users = context.messages.whereType<UserMessage>();
+        final last = users.isEmpty ? '' : users.last.content.toString();
+        requests.add(last);
+        final stream = AssistantMessageEventStream();
+        var closed = false;
+        void finish(String text, StopReason reason) {
+          if (closed) return;
+          closed = true;
+          stream.push(
+            DoneEvent(
+              reason: reason,
+              message: AssistantMessage(
+                content: text.isEmpty ? [] : [TextContent(text: text)],
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                usage: Usage.zero,
+                stopReason: reason,
+                timestamp: DateTime.now(),
+              ),
+            ),
+          );
+          stream.end();
+        }
+
+        if (call == 1) {
+          if (!firstStarted.isCompleted) firstStarted.complete();
+          cancelToken?.onCancel.then((_) {
+            finish('', StopReason.aborted);
+          });
+          return stream;
+        }
+        finish('second reply', StopReason.stop);
+        return stream;
+      };
+
+      final service = AgentService(
+        agent: _agent(fn),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      final sub = VoiceChatSubagent(service: service);
+      sub.steerUserText('first');
+      await firstStarted.future;
+      expect(sub.agent.state.isStreaming, isTrue);
+      sub.steerUserText('second');
+      for (
+        var i = 0;
+        i < 60 &&
+            !sub.agent.state.messages.whereType<AssistantMessage>().any(
+              (m) => m.content.whereType<TextContent>().any(
+                (b) => b.text.contains('second reply'),
+              ),
+            );
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(requests.length, greaterThanOrEqualTo(2));
+      expect(requests.first, contains('first'));
+      expect(requests[1], contains('second'));
+      final assistantText = sub.agent.state.messages
+          .whereType<AssistantMessage>()
+          .expand((m) => m.content.whereType<TextContent>())
+          .map((b) => b.text)
+          .join(' ');
+      expect(assistantText, contains('second reply'));
       sub.dispose();
     },
   );
