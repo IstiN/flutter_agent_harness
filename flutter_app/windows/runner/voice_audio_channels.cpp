@@ -217,8 +217,10 @@ class MicChannel {
     if (len == 0 || len >= MAX_PATH) return "no temporary directory";
     std::wstring path = std::wstring(temp) + L"fah-mic-" +
                         std::to_wstring(GetTickCount64()) + L".wav";
-    FILE* file = _wfopen(path.c_str(), L"wb");
-    if (!file) return "cannot create recording file";
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || file == nullptr) {
+      return "cannot create recording file";
+    }
     const auto header = WavHeader(0);
     fwrite(header.data(), 1, header.size(), file);
     fflush(file);
@@ -238,7 +240,7 @@ class MicChannel {
                                CALLBACK_FUNCTION);
     if (open != MMSYSERR_NOERROR || wave_in == nullptr) {
       fclose(file);
-      _wremove(path.c_str());
+      DeleteFileW(path.c_str());
       return "waveInOpen failed";
     }
 
@@ -255,7 +257,7 @@ class MicChannel {
           MMSYSERR_NOERROR) {
         waveInClose(wave_in);
         fclose(file);
-        _wremove(path.c_str());
+        DeleteFileW(path.c_str());
         buffers_.clear();
         return "waveInPrepareHeader failed";
       }
@@ -264,7 +266,7 @@ class MicChannel {
         waveInUnprepareHeader(wave_in, &buffer->header, sizeof(WAVEHDR));
         waveInClose(wave_in);
         fclose(file);
-        _wremove(path.c_str());
+        DeleteFileW(path.c_str());
         buffers_.clear();
         return "waveInAddBuffer failed";
       }
@@ -278,7 +280,7 @@ class MicChannel {
       buffers_.clear();
       waveInClose(wave_in);
       fclose(file);
-      _wremove(path.c_str());
+      DeleteFileW(path.c_str());
       return "waveInStart failed";
     }
 
