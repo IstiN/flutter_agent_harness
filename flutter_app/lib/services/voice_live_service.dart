@@ -227,6 +227,7 @@ class VoiceLiveService extends ChangeNotifier {
   String _roomFolder = '';
   String _currentSpokenText = '';
   String? _interruptedSpeech;
+  int? _interruptedAtMs;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
   final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
 
@@ -1375,9 +1376,11 @@ class VoiceLiveService extends ChangeNotifier {
           }
           if (text.trim().isEmpty) {
             _interruptedSpeech = null;
+            _interruptedAtMs = null;
             debugPrint('[voice] AIN STT live transcript empty — listening');
           } else if (_looksLikePeerEcho(text)) {
             _interruptedSpeech = null;
+            _interruptedAtMs = null;
             debugPrint(
               '[voice] ignoring acoustic echo of agent speech: "$text"',
             );
@@ -1393,6 +1396,7 @@ class VoiceLiveService extends ChangeNotifier {
                 '"$text"',
               );
               _interruptedSpeech = null;
+              _interruptedAtMs = null;
               _state = VoiceTurnState.listening;
               notifyListeners();
               _scheduleAutoListen();
@@ -1803,7 +1807,15 @@ class VoiceLiveService extends ChangeNotifier {
     final speech = _assistant.trim().isNotEmpty
         ? _assistant.trim()
         : _currentSpokenText.trim();
-    if (speech.isNotEmpty) _interruptedSpeech = speech;
+    if (speech.isEmpty) return;
+    _interruptedSpeech = speech;
+    // Capture the live playback position BEFORE the caller interrupts the
+    // session; playbackStatus reports elapsed_ms of the current utterance.
+    final status = _session?.playbackStatus() ?? '';
+    final match = RegExp(r'elapsed_ms=(\d+)').firstMatch(status);
+    if (match != null) {
+      _interruptedAtMs = int.tryParse(match.group(1)!);
+    }
   }
 
   String _decorateUserTranscript(String text) {
@@ -1819,9 +1831,15 @@ class VoiceLiveService extends ChangeNotifier {
     }
     final interrupted = _interruptedSpeech?.trim();
     if (interrupted == null || interrupted.isEmpty) return text;
+    final interruptedAtMs = _interruptedAtMs;
     _interruptedSpeech = null;
+    _interruptedAtMs = null;
+    final at = interruptedAtMs == null
+        ? ''
+        : ' at ~${(interruptedAtMs / 1000).toStringAsFixed(1)} s of playback '
+              '(elapsed_ms=$interruptedAtMs)';
     return '[voice interruption] Your previous speech was interrupted by the '
-        'user while you were saying:\n"$interrupted"\n\n'
+        'user$at while you were saying:\n"$interrupted"\n\n'
         '[user utterance]\n$text\n\n'
         'Decide what the user wants: if they asked you to continue, continue '
         'the interrupted answer from the exact point where it stopped and do '
@@ -2008,7 +2026,15 @@ class VoiceLiveService extends ChangeNotifier {
       // duplicate recording and its mic lease before handling the shared turn.
       _cancelMonitorTake();
     }
-    _interruptedSpeech = null;
+    if (_state == VoiceTurnState.speaking) {
+      // Another agent captured the shared utterance while we were speaking:
+      // remember our interrupted words + playback position so the decorated
+      // user turn carries `[voice interruption] ... at ~N s of playback`.
+      _rememberInterruptedSpeech();
+    } else {
+      _interruptedSpeech = null;
+      _interruptedAtMs = null;
+    }
     final session = _session!;
     // User speech cuts any in-flight playback/LLM request instead of asking
     // the model to queue behind the old answer: interrupt, then submit the
@@ -2606,6 +2632,7 @@ class VoiceLiveService extends ChangeNotifier {
     _continuationInterrupted = false;
     _interruptionDetected = false;
     _interruptedSpeech = null;
+    _interruptedAtMs = null;
     _vadBytes.clear();
     _vadQueue.clear();
     _vadDetector.reset();

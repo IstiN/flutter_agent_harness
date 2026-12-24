@@ -177,6 +177,46 @@ void main() {
     },
   );
 
+  test(
+    'interruption context reports the playback second (elapsed_ms)',
+    () async {
+      final asr = _FakeAsr();
+      final stt = _FakeStt();
+      final tts = _FakeTts();
+      final sink = _FakeSink();
+      final chat = _FakeChat();
+      final service = VoiceLiveService(
+        asr: asr,
+        stt: stt,
+        tts: tts,
+        sink: sink,
+        chat: chat,
+      );
+      await service.start();
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      sink.gate = Completer<void>();
+      chat.deltas.add('Hi there.');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.state, VoiceTurnState.speaking);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      stt.text = 'stop';
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      final interrupted = chat.steered.last;
+      expect(interrupted, contains('[voice interruption]'));
+      expect(interrupted, contains('of playback'));
+      expect(interrupted, contains('elapsed_ms='));
+      expect(interrupted, contains('while you were saying'));
+      sink.gate!.complete();
+      await service.stop();
+      service.dispose();
+    },
+  );
+
   test('auto-listens again after the agent finished speaking', () async {
     final asr = _FakeAsr();
     final stt = _FakeStt();

@@ -986,3 +986,10 @@ issue: 2813
   `[voice from <name> agent] (direct message to you)`. Prompt/room summary
   and `VoiceChatSubagent._isPeerVoiceLine` (also treats the new form as
   peer, never as a human interruption) updated; tests adjusted.
+- feat(voice): interruption context now carries the playback position —
+  `[voice interruption] ... interrupted by the user at ~N.N s of playback
+  (elapsed_ms=...) while you were saying: ...` (`_rememberInterruptedSpeech`
+  captures `playbackStatus` elapsed_ms before interrupt; shared-transcript
+  path also remembers the interrupted speech when the other agent was
+  speaking; reset with the speech). Tests: voice_live_service 11,
+  voice_live_mic_lease — green.
