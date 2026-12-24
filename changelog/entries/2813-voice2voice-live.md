@@ -1039,3 +1039,10 @@ issue: 2813
   `_rememberPeerName` tracks `[voice from ...]` labels, and the prompt warns
   they may have left / live in another window instead of claiming they are
   unknown. Tests voice 29 green.
+- fix(voice/macos): Start call recorded nothing — `micHandleConfigurationChange`
+  rebuilt the mic engine in a ~1.1 s loop: starting the voice-processing
+  graph itself posts `AVAudioEngineConfigurationChange`, which triggered
+  another rebuild; each rebuild tore down the tap and captured only
+  fragments. Added a no-op guard: if the engine is running and the default
+  input device + input format are unchanged, ignore the notification.
+  Verified `flutter build macos --debug` succeeds.

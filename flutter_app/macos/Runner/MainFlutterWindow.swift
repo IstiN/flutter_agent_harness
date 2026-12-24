@@ -1199,6 +1199,24 @@ private func micAddConfigObserver(_ engine: AVAudioEngine) {
 /// same take file.
 private func micHandleConfigurationChange() {
   guard micFileURL != nil, !micRebuilding else { return }
+  // Enabling voice processing / starting the engine can itself post
+  // AVAudioEngineConfigurationChange for the freshly created graph. If the
+  // input device and format are unchanged and the engine is running, that
+  // is a self-triggered notification: rebuilding here would loop forever
+  // (tearing the tap down every ~0.3 s and recording only silence).
+  let currentDevice = micDefaultInputDeviceID()
+  if let engine = micEngine,
+    engine.isRunning,
+    currentDevice == micInputDeviceID,
+    let fmt = micInputFormat
+  {
+    let current = engine.inputNode.outputFormat(forBus: 0)
+    if abs(current.sampleRate - fmt.sampleRate) < 0.5,
+      current.channelCount == fmt.channelCount
+    {
+      return
+    }
+  }
   micRebuilding = true
   defer { micRebuilding = false }
   NSLog("fa.mic config change — rebuilding engine")
