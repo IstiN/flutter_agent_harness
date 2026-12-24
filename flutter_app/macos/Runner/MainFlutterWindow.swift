@@ -1708,7 +1708,10 @@ private final class StreamAudioEnginePlayer {
     // an `if !isPlaying` guard left later chunks silently queued and their
     // completion handlers never fired (voice stuck in speaking until stop).
     if let engine = self.engine, !engine.isRunning { try? engine.start() }
-    if !paused && (!player.isPlaying || pending <= 1) { player.play() }
+    // Always kick playback on every scheduled buffer: after an underrun the
+    // player can report isPlaying == true while silently rendering nothing,
+    // so the old pending<=1 guard could leave later chunks muted forever.
+    if !paused { player.play() }
   }
 
   private func flushPendingPcm() {

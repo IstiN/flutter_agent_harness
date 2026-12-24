@@ -997,3 +997,20 @@ issue: 2813
   interruption context (`[user utterance] а тут теперь подробнее`), and
   teach «а тут теперь подробнее» → continue from the interrupted point and
   expand there instead of restarting the answer.
+- fix(voice): duplicate assistant transcript line when LLM turn completes
+  before live-TTS first audio — `_assistantTurnCompleted` keeps the current
+  transcript line open for the late `VoiceLiveSpokenEvent`; only the next
+  delta starts a fresh line.
+- prompt(voice): pre-tool linking phrase must be ONE short phrase and must
+  NOT restate the user's request/details (say «Сейчас проверю.», not the
+  full echo of parameters); keeps voice answers from duplicating the user.
+- fix(voice/audio): silent/stuck "Speaking":
+  - macOS `StreamAudioEnginePlayer.scheduleChunk` now calls `player.play()`
+    on every scheduled buffer (not only when `pending <= 1`) — after an
+    underrun `isPlaying` can stay true while rendering nothing;
+  - Dart `_FlutterVoiceAudioSink.drain` has a duration-based watchdog
+    (`expectedMs*1.6+1.5s`, min 4s) with `stream_drain_stalled` archive
+    event + native player reset, so a stalled AVAudioPlayerNode cannot
+    leave the room stuck in Speaking forever.
+  - tests: voice_live_service/voice_live_mic_lease/voice_chat_subagent 29
+    green.

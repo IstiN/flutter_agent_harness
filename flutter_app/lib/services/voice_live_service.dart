@@ -277,6 +277,7 @@ class VoiceLiveService extends ChangeNotifier {
   var _transcript = '';
   var _assistant = '';
   var _assistantLineOpen = false;
+  var _assistantTurnCompleted = false;
   String? _error;
   var _needsAsrModel = false;
   var _needsTtsModel = false;
@@ -2473,18 +2474,27 @@ class VoiceLiveService extends ChangeNotifier {
         _transcript = text;
         _assistant = '';
         _assistantLineOpen = false;
+        _assistantTurnCompleted = false;
         _error = null;
         _toolActivities = const [];
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         notifyListeners();
       case VoiceLiveAssistantTurnCompleteEvent():
+        // The LLM turn can complete BEFORE the live TTS first audio arrives
+        // (short replies). Keep the current assistant transcript line OPEN
+        // so the late VoiceLiveSpokenEvent updates it instead of appending
+        // a duplicate; the next delta starts a fresh line.
         _assistant = '';
-        _assistantLineOpen = false;
+        _assistantTurnCompleted = true;
         notifyListeners();
       case VoiceLiveAssistantDeltaEvent(:final delta):
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
+        if (_assistantTurnCompleted) {
+          _assistantLineOpen = false;
+          _assistantTurnCompleted = false;
+        }
         _assistant += delta;
         if (_liveTextTts) {
           final full = _assistant.trim();
@@ -2567,6 +2577,7 @@ class VoiceLiveService extends ChangeNotifier {
         _currentSpokenText = '';
         _assistant = '';
         _assistantLineOpen = false;
+        _assistantTurnCompleted = false;
         notifyListeners();
       case VoiceLiveEndCallEvent():
         debugPrint('[voice] assistant requested end call');
@@ -3150,6 +3161,7 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   Future<void>? _resumeInFlight;
   final List<Uint8List> _pausedPcm = [];
   int _clearGeneration = 0;
+  int _utterancePcmBytes = 0;
 
   double get _rate => (speed?.call() ?? 1.0).clamp(0.5, 2.0).toDouble();
 
@@ -3224,7 +3236,9 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
 
   @override
   Future<void> enqueue(Uint8List pcm16) async {
-    onPcm?.call(pcmPayloadFromChunk(pcm16));
+    final pcm = pcmPayloadFromChunk(pcm16);
+    _utterancePcmBytes += pcm.length;
+    onPcm?.call(pcm);
     // While paused (or flushing the pause buffer) keep chunks in Dart instead
     // of writing them into a paused native track: a full Android AudioTrack
     // buffer would block its executor and make stop/resume deadlock.
@@ -3329,16 +3343,43 @@ final class _FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
     }
     if (!_nativeUnavailable && _player.isStarted) {
       final watch = Stopwatch()..start();
-      await _player.drain();
-      debugPrint('[voice] stream drain ms=${watch.elapsedMilliseconds}');
+      // Expected wall time for the PCM already pushed; a native drain that
+      // never completes (AVAudioPlayerNode/engine stall -> UI stuck on
+      // "Speaking" with silence) must not freeze the turn forever.
+      final expectedMs = (_utterancePcmBytes / (24000 * 2) / _rate * 1000)
+          .ceil();
+      final guardMs = (expectedMs * 1.6 + 1500).clamp(4000, 180000).toInt();
+      try {
+        await _player.drain().timeout(Duration(milliseconds: guardMs));
+        debugPrint('[voice] stream drain ms=${watch.elapsedMilliseconds}');
+      } on TimeoutException {
+        debugPrint(
+          '[voice] stream drain stalled after ${watch.elapsedMilliseconds}ms '
+          '(expected ~${expectedMs}ms, bytes=$_utterancePcmBytes); resetting '
+          'native player',
+        );
+        onEvent?.call('stream_drain_stalled', {
+          'elapsedMs': watch.elapsedMilliseconds,
+          'expectedMs': expectedMs,
+          'bytes': _utterancePcmBytes,
+        });
+        try {
+          await _player.stop();
+        } on Object {
+          // Best effort.
+        }
+      }
+      _utterancePcmBytes = 0;
       return;
     }
+    _utterancePcmBytes = 0;
     await _legacyChain;
   }
 
   @override
   Future<void> clear() async {
     _clearGeneration++;
+    _utterancePcmBytes = 0;
     _paused = false;
     _pausedPcm.clear();
     _resumeInFlight = null;
