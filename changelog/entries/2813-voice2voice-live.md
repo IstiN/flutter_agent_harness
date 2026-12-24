@@ -1122,7 +1122,7 @@ issue: 2813
   (per-stream `waveOut` PCM16 player with queue, volume, speed resampling,
   pause/resume/stop and drain), wired into `FlutterWindow`. Voice live
   now enables Silero VAD on macOS/iOS/Android/Windows; Android/Windows
-  native ONNX Runtime comes from `onnxruntime_v2`.
+  native ONNX Runtime comes from `onnxruntime_v2`; the MSIX manifest declares the microphone `DeviceCapability`.
 - fix(ui): localize the voice call panel copy (`context.l10n`, en+ru arb),
   route its controls through `FaButton`/`FaIcon`/`FaSemanticIcon`, and
   refresh the two voice-panel goldens (clears the l10n and styleguide
