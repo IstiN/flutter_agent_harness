@@ -953,3 +953,10 @@ issue: 2813
     aiin_voice_stream 16 (new streaming-past-timeout test), fa_voice 66;
     voice panel golden refreshed (no selected highlight, bottom group
     controls + You wave).
+- feat(voice): voice agents are first and foremost the main agent's
+  companion; the main-agent project guidance (AGENTS.md / CLAUDE.md /
+  GOAL.md / DESIGN.md `<project_context>` section from the main prompt
+  suffix) is now appended to the voice system prompt as a reference
+  (`_projectContextReference`; skills index excluded). Prompt states the
+  companion role explicitly and tells the voice agent to match main's
+  rules/conventions while keeping voice-specific rules.

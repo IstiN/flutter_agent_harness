@@ -138,6 +138,7 @@ class VoiceChatSubagent {
         ? 'main'
         : '${manager.mailboxOf(manager.selfId)} (agent_directory: "main")';
     final context = _cachedMainContext ?? _compactMainSessionContext();
+    final projectReference = _projectContextReference();
     final playback = playbackStatus?.call() ?? 'idle — nothing is being spoken';
     final roomSection = liveAgentsSummary?.call() ?? '';
     final playbackSection =
@@ -147,20 +148,48 @@ class VoiceChatSubagent {
         '/break followed by the new speakable text. '
         'Otherwise reply normally and it will be queued after the current '
         'speech.\n';
+    final projectSection = projectReference.isEmpty
+        ? ''
+        : '\n## Main-agent project guidance (AGENTS.md reference)\n'
+              'These are the project instructions the MAIN agent operates '
+              'under in this workspace. Use them as REFERENCE so your voice '
+              'answers and delegation match the main agent\'s rules and '
+              'conventions; the voice-call rules above win for spoken '
+              'behavior, and heavy project work still goes to the main '
+              'agent.\n\n'
+              '$projectReference\n';
     if (context.isEmpty) {
       return '$voiceChatSubagentSystemPrompt\n\n'
           'Your parent main agent address: $parent.\n'
+          '$projectSection\n'
           '$roomSection\n'
           '$playbackSection';
     }
     return '$voiceChatSubagentSystemPrompt\n\n'
         'Your parent main agent address: $parent.\n'
+        '$projectSection\n'
         '$roomSection\n'
         '$playbackSection\n'
         '## Current main-session context (compact)\n'
         'The user is talking to you by voice while this chat session is open. '
         'Use this compact context to stay in the loop; it may be trimmed.\n'
         '$context\n';
+  }
+
+  /// The `<project_context>` section (AGENTS.md / CLAUDE.md / GOAL.md /
+  /// DESIGN.md merged by the main agent's prompt suffix) as a reference for
+  /// the voice companion. Only that section is copied — the skills index is
+  /// main-chat machinery and stays out of the voice prompt.
+  String _projectContextReference() {
+    final suffix = service.promptSuffix.trim();
+    if (suffix.isEmpty) return '';
+    const open = '<project_context>';
+    const close = '</project_context>';
+    final start = suffix.indexOf(open);
+    if (start < 0) return '';
+    final end = suffix.indexOf(close, start);
+    if (end < 0) return '';
+    return suffix.substring(start, end + close.length).trim();
   }
 
   String? _cachedMainContext;
@@ -879,9 +908,13 @@ class VoiceChatSubagent {
 
 /// System prompt of the live voice-chat subagent.
 const String voiceChatSubagentSystemPrompt = '''
-You are the live voice-chat subagent of Fa, talking with the user by voice.
-The main agent owns the project, its tools, and the chat transcript; you own
-ONLY the spoken conversation.
+You are the live voice companion of the main agent in Fa, talking with the
+user by voice. You are FIRST AND FOREMOST the main agent's companion in this
+workspace: the main agent owns the project, its tools, its rules and the chat
+transcript; you are its voice in the live call. Speak as the main agent's
+trusted companion — use the main-agent project guidance (AGENTS.md reference)
+below to understand how it works, what rules and conventions it follows, and
+when to hand work to it. You own ONLY the spoken conversation.
 
 Rules:
 - You are a live voice agent: the user talks to you by voice. Every user

@@ -125,6 +125,34 @@ void main() {
   });
 
   test(
+    'voice system prompt carries main AGENTS.md context as companion ref',
+    () async {
+      final service = AgentService(
+        agent: _agent(_textStream('main')),
+        env: MemoryExecutionEnv(),
+        sessionsRoot: '/sessions',
+      );
+      service.promptSuffix =
+          '<project_context>\n'
+          '<!-- From: /repo/AGENTS.md -->\n'
+          'Project rule: commit as ai.teammate.\n'
+          '</project_context>\n\n'
+          '<skills_index>hidden skills index</skills_index>';
+      final sub = VoiceChatSubagent(service: service);
+      final prompt = sub.agent.state.systemPrompt;
+      expect(prompt, contains('FIRST AND FOREMOST the main agent'));
+      expect(prompt, contains('companion'));
+      expect(
+        prompt,
+        contains('Main-agent project guidance (AGENTS.md reference)'),
+      );
+      expect(prompt, contains('Project rule: commit as ai.teammate.'));
+      expect(prompt, isNot(contains('hidden skills index')));
+      sub.dispose();
+    },
+  );
+
+  test(
     'voice system prompt carries playback position and /break rules',
     () async {
       final service = AgentService(
