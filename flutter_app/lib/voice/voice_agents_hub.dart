@@ -138,8 +138,10 @@ class VoiceAgentsHub extends ChangeNotifier {
   void startGroupCall() {
     for (final entry in _entries.values) {
       final service = entry.service;
-      if (!service.isActive && !service.needsModelSetup) {
-        unawaited(service.toggle());
+      if (!service.isActive) {
+        // start() refreshes the model-setup flags itself; do not skip an
+        // agent here — the central Start call must (re)start everyone.
+        unawaited(service.start());
       }
     }
     notifyListeners();

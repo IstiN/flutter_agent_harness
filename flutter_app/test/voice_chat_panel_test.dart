@@ -475,4 +475,92 @@ void main() {
     expect(find.text('привет, слышишь?'), findsOneWidget);
     expect(find.text('Да, слышу.'), findsOneWidget);
   });
+  testWidgets('agent tile remove button drops the agent from the call', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 700);
+    addTearDown(tester.view.reset);
+    final env = MemoryExecutionEnv();
+    final agentA = _agentService(env, await _store(), 'sess-a');
+    final agentB = _agentService(env, await _store(), 'sess-b');
+    final hub = VoiceAgentsHub();
+    final liveA = _live(agentA, _FakeAsr());
+    final liveB = _live(agentB, _FakeAsr());
+    addTearDown(() async {
+      await liveA.stop();
+      await liveB.stop();
+      hub.detach();
+      liveA.dispose();
+      liveB.dispose();
+      agentA.dispose();
+      agentB.dispose();
+    });
+    hub.register(
+      sessionId: 'sess-a',
+      title: 'Alpha',
+      service: liveA,
+      agentService: agentA,
+    );
+    hub.register(
+      sessionId: 'sess-b',
+      title: 'Beta',
+      service: liveB,
+      agentService: agentB,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('voice-agent-sess-b')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('voice-agent-remove-sess-b')));
+    await tester.pumpAndSettle();
+    expect(hub.entry('sess-b'), isNull);
+    expect(find.byKey(const ValueKey('voice-agent-sess-b')), findsNothing);
+    expect(hub.entry('sess-a'), isNotNull);
+  });
+
+  testWidgets('many tool cards never overflow the stage', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 520);
+    addTearDown(tester.view.reset);
+    final env = MemoryExecutionEnv();
+    final agent = _agentService(env, await _store(), 'sess-tools');
+    final hub = VoiceAgentsHub();
+    final live = _ToolFakeLive(asr: _FakeAsr(), service: agent);
+    addTearDown(() {
+      hub.detach();
+      live.dispose();
+      agent.dispose();
+    });
+    hub.register(
+      sessionId: 'sess-tools',
+      title: 'Tools',
+      folder: 'dmtools',
+      service: live,
+      agentService: agent,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+      ),
+    );
+    live.setTools([
+      for (var i = 0; i < 5; i++)
+        VoiceToolActivity(
+          id: 'call-$i',
+          name: 'bash',
+          summary: 'very long command summary line $i ' * 4,
+          running: i == 4,
+        ),
+    ]);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('voice-chat-tools-sess-tools')),
+      findsOneWidget,
+    );
+  });
 }

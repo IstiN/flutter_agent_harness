@@ -818,68 +818,80 @@ final class VoiceLiveSession {
           _log('tts live empty #$seq after_ms=$firstMs');
           return;
         }
-        final text = _liveText.toString().trim();
-        _log('tts live first chunk #$seq after_ms=$firstMs');
-        turn.markSpeaking();
-        _currentSpeechText = text.isEmpty ? '…' : text;
-        _emit(VoiceLiveSpokenEvent(text));
-        _speechPlayedMs = 0;
-        _speechPlayStartedAt = DateTime.now();
-        final playStarted = DateTime.now();
-        _log(
-          'play start #$seq queue_wait_ms='
-          '${playStarted.difference(enqueuedAt).inMilliseconds}',
-        );
-        final streamingSink = sink is VoiceStreamingAudioSink
-            ? sink as VoiceStreamingAudioSink
-            : null;
-        if (streamingSink != null) {
-          await streamingSink.enqueue(iterator.current);
-          while (true) {
-            final next = await _nextChunk(iterator);
-            if (!_isActive(generation)) break;
-            if (next is! bool) {
-              _emitTtsError(generation, next);
-              break;
-            }
-            if (!next) break;
+        final playbackGate = await _beginPlaybackTurn();
+        if (!_isActive(generation)) {
+          if (!playbackGate.isCompleted) playbackGate.complete();
+          return;
+        }
+        try {
+          final text = _liveText.toString().trim();
+          _log('tts live first chunk #$seq after_ms=$firstMs');
+          turn.markSpeaking();
+          _currentSpeechText = text.isEmpty ? '…' : text;
+          _emit(VoiceLiveSpokenEvent(text));
+          _speechPlayedMs = 0;
+          _speechPlayStartedAt = DateTime.now();
+          final playStarted = DateTime.now();
+          _log(
+            'play start #$seq queue_wait_ms='
+            '${playStarted.difference(enqueuedAt).inMilliseconds}',
+          );
+          final streamingSink = sink is VoiceStreamingAudioSink
+              ? sink as VoiceStreamingAudioSink
+              : null;
+          if (streamingSink != null) {
             await streamingSink.enqueue(iterator.current);
-          }
-          await streamingSink.drain();
-          if (_speechPlayStartedAt != null) {
-            _speechPlayedMs += DateTime.now()
-                .difference(_speechPlayStartedAt!)
-                .inMilliseconds;
-            _speechPlayStartedAt = null;
-          }
-          _log(
-            'play done #$seq ms='
-            '${DateTime.now().difference(playStarted).inMilliseconds} '
-            'streamed=true',
-          );
-        } else {
-          final chunkWatch = Stopwatch()..start();
-          await sink.play(iterator.current);
-          _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-          _speechPlayStartedAt = null;
-          _log(
-            'play done #$seq ms='
-            '${DateTime.now().difference(playStarted).inMilliseconds}',
-          );
-          while (true) {
-            final next = await _nextChunk(iterator);
-            if (!_isActive(generation)) break;
-            if (next is! bool) {
-              _emitTtsError(generation, next);
-              break;
+            while (true) {
+              final next = await _nextChunk(iterator);
+              if (!_isActive(generation)) break;
+              if (next is! bool) {
+                _emitTtsError(generation, next);
+                break;
+              }
+              if (!next) break;
+              await streamingSink.enqueue(iterator.current);
             }
-            if (!next) break;
-            chunkWatch.reset();
-            _speechPlayStartedAt = DateTime.now();
+            await streamingSink.drain();
+            if (_speechPlayStartedAt != null) {
+              _speechPlayedMs += DateTime.now()
+                  .difference(_speechPlayStartedAt!)
+                  .inMilliseconds;
+              _speechPlayStartedAt = null;
+            }
+            _log(
+              'play done #$seq ms='
+              '${DateTime.now().difference(playStarted).inMilliseconds} '
+              'streamed=true',
+            );
+          } else {
+            final chunkWatch = Stopwatch()..start();
             await sink.play(iterator.current);
             _speechPlayedMs += chunkWatch.elapsedMilliseconds;
             _speechPlayStartedAt = null;
+            _log(
+              'play done #$seq ms='
+              '${DateTime.now().difference(playStarted).inMilliseconds}',
+            );
+            while (true) {
+              final next = await _nextChunk(iterator);
+              if (!_isActive(generation)) break;
+              if (next is! bool) {
+                _emitTtsError(generation, next);
+                break;
+              }
+              if (!next) break;
+              chunkWatch.reset();
+              _speechPlayStartedAt = DateTime.now();
+              await sink.play(iterator.current);
+              _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+              _speechPlayStartedAt = null;
+            }
           }
+        } finally {
+          if (identical(_activePlaybackGate, playbackGate)) {
+            _activePlaybackGate = null;
+          }
+          if (!playbackGate.isCompleted) playbackGate.complete();
         }
       } on Object catch (error) {
         _emitTtsError(generation, error);
@@ -1068,69 +1080,81 @@ final class VoiceLiveSession {
           _log('tts empty #$seq after_ms=$firstMs');
           return;
         }
-        _log('tts first chunk #$seq after_ms=$firstMs');
-        turn.markSpeaking();
-        _currentSpeechText = text;
-        _emit(VoiceLiveSpokenEvent(text));
-        _speechPlayedMs = 0;
-        _speechPlayStartedAt = DateTime.now();
-        final playStarted = DateTime.now();
-        _log(
-          'play start #$seq queue_wait_ms='
-          '${playStarted.difference(enqueuedAt).inMilliseconds}',
-        );
-        final streamingSink = sink is VoiceStreamingAudioSink
-            ? sink as VoiceStreamingAudioSink
-            : null;
-        if (streamingSink != null) {
-          // One continuous native PCM graph: enqueue every chunk as soon as
-          // TTS emits it, then drain once at the end of this utterance.
-          await streamingSink.enqueue(iterator.current);
-          while (true) {
-            final next = await _nextChunk(iterator);
-            if (!_isActive(generation)) break;
-            if (next is! bool) {
-              _emitTtsError(generation, next);
-              break;
-            }
-            if (!next) break;
+        final playbackGate = await _beginPlaybackTurn();
+        if (!_isActive(generation)) {
+          if (!playbackGate.isCompleted) playbackGate.complete();
+          return;
+        }
+        try {
+          _log('tts first chunk #$seq after_ms=$firstMs');
+          turn.markSpeaking();
+          _currentSpeechText = text;
+          _emit(VoiceLiveSpokenEvent(text));
+          _speechPlayedMs = 0;
+          _speechPlayStartedAt = DateTime.now();
+          final playStarted = DateTime.now();
+          _log(
+            'play start #$seq queue_wait_ms='
+            '${playStarted.difference(enqueuedAt).inMilliseconds}',
+          );
+          final streamingSink = sink is VoiceStreamingAudioSink
+              ? sink as VoiceStreamingAudioSink
+              : null;
+          if (streamingSink != null) {
+            // One continuous native PCM graph: enqueue every chunk as soon as
+            // TTS emits it, then drain once at the end of this utterance.
             await streamingSink.enqueue(iterator.current);
-          }
-          await streamingSink.drain();
-          if (_speechPlayStartedAt != null) {
-            _speechPlayedMs += DateTime.now()
-                .difference(_speechPlayStartedAt!)
-                .inMilliseconds;
-            _speechPlayStartedAt = null;
-          }
-          _log(
-            'play done #$seq ms='
-            '${DateTime.now().difference(playStarted).inMilliseconds} '
-            'streamed=true',
-          );
-        } else {
-          final chunkWatch = Stopwatch()..start();
-          await sink.play(iterator.current);
-          _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-          _speechPlayStartedAt = null;
-          _log(
-            'play done #$seq ms='
-            '${DateTime.now().difference(playStarted).inMilliseconds}',
-          );
-          while (true) {
-            final next = await _nextChunk(iterator);
-            if (!_isActive(generation)) break;
-            if (next is! bool) {
-              _emitTtsError(generation, next);
-              break;
+            while (true) {
+              final next = await _nextChunk(iterator);
+              if (!_isActive(generation)) break;
+              if (next is! bool) {
+                _emitTtsError(generation, next);
+                break;
+              }
+              if (!next) break;
+              await streamingSink.enqueue(iterator.current);
             }
-            if (!next) break;
-            chunkWatch.reset();
-            _speechPlayStartedAt = DateTime.now();
+            await streamingSink.drain();
+            if (_speechPlayStartedAt != null) {
+              _speechPlayedMs += DateTime.now()
+                  .difference(_speechPlayStartedAt!)
+                  .inMilliseconds;
+              _speechPlayStartedAt = null;
+            }
+            _log(
+              'play done #$seq ms='
+              '${DateTime.now().difference(playStarted).inMilliseconds} '
+              'streamed=true',
+            );
+          } else {
+            final chunkWatch = Stopwatch()..start();
             await sink.play(iterator.current);
             _speechPlayedMs += chunkWatch.elapsedMilliseconds;
             _speechPlayStartedAt = null;
+            _log(
+              'play done #$seq ms='
+              '${DateTime.now().difference(playStarted).inMilliseconds}',
+            );
+            while (true) {
+              final next = await _nextChunk(iterator);
+              if (!_isActive(generation)) break;
+              if (next is! bool) {
+                _emitTtsError(generation, next);
+                break;
+              }
+              if (!next) break;
+              chunkWatch.reset();
+              _speechPlayStartedAt = DateTime.now();
+              await sink.play(iterator.current);
+              _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+              _speechPlayStartedAt = null;
+            }
           }
+        } finally {
+          if (identical(_activePlaybackGate, playbackGate)) {
+            _activePlaybackGate = null;
+          }
+          if (!playbackGate.isCompleted) playbackGate.complete();
         }
       } on Object catch (error) {
         _emitTtsError(generation, error);
@@ -1147,6 +1171,27 @@ final class VoiceLiveSession {
         }
       }
     });
+  }
+
+  /// Serializes audio playback across every voice agent in the process:
+  /// one agent speaks at a time, so a reply triggered while a peer is still
+  /// talking waits in line instead of overlapping it.
+  static Future<void> _playbackQueue = Future<void>.value();
+  Completer<void>? _activePlaybackGate;
+
+  Future<Completer<void>> _beginPlaybackTurn() async {
+    final previous = _playbackQueue;
+    final gate = Completer<void>();
+    _playbackQueue = previous.then((_) => gate.future);
+    await previous;
+    _activePlaybackGate = gate;
+    return gate;
+  }
+
+  void _releasePlaybackGate() {
+    final gate = _activePlaybackGate;
+    _activePlaybackGate = null;
+    if (gate != null && !gate.isCompleted) gate.complete();
   }
 
   Future<void> _acquireTtsStart() async {
@@ -1209,6 +1254,7 @@ final class VoiceLiveSession {
   }
 
   Future<void> _cancelTts() async {
+    _releasePlaybackGate();
     final iterators = _ttsIterators.toList();
     _ttsIterators.clear();
     for (final iterator in iterators) {

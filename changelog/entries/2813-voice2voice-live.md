@@ -764,3 +764,38 @@ issue: 2813
   - tests: `fa_voice` live-text turn test (audio before `text.done`),
     `AiinTtsSession` live delta test, prewarm test; existing voice/panel
     tests green.
+
+- fix(voice): call UI overflow, roster removal, group restart, and
+  multi-agent audio/STT coordination:
+  - **Stage overflow**: tool activity cards are constrained to a 132 px
+    scrollable region (newest 3, summaries max 2 lines with ellipsis) so
+    many tool calls no longer overflow the stage column (RenderFlex 7.8/46
+    px bottom overflow from the owner's log); the shared transcript keeps
+    its Expanded area.
+  - **Remove agent from call**: every agent tile carries a top-right
+    remove (X) button (`voice-agent-remove-<sessionId>`): stops the live
+    call service when active and removes the agent from the roster via
+    `hub.remove`; the remaining selected agent falls back cleanly.
+  - **Central Start call restarts everyone**: `hub.startGroupCall()` now
+    starts every non-active agent (no `needsModelSetup` skip) — after a
+    call ended all agents start again; individual tile phone buttons remain
+    per-agent.
+  - **One voice at a time**: `VoiceLiveSession` serializes playback across
+    all agents in the process (`_playbackQueue` gate, released on
+    break/barge-in/stop) so a reply triggered while another agent is
+    speaking waits its turn instead of overlapping it (the dmtools answer
+    was playing under ai_kb's speech). Peer-turn buffering stays as before.
+  - **Echo while a peer speaks**: a transcript captured while another
+    agent is audible is ignored unless it is a real user barge-in
+    (`looksLikeUserBargeIn` or ≥3 words/12 compact chars); an accepted
+    barge-in stops the speaking peer first. Prevents short ASR echo
+    fragments (e.g. "Thank you.") from triggering overlapping replies.
+  - **AIN STT model-busy**: live STT start has a 250 ms cooldown after the
+    previous stream closed; if live fails with `model busy` the recorded
+    PCM is replayed through a fresh live STT session with short backoff
+    (up to 3 attempts) before falling back to batch transcription — the
+    two-agent logs' `model busy` → slow batch path (`Them tools.`) is
+    avoided when the server releases the model.
+  - tests: panel remove-button and 5-tool-cards-no-overflow tests; voice
+    goldens refreshed (remove X visible); fa_voice 65 + flutter voice
+    suite green.

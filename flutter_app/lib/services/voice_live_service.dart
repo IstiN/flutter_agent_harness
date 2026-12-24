@@ -218,6 +218,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Active voice-room services in this process (each live call registers).
   static final List<VoiceLiveService> _room = [];
+  static DateTime? _liveSttRetiredAt;
 
   /// Snapshot of active live voice calls (for prompt / transcript routing).
   static List<VoiceLiveService> get activeVoiceRoom => List.unmodifiable(_room);
@@ -1017,6 +1018,13 @@ class VoiceLiveService extends ChangeNotifier {
 
   Future<void> _startLiveStt() async {
     await _cancelLiveStt();
+    final retiredAt = _liveSttRetiredAt;
+    if (retiredAt != null) {
+      final wait = retiredAt
+          .add(const Duration(milliseconds: 250))
+          .difference(DateTime.now());
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
     await _ensureVad();
     final asr = _asr;
     final stt = _session?.stt;
@@ -1163,6 +1171,7 @@ class VoiceLiveService extends ChangeNotifier {
       } on Object {
         // Best effort.
       }
+      _liveSttRetiredAt = DateTime.now();
     }
   }
 
@@ -1172,6 +1181,7 @@ class VoiceLiveService extends ChangeNotifier {
     final recordWatch = Stopwatch()..start();
     final wasBargeInMonitor = _bargeInMonitor;
     final wasContinuationMonitor = _continuationMonitor;
+    final listeningOverPeers = _listeningOverPeers;
     final finishWatch = Stopwatch()..start();
     _recording = false;
     _autoListenTimer?.cancel();
@@ -1339,6 +1349,20 @@ class VoiceLiveService extends ChangeNotifier {
             notifyListeners();
             _scheduleAutoListen();
             return;
+          }
+          if (text.trim().isNotEmpty && listeningOverPeers) {
+            if (!_looksLikeUserOverPeer(text)) {
+              debugPrint(
+                '[voice] ignoring short transcript while a peer speaks: '
+                '"$text"',
+              );
+              _interruptedSpeech = null;
+              _state = VoiceTurnState.listening;
+              notifyListeners();
+              _scheduleAutoListen();
+              return;
+            }
+            _stopSpeakingPeersForUser();
           }
           if (text.trim().isNotEmpty) {
             _pendingArchiveAudio = null;
@@ -1982,6 +2006,29 @@ class VoiceLiveService extends ChangeNotifier {
       _state == VoiceTurnState.listening &&
       _speakingPeers.isNotEmpty;
 
+  /// While another agent is audibly speaking, short ASR fragments are
+  /// usually misrecognized echo from the shared microphone; only commands
+  /// or a multi-word user utterance count as a real barge-in.
+  bool _looksLikeUserOverPeer(String text) {
+    if (looksLikeUserBargeIn(text)) return true;
+    final words = normalizeVoiceSpeech(
+      text,
+    ).split(' ').where((w) => w.isNotEmpty).length;
+    return words >= 3 && compactVoiceSpeech(text).length >= 12;
+  }
+
+  void _stopSpeakingPeersForUser() {
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      if (peer.state == VoiceTurnState.speaking && !peer.playbackPaused) {
+        debugPrint(
+          '[voice] user barge-in over "${peer.roomLabel}"; stopping speaker',
+        );
+        unawaited(peer.stopPlayback());
+      }
+    }
+  }
+
   bool _looksLikePeerEcho(String text) {
     if (compactVoiceSpeech(text).length < 3) return false;
     final now = DateTime.now();
@@ -2566,6 +2613,61 @@ final class _GatewayVoiceStt implements VoiceSttClient {
     );
   }
 
+  Future<String?> _transcribeLiveReplay(
+    WhisperTranscriber transcriber,
+    Uint8List wav, {
+    String? language,
+  }) async {
+    final config = transcriber.config;
+    if (!useAiinTranscriptionStreamConfig(
+      baseUrl: config.baseUrl,
+      modelId: config.modelId,
+      streaming: transcriber.streaming,
+    )) {
+      return null;
+    }
+    final pcm = wavPcm16To16kMono(wav);
+    if (pcm == null || pcm.isEmpty) return null;
+    final base = (config.baseUrl ?? '').trim();
+    final languageHint =
+        service.mediaModelsStore
+            ?.overrideFor(MediaSlot.transcription)
+            ?.voiceLanguage ??
+        language;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      AiinRealtimeStSession? live;
+      try {
+        live = await AiinRealtimeStSession.connect(
+          baseUrl: base.isEmpty ? 'https://api.aiin.by/v1' : base,
+          apiKey: config.apiKey,
+          language: languageHint,
+          modelId: config.modelId,
+          connector: transcriber.ainWsConnector,
+          timeout: const Duration(seconds: 4),
+        );
+        live.addPcm(pcm);
+        final text = await live.finish();
+        if (text.trim().isNotEmpty) return text;
+        return null;
+      } on Object catch (error) {
+        final busy = error.toString().toLowerCase().contains('model busy');
+        debugPrint(
+          '[voice] live ST replay attempt ${attempt + 1} failed ($error)',
+        );
+        if (live != null) {
+          try {
+            await live.cancel();
+          } on Object {
+            // Best effort.
+          }
+        }
+        if (!busy || attempt == 2) return null;
+        await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+      }
+    }
+    return null;
+  }
+
   @override
   Future<String> transcribe(
     Uint8List wav, {
@@ -2582,10 +2684,24 @@ final class _GatewayVoiceStt implements VoiceSttClient {
       );
     }
     debugPrint('[voice] stt request bytes=${wav.length}');
-    // Voice mode already owns the realtime edge: reaching this fallback
-    // means the live stream failed or timed out, so do not re-open a
-    // one-shot realtime stream (another 45 s stall) — go straight to the
-    // batch endpoint.
+    // The live stream can fail transiently when two agents race the same
+    // AIIN realtime model ("model busy: a stream is already active"). Replay
+    // the recorded PCM through a fresh live session with short backoff
+    // before falling back to the slower batch transcription.
+    if (transcriber is WhisperTranscriber) {
+      final live = await _transcribeLiveReplay(
+        transcriber,
+        wav,
+        language: language,
+      );
+      if (live != null) {
+        debugPrint(
+          '[voice] stt live replay ms=${watch.elapsedMilliseconds} '
+          'chars=${live.length}',
+        );
+        return live;
+      }
+    }
     final text = transcriber is WhisperTranscriber
         ? await transcriber.transcribe(
             bytes: wav,

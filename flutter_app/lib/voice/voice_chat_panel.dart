@@ -155,6 +155,12 @@ class VoiceChatPanelView extends StatelessWidget {
                                 onOpenModelsSettings: onOpenModelsSettings,
                               ),
                             ),
+                            onRemove: () {
+                              if (agent.service.isActive) {
+                                unawaited(agent.service.stop());
+                              }
+                              hub.remove(agent.sessionId);
+                            },
                           );
                         },
                       ),
@@ -264,12 +270,14 @@ class _VoiceAgentCard extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.onSettings,
+    this.onRemove,
   });
 
   final VoiceAgentEntry entry;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onSettings;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -378,6 +386,16 @@ class _VoiceAgentCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (onRemove != null) ...[
+                    const SizedBox(width: 4),
+                    _MiniCallAction(
+                      key: ValueKey('voice-agent-remove-${entry.sessionId}'),
+                      tooltip: 'Remove from call',
+                      icon: Icons.close_rounded,
+                      destructive: true,
+                      onPressed: onRemove!,
+                    ),
+                  ],
                 ],
               ),
               const Spacer(),
@@ -1195,9 +1213,14 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
           ),
           if (service.toolActivities.isNotEmpty) ...[
             const SizedBox(height: 6),
-            _VoiceToolActivityList(
-              sessionId: _sessionId,
-              activities: service.toolActivities,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 132),
+              child: SingleChildScrollView(
+                child: _VoiceToolActivityList(
+                  sessionId: _sessionId,
+                  activities: service.toolActivities,
+                ),
+              ),
             ),
           ],
           if (service.error != null && service.error!.isNotEmpty) ...[
@@ -1387,7 +1410,7 @@ class _VoiceToolActivityList extends StatelessWidget {
       key: ValueKey('voice-chat-tools-$sessionId'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final activity in activities.take(4))
+        for (final activity in activities.reversed.take(3))
           Container(
             key: ValueKey('voice-chat-tool-$sessionId-${activity.id}'),
             margin: const EdgeInsets.only(bottom: 6),
@@ -1460,6 +1483,8 @@ class _VoiceToolActivityList extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
                             activity.summary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               fontFamily: 'monospace',
