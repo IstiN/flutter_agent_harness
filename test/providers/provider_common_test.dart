@@ -608,4 +608,69 @@ void main() {
       );
     });
   });
+
+  group('downgradeAllAudio / _replaceAudio coverage', () {
+    test('replaces audio in user and tool-result messages', () {
+      final user = UserMessage(
+        content: const [
+          TextContent(text: 'keep'),
+          AudioContent(data: 'aGk=', mimeType: 'audio/mp4'),
+        ],
+        timestamp: DateTime.utc(2026),
+      );
+      final tool = ToolResultMessage(
+        toolCallId: 't1',
+        toolName: 'listen',
+        content: const [
+          AudioContent(data: 'aGk=', mimeType: 'audio/wav'),
+          TextContent(text: 'tail'),
+        ],
+        isError: false,
+        timestamp: DateTime.utc(2026),
+      );
+      final plain = UserMessage.text('plain', timestamp: DateTime.utc(2026));
+      expect(messagesContainAudio([user, tool]), isTrue);
+      final out = downgradeAllAudio([user, tool, plain]);
+      expect(identical(out, [user, tool, plain]), isFalse);
+      expect((out[0] as UserMessage).content, isA<List<ContentBlock>>());
+      final userText = ((out[0] as UserMessage).content as List<ContentBlock>)
+          .whereType<TextContent>()
+          .map((b) => b.text)
+          .toList();
+      expect(userText, containsAll(['keep', nonVisionUserAudioPlaceholder]));
+      final toolText = (out[1] as ToolResultMessage).content
+          .whereType<TextContent>()
+          .map((b) => b.text)
+          .toList();
+      expect(toolText, containsAll([nonVisionToolAudioPlaceholder, 'tail']));
+      expect(identical(out[2], plain), isTrue);
+      expect(messagesContainAudio(out), isFalse);
+    });
+
+    test('returns the same list when no audio is present', () {
+      final messages = <Message>[
+        UserMessage.text('plain', timestamp: DateTime.utc(2026)),
+        ToolResultMessage(
+          toolCallId: 't1',
+          toolName: 'read',
+          content: const [TextContent(text: 'ok')],
+          isError: false,
+          timestamp: DateTime.utc(2026),
+        ),
+      ];
+      expect(identical(downgradeAllAudio(messages), messages), isTrue);
+      expect(messagesContainAudio(messages), isFalse);
+    });
+
+    test('user message with a list but no audio keeps its identity', () {
+      final user = UserMessage(
+        content: const [TextContent(text: 'no audio')],
+        timestamp: DateTime.utc(2026),
+      );
+      final messages = <Message>[user];
+      final out = downgradeAllAudio(messages);
+      expect(identical(out, messages), isTrue);
+      expect(identical(out.single, user), isTrue);
+    });
+  });
 }

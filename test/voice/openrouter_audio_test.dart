@@ -250,6 +250,23 @@ void main() {
       );
     });
 
+    test('ignores malformed choices and sparse deltas', () async {
+      final client = MockClient(
+        (_) async => http.Response(
+          'data: {"choices":"not-a-list"}\n'
+          'data: {"choices":[1,{"delta":"x"},{"delta":{"content":"ok"}}]}\n'
+          'data: {"choices":[{"delta":{"audio":{"data":"AQI="}}}]}\n',
+          200,
+        ),
+      );
+      final events = await OpenRouterTtsClient(
+        config,
+        client: client,
+      ).synthesize('x').toList();
+      expect(events[0].text, 'ok');
+      expect(events[1].audio, [1, 2]);
+    });
+
     test('breaking out of the stream stops further deltas', () async {
       final client = MockClient(
         (_) async => http.Response(

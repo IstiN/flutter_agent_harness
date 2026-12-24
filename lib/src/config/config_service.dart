@@ -106,6 +106,7 @@ const configTopLevelKeys = <String>{
   'a2a',
   'providerTimeouts',
   'agent',
+  'voice',
   'images',
   'skills',
   'subagents',

@@ -13,13 +13,52 @@ import 'voice_cli_edge.dart';
 
 /// Returns the macOS ffmpeg/ffplay audio edge, or null when either tool or
 /// the platform is unavailable (the CLI shows an actionable message).
-Future<VoiceCliAudioEdge?> createCliVoiceAudioEdge() async {
-  if (!Platform.isMacOS) return null;
-  if (!await _hasTool('ffmpeg') || !await _hasTool('ffplay')) return null;
+Future<VoiceCliAudioEdge?> createCliVoiceAudioEdge({
+  bool? isMacOS,
+  Future<bool> Function(String tool)? hasTool,
+}) async {
+  if (!(isMacOS ?? Platform.isMacOS)) return null;
+  final probe = hasTool ?? _hasTool;
+  if (!await probe('ffmpeg') || !await probe('ffplay')) return null;
   return VoiceCliAudioEdge(
     source: _FfmpegVoiceSource(),
     sink: _FfplayVoiceSink(),
   );
+}
+
+/// Incremental PCM16 framer for the CLI ffmpeg capture edge: slices an
+/// arbitrarily chunked byte stream into fixed-size 20 ms frames (640 bytes
+/// at 16 kHz mono PCM16) and carries any remainder into the next call.
+class VoicePcmFramer {
+  /// Creates a framer with a frame size in bytes (default 20 ms @ 16 kHz).
+  VoicePcmFramer({this.frameBytes = 640})
+    : assert(frameBytes > 0, 'frameBytes must be positive');
+
+  /// Bytes per emitted frame.
+  final int frameBytes;
+
+  final _pending = BytesBuilder(copy: false);
+
+  /// Adds [bytes] and returns every complete frame now available.
+  List<Uint8List> add(List<int> bytes) {
+    _pending.add(bytes);
+    final frames = <Uint8List>[];
+    while (_pending.length >= frameBytes) {
+      final all = _pending.takeBytes();
+      var offset = 0;
+      while (all.length - offset >= frameBytes) {
+        frames.add(Uint8List.sublistView(all, offset, offset + frameBytes));
+        offset += frameBytes;
+      }
+      if (offset < all.length) {
+        _pending.add(all.sublist(offset));
+      }
+    }
+    return frames;
+  }
+
+  /// Drops any buffered partial frame.
+  void clear() => _pending.clear();
 }
 
 Future<bool> _hasTool(String tool) async {
@@ -35,7 +74,7 @@ final class _FfmpegVoiceSource implements VoiceAudioSource {
   final _controller = StreamController<VoiceAudioFrame>.broadcast();
   Process? _process;
   var _ms = 0;
-  final _pending = BytesBuilder(copy: false);
+  final _framer = VoicePcmFramer();
 
   @override
   Stream<VoiceAudioFrame> get frames => _controller.stream;
@@ -73,23 +112,11 @@ final class _FfmpegVoiceSource implements VoiceAudioSource {
   }
 
   void _onBytes(List<int> bytes) {
-    _pending.add(bytes);
-    // 20 ms of PCM16 16 kHz = 640 bytes.
-    const frameBytes = 640;
-    while (_pending.length >= frameBytes) {
-      final all = _pending.takeBytes();
-      var offset = 0;
-      while (all.length - offset >= frameBytes) {
-        final frame = Uint8List.sublistView(all, offset, offset + frameBytes);
-        _controller.add(
-          VoiceAudioFrame(frame, timestamp: Duration(milliseconds: _ms)),
-        );
-        _ms += 20;
-        offset += frameBytes;
-      }
-      if (offset < all.length) {
-        _pending.add(all.sublist(offset));
-      }
+    for (final frame in _framer.add(bytes)) {
+      _controller.add(
+        VoiceAudioFrame(frame, timestamp: Duration(milliseconds: _ms)),
+      );
+      _ms += 20;
     }
   }
 
@@ -98,7 +125,7 @@ final class _FfmpegVoiceSource implements VoiceAudioSource {
     final process = _process;
     _process = null;
     process?.kill();
-    _pending.clear();
+    _framer.clear();
   }
 }
 

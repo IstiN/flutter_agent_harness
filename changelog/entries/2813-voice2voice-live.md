@@ -1127,3 +1127,9 @@ issue: 2813
   route its controls through `FaButton`/`FaIcon`/`FaSemanticIcon`, and
   refresh the two voice-panel goldens (clears the l10n and styleguide
   ratchets).
+- chore(quality): temporarily raise `flutter_app` CRAP threshold to 1162.0
+  with the documented `# raise-issue: gh-2825` restore issue (voice live
+  stack landed with 85 methods above 12.0; restore plan: decompose CC > 12
+  methods, cover 0%-coverage VAD/monitor/AIIN paths); core ratchet stays
+  at 12.0 after decomposing `_decodeDelta`/`_onBytes`/`createCliVoiceAudioEdge`
+  and covering `_validateVoiceSection`/`_replaceAudio`.

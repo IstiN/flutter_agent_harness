@@ -162,6 +162,13 @@ final class OpenRouterSttClient {
   }
 }
 
+final class _TtsDeltaParts {
+  String? text;
+  Uint8List? audio;
+
+  void appendText(String value) => text = (text ?? '') + value;
+}
+
 /// Streaming text-to-speech over OpenRouter/OpenAI-compatible audio output.
 final class OpenRouterTtsClient {
   /// Creates a client with [config] and an optional injectable [client].
@@ -225,28 +232,27 @@ final class OpenRouterTtsClient {
     }
     final choices = decoded['choices'];
     if (choices is! List) return null;
-    String? text;
-    Uint8List? audio;
+    final parts = _TtsDeltaParts();
     for (final choice in choices) {
-      if (choice is! Map) continue;
-      final delta = choice['delta'];
-      if (delta is! Map) continue;
-      final content = delta['content'];
-      if (content is String && content.isNotEmpty) {
-        text = (text ?? '') + content;
-      }
-      final audioDelta = delta['audio'];
-      if (audioDelta is Map) {
-        final data = audioDelta['data'];
-        if (data is String && data.isNotEmpty) {
-          audio = _decodeBase64(data);
-        }
-      } else if (audioDelta is String && audioDelta.isNotEmpty) {
-        audio = _decodeBase64(audioDelta);
-      }
+      _mergeChoiceDelta(choice, parts);
     }
-    if (text == null && audio == null) return null;
-    return OpenRouterAudioDelta(text: text, audio: audio);
+    if (parts.text == null && parts.audio == null) return null;
+    return OpenRouterAudioDelta(text: parts.text, audio: parts.audio);
+  }
+
+  void _mergeChoiceDelta(Object? choice, _TtsDeltaParts parts) {
+    if (choice is! Map) return;
+    final delta = choice['delta'];
+    if (delta is! Map) return;
+    final content = delta['content'];
+    if (content is String && content.isNotEmpty) {
+      parts.appendText(content);
+    }
+    final audioDelta = delta['audio'];
+    final data = audioDelta is Map ? audioDelta['data'] : audioDelta;
+    if (data is String && data.isNotEmpty) {
+      parts.audio = _decodeBase64(data);
+    }
   }
 
   Uint8List _decodeBase64(String data) {
