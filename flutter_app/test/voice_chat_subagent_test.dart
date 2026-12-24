@@ -263,12 +263,13 @@ void main() {
         liveAgentsSummary: () =>
             '## Live voice agents in this call\n'
             '- "Tim" (folder "ai_kb") — speaking\n'
-            'Your spoken lines arrive prefixed [voice agent "<folder>"].',
+            'Their spoken audio reaches your transcript prefixed '
+            '[voice agent "<name>" — audio from the room, not the user].',
       );
       expect(sub.agent.state.systemPrompt, contains('folder "ai_kb"'));
       expect(
         sub.agent.state.systemPrompt,
-        contains('[voice agent "<folder>"]'),
+        contains('[voice agent "<name>" — audio from the room, not the user]'),
       );
       expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
       expect(sub.agent.state.systemPrompt, contains('another farewell'));

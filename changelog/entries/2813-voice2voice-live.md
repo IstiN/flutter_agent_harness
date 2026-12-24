@@ -960,3 +960,23 @@ issue: 2813
   (`_projectContextReference`; skills index excluded). Prompt states the
   companion role explicitly and tells the voice agent to match main's
   rules/conventions while keeping voice-specific rules.
+- fix(voice): source-labelled shared room transcript (no `→ you`/room
+  envelopes):
+  - removed `_resolveUserAddressee` / `_userTurnEnvelope`: every active
+    agent receives the raw shared-mic user utterance (`[voice from user]`
+    applied at the bridge) — there is no per-agent `from user → you` or
+    `[voice room: addressed ...]` wrapper anymore.
+  - peer audio is labelled with the speaker's TITLE (fallback folder):
+    `[voice agent "<name>" — audio from the room, not the user] ...`;
+    direct peer messages: `[voice agent "<name>" — direct message to you]`;
+    while a peer is speaking the live room section shows
+    `audio playing: "<current text>"`.
+  - prompt rules now explain the one-shared-mic/one-room source labels
+    (`[voice from user]` = human on shared mic; `[voice agent "<name>" —
+    audio from the room, not the user]` = peer audio, never user/own
+    speech; interruption/agent-message labels) and name/cue turn-taking
+    without envelopes: named agent answers, others [[IGNORE]]; «отвечай
+    ты»/«продолжай» → interrupted/last speaker; otherwise first reply
+    starts, peers stay silent.
+  - tests updated (mic lease: both agents get raw `hello`, no `→ you`/room
+    prefix; subagent prompt tests).

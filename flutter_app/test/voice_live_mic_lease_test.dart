@@ -209,10 +209,13 @@ void main() {
       // every active agent (B got the same 'hello'), while A's spoken reply
       // is still buffered as a peer turn until A finishes speaking.
       expect(chatB.steered.any((t) => t.contains('hello')), isTrue);
-      // One shared turn has ONE responder (addressed envelope) while the
-      // other agent gets a room notice asking it to stay silent.
-      expect(chatB.steered.last, contains('[voice from user → you]'));
-      expect(chatA.steered.last, contains('[voice room:'));
+      // The shared room has no per-agent envelope: both see the raw user
+      // utterance and the source label is the shared-mic `[voice from user]`
+      // applied at the bridge; peer audio gets its own agent source label.
+      expect(chatA.steered.last, 'hello');
+      expect(chatB.steered.last, 'hello');
+      expect(chatA.steered.join(' '), isNot(contains('→ you')));
+      expect(chatB.steered.join(' '), isNot(contains('voice room:')));
 
       // Manual pause/resume toggles cleanly and restores speaking state.
       await liveA.pausePlayback();

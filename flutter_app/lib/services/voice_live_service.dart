@@ -227,7 +227,6 @@ class VoiceLiveService extends ChangeNotifier {
   String _roomFolder = '';
   String _currentSpokenText = '';
   String? _interruptedSpeech;
-  DateTime? _lastResponseAt;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
   final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
 
@@ -1415,11 +1414,8 @@ class VoiceLiveService extends ChangeNotifier {
             _state = VoiceTurnState.thinking;
             _transcript = text;
             notifyListeners();
-            final addressed = _resolveUserAddressee(text);
-            _broadcastSharedUserTranscript(text, addressed: addressed);
-            await session.submitTranscript(
-              _userTurnEnvelope(text, addressed: addressed),
-            );
+            _broadcastSharedUserTranscript(text);
+            await session.submitTranscript(text);
             return;
           }
           await session.submitTranscript(text);
@@ -1500,11 +1496,8 @@ class VoiceLiveService extends ChangeNotifier {
             _state = VoiceTurnState.thinking;
             _transcript = clean;
             notifyListeners();
-            final addressed = _resolveUserAddressee(clean);
-            _broadcastSharedUserTranscript(clean, addressed: addressed);
-            await session.submitTranscript(
-              _userTurnEnvelope(clean, addressed: addressed),
-            );
+            _broadcastSharedUserTranscript(clean);
+            await session.submitTranscript(clean);
           } else {
             debugPrint(
               '[voice] fallback STT transcript ignored (echo/empty): '
@@ -1882,9 +1875,14 @@ class VoiceLiveService extends ChangeNotifier {
               VoiceTurnState.speaking => 'speaking',
             };
       final muted = peer.muted ? ', muted' : '';
+      final saying =
+          peer.state == VoiceTurnState.speaking &&
+              peer._currentSpokenText.trim().isNotEmpty
+          ? ' — audio playing: "${_oneLine(peer._currentSpokenText.trim(), 160)}"'
+          : '';
       final address = peer._roomVoiceAddress;
       final addr = address.isEmpty ? '' : ' — address: `$address`';
-      peers.add('- $name — $status$muted$addr');
+      peers.add('- $name — $status$muted$saying$addr');
     }
     final buffer = StringBuffer()
       ..writeln('## Live voice agents in this call')
@@ -1896,12 +1894,13 @@ class VoiceLiveService extends ChangeNotifier {
         ..writeln('Other active voice agents in this call:')
         ..writeln(peers.join('\n'))
         ..writeln(
-          'Their spoken lines reach your transcript prefixed '
-          '[voice agent "<folder>"] (folder label, not a hash). '
-          'Treat those lines as another agent speaking in the call — not as '
-          'the user; lines without that prefix (including [voice from user]) '
-          'are the user. If two agents speak at '
-          'once, both labeled lines may arrive. To message a peer directly, '
+          'Their spoken audio reaches your transcript prefixed '
+          '[voice agent "<name>" — audio from the room, not the user] (the '
+          'speaker\'s title, or folder label when untitled). Treat those '
+          'lines as another agent speaking in the call — never as the user. '
+          '[voice from user] lines are the human on the shared microphone. '
+          'While a peer is speaking, its status above may include its current '
+          'audio text. To message a peer directly, '
           'call agent_message with the live address above (or its folder '
           'label); it is delivered straight into the peer voice agent.',
         );
@@ -1979,94 +1978,16 @@ class VoiceLiveService extends ChangeNotifier {
   /// audio, then every active agent receives the same user transcript.
   /// Each receiver strips its own spoken echo (and ignores peer echo)
   /// before accepting the words as a user turn.
-  void _broadcastSharedUserTranscript(
-    String text, {
-    VoiceLiveService? addressed,
-  }) {
+  void _broadcastSharedUserTranscript(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
     for (final peer in List<VoiceLiveService>.of(_room)) {
       if (identical(peer, this) || !peer.isActive) continue;
-      peer._receiveSharedUserTranscript(clean, addressed: addressed);
+      peer._receiveSharedUserTranscript(clean);
     }
   }
 
-  /// Normalizes an agent title/folder for spoken-name matching.
-  static String _normalizeVoiceName(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[^a-zа-яё0-9]'), '');
-
-  /// Resolves which agent the user is talking to:
-  /// 1. an agent name/folder mentioned in the utterance;
-  /// 2. an explicit turn cue («отвечай ты», «продолжай», «ответь»);
-  /// 3. the agent who answered last;
-  /// 4. otherwise the first active agent in the room (single responder).
-  ///
-  /// Every agent still receives the utterance (non-addressed ones get a
-  /// `[voice room: ... not you]` envelope so they stay silent unless they
-  /// have a concrete correction).
-  VoiceLiveService? _resolveUserAddressee(String text) {
-    final active = <VoiceLiveService>[this];
-    for (final peer in List<VoiceLiveService>.of(_room)) {
-      if (!identical(peer, this) && peer.isActive) active.add(peer);
-    }
-    if (active.length <= 1) return null;
-    active.sort((a, b) => a.roomLabel.compareTo(b.roomLabel));
-    final normText = _normalizeVoiceName(text);
-    VoiceLiveService? named;
-    var bestPos = 1 << 30;
-    for (final service in active) {
-      for (final rawName in [service.roomLabel, service._roomTitle]) {
-        final normName = _normalizeVoiceName(rawName);
-        if (normName.length < 2) continue;
-        final pos = normText.indexOf(normName);
-        if (pos >= 0 && pos < bestPos) {
-          bestPos = pos;
-          named = service;
-        }
-      }
-    }
-    if (named != null) return named;
-    final cue = RegExp(
-      r'(отвеч|ответь|продолж|давай\s+ты|говори\s+ты|твоя\s+очередь|your\s+turn|you\s+answer|go\s+ahead|continue)',
-      caseSensitive: false,
-    ).hasMatch(text);
-    if (cue) {
-      VoiceLiveService? last;
-      DateTime? latest;
-      for (final service in active) {
-        final at = service._lastResponseAt;
-        if (at != null && (latest == null || at.isAfter(latest))) {
-          latest = at;
-          last = service;
-        }
-      }
-      if (last != null) return last;
-    }
-    VoiceLiveService? mostRecent;
-    DateTime? latest;
-    for (final service in active) {
-      final at = service._lastResponseAt;
-      if (at != null && (latest == null || at.isAfter(latest))) {
-        latest = at;
-        mostRecent = service;
-      }
-    }
-    return mostRecent ?? active.first;
-  }
-
-  /// Builds the model-facing envelope for one shared user utterance.
-  String _userTurnEnvelope(String text, {VoiceLiveService? addressed}) {
-    if (addressed == null) return text;
-    if (identical(addressed, this)) return '[voice from user → you] $text';
-    final name = addressed._roomTitle.trim().isNotEmpty
-        ? addressed._roomTitle.trim()
-        : addressed.roomLabel;
-    return '[voice room: the user addressed "$name", not you. '
-        'Reply exactly [[IGNORE]] unless you have a concrete correction.] '
-        'user said: $text';
-  }
-
-  void _receiveSharedUserTranscript(String raw, {VoiceLiveService? addressed}) {
+  void _receiveSharedUserTranscript(String raw) {
     if (!_active || _session == null) return;
     var text = sanitizeVoiceTranscript(_stripSelfEcho(raw));
     if (text.trim().isEmpty ||
@@ -2093,9 +2014,7 @@ class VoiceLiveService extends ChangeNotifier {
     _state = VoiceTurnState.thinking;
     _transcript = text;
     notifyListeners();
-    unawaited(
-      session.submitTranscript(_userTurnEnvelope(text, addressed: addressed)),
-    );
+    unawaited(session.submitTranscript(text));
   }
 
   void _broadcastSpokenText(String text) {
@@ -2175,9 +2094,15 @@ class VoiceLiveService extends ChangeNotifier {
     _pendingPeerSpeech.remove(fromLabel);
     final text = entry.segments.join(' ').trim();
     if (text.isEmpty) return;
+    final peer = _room
+        .where((p) => !identical(p, this) && p.roomLabel == fromLabel)
+        .firstOrNull;
+    final peerName = peer != null && peer._roomTitle.trim().isNotEmpty
+        ? peer._roomTitle.trim()
+        : fromLabel;
     final label = entry.direct
-        ? '[voice agent "$fromLabel"] (direct message to you) '
-        : '[voice agent "$fromLabel"] ';
+        ? '[voice agent "$peerName" — direct message to you] '
+        : '[voice agent "$peerName" — audio from the room, not the user] ';
     debugPrint(
       '[voice] peer turn delivered from $fromLabel -> $roomLabel '
       'sentences=${entry.segments.length} chars=${text.length} '
@@ -2528,7 +2453,6 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveAssistantDeltaEvent(:final delta):
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
-        if (delta.trim().isNotEmpty) _lastResponseAt = DateTime.now();
         _assistant += delta;
         if (_liveTextTts) {
           final full = _assistant.trim();
@@ -2601,7 +2525,6 @@ class VoiceLiveService extends ChangeNotifier {
         } else {
           _appendVoiceLog({'role': 'assistant', 'text': text});
         }
-        _lastResponseAt = DateTime.now();
         _currentSpokenText = text;
         _recentSelfSpoken.add((text: text, at: DateTime.now()));
         if (_recentSelfSpoken.length > 8) _recentSelfSpoken.removeAt(0);
