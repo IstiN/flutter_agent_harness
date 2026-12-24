@@ -826,3 +826,24 @@ issue: 2813
     (select transfers mic, parked agent cancels take); panel tests
     assert the neutral `Shared transcript` / `Voice settings` header;
     voice goldens refreshed. fa_voice 65, panel/shell 16 green.
+
+- fix(voice): shared microphone fan-out (replaces selected-only mic):
+  - `VoiceAgentsHub` no longer suspends non-selected agents; the mic is
+    shared conceptually — one physical native recorder (the existing
+    `_VoiceMicLease` serializes the AVAudioEngine capture with its AEC)
+    captures the call audio, and the captured user transcript is now
+    broadcast to **every active agent** in the room.
+  - Each receiving agent applies its own echo handling before accepting
+    the turn: strips its own currently-spoken text (`_stripSelfEcho`),
+    drops pure self/peer echo (`_looksLikeSelfEcho`/`_looksLikePeerEcho`),
+    cancels any duplicate take it had already opened (releasing the mic
+    lease), and stops its playback if it was speaking. The native mic
+    already runs `AVAudioEngine` voice processing (AEC); text-level echo
+    stripping removes what leaks through.
+  - Fallback batch transcription now transcribes once in the service and
+    goes through the same broadcast path (user line logged once in the
+    shared transcript); live path broadcasts before steering its own
+    session.
+  - tests: mic-lease test now asserts the shared-microphone broadcast
+    (`hello` reaches both agents; duplicate take cancels) instead of
+    selected-only ownership; flutter voice suite 46 + fa_voice 65 green.

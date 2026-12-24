@@ -1377,6 +1377,7 @@ class VoiceLiveService extends ChangeNotifier {
               'audio': archivedAudio,
               'kind': hadInterruption ? 'interruption' : 'turn',
             });
+            _broadcastSharedUserTranscript(text);
           }
           await session.submitTranscript(text);
           return;
@@ -1428,7 +1429,43 @@ class VoiceLiveService extends ChangeNotifier {
       } else {
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
-        await session.submitUtterance(bytes, filename: filename);
+        String? text;
+        try {
+          text = await session.stt.transcribe(
+            bytes,
+            language: session.config.language,
+            filename: filename,
+          );
+        } on Object catch (error) {
+          debugPrint('[voice] fallback STT failed ($error)');
+        }
+        if (text == null) {
+          await session.submitUtterance(bytes, filename: filename);
+        } else {
+          var clean = _stripSelfEcho(text);
+          if (clean.trim().isNotEmpty &&
+              !_looksLikeSelfEcho(clean) &&
+              !_looksLikePeerEcho(clean)) {
+            _pendingArchiveAudio = null;
+            _markTurnSubmitted();
+            _appendVoiceLog({
+              'role': 'user',
+              'text': clean,
+              'audio': archivedAudio,
+              'kind': 'turn',
+            });
+            _broadcastSharedUserTranscript(clean);
+            await session.submitTranscript(clean);
+          } else {
+            debugPrint(
+              '[voice] fallback STT transcript ignored (echo/empty): '
+              '"$text"',
+            );
+            _state = VoiceTurnState.listening;
+            notifyListeners();
+            _scheduleAutoListen();
+          }
+        }
       }
     } on Object catch (error) {
       _micLease.release(this);
@@ -1882,6 +1919,47 @@ class VoiceLiveService extends ChangeNotifier {
       'chars': clean.length,
     });
     _queuePeerSpeech(fromLabel, clean, direct: true);
+  }
+
+  /// Shared-microphone fan-out: one physical recorder captures the call
+  /// audio, then every active agent receives the same user transcript.
+  /// Each receiver strips its own spoken echo (and ignores peer echo)
+  /// before accepting the words as a user turn.
+  void _broadcastSharedUserTranscript(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    for (final peer in List<VoiceLiveService>.of(_room)) {
+      if (identical(peer, this) || !peer.isActive) continue;
+      peer._receiveSharedUserTranscript(clean);
+    }
+  }
+
+  void _receiveSharedUserTranscript(String raw) {
+    if (!_active || _session == null) return;
+    var text = _stripSelfEcho(raw);
+    if (text.trim().isEmpty ||
+        _looksLikeSelfEcho(text) ||
+        _looksLikePeerEcho(text)) {
+      debugPrint(
+        '[voice] shared mic transcript ignored for $roomLabel '
+        '(echo): "$raw"',
+      );
+      return;
+    }
+    debugPrint('[voice] shared mic transcript -> $roomLabel: "$text"');
+    if (_recording) {
+      // Another agent's take already captured this utterance; drop our
+      // duplicate recording and its mic lease before handling the shared turn.
+      _cancelMonitorTake();
+    }
+    _interruptedSpeech = null;
+    _state = VoiceTurnState.thinking;
+    _transcript = text;
+    notifyListeners();
+    if (_session!.turn.state == VoiceTurnState.speaking) {
+      unawaited(stopPlayback());
+    }
+    unawaited(_session!.submitTranscript(text));
   }
 
   void _broadcastSpokenText(String text) {

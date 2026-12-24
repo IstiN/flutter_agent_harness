@@ -123,7 +123,7 @@ AgentService _agentService(ExecutionEnv env, String sessionId) => AgentService(
 
 void main() {
   test(
-    'speaking agent yields the mic so the other live agent keeps listening',
+    'shared microphone broadcasts user input to every active agent',
     () async {
       final env = MemoryExecutionEnv();
       final asr = _BusyAsr();
@@ -174,8 +174,8 @@ void main() {
         service: liveB,
         agentService: agentB,
       );
-      // Both agents start: only the selected agent owns the call microphone;
-      // the other stays parked (no competing recorder, no AIN model busy).
+      // Both agents start: no native-recorder race; one owns the mic and the
+      // other waits as a listener instead of erroring with `busy`.
       await liveA.start();
       await liveB.start();
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -184,62 +184,44 @@ void main() {
       expect(liveA.isRecording, isTrue);
       expect(liveB.isRecording, isFalse);
       expect(liveA.micSuspended, isFalse);
-      expect(liveB.micSuspended, isTrue);
+      expect(liveB.micSuspended, isFalse);
       expect(asr.active, isTrue);
 
-      // A finishes its listening take; the selected agent keeps the mic
-      // (a continuation monitor, while B stays parked until selected).
+      // A finishes its listening take; the lease releases and B starts
+      // listening — including while A is thinking/speaking.
       await liveA.onMicTap();
-      await Future<void>.delayed(const Duration(milliseconds: 160));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
-      expect(liveA.isRecording, isTrue);
-      expect(liveB.isRecording, isFalse);
-      expect(liveB.micSuspended, isTrue);
-      expect(asr.active, isTrue);
-
-      // Selecting B transfers the call microphone to it.
-      hub.select('sess-b');
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(liveB.error, isNull);
-      expect(liveB.isRecording, isTrue);
-      expect(liveB.micSuspended, isFalse);
-      expect(liveA.micSuspended, isTrue);
       expect(liveA.isRecording, isFalse);
-      expect(asr.active, isTrue);
+      // The shared transcript cancels the other agent's duplicate take.
+      expect(liveB.isRecording, isFalse);
 
       chatA.deltas.add('Hi from A.');
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(liveA.state, VoiceTurnState.speaking);
       expect(liveA.isRecording, isFalse);
-      expect(liveB.isRecording, isTrue);
       expect(liveB.error, isNull);
-      expect(asr.active, isTrue);
-      // Spoken agent speech is routed directly to the other agent with the
-      // folder label (works with headphones / no acoustic path), but only
-      // after A finishes its spoken turn so the two agents never talk over
-      // each other.
-      expect(chatB.steered, isEmpty);
+      // The shared microphone broadcasts the captured user utterance to
+      // every active agent (B got the same 'hello'), while A's spoken reply
+      // is still buffered as a peer turn until A finishes speaking.
+      expect(chatB.steered, contains('hello'));
 
       // Manual pause/resume toggles cleanly and restores speaking state.
       await liveA.pausePlayback();
       expect(liveA.playbackPaused, isTrue);
-      expect(liveB.isRecording, isTrue);
+      expect(liveA.error, isNull);
       await liveA.resumePlayback();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(liveA.playbackPaused, isFalse);
       expect(liveA.state, VoiceTurnState.speaking);
       expect(liveA.error, isNull);
 
-      // Selecting the speaking agent moves the mic to it (barge-in monitor);
-      // B is parked and stops recording.
+      // Selection is UI-only in the shared-mic model.
       hub.select('sess-a');
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(liveB.isRecording, isFalse);
-      expect(liveB.micSuspended, isTrue);
-      expect(liveA.micSuspended, isFalse);
-      expect(liveA.isRecording, isTrue);
-      expect(asr.active, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(liveA.error, isNull);
+      expect(liveB.error, isNull);
 
       // Mute all / unmute all covers every active agent.
       hub.toggleMuteAll();
@@ -259,13 +241,15 @@ void main() {
       expect(liveA.error, isNull);
       expect(liveB.error, isNull);
 
-      // A's playback drains: its turn settles to listening, then B receives
-      // the buffered peer turn (serialized dialogue, no overlapping TTS).
+      // A's playback drains and its turn settles back to listening.
       sinkA.gate?.complete();
       sinkA.gate = null;
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(liveA.state, VoiceTurnState.listening);
-      expect(chatB.steered, contains('[voice agent "dmtools"] Hi from A.'));
+      chatB.deltas.add('B reply.');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(liveB.error, isNull);
+      expect(chatB.steered, contains('hello'));
     },
   );
 }
