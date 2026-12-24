@@ -718,6 +718,7 @@ final class AiinTtsSession {
     required this.modelId,
     this.connector,
     this.timeout = const Duration(seconds: 45),
+    this.idleReconnectAfter = const Duration(seconds: 20),
   });
 
   /// AIIN gateway base URL (`https://api.aiin.by/v1`).
@@ -735,6 +736,13 @@ final class AiinTtsSession {
   /// Per-phrase timeout waiting for `audio.done`.
   final Duration timeout;
 
+  /// Reconnect a reused socket that has been idle longer than this before
+  /// sending the next phrase: AIIN closes idle TTS websockets server-side
+  /// (a long spoken reply can outlive the socket), and writing to the stale
+  /// socket then fails with `stream closed before audio.done`.
+  final Duration idleReconnectAfter;
+
+  DateTime? _lastActivityAt;
   AiinWsConnection? _connection;
   Future<AiinWsConnection>? _connecting;
   StreamSubscription<dynamic>? _subscription;
@@ -862,12 +870,14 @@ final class AiinTtsSession {
   }
 
   void _sendTextDelta(AiinWsConnection connection, String text) {
+    _lastActivityAt = DateTime.now();
     connection.add(
       jsonEncode({'type': 'text.delta', 'text': text, 'delta': text}),
     );
   }
 
   void _sendTextDone(AiinWsConnection connection) {
+    _lastActivityAt = DateTime.now();
     connection.add(jsonEncode({'type': 'text.done'}));
   }
 
@@ -961,7 +971,20 @@ final class AiinTtsSession {
       );
     }
     final existing = _connection;
-    if (existing != null) return Future<AiinWsConnection>.value(existing);
+    if (existing != null) {
+      final last = _lastActivityAt;
+      if (last != null &&
+          DateTime.now().difference(last) > idleReconnectAfter) {
+        final inFlight = _connecting;
+        if (inFlight != null) return inFlight;
+        final future = _reconnectIdle(existing);
+        _connecting = future;
+        return future.whenComplete(() {
+          if (identical(_connecting, future)) _connecting = null;
+        });
+      }
+      return Future<AiinWsConnection>.value(existing);
+    }
     final inFlight = _connecting;
     if (inFlight != null) return inFlight;
     final future = _openConnection();
@@ -969,6 +992,17 @@ final class AiinTtsSession {
     return future.whenComplete(() {
       if (identical(_connecting, future)) _connecting = null;
     });
+  }
+
+  Future<AiinWsConnection> _reconnectIdle(AiinWsConnection stale) async {
+    final last = _lastActivityAt;
+    debugPrint(
+      '[voice] AIIN TTS session idle '
+      '${last == null ? '?' : DateTime.now().difference(last).inMilliseconds}ms '
+      '— reconnecting before next phrase',
+    );
+    if (identical(_connection, stale)) await _dropConnection();
+    return _openConnection();
   }
 
   Future<AiinWsConnection> _openConnection() async {
@@ -989,6 +1023,7 @@ final class AiinTtsSession {
     }
     final generation = ++_generation;
     _connection = connection;
+    _lastActivityAt = DateTime.now();
     _sessionVoice = null;
     debugPrint(
       '[voice] AIIN TTS session connected host=${uri.host} '
@@ -1024,6 +1059,7 @@ final class AiinTtsSession {
 
   void _onFrame(int generation, dynamic frame) {
     if (generation != _generation) return;
+    _lastActivityAt = DateTime.now();
     final request = _current;
     if (frame is List<int>) {
       if (request == null || frame.isEmpty || request.cancelled) return;

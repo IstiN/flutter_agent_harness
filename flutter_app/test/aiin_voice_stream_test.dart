@@ -471,6 +471,47 @@ void main() {
     },
   );
 
+  test(
+    'AiinTtsSession reconnects an idle reused socket before next phrase',
+    () async {
+      var connects = 0;
+      final sockets = <_FakeWs>[];
+      final connector = (Uri uri, {Map<String, String>? headers}) async {
+        connects++;
+        final socket = _FakeWs((ws, message) {
+          final json = jsonDecode(message) as Map<String, dynamic>;
+          if (json['type'] == 'text.done') {
+            ws.emit(Uint8List.fromList([5]));
+            ws.emit(jsonEncode({'type': 'audio.done'}));
+          }
+        });
+        sockets.add(socket);
+        return socket;
+      };
+      final session = AiinTtsSession(
+        baseUrl: 'https://api.aiin.by/v1',
+        apiKey: '[REDACTED:Sensitive-Value]',
+        modelId: 'ain/ain_tts',
+        connector: connector,
+        idleReconnectAfter: const Duration(milliseconds: 20),
+      );
+      expect(await session.synthesize('one').toList(), [
+        [5],
+      ]);
+      expect(connects, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(await session.synthesize('two').toList(), [
+        [5],
+      ]);
+      // The first socket is stale after the idle window: the next phrase uses
+      // a fresh connection instead of writing into a server-closed socket.
+      expect(connects, 2);
+      expect(sockets.first.closed, isTrue);
+      expect(sockets.last.closed, isFalse);
+      await session.close();
+    },
+  );
+
   test('MediaGateway reuses AIIN TTS session across live replies', () async {
     var connects = 0;
     late _FakeWs socket;

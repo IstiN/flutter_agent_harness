@@ -1014,3 +1014,12 @@ issue: 2813
     leave the room stuck in Speaking forever.
   - tests: voice_live_service/voice_live_mic_lease/voice_chat_subagent 29
     green.
+- prompt(voice): removed ALL Russian text from the voice prompts (linking
+  phrase, interruption, turn cues, closure/topic cues, echo example) —
+  English-only instructions; interruption prompt drops the Russian example.
+- fix(voice/tts): `AIN TTS stream closed before audio.done` on the next
+  request after a long spoken reply — the reused AIIN TTS websocket was
+  server-closed while idle (reply audio lasted ~100 s). `AiinTtsSession`
+  now tracks `_lastActivityAt` and reconnects a socket idle longer than
+  `idleReconnectAfter` (20 s default) before sending the next phrase; test
+  added (aiin_voice_stream 18; voice prompt/service/mic-lease 45 total).
