@@ -1895,12 +1895,15 @@ class VoiceLiveService extends ChangeNotifier {
         ..writeln(peers.join('\n'))
         ..writeln(
           'Their spoken audio reaches your transcript prefixed '
-          '[voice agent "<name>" — audio from the room, not the user] (the '
-          'speaker\'s title, or folder label when untitled). Treat those '
-          'lines as another agent speaking in the call — never as the user. '
+          '[voice from <name> agent] (the speaker\'s title, or folder label '
+          'when untitled), consistent with [voice from user] — e.g. '
+          '[voice from dmtools agent]. Treat those lines as another agent '
+          'speaking in the call — never as the user or your own speech. '
           '[voice from user] lines are the human on the shared microphone. '
-          'While a peer is speaking, its status above may include its current '
-          'audio text. To message a peer directly, '
+          'A direct peer message is prefixed [voice from <name> agent] '
+          '(direct message to you). While a peer is speaking, its status '
+          'above may include its current audio text. To message a peer '
+          'directly, '
           'call agent_message with the live address above (or its folder '
           'label); it is delivered straight into the peer voice agent.',
         );
@@ -2101,8 +2104,8 @@ class VoiceLiveService extends ChangeNotifier {
         ? peer._roomTitle.trim()
         : fromLabel;
     final label = entry.direct
-        ? '[voice agent "$peerName" — direct message to you] '
-        : '[voice agent "$peerName" — audio from the room, not the user] ';
+        ? '[voice from $peerName agent] (direct message to you) '
+        : '[voice from $peerName agent] ';
     debugPrint(
       '[voice] peer turn delivered from $fromLabel -> $roomLabel '
       'sentences=${entry.segments.length} chars=${text.length} '

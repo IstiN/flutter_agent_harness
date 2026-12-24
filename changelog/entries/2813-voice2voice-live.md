@@ -980,3 +980,9 @@ issue: 2813
     starts, peers stay silent.
   - tests updated (mic lease: both agents get raw `hello`, no `→ you`/room
     prefix; subagent prompt tests).
+- fix(voice): consistent source labels — peer audio is now
+  `[voice from <name> agent] ...` (e.g. `[voice from dmtools agent]`),
+  matching `[voice from user]`; direct peer mail is
+  `[voice from <name> agent] (direct message to you)`. Prompt/room summary
+  and `VoiceChatSubagent._isPeerVoiceLine` (also treats the new form as
+  peer, never as a human interruption) updated; tests adjusted.

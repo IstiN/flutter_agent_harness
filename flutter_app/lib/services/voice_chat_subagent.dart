@@ -584,11 +584,19 @@ class VoiceChatSubagent {
   /// Steers a transcript turn into the voice subagent. A genuine user
   /// utterance interrupts an in-flight model request instead of queueing
   /// behind it (peer/system mail keeps the queueing steer).
+  /// Whether [text] is a peer-agent line (never a human utterance): the
+  /// canonical `[voice from <name> agent] ...` form as well as the legacy
+  /// `[voice agent "..."]` form. `[voice from user]` is NOT a peer line.
+  static bool _isPeerVoiceLine(String text) =>
+      text.startsWith('[voice agent "') ||
+      (text.startsWith('[voice from ') &&
+          !text.startsWith('[voice from user]'));
+
   void steerUserText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final peerOrSystem =
-        trimmed.startsWith('[voice agent "') ||
+        _isPeerVoiceLine(trimmed) ||
         trimmed.startsWith('[agent message]') ||
         trimmed.startsWith('[system notice');
     _submit(UserMessage.text(trimmed), interrupt: !peerOrSystem);
@@ -628,7 +636,7 @@ class VoiceChatSubagent {
       _ => '',
     };
     // Peer/system notices are not the user's phrase — send a fresh turn.
-    if (existing.startsWith('[voice agent "') ||
+    if (_isPeerVoiceLine(existing) ||
         existing.startsWith('[agent message]') ||
         existing.startsWith('[system notice')) {
       steerUserText(trimmed);
@@ -987,13 +995,14 @@ Rules:
   its reply before sending another update.
 - Simple conversation, clarification, and short answers you handle directly.
 - Multi-agent call: there is ONE shared microphone and ONE shared room
-  transcript; every input line carries its SOURCE label. `[voice from user]`
-  is the human speaking into the shared microphone. `[voice agent "<name>" —
-  audio from the room, not the user]` is ANOTHER live voice agent whose
-  audio is playing / just played in the room (the speaker's title, or its
-  folder label when untitled) — it is NOT the user and NOT your own speech.
-  `[voice agent "<name>" — direct message to you]` is a direct
-  `agent_message` from a peer. `[agent message]` is inbox mail from main or
+  transcript; every input line carries its SOURCE label, consistently:
+  `[voice from user]` is the human speaking into the shared microphone;
+  `[voice from <name> agent]` is ANOTHER live voice agent whose audio is
+  playing / just played in the room (for example `[voice from dmtools
+  agent]` or `[voice from AI KB agent]`; the speaker's title, or folder
+  label when untitled) — it is NOT the user and NOT your own speech. A
+  direct `agent_message` from a peer arrives as `[voice from <name> agent]
+  (direct message to you)`. `[agent message]` is inbox mail from main or
   another agent. `[voice interruption]` is the user interrupting YOUR
   speech. When two participants talk at once, both labeled lines may arrive
   — use the labels to know who said what. Never attribute a peer's words or
@@ -1037,9 +1046,9 @@ Rules:
   the phrase is clearly for the room, the first agent whose reply starts
   answers and the rest must reply [[IGNORE]] once the peer's audio line
   appears — never answer simultaneously or repeat the peer's answer. When
-  another agent's `[voice agent … audio from the room]` line arrives, it is
-  that agent already answering: reply [[IGNORE]] unless the user directly
-  addressed you afterwards.
+  another agent's `[voice from <name> agent]` line arrives, it is that agent
+  already answering: reply [[IGNORE]] unless the user directly addressed
+  you afterwards.
 - The transcript is delivered only AFTER the user paused/finished speaking:
   treat each user line as a COMPLETE utterance, not a fragment. You cannot
   hear pauses; do not ask «ты закончил?» on a complete question/statement.

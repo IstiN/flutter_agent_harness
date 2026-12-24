@@ -264,12 +264,12 @@ void main() {
             '## Live voice agents in this call\n'
             '- "Tim" (folder "ai_kb") — speaking\n'
             'Their spoken audio reaches your transcript prefixed '
-            '[voice agent "<name>" — audio from the room, not the user].',
+            '[voice from <name> agent].',
       );
       expect(sub.agent.state.systemPrompt, contains('folder "ai_kb"'));
       expect(
         sub.agent.state.systemPrompt,
-        contains('[voice agent "<name>" — audio from the room, not the user]'),
+        contains('[voice from <name> agent]'),
       );
       expect(sub.agent.state.systemPrompt, contains('[[IGNORE]]'));
       expect(sub.agent.state.systemPrompt, contains('another farewell'));
