@@ -264,6 +264,13 @@ final class VoiceLiveAssistantDeltaEvent extends VoiceLiveEvent {
 /// One assistant utterance actually started playing through the audio sink
 /// (the queue may split a reply into several sentences). Hosts use it to
 /// attribute spoken agent speech in a multi-agent voice room.
+/// A completed assistant text segment (e.g. before a tool call or at the
+/// end of a run); the next delta belongs to a new segment.
+final class VoiceLiveAssistantTurnCompleteEvent extends VoiceLiveEvent {
+  /// Creates the event.
+  const VoiceLiveAssistantTurnCompleteEvent();
+}
+
 final class VoiceLiveSpokenEvent extends VoiceLiveEvent {
   /// Creates a spoken-utterance event.
   const VoiceLiveSpokenEvent(this.text);
@@ -1024,6 +1031,7 @@ final class VoiceLiveSession {
         _enqueueSpeech(held);
       }
     }
+    _emit(const VoiceLiveAssistantTurnCompleteEvent());
     final broke = _breakRequested;
     _resetReplyCommand();
     if (broke && _pendingSpeech == 0) {

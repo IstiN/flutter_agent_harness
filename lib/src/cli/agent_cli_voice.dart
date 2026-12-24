@@ -163,6 +163,7 @@ String? voiceCliEventLine(VoiceLiveEvent event) => switch (event) {
   VoiceLiveSpeechStartedEvent() => '[voice] speech detected',
   VoiceLiveTranscriptEvent(:final text) => '[voice] you: $text',
   VoiceLiveAssistantDeltaEvent() => null,
+  VoiceLiveAssistantTurnCompleteEvent() => null,
   VoiceLiveSpokenEvent() => null,
   VoiceLiveBargeInEvent() => '[voice] barge-in — playback cancelled',
   VoiceLiveEndCallEvent() => '[voice] end-call marker',

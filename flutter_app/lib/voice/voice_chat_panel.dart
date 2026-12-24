@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
@@ -402,16 +403,13 @@ class _VoiceAgentCard extends StatelessWidget {
                   Expanded(
                     child: service.isActive
                         ? SizedBox(
+                            key: ValueKey(
+                              'voice-agent-wave-${entry.sessionId}',
+                            ),
                             height: 24,
-                            child: CustomPaint(
-                              key: ValueKey(
-                                'voice-agent-wave-${entry.sessionId}',
-                              ),
-                              painter: FaVoiceWaveformPainter(
-                                level: service.meterLevel.clamp(0.0, 1.0),
-                                phase: service.wavePhase,
-                                color: scheme.primary,
-                              ),
+                            child: _AgentWave(
+                              service: service,
+                              color: scheme.primary,
                             ),
                           )
                         : const SizedBox(height: 24),
@@ -1260,10 +1258,43 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
 
   Widget _buildControls(BuildContext context, VoiceLiveService service) {
     final active = service.isActive;
+    final scheme = Theme.of(context).colorScheme;
+    final anyActive = widget.hub.agents.any((entry) => entry.service.isActive);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Column(
         children: [
+          if (anyActive)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.mic_rounded,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'You',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SizedBox(
+                      height: 30,
+                      child: _VoiceUserWave(
+                        hub: widget.hub,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1333,6 +1364,110 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Live waveform for one agent tile: animates while the agent speaks,
+/// reflects the user's microphone level while it records.
+class _AgentWave extends StatefulWidget {
+  const _AgentWave({required this.service, required this.color});
+
+  final VoiceLiveService service;
+  final Color color;
+
+  @override
+  State<_AgentWave> createState() => _AgentWaveState();
+}
+
+class _AgentWaveState extends State<_AgentWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AgentWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final speaking =
+        widget.service.isActive &&
+        widget.service.state == VoiceTurnState.speaking;
+    if (speaking) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+      _controller.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final speaking =
+            widget.service.isActive &&
+            widget.service.state == VoiceTurnState.speaking;
+        final recording = widget.service.isRecording && !widget.service.muted;
+        final wave = math.sin(_controller.value * math.pi * 2) * 0.5 + 0.5;
+        final level = speaking
+            ? 0.45 + 0.4 * wave
+            : recording
+            ? widget.service.meterLevel
+            : 0.08;
+        return CustomPaint(
+          painter: FaVoiceWaveformPainter(
+            level: level.clamp(0.0, 1.0),
+            phase: _controller.value,
+            color: widget.color,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The shared input waveform at the bottom: reacts to the user's microphone
+/// level from whichever agent currently holds the recorder.
+class _VoiceUserWave extends StatefulWidget {
+  const _VoiceUserWave({required this.hub, required this.color});
+
+  final VoiceAgentsHub hub;
+  final Color color;
+
+  @override
+  State<_VoiceUserWave> createState() => _VoiceUserWaveState();
+}
+
+class _VoiceUserWaveState extends State<_VoiceUserWave> {
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.hub.userMicActive;
+    final level = active ? widget.hub.userMicLevel.clamp(0.0, 1.0) : 0.08;
+    return CustomPaint(
+      key: const ValueKey('voice-user-wave'),
+      painter: FaVoiceWaveformPainter(
+        level: level,
+        phase: widget.hub.userMicWavePhase,
+        color: widget.color,
       ),
     );
   }

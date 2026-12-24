@@ -110,6 +110,25 @@ class VoiceAgentsHub extends ChangeNotifier {
     return entry;
   }
 
+  /// The active agent currently holding the shared microphone, if any.
+  VoiceAgentEntry? get _recordingEntry => _entries.values
+      .where(
+        (entry) =>
+            entry.service.isActive &&
+            entry.service.isRecording &&
+            !entry.service.muted,
+      )
+      .firstOrNull;
+
+  /// Shared user microphone level (0..1) for the bottom input waveform.
+  double get userMicLevel => _recordingEntry?.service.meterLevel ?? 0.0;
+
+  /// Whether the user microphone is actively capturing speech right now.
+  bool get userMicActive => _recordingEntry != null;
+
+  /// Animation phase of the shared microphone waveform.
+  double get userMicWavePhase => _recordingEntry?.service.wavePhase ?? 0.0;
+
   /// Whether every active voice agent is currently muted (false when no
   /// agent is active).
   bool get allActiveMuted {

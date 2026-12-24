@@ -902,3 +902,23 @@ issue: 2813
     and nudge tiles.
   - tests: panel single-agent visibility; fa_voice live-turn-after-tool
     test; all voice suites 58 + fa_voice 66 + app goldens green.
+- fix(voice): live microphone waveform at the bottom, animated speaking
+  waves, clean assistant transcript segments, shorter VAD barge-in:
+  - **User microphone wave**: the bottom bar now renders a `You` waveform
+    (`voice-user-wave`) driven by the shared microphone level/phase of the
+    active recording agent (`VoiceAgentsHub.userMicLevel/userMicActive`),
+    so it vibrates while the user talks.
+  - **Agent waves**: each active tile wave (`_AgentWave`) animates with a
+    repeating controller while the agent is `speaking` (and shows the mic
+    level while recording); previously it used only the mic meter and sat
+    still during TTS playback.
+  - **Transcript clean segments**: `fa_voice` emits
+    `VoiceLiveAssistantTurnCompleteEvent` at each assistant-segment
+    boundary; the service resets `_assistant` and appends/updates ONE line
+    per segment, so the post-tool answer no longer overwrites/concatenates
+    the pre-tool phrase or duplicates bubbles in the shared transcript.
+  - **Short barge-in accepted**: VAD-confirmed self barge-in now accepts
+    short partials (compact length ≥3 / one word) instead of requiring
+    two long words — `«Ні ти»` during dmtools playback now interrupts.
+  - tests: voice panel 7, fa_voice 66, golden voice panel refreshed
+    (bottom `You` waveform visible).

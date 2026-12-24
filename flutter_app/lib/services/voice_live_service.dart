@@ -275,6 +275,7 @@ class VoiceLiveService extends ChangeNotifier {
   var _state = VoiceTurnState.idle;
   var _transcript = '';
   var _assistant = '';
+  var _assistantLineOpen = false;
   String? _error;
   var _needsAsrModel = false;
   var _needsTtsModel = false;
@@ -1126,7 +1127,7 @@ class VoiceLiveService extends ChangeNotifier {
           .where((w) => w.isNotEmpty)
           .length;
       final vadConfirmed =
-          _vadCandidate && compactUser.length >= 8 && words >= 2;
+          _vadCandidate && compactUser.length >= 3 && words >= 1;
       if (!vadConfirmed &&
           !looksLikeUserBargeIn(
             userPart,
@@ -1642,10 +1643,15 @@ class VoiceLiveService extends ChangeNotifier {
     return path;
   }
 
-  void _appendVoiceLog(Map<String, Object?> entry) {
+  void _appendVoiceLog(
+    Map<String, Object?> entry, {
+    bool addTranscript = true,
+  }) {
     final role = entry['role'];
     final text = (entry['text'] ?? '').toString().trim();
-    if ((role == 'user' || role == 'assistant') && text.isNotEmpty) {
+    if (addTranscript &&
+        (role == 'user' || role == 'assistant') &&
+        text.isNotEmpty) {
       _transcriptLines.add(
         VoiceTranscriptEntry(
           role: role as String,
@@ -2420,27 +2426,47 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveTranscriptEvent(:final text):
         _transcript = text;
         _assistant = '';
+        _assistantLineOpen = false;
         _error = null;
         _toolActivities = const [];
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         notifyListeners();
+      case VoiceLiveAssistantTurnCompleteEvent():
+        _assistant = '';
+        _assistantLineOpen = false;
+        notifyListeners();
       case VoiceLiveAssistantDeltaEvent(:final delta):
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         _assistant += delta;
-        if (_liveTextTts && _transcriptLines.isNotEmpty) {
-          final last = _transcriptLines.last;
+        if (_liveTextTts) {
           final full = _assistant.trim();
-          if (last.role == 'assistant' &&
-              full.isNotEmpty &&
-              last.text != full) {
-            _transcriptLines[_transcriptLines.length -
-                1] = VoiceTranscriptEntry(
-              role: 'assistant',
-              text: full,
-              at: last.at,
-            );
+          if (full.isNotEmpty) {
+            final last = _transcriptLines.isEmpty
+                ? null
+                : _transcriptLines.last;
+            if (_assistantLineOpen &&
+                last != null &&
+                last.role == 'assistant') {
+              if (last.text != full) {
+                _transcriptLines[_transcriptLines.length -
+                    1] = VoiceTranscriptEntry(
+                  role: 'assistant',
+                  text: full,
+                  at: last.at,
+                );
+              }
+            } else {
+              _transcriptLines.add(
+                VoiceTranscriptEntry(
+                  role: 'assistant',
+                  text: full,
+                  at: DateTime.now(),
+                ),
+              );
+              _assistantLineOpen = true;
+            }
           }
         }
         if (!_firstDeltaLatencyLogged &&
@@ -2465,7 +2491,26 @@ class VoiceLiveService extends ChangeNotifier {
             {'chars': text.length},
           );
         }
-        _appendVoiceLog({'role': 'assistant', 'text': text});
+        if (_liveTextTts && _assistantLineOpen) {
+          if (_transcriptLines.isNotEmpty &&
+              _transcriptLines.last.role == 'assistant' &&
+              text.trim().isNotEmpty &&
+              _transcriptLines.last.text != text) {
+            _transcriptLines[_transcriptLines.length -
+                1] = VoiceTranscriptEntry(
+              role: 'assistant',
+              text: text,
+              at: _transcriptLines.last.at,
+            );
+            notifyListeners();
+          }
+          _appendVoiceLog({
+            'role': 'assistant',
+            'text': text,
+          }, addTranscript: false);
+        } else {
+          _appendVoiceLog({'role': 'assistant', 'text': text});
+        }
         _currentSpokenText = text;
         _recentSelfSpoken.add((text: text, at: DateTime.now()));
         if (_recentSelfSpoken.length > 8) _recentSelfSpoken.removeAt(0);
@@ -2475,6 +2520,7 @@ class VoiceLiveService extends ChangeNotifier {
         _playbackPaused = false;
         _currentSpokenText = '';
         _assistant = '';
+        _assistantLineOpen = false;
         notifyListeners();
       case VoiceLiveEndCallEvent():
         debugPrint('[voice] assistant requested end call');
