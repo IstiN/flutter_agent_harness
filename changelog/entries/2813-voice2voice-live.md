@@ -993,3 +993,7 @@ issue: 2813
   path also remembers the interrupted speech when the other agent was
   speaking; reset with the speech). Tests: voice_live_service 11,
   voice_live_mic_lease — green.
+- test+prompt(voice): verify the interrupting utterance follows the
+  interruption context (`[user utterance] а тут теперь подробнее`), and
+  teach «а тут теперь подробнее» → continue from the interrupted point and
+  expand there instead of restarting the answer.

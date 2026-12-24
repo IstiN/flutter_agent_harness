@@ -203,7 +203,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       await service.onMicTap();
       await Future<void>.delayed(Duration.zero);
-      stt.text = 'stop';
+      stt.text = 'а тут теперь подробнее';
       await service.onMicTap();
       await Future<void>.delayed(Duration.zero);
       final interrupted = chat.steered.last;
@@ -211,6 +211,10 @@ void main() {
       expect(interrupted, contains('of playback'));
       expect(interrupted, contains('elapsed_ms='));
       expect(interrupted, contains('while you were saying'));
+      // The interrupting utterance itself MUST follow the interruption
+      // context (it is the [user utterance] block in the same message).
+      expect(interrupted, contains('[user utterance]'));
+      expect(interrupted, contains('а тут теперь подробнее'));
       sink.gate!.complete();
       await service.stop();
       service.dispose();
