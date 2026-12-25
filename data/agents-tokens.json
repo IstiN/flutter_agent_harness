@@ -2013,6 +2013,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "51751754176"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-25T10:00:31Z",
+      "prompt": 470202,
+      "completion": 24532,
+      "total": 494734,
+      "cacheRead": 7335040,
+      "requests": 54,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "51757827891"
     }
   ]
 }
