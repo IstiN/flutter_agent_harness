@@ -256,5 +256,102 @@ class IosFaBaselineRatchetTest(unittest.TestCase):
             "the floor (intentional-growth ack, gh-2073)")
 
 
+class IosFaVoiceOnxRatchetTest(unittest.TestCase):
+    """REG (gh-2826): the committed fa-ios.tsv floor must accept the
+    voice2voice (gh-2813) iOS shape — real ONNX Runtime + Silero VAD.
+
+    gh-2826: commit 26946bb deliberately added onnxruntime-c/-objc 1.23.0
+    (static pod -> links into the Runner executable, 10178400 -> 28815088
+    bytes, +183.1%) plus the silero_vad.onnx VAD model asset (2327524
+    bytes, NEW row); the daily-publish testflight leg reds on the +5%
+    per-line / TOTAL-1P budget ("Size manifest ratchet + wasm keep-set").
+    The ratchet's own escape hatch for intentional growth is a baseline
+    re-seed; this test pins the ack end-to-end: a synthetic IPA carrying
+    the observed gh-2826 manifest shape must pass through the exact
+    invocation shape the build-mobile workflow uses (committed baseline +
+    the --forbid deny-list), including the owner-directive wasm keep-set
+    grep over the emitted manifest (python/qjs/coreutils/lua).
+    """
+
+    RUNNER = "Payload/Runner.app/Runner"
+    APP = "Payload/Runner.app/Frameworks/App.framework/App"
+    SILERO = ("Payload/Runner.app/Frameworks/App.framework/"
+              "flutter_assets/assets/models/silero_vad.onnx")
+    # Observed fa.ipa manifest, run 51731489696 (gh-2826 failing log).
+    OBSERVED_RUNNER = 28815088
+    OBSERVED_APP = 32992992
+    OBSERVED_SILERO = 2327524
+    OBSERVED_TOTAL = 149863062
+    WASM_KEEP_SET = (
+        "flutter_assets/assets/wasm/python.wasm",
+        "flutter_assets/assets/wasm/qjs.wasm",
+        "flutter_assets/assets/wasm/coreutils.wasm",
+        "flutter_assets/assets/wasm/lua.wasm",
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.td = Path(self._tmp.name)
+
+    def load_committed_baseline(self) -> tuple[Path, "dict[str, int]"]:
+        baseline_path = (Path(__file__).resolve().parent
+                         / "size_budget" / "fa-ios.tsv")
+        return baseline_path, size_manifest.load_baseline(baseline_path)
+
+    def write_shipped_shape_zip(self, path: Path, baseline: "dict[str, int]"):
+        """Fixture: the fa.ipa shape the failing run actually produced —
+        every committed baseline row with Runner/App swapped to the
+        observed bytes and silero_vad.onnx added at the observed size.
+        TOTAL is synthesized by the gate from the scan."""
+        rows = {name: size for name, size in baseline.items()
+                if name != "TOTAL"}
+        rows[self.RUNNER] = self.OBSERVED_RUNNER
+        rows[self.APP] = self.OBSERVED_APP
+        rows[self.SILERO] = self.OBSERVED_SILERO
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, size in rows.items():
+                zf.writestr(name, b"\0" * size)
+
+    def test_committed_floor_accepts_voice_onx_shape(self):
+        baseline_path, baseline = self.load_committed_baseline()
+        artifact = self.td / "fa.ipa"
+        self.write_shipped_shape_zip(artifact, baseline)
+        self.assertEqual(
+            size_manifest.check(
+                artifact, baseline_path, 5.0,
+                forbid=[r"^Symbols/", r"coach_anny\.glb$"]),
+            0, "the committed fa-ios.tsv floor must accept the voice2voice "
+               "ONNX Runtime + Silero VAD shape — re-seed the floor when "
+               "growth is intentional (gh-2826)")
+        # Step parity: the wasm keep-set grep runs over the emitted
+        # manifest (owner directive, #1331) — every asset must be there.
+        manifest = size_manifest.build_manifest(
+            artifact, size_manifest.MIN_BYTES)
+        for asset in self.WASM_KEEP_SET:
+            self.assertTrue(
+                any(name.endswith(asset) for name in manifest),
+                f"{asset} missing from the emitted manifest — the js-apps "
+                "WASM runtime must always ship (owner directive, #1331)")
+
+    def test_floor_was_reseeded_to_voice_onx_shape(self):
+        baseline_path, baseline = self.load_committed_baseline()
+        self.assertGreaterEqual(
+            baseline[self.RUNNER], self.OBSERVED_RUNNER,
+            f"{baseline_path}: the Runner floor still carries the "
+            f"pre-voice {baseline[self.RUNNER]} bytes; onnxruntime-c/-objc "
+            f"1.23.0 (gh-2813) statically links to "
+            f"{self.OBSERVED_RUNNER} — re-seed the floor (intentional-"
+            "growth ack, gh-2826)")
+        self.assertIn(self.SILERO, baseline,
+                      f"{baseline_path}: silero_vad.onnx missing from the "
+                      "floor — the VAD model asset ships in flutter_assets "
+                      "(gh-2826)")
+        self.assertGreaterEqual(
+            baseline["TOTAL"], self.OBSERVED_TOTAL,
+            f"{baseline_path}: TOTAL floor {baseline['TOTAL']} predates "
+            f"the voice shape {self.OBSERVED_TOTAL} (gh-2826)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
