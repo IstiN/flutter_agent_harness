@@ -45,9 +45,11 @@ final class VoiceAgentMode {
     this.voice,
     this.attributionPrefix = '[voice from user] ',
     this.logger,
-  }) : _steer = steer,
-       _continueText = continueText,
-       _steerAudio = steerAudio;
+  }) {
+    _steer = steer;
+    _continueText = continueText;
+    _steerAudio = steerAudio;
+  }
 
   /// The active agent switched into voice mode.
   final Agent agent;
@@ -79,9 +81,9 @@ final class VoiceAgentMode {
   /// Optional diagnostics sink.
   final void Function(String message)? logger;
 
-  final FutureOr<void> Function(String text) _steer;
-  final FutureOr<void> Function(String text)? _continueText;
-  final FutureOr<void> Function(
+  late final FutureOr<void> Function(String text) _steer;
+  late final FutureOr<void> Function(String text)? _continueText;
+  late final FutureOr<void> Function(
     Uint8List bytes, {
     required String filename,
     required String mimeType,
