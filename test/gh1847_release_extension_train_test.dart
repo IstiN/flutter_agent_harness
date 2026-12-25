@@ -177,30 +177,22 @@ void main() {
     });
   });
 
-  group('gh-1847: the daily producer stays available', () {
-    test('build-macos.yml build-extension still gates then uploads', () {
+  group('gh-2830 REG-14: the extension has EXACTLY ONE producer', () {
+    test('build-macos.yml carries NO build-extension producer anymore', () {
+      // gh-2830 REG-14 supersedes the gh-1847 dual-producer design: the
+      // ci.yml tag-train build-extension leg is fa-extension.zip's ONE
+      // producer (gh-1847 already moved the train to produce it itself —
+      // the daily build-macos leg's duplicate attach is retired so a
+      // second producer cannot be added silently). The pre-staged draft
+      // gets the zip from the train's own leg.
       final macosJobs = jobsOf(macos);
-      final daily = macosJobs[jobId] as YamlMap?;
       expect(
-        daily,
-        isNotNull,
+        macosJobs[jobId],
+        isNull,
         reason:
-            'the daily leg still pre-stages the next-tag draft, and '
-            'the n_1012 emergency recovery dispatch '
-            '(--ref <tag> -f version=<tag>) keeps working',
-      );
-      final dailySteps = (daily!['steps'] as YamlList)
-          .map((s) => s.toString())
-          .join('\n');
-      expect(dailySteps, contains(gateInvocation));
-      expect(
-        dailySteps,
-        contains('release_asset_gate.sh'),
-        reason:
-            'the attach rides the gh-2042 immutability gate: a '
-            'PUBLISHED release (same-tag convergence race) skips attached '
-            'assets and refuses unattached fa-* assets loud — the daily '
-            'leg can no longer drift the signed SHA256SUMS',
+            'the daily build-extension attach was removed (REG-14: '
+            'one producer per required artifact); ci.yml build-extension '
+            'is the only producer',
       );
     });
   });

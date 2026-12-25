@@ -131,34 +131,33 @@ void main() {
   });
 
   group('AC2 — the zip keeps riding the release', () {
-    test('build-macos.yml build-extension gates then uploads the zip', () {
-      final job = macosJobs['build-extension'] as YamlMap?;
+    test('the ci.yml tag-train build-extension leg gates then uploads the zip', () {
+      // gh-2830 REG-14: fa-extension.zip has EXACTLY ONE producer — the
+      // ci.yml tag-train build-extension leg. The daily build-macos
+      // duplicate was removed (the pre-staged draft gets the zip from the
+      // train; the size gate here still pins the same baseline).
+      final train = ciJobs['build-extension'] as YamlMap?;
       expect(
-        job,
+        train,
         isNotNull,
-        reason:
-            'the daily leg still pre-stages the next-tag draft and stays '
-            'the n_1012 emergency producer (gh-1847: the tag train gained '
-            'its own ci.yml build-extension leg, this one was NOT '
-            'removed)',
+        reason: 'the train leg is the one producer (gh-2830 REG-14)',
       );
-      final steps = ((job!['steps'] as YamlList).map(
+      final steps = ((train!['steps'] as YamlList).map(
         (s) => s.toString(),
       )).join('\n');
+      expect(steps, contains('build_browser_ext.sh'), reason: 'the leg builds the zip');
       expect(
         steps,
-        contains(gateInvocation),
+        contains(r'release_asset_gate.sh'),
         reason:
-            'gate BEFORE upload — a budget regression must not '
-            'reach the release assets',
+            'AC2: fa-extension.zip attached to releases through the '
+            'gh-2042 immutability gate',
       );
       expect(
-        steps,
-        contains(r'release_asset_gate.sh "$RELEASE_TAG" "$asset"'),
-        reason:
-            'AC2: fa-extension.zip attached to releases, latest '
-            'tag onward — through the gh-2042 immutability gate (the gate '
-            'uploads with --clobber, keeping the stable asset name)',
+        macosJobs,
+        isA<YamlMap>(),
+        reason: 'build-macos.yml still parses (the build-extension job was '
+            'removed there, gh-2830 REG-14)',
       );
     });
   });
@@ -351,30 +350,28 @@ void main() {
   });
 
   group('AC5 — one baseline, one enforcement rule', () {
-    test('both legs gate against the committed baseline identically', () {
-      expect(macosBody, contains(gateInvocation));
+    test('both enforcement sites gate against the committed baseline identically', () {
+      // gh-2830 REG-14: build-macos.yml no longer builds/attaches the
+      // extension at all — the two call sites both live in ci.yml (the
+      // PR-time extension-size-gate leg and the tag-train release leg),
+      // byte-identical so drift would resurrect the
+      // two-legs-green-one-leg-red class.
       expect(ciBody, contains(gateInvocation));
-      expect(macosBody.split(gateInvocation).length - 1, 1);
-      expect(
-        ciBody.split(gateInvocation).length - 1,
-        2,
-        reason:
-            'two call sites in ci.yml, ONE of them enforced per event — '
-            'the PR-time extension-size-gate leg and the gh-1847 tag-train '
-            'release leg; both carry the byte-identical invocation, so '
-            'drift would resurrect the two-legs-green-one-leg-red class',
-      );
+      expect(ciBody.split(gateInvocation).length - 1, 2);
+      expect(macosBody.contains(gateInvocation), isFalse,
+          reason: 'build-macos.yml carries no extension producer anymore '
+              '(gh-2830 REG-14: one producer per required artifact)');
     });
 
     test('the release leg builds on the same pinned Flutter', () {
-      // The pages.yml leg that used to carry this pin is retired; every
-      // REMAINING fa-extension.zip builder pins 3.47.7 exactly (#1431:
-      // a wildcard pin re-resolves a new engine build per patch drop).
-      // Raw-text assert: the parsed view renders the pin unquoted, the
-      // file carries it quoted.
-      final jobBody = macosBody
+      // The pages.yml leg that used to carry this pin is retired and the
+      // build-macos.yml duplicate is gone (gh-2830 REG-14); every
+      // REMAINING fa-extension.zip builder — the ci.yml tag-train leg —
+      // pins the exact Flutter (#1431: a wildcard pin re-resolves a new
+      // engine build per patch drop).
+      final jobBody = ciBody
           .split('\n  build-extension:')[1]
-          .split('\n  release-macos:')[0];
+          .split('\n  release-provenance:')[0];
       expect(
         jobBody,
         contains("flutter-version: '3.50.4'"),

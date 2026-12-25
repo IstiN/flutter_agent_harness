@@ -48,6 +48,15 @@ on:
           - metadata_only    # texts/descriptions only (no build, no TestFlight, no screenshots)
           - screenshots_only # screenshots only (no build, no TestFlight, no texts)
           - app_only         # build + TestFlight only (no metadata, no screenshots)
+      # gh-2830 AC8 head-SHA freshness: the judged sha the dispatcher's
+      # verdict/claim decision was made on. The publish-gate job skips
+      # green-neutral when the checked-out HEAD differs (a newer head is
+      # the next tick's job). Empty (manual dispatch) = no assert.
+      sha:
+        description: 'Judged head SHA (freshness assert; empty = skip)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -74,8 +83,13 @@ permissions:
 # TestFlight child (run 39905802767) was killed by its OWN 90m job
 # ceiling on fa-m5-2, not by a sibling cancel — the discriminator is a
 # structural guard, not the incident's cause.
+# gh-2830 AC5: single-flight per (leg, content, SHA) — run_id in the key
+# made dedupe structurally impossible (two TestFlight/Play submissions of
+# the same leg+sha ran in parallel; R4). github.sha keys the SAME code to
+# ONE group regardless of which producer dispatched it; the gh-1801 leg
+# discriminator stays (Play vs TestFlight never share a group — E7).
 concurrency:
-  group: Build Mobile Apps-${{ github.ref }}-${{ inputs.android_content }}-${{ inputs.ios_content }}-${{ github.run_id }}
+  group: Build Mobile Apps-${{ inputs.android_content }}-${{ inputs.ios_content }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -130,9 +144,60 @@ jobs:
           echo "version=$VERSION_CLEAN" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
+  # ── gh-2830 AC2/AC6/AC8: the publication gate ──────────────────────────
+  # EVERY build/submit/attach job below keys on this job's `publish`
+  # output: a red/pending/unknown CI verdict, a moved head, or an already
+  # claimed/in-flight/intent channel turns this run into a green no-op
+  # with an explicit notice. AC10: an unknown verdict files the dedup'd
+  # [publish-gate] issue (issues: write below is for exactly that).
+  publish-gate:
+    name: Publication gate (verdict + freshness + claim)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read # the verdict gate reads commits/<sha>/check-runs
+      actions: read # the run-history claim probe
+      issues: write # the dedup'd [publish-gate] issue on unknown (AC10)
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - name: Verdict gate + freshness + claim probe
+        id: gate
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+          ANDROID_CONTENT: ${{ inputs.android_content }}
+          IOS_CONTENT: ${{ inputs.ios_content }}
+          PUBLISH_GATE_ALARM: '1'
+        run: |
+          set -euo pipefail
+          # The channel follows the content selection (E7: Play beta and
+          # TestFlight are different channels sharing one workflow — the
+          # probe title embeds the same discriminator the parent's
+          # --title correlation uses). The store channels have no
+          # read-only ASC/Play claim credential (open question 3), so the
+          # claim is the producer run history for this (title, sha) —
+          # excluding THIS run — plus the store's own duplicate-build
+          # rejection (E12) as the backstop.
+          if [ "$IOS_CONTENT" = "all" ]; then channel=testflight; else channel=play; fi
+          bash scripts/publish_gate.sh \
+            --channel "$channel" \
+            --sha "$SHA_INPUT" \
+            --workflow build-mobile.yml \
+            --title "build-mobile ($ANDROID_CONTENT/$IOS_CONTENT)" \
+            --self-run-id "$GITHUB_RUN_ID" \
+            --out "$GITHUB_OUTPUT"
+
   build-android:
     name: Build Android AAB
-    needs: version
+    needs: [version, publish-gate]
     runs-on: ubuntu-latest
     # Ceiling for the daily watchers' budget arithmetic (#351): gradle AAB
     # + bundletool validate historically ~20m, 45m is the slow-day bound.
@@ -141,7 +206,8 @@ jobs:
       github.event.inputs.android_content != 'none' &&
       github.event.inputs.android_content != '' &&
       github.event.inputs.android_content != 'metadata_only' &&
-      github.event.inputs.android_content != 'screenshots_only'
+      github.event.inputs.android_content != 'screenshots_only' &&
+      needs.publish-gate.outputs.publish == 'proceed'
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -344,12 +410,12 @@ jobs:
 
   submit-android:
     name: Submit Android to Play
-    needs: [build-android]
+    needs: [build-android, publish-gate]
     runs-on: ubuntu-latest
     # Ceiling for the daily watchers' budget arithmetic (#351): supply
     # upload historically ~5m.
     timeout-minutes: 30
-    if: needs.build-android.result == 'success'
+    if: needs.build-android.result == 'success' && needs.publish-gate.outputs.publish == 'proceed'
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -458,14 +524,15 @@ jobs:
     # GitHub release. store keeps its AAB for Play and additionally gets
     # an APK for direct installs + the UT-CI-1 size-delta tracking.
     name: Build Android APK (${{ matrix.flavor }})
-    needs: version
+    needs: [version, publish-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     if: |
       github.event.inputs.android_content != 'none' &&
       github.event.inputs.android_content != '' &&
       github.event.inputs.android_content != 'metadata_only' &&
-      github.event.inputs.android_content != 'screenshots_only'
+      github.event.inputs.android_content != 'screenshots_only' &&
+      needs.publish-gate.outputs.publish == 'proceed'
     strategy:
       fail-fast: false
       matrix:
@@ -747,7 +814,7 @@ jobs:
 
   build-ios:
     name: Build iOS IPA
-    needs: version
+    needs: [version, publish-gate]
     # gh-1906: route to the shared `macos-m5` POOL. The gh-1692 pin of the
     # ONE known-good box (`fa-m5-1` runner-name label) is dead — no m5
     # runner carries a runner-name label anymore, so a set containing one
@@ -768,7 +835,8 @@ jobs:
       github.event.inputs.ios_content != 'none' &&
       github.event.inputs.ios_content != '' &&
       github.event.inputs.ios_content != 'metadata_only' &&
-      github.event.inputs.ios_content != 'screenshots_only'
+      github.event.inputs.ios_content != 'screenshots_only' &&
+      needs.publish-gate.outputs.publish == 'proceed'
     steps:
       - name: Update local git mirror
         run: |
@@ -1502,7 +1570,7 @@ jobs:
 
   submit-ios:
     name: Submit iOS to TestFlight
-    needs: [build-ios]
+    needs: [build-ios, publish-gate]
     # gh-1906: same shared `macos-m5` pool as build-ios above — the gh-1692
     # fa-m5-1 name pin is dead (no runner carries a name label; the set
     # matched zero runners and queued forever). The generic [self-hosted,
@@ -1525,7 +1593,7 @@ jobs:
     # server-side at 120m, and the daily testflight watch budget (240m)
     # covers the whole version→build-ios(90)→submit-ios(120) chain.
     timeout-minutes: 120
-    if: needs.build-ios.result == 'success'
+    if: needs.build-ios.result == 'success' && needs.publish-gate.outputs.publish == 'proceed'
     steps:
       - name: Update local git mirror
         run: |
@@ -1693,7 +1761,7 @@ jobs:
 
   release-mobile:
     name: Create Mobile GitHub Release
-    needs: [version, build-android, build-android-apks, build-ios]
+    needs: [version, build-android, build-android-apks, build-ios, publish-gate]
     runs-on: ubuntu-latest
     # Ceiling for the daily watchers' budget arithmetic (#351).
     timeout-minutes: 15
@@ -1701,7 +1769,8 @@ jobs:
       always() &&
       ((needs.build-android.result == 'success' || needs.build-android.result == 'skipped') ||
        (needs.build-android-apks.result == 'success' || needs.build-android-apks.result == 'skipped')) &&
-      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped')
+      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
+      needs.publish-gate.outputs.publish == 'proceed'
     permissions:
       contents: write
       # gh-2026: defense-in-depth for the release_tag_mint.sh

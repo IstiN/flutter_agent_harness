@@ -16,13 +16,74 @@ watches the run.
 - One daily at a time (`concurrency: daily-publish`, queued, never
   cancelled).
 
+## The publication gate (gh-2830)
+
+Every publication channel is a no-op unless the head SHA it publishes
+carries a GREEN CI verdict and no other publication of that SHA is in
+flight or done. Four pieces, one per concern:
+
+1. **Verdict gate** — `scripts/ci_verdict_gate.sh <sha>` reads the three
+   SM-required contexts (`Quality gate`, `JS engine integration
+   (quickjs-ng)`, `Binaries smoke gate`) from `commits/<sha>/check-runs`
+   and prints `green | red | pending | unknown`. Semantics: the newest
+   check run per context decides; `skipped` inherits the newest
+   non-skipped conclusion (a skip never masks a failure — sticky red
+   until a newer success; recovery is `gh run rerun --failed`, never a
+   retag); an all-skipped context is satisfied (GitHub required-check
+   parity — path-filtered required contexts otherwise pend forever);
+   queued/in_progress or absent ⇒ pending; API error ⇒ unknown.
+   Publication is FAIL-CLOSED: red, pending and unknown all mean no
+   publish. An unknown verdict also files the dedup'd `[publish-gate]`
+   issue (never silent, never twice).
+2. **Claim probe** — `scripts/publish_claim_probe.sh`: per channel,
+   "already published/in flight for this tag|sha?" Verdicts `claimed`,
+   `in-flight`, `intent` (a producer died within the 6h intent window —
+   the next run refuses to submit; AC11), `unclaimed`, `unknown`.
+   Channels: release assets (GitHub Releases), pub.dev served version,
+   and producer run history for the store channels (no read-only ASC/Play
+   credential — the store's own duplicate-build rejection stays the
+   backstop, E12).
+3. **Single-flight keys** — concurrency groups keyed on the SHA (or the
+   channel inputs), never `github.run_id`, never a floating
+   `github.ref`; `cancel-in-progress: false` everywhere — a queued or
+   started child is NEVER cancelled (gh-1903 stays law). REG-13/REG-15
+   (`test/ci_2830_concurrency_guard_test.dart`) red any regression even
+   when every IT/E2E leg is green.
+4. **Producer unification + freshness** — one producer per required
+   release artifact (REG-14): the tag train's `binaries` /
+   `build-extension` / `windows-app` jobs own `release_required_assets.txt`;
+   the daily pre-stager ships DMGs and store artifacts only. Every
+   dispatching leg passes the judged sha (`-f sha=`) and
+   `--adopt-if-matching`: an in-flight producer for the same
+   (workflow, title, sha) is adopt-watched read-only, never dispatched
+   twice, never cancelled; a child whose HEAD ≠ the judged sha exits 0
+   with a `::notice::skipped — head moved`.
+
+Wiring: the daily plan (`scripts/daily_plan.sh`) exports
+`changed`/`verdict`/`head_sha` — a non-green verdict dispatches ZERO legs
+(green-neutral, loud). Each build child (`build-mobile`, `build-macos`,
+`build-windows`) runs a `publish-gate` job
+(`scripts/publish_gate.sh`: freshness → verdict → claim) that gates
+every build/submit/attach job; `release-appstore` gates on the same
+script (`sha` input + the `force` owner override, which bypasses the
+claim probe but never the verdict gate). The tag minter
+(`scripts/auto_release.sh`, `scripts/release_tag_mint.sh`) refuses a
+second tag while the last tag's train is red or in flight on the same
+sha, and `ci.yml`'s `release-pending` short-circuits a DUPLICATE tag
+train (`scripts/release_train_gate.sh`: an older v* tag on the same sha
+whose train already ran ⇒ `pending=false` — the v1.0.909 class). A red
+push twin dedupes the release twin's gate re-run
+(`scripts/release_dedupe_check.sh`, AC9): the twin inherits the red
+verdict, its release-specific legs still run, nothing publishable
+ships.
+
 ## Legs
 
 | Leg | Runs | Publishes |
 | --- | --- | --- |
 | TestFlight | `build-mobile.yml` (`ios_content=all`, `android_content=none`) | iOS IPA → TestFlight, distributed straight to the EXTERNAL group (`TESTFLIGHT_EXTERNAL_GROUP` repo variable + Beta App Review contact variables — lanes fail loudly without them). Android stays excluded (standing owner decision). |
 | pub.dev | in-job | **Verifier + recovery**, never publishes directly: pub.dev trusted publishing only accepts OIDC from tag-push runs, which a schedule/dispatch run can never be. When behind, it classifies first (gh-1192): a tag-publish still **executing** (tag-run queued/in-progress at any age, or not visible yet / tag not cut while the bump is fresh) is a neutral **skipped: release in flight** — no error, no issue; the next daily re-verifies. Past the grace windows the recovery path applies: re-run the failed ci.yml tag-publish run (a rerun keeps the original tag-push event/OIDC claims); unrecoverable states fail loudly → issue with a manual-publish instruction. |
-| CLI + desktop | `build-macos.yml` (`create_release=true`) | macOS DMG/ZIP (signed + notarized), macOS CLI bundles, `fa-extension.zip` → GitHub Release. |
+| CLI + desktop | `build-macos.yml` (`create_release=true`) | macOS DMG/app set (signed + notarized) → GitHub Release (the next-tag draft pre-stage; gh-2830 REG-14: the CLI tarballs and `fa-extension.zip` are the TAG TRAIN's assets — one producer each). |
 | Website | `pages.yml` | fa1.dev: landing + web demo + `/extension/` + `/outlook/` slice. |
 | Outlook add-in | `office-addin.yml` | Acceptance suite (manifest validation, dart2js taskpane, Node + Playwright e2e). The fa1.dev `/outlook` deploy itself rides the Website leg — `pages.yml` assembles the same add-in into the Pages artifact. |
 
@@ -30,8 +91,11 @@ Manual, version-by-version: `release-appstore.yml` (workflow_dispatch) submits t
 version's latest processed TestFlight build straight to App Store review (iOS and/or
 macOS). Pre-flight fails before any mutation — version must exist (create it via
 `store-metadata.yml`), a processed build must exist, an already-submitted version is a
-green no-op — and `confirm` must repeat `version` exactly. Release-after-approval stays
-a manual ASC click (`APP_STORE_AUTOMATIC_RELEASE` repo variable flips it).
+green no-op — and `confirm` must repeat `version` exactly. gh-2830: pass the build's
+head `sha` to arm the publication gate (verdict green required, claim probed);
+`force: true` is the owner override bypassing the claim probe but never the verdict
+gate. Release-after-approval stays a manual ASC click
+(`APP_STORE_AUTOMATIC_RELEASE` repo variable flips it).
 
 `workflow_dispatch` input `legs` selects a single leg (`all` by default) —
 the safe way to smoke one channel.
