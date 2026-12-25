@@ -17,7 +17,20 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
+import 'package:fa_ui/fa_ui.dart'
+    show FaChatMessage, FaVoiceCallCard, FaVoiceCallTurn;
 import 'agent_service.dart';
+
+/// One turn in a persisted/live voice-call card.
+typedef VoiceCallTranscriptTurn = ({String role, String text});
+
+/// Summary row for the Voice Chat panel's recent-calls strip.
+typedef RecentVoiceCallSession = ({
+  String title,
+  Duration duration,
+  String? sessionId,
+  DateTime? at,
+});
 
 extension AgentServiceInbox on AgentService {
   /// Re-addresses the instance's mailboxes and re-arms scheduled-message
@@ -86,6 +99,30 @@ extension AgentServiceInbox on AgentService {
   /// Internal: shared across the agent_service facade files.
   void onShellJobSettled(ShellJobEntry job) {
     if (disposed || !job.notifyOnSettle) return;
+    final handler = shellJobOwnerSettleHandler;
+    if (job.ownerSubagentId != null && handler != null) {
+      unawaited(_routeOwnedShellJobSettle(job, handler));
+      return;
+    }
+    _sendShellJobSettleNoticeToMain(job);
+  }
+
+  Future<void> _routeOwnedShellJobSettle(
+    ShellJobEntry job,
+    Future<bool> Function(ShellJobEntry job) handler,
+  ) async {
+    var handled = false;
+    try {
+      handled = await handler(job);
+    } on Object catch (error) {
+      debugPrint('[fah][shell-job] owner settle handler failed: $error');
+    }
+    if (!handled && !disposed && job.notifyOnSettle) {
+      _sendShellJobSettleNoticeToMain(job);
+    }
+  }
+
+  void _sendShellJobSettleNoticeToMain(ShellJobEntry job) {
     unawaited(
       sendText(
         '<system-notice>\n'
@@ -262,6 +299,202 @@ extension AgentServiceInbox on AgentService {
         'lane': decision.lane.name,
         'reason': decision.refusalReason,
       });
+    }
+  }
+
+  /// Delivers an AGENT message to the main agent AND surfaces it in the
+  /// main chat transcript immediately: enqueued in the messaging fabric
+  /// (agent-message semantics), then injected as an attributed user turn
+  /// (`from <fromId>: ...`) so it is visible in the chat and wakes the main
+  /// agent even when the inbox watcher is not armed.
+  Future<void> sendAgentMessageToMain({
+    required String fromId,
+    required String text,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final manager = subagentManagerValue;
+    if (manager != null) {
+      try {
+        await manager.enqueueMessage(
+          manager.selfId,
+          SubagentMessage(
+            fromId: fromId,
+            text: trimmed,
+            sentAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+        // The transcript injection below IS the delivery to the main agent;
+        // drain the inbox copy so the watcher cannot deliver it a second
+        // time.
+        await manager.drainMessages(manager.selfId);
+      } on Object catch (error) {
+        AppLog.i('voice', 'agent message fabric delivery failed: $error');
+      }
+    }
+    await sendText(
+      'from $fromId (agent message — not a direct user message): $trimmed\n\n'
+      'This was sent by the "$fromId" agent (the live voice subagent). To '
+      'answer it, call agent_message with to: "$fromId" and message: ... — '
+      'the user only hears your answer if it is sent back to $fromId; a '
+      'normal chat reply is not delivered to it.',
+    );
+  }
+
+  /// Custom-record type for persisted voice-call history cards.
+  static const String voiceCallRecordType = 'voice_call';
+
+  static String _stripVoiceAttribution(String text) => text
+      .replaceFirst(RegExp(r'^\[voice from user\]\s*'), '')
+      .replaceFirst(RegExp(r'^\[voice message\]\s*'), '')
+      .trim();
+
+  /// Builds the chat row for a persisted or live voice call.
+  static FaChatMessage voiceCallMessage({
+    required String title,
+    required Duration duration,
+    required List<VoiceCallTranscriptTurn> transcript,
+    String? sessionId,
+  }) => FaChatMessage(
+    role: 'voiceCall',
+    content: title,
+    data: FaVoiceCallCard(
+      title: _stripVoiceAttribution(title),
+      duration: duration,
+      sessionId: sessionId,
+      transcript: [
+        for (final turn in transcript)
+          FaVoiceCallTurn(
+            role: turn.role,
+            text: _stripVoiceAttribution(turn.text),
+          ),
+      ],
+    ),
+  );
+
+  /// Appends a voice-call summary row to the active chat and persists it as
+  /// a `voice_call` custom record (replayed on session load).
+  Future<void> recordVoiceCall({
+    required String title,
+    required Duration duration,
+    required List<VoiceCallTranscriptTurn> transcript,
+    String? sessionId,
+  }) async {
+    messages.add(
+      voiceCallMessage(
+        title: title,
+        duration: duration,
+        transcript: transcript,
+        sessionId: sessionId,
+      ),
+    );
+    notify();
+    final s = session;
+    if (s == null) return;
+    debugPrint(
+      '[voice] call history record title="$title" '
+      'duration_ms=${duration.inMilliseconds} turns=${transcript.length}',
+    );
+    await s.appendCustomEntry(
+      customType: voiceCallRecordType,
+      data: {
+        'title': title,
+        'durationMs': duration.inMilliseconds,
+        if (sessionId != null) 'sessionId': sessionId,
+        'transcript': [
+          for (final turn in transcript) {'role': turn.role, 'text': turn.text},
+        ],
+      },
+    );
+  }
+
+  /// Appends the active branch's persisted voice-call cards to a rebuilt
+  /// transcript (every transcript rebuild path must call this: a live call
+  /// row added by [recordVoiceCall] is wiped by the external-append watch
+  /// rebuild unless the custom record is replayed).
+  Future<List<FaChatMessage>> appendVoiceCallRows(
+    Session s,
+    List<FaChatMessage> rows,
+  ) async {
+    final calls = await voiceCallRowsFromSession(s);
+    if (calls.isEmpty) return rows;
+    return [...rows, ...calls];
+  }
+
+  /// Rebuilds voice-call history rows from the active branch's custom records.
+  Future<List<FaChatMessage>> voiceCallRowsFromSession(Session s) async {
+    final branch = await s.getBranch();
+    final rows = <FaChatMessage>[];
+    for (final record in branch) {
+      if (record is! CustomRecord || record.customType != voiceCallRecordType) {
+        continue;
+      }
+      final data = record.data;
+      if (data is! Map) continue;
+      final title = _stripVoiceAttribution(
+        (data['title'] ?? 'Voice call').toString(),
+      );
+      final durationMs = (data['durationMs'] as num?)?.toInt() ?? 0;
+      final sessionId = data['sessionId'] as String?;
+      final transcript = <({String role, String text})>[];
+      final rawTurns = data['transcript'];
+      if (rawTurns is List) {
+        for (final raw in rawTurns) {
+          if (raw is! Map) continue;
+          transcript.add((
+            role: (raw['role'] ?? 'user').toString(),
+            text: _stripVoiceAttribution((raw['text'] ?? '').toString()),
+          ));
+        }
+      }
+      rows.add(
+        voiceCallMessage(
+          title: title,
+          duration: Duration(milliseconds: durationMs),
+          transcript: transcript,
+          sessionId: sessionId,
+        ),
+      );
+    }
+    return rows;
+  }
+
+  /// Recent persisted voice-call records for the Voice Chat panel's
+  /// "Recent voice sessions" strip (newest first).
+  Future<List<RecentVoiceCallSession>> recentVoiceCallSessions({
+    int limit = 5,
+  }) async {
+    final s = session;
+    if (s == null) return const [];
+    try {
+      final branch = await s.getBranch();
+      final rows = <RecentVoiceCallSession>[];
+      for (final record in branch) {
+        if (record is! CustomRecord ||
+            record.customType != voiceCallRecordType) {
+          continue;
+        }
+        final data = record.data;
+        if (data is! Map) continue;
+        rows.add((
+          title: _stripVoiceAttribution(
+            (data['title'] ?? 'Voice call').toString(),
+          ),
+          duration: Duration(
+            milliseconds: (data['durationMs'] as num?)?.toInt() ?? 0,
+          ),
+          sessionId: data['sessionId'] as String?,
+          at: record.timestamp,
+        ));
+      }
+      rows.sort(
+        (a, b) => (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+          a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+      );
+      return rows.take(limit).toList(growable: false);
+    } on Object {
+      return const [];
     }
   }
 

@@ -780,6 +780,31 @@ void main() {
       },
     );
 
+    test('restored connection carries the saved thinking level', () async {
+      final registry = ProviderRegistry.inMemory();
+      final provider = await registry.add(
+        name: 'aiin',
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'aiin/aiin_flash',
+      );
+      registry.rememberKey(provider.id, 'k-aiin');
+      final restored = restorableBootConfig(
+        connection: LastConnection.fromConfig(
+          AgentConfig(
+            providerKind: 'openai-completions',
+            modelId: 'aiin/aiin_flash',
+            baseUrl: 'https://api.aiin.by/v1',
+            apiKey: '[REDACTED:Sensitive-Value]',
+            thinkingLevel: 'low',
+          ),
+        ),
+        registry: registry,
+        sessionKeysStore: SessionKeysStore.inMemory(),
+      );
+      expect(restored, isNotNull);
+      expect(restored!.thinkingLevel, 'low');
+    });
+
     test('on-device connections never restore (quick start re-offers)', () {
       for (final kind in [webLlmProviderKind, transformersJsProviderKind]) {
         expect(

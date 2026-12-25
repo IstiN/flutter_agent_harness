@@ -75,6 +75,7 @@ final _leadingPathLike = RegExp(r'^/[^/\s]*\/');
 final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/mcp': (cli, rest) async => cli._mcpSlash(rest),
   '/queue': (cli, rest) async => cli._queueSlash(rest),
+  '/voice': (cli, rest) async => cli.voiceSlash(rest),
   '/providers': (cli, rest) async => cli.providersSlash(rest),
   '/skills': (cli, rest) async => cli.skillsSlash(rest),
   '/tools': (cli, rest) async => cli.toolsSlash(rest),

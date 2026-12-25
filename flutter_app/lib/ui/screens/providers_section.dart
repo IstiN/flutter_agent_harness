@@ -90,6 +90,7 @@ class DefaultChatModelSection extends StatelessWidget {
     debugPrint(
       '[fah] default chat model apply: kind=${config.providerKind} '
       'model=${config.modelId} baseUrl=${config.baseUrl} '
+      'thinkingLevel=${config.thinkingLevel ?? 'off'} '
       'key.len=${config.apiKey.length}',
     );
     await service.reconfigure(config);
@@ -106,6 +107,7 @@ class DefaultChatModelSection extends StatelessWidget {
       onApply: (config) => _apply(agentConfigFrom(config)),
       registry: reg,
       modelsFetcher: modelsFetcher,
+      initialThinkingLevel: service.agent.state.model.thinkingLevel,
       // CodeMie (cookie-auth /llm_models) rides the core dispatch's
       // CodeMie dialect — no host-side fetcher needed.
       // The on-device presets connect through the regular form (engine
@@ -309,6 +311,7 @@ fa_ui.FaChatModelConfig _faConfigFrom(AgentConfig config) =>
       contextWindow: config.contextWindow,
       maxTokens: config.maxTokens,
       supportsImages: config.supportsImages,
+      thinkingLevel: config.thinkingLevel,
     );
 
 /// The reverse of [_faConfigFrom].
@@ -328,4 +331,5 @@ AgentConfig agentConfigFrom(fa_ui.FaChatModelConfig config) => AgentConfig(
   ),
   maxTokens: config.maxTokens,
   supportsImages: config.supportsImages,
+  thinkingLevel: config.thinkingLevel,
 );

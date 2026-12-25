@@ -461,6 +461,13 @@ packages:
       relative: true
     source: path
     version: "0.2.0"
+  fa_stream_audio:
+    dependency: "direct main"
+    description:
+      path: "../packages/fa_stream_audio"
+      relative: true
+    source: path
+    version: "0.1.0"
   fa_ui:
     dependency: "direct main"
     description:
@@ -468,6 +475,13 @@ packages:
       relative: true
     source: path
     version: "0.0.1"
+  fa_voice:
+    dependency: "direct main"
+    description:
+      path: "../packages/fa_voice"
+      relative: true
+    source: path
+    version: "0.1.0"
   fa_widgets_tool:
     dependency: "direct main"
     description:
@@ -1274,6 +1288,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.5.0"
+  onnxruntime_v2:
+    dependency: "direct main"
+    description:
+      name: onnxruntime_v2
+      sha256: a3a1f7baf40c6a77b4d359489643232414a4ee2e934d865dd7d30b758abaeef7
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.23.2+2"
   ordered_set:
     dependency: transitive
     description:

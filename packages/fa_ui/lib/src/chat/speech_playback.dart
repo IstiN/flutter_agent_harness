@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -14,6 +13,49 @@ import 'package:flutter/foundation.dart';
 /// previous one instead of overlapping two voices. [activeOwner] publishes
 /// which UI action is currently speaking so its button can flip to a stop
 /// (pause) icon and other buttons can reset to the speaker icon.
+/// Sniffs a MIME type from common speech payload magic bytes.
+///
+/// The macOS/iOS audio backend needs the media type for in-memory bytes
+/// (it writes a temp file without an extension), so WAV/MP3/OGG/FLAC
+/// replies otherwise fail with `AVPlayerItem.Status.failed`.
+String? faSpeechMimeType(Uint8List bytes) {
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x41 &&
+      bytes[10] == 0x56 &&
+      bytes[11] == 0x45) {
+    return 'audio/wav';
+  }
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x4F &&
+      bytes[1] == 0x67 &&
+      bytes[2] == 0x67 &&
+      bytes[3] == 0x53) {
+    return 'audio/ogg';
+  }
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x66 &&
+      bytes[1] == 0x4C &&
+      bytes[2] == 0x61 &&
+      bytes[3] == 0x43) {
+    return 'audio/flac';
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 0x49 &&
+      bytes[1] == 0x44 &&
+      bytes[2] == 0x33) {
+    return 'audio/mpeg';
+  }
+  if (bytes.length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
+    return 'audio/mpeg';
+  }
+  return null;
+}
+
 final class FaSpeechPlayback {
   static final AudioPlayer _player = AudioPlayer();
 
@@ -24,6 +66,10 @@ final class FaSpeechPlayback {
   );
 
   static StreamSubscription<void>? _completeSub;
+  static StreamSubscription<PlayerState>? _stateSub;
+  static Completer<void>? _playDone;
+  static var _playing = false;
+  static var _playStarted = false;
 
   /// Identity of the utterance currently playing: a new play/stop mints a
   /// fresh token so an in-flight chunk pipeline stops pulling the stream.
@@ -33,6 +79,25 @@ final class FaSpeechPlayback {
   /// playing right now; null for a single-shot [playBytes] utterance.
   static Completer<void>? _chunkDone;
 
+  static void _completePlayback() {
+    _playStarted = false;
+    final done = _playDone;
+    _playDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+  }
+
+  /// Cancels an in-flight chunk pipeline (wakes its wait for completion so
+  /// the loop exits on the token check), and releases any voice
+  /// [playBytesAndWait] waiter so a replacing utterance cannot park it.
+  static void _cancelPipeline() {
+    _playToken = null;
+    _playing = false;
+    final done = _chunkDone;
+    _chunkDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+    _completePlayback();
+  }
+
   static void _ensureListener() {
     _completeSub ??= _player.onPlayerComplete.listen((_) {
       final done = _chunkDone;
@@ -41,17 +106,23 @@ final class FaSpeechPlayback {
         if (!done.isCompleted) done.complete();
         return;
       }
+      _playing = false;
+      _completePlayback();
       activeOwner.value = null;
     });
-  }
-
-  /// Cancels an in-flight chunk pipeline (wakes its wait for completion so
-  /// the loop exits on the token check).
-  static void _cancelPipeline() {
-    _playToken = null;
-    final done = _chunkDone;
-    _chunkDone = null;
-    if (done != null && !done.isCompleted) done.complete();
+    _stateSub ??= _player.onPlayerStateChanged.listen((state) {
+      // An async playback failure (route change, audio-session
+      // interruption, codec error) reaches stopped/completed WITHOUT
+      // onPlayerComplete; release the waiter so the sentence queue and
+      // turn do not park forever. Ignore pre-start stopped events emitted
+      // while setSource() is still loading the bytes.
+      if (!_playing || !_playStarted || _playDone == null) return;
+      if (state == PlayerState.stopped || state == PlayerState.completed) {
+        _playing = false;
+        _completePlayback();
+        activeOwner.value = null;
+      }
+    });
   }
 
   /// Stops any current speech and plays [bytes] for [owner].
@@ -61,8 +132,15 @@ final class FaSpeechPlayback {
     await _player.stop();
     activeOwner.value = owner;
     try {
-      await _player.setSource(BytesSource(bytes));
+      await _player.setSource(
+        BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
+      );
       await _player.resume();
+      try {
+        await _player.setPlaybackRate(1.0);
+      } on Object {
+        // Best effort — some backends reject rate changes.
+      }
     } on Object {
       if (identical(activeOwner.value, owner)) activeOwner.value = null;
       rethrow;
@@ -97,7 +175,12 @@ final class FaSpeechPlayback {
     final done = Completer<void>();
     _chunkDone = done;
     try {
-      await _player.setSource(BytesSource(iterator.current));
+      await _player.setSource(
+        BytesSource(
+          iterator.current,
+          mimeType: faSpeechMimeType(iterator.current),
+        ),
+      );
       await _player.resume();
     } on Object {
       _cancelPipeline();
@@ -128,7 +211,12 @@ final class FaSpeechPlayback {
         }
         done = Completer<void>();
         _chunkDone = done;
-        await _player.setSource(BytesSource(iterator.current));
+        await _player.setSource(
+          BytesSource(
+            iterator.current,
+            mimeType: faSpeechMimeType(iterator.current),
+          ),
+        );
         await _player.resume();
       }
     } on Object {
@@ -141,6 +229,67 @@ final class FaSpeechPlayback {
     } finally {
       await iterator.cancel();
     }
+  }
+
+  /// Plays [bytes] and completes when playback finishes or is stopped.
+  ///
+  /// Voice2Voice uses this to serialize sentence playback; [stop] completes
+  /// the wait so barge-in never hangs the speaker queue.
+  static Future<void> playBytesAndWait(
+    Uint8List bytes, {
+    Object? owner,
+    double speed = 1.0,
+  }) async {
+    _ensureListener();
+    final wasPlaying = _playing;
+    _cancelPipeline();
+    // The previous chunk normally ended naturally: skip the costly stop()
+    // round-trip so consecutive voice chunks butt up against each other.
+    // Only an actually playing owner is interrupted (barge-in/new source).
+    if (wasPlaying) await _player.stop();
+    _playing = true;
+    _playStarted = false;
+    final done = Completer<void>();
+    _playDone = done;
+    activeOwner.value = owner;
+    final sw = Stopwatch()..start();
+    try {
+      await _player.setSource(
+        BytesSource(bytes, mimeType: faSpeechMimeType(bytes)),
+      );
+    } on Object {
+      _playing = false;
+      _completePlayback();
+      if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      rethrow;
+    }
+    final setMs = sw.elapsedMilliseconds;
+    try {
+      await _player.resume();
+      // audioplayers requires setPlaybackRate after resume(); this is the
+      // live-voice speed slider (0.5x–2.0x). Best effort on backends that
+      // reject rate changes.
+      try {
+        await _player.setPlaybackRate(speed.clamp(0.5, 2.0));
+      } on Object {
+        // Keep normal-speed playback rather than failing the turn.
+      }
+    } on Object {
+      _playing = false;
+      _completePlayback();
+      if (identical(activeOwner.value, owner)) activeOwner.value = null;
+      rethrow;
+    }
+    _playStarted = true;
+    debugPrint(
+      '[speech] audio_start set_source_ms=$setMs '
+      'resume_ms=${sw.elapsedMilliseconds - setMs} '
+      'speed=${speed.toStringAsFixed(1)} bytes=${bytes.length}',
+    );
+    await done.future;
+    debugPrint(
+      '[speech] done elapsed_ms=${sw.elapsedMilliseconds} bytes=${bytes.length}',
+    );
   }
 
   /// Stops the current speech utterance (no-op when idle) and clears the

@@ -146,7 +146,8 @@ final class ChatListController extends ChangeNotifier {
       _localError = null;
       var changed = false;
       try {
-        final entries = await _localAdapter.load();
+        final rawEntries = await _localAdapter.load();
+        final entries = _dedupeLocalEntries(rawEntries);
         if (request == _localRequest) {
           changed = firstLoad || !_sameLocalEntries(_localEntries, entries);
           _localEntries = entries;
@@ -312,9 +313,10 @@ final class ChatListController extends ChangeNotifier {
 
   Future<void> replaceLocalEntries(List<ChatListEntry> entries) async {
     _localRequest++;
-    _localEntries = List.of(entries);
+    final unique = _dedupeLocalEntries(entries);
+    _localEntries = unique;
     _localLoadedOnce = true;
-    _localStatus = entries.isEmpty ? ChatLoadState.empty : ChatLoadState.data;
+    _localStatus = unique.isEmpty ? ChatLoadState.empty : ChatLoadState.data;
     _localError = null;
     notifyListeners();
   }
@@ -361,13 +363,33 @@ final class ChatListController extends ChangeNotifier {
       _pinStore.setPinned(entry.id, !entry.pinned);
 
   List<ChatListEntry> get _entries {
-    final result = <ChatListEntry>[
-      for (final entry in _localEntries) _effectiveLocal(entry),
-      for (final item in _networkItems)
-        _effectiveNetwork(
-          item.toEntry(networkName: _networkNames[item.networkId]),
-        ),
-    ];
+    final byId = <String, ChatListEntry>{};
+    for (final entry in _localEntries) {
+      byId.putIfAbsent(entry.id.canonical, () => _effectiveLocal(entry));
+    }
+    for (final item in _networkItems) {
+      final entry = _effectiveNetwork(
+        item.toEntry(networkName: _networkNames[item.networkId]),
+      );
+      byId.putIfAbsent(entry.id.canonical, () => entry);
+    }
+    return byId.values.toList();
+  }
+
+  /// Local session sources can surface the same id from more than one
+  /// sessions root. The list projection must keep one row per canonical id:
+  /// duplicate keys break [ListView.builder]'s child-index callback and crash
+  /// the chat list when a new session reorders it.
+  List<ChatListEntry> _dedupeLocalEntries(Iterable<ChatListEntry> entries) {
+    final byId = <String, ChatListEntry>{};
+    for (final entry in entries) {
+      final key = entry.id.canonical;
+      final existing = byId[key];
+      if (existing == null || _compareActivity(entry, existing) < 0) {
+        byId[key] = entry;
+      }
+    }
+    final result = byId.values.toList()..sort(_compareActivity);
     return result;
   }
 

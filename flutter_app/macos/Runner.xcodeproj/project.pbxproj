@@ -33,6 +33,7 @@
 		B0060A4D7AFDEF25E2C66564 /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C29A7F7308B388D81D3B9AFA /* HealthKit.framework */; };
 		D51D235E4058D8065E0A8F95 /* HealthChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1427D9A74E86A79362EE0037 /* HealthChannel.swift */; };
 		FA51AC0300000000000000A1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FA51AC0400000000000000A1 /* PrivacyInfo.xcprivacy */; };
+		FAEC000300000000000000A1 /* FAExceptionCatcher.m in Sources */ = {isa = PBXBuildFile; fileRef = FAEC000200000000000000A1 /* FAExceptionCatcher.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -98,6 +99,9 @@
 		E02607F18AB6F66B8A72A65A /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		FA2132000000000000000001 /* ReleaseNoSandbox.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = ReleaseNoSandbox.entitlements; sourceTree = "<group>"; };
 		FA51AC0400000000000000A1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		FAEC000100000000000000A1 /* FAExceptionCatcher.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FAExceptionCatcher.h; sourceTree = "<group>"; };
+		FAEC000200000000000000A1 /* FAExceptionCatcher.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = FAExceptionCatcher.m; sourceTree = "<group>"; };
+		FAEC000400000000000000A1 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -203,6 +207,9 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
+				FAEC000100000000000000A1 /* FAExceptionCatcher.h */,
+				FAEC000200000000000000A1 /* FAExceptionCatcher.m */,
+				FAEC000400000000000000A1 /* Runner-Bridging-Header.h */,
 				1427D9A74E86A79362EE0037 /* HealthChannel.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -480,6 +487,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
+				FAEC000300000000000000A1 /* FAExceptionCatcher.m in Sources */,
 				D51D235E4058D8065E0A8F95 /* HealthChannel.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
@@ -765,6 +773,7 @@
 					"-Wl,-exported_symbol,_wire_xor__method__Atomics",
 				);
 				STRIP_STYLE = "non-global";
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Profile;
@@ -900,6 +909,7 @@
 					"-Wl,-force_load,$(SRCROOT)/../../vendor/wasm_run_flutter/macos/Frameworks/WasmRun.xcframework/macos-arm64_x86_64/libwasm_run_dart.a",
 				);
 				STRIP_STYLE = "non-global";
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 			};
@@ -1063,6 +1073,7 @@
 					"-Wl,-exported_symbol,_wire_xor__method__Atomics",
 				);
 				STRIP_STYLE = "non-global";
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -1289,6 +1300,7 @@
 					"-Wl,-exported_symbol,_wire_xor__method__Atomics",
 				);
 				STRIP_STYLE = "non-global";
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 			};
 			name = ReleaseNoSandbox;

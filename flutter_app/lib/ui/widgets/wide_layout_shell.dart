@@ -30,6 +30,8 @@ import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/voice_live_service.dart';
+import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/project_mount_flow.dart';
@@ -498,6 +500,12 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (service == null) return;
     panelRegistry.attachStore(PanelStore(service.env));
     await panelRegistry.restore();
+    // Legacy persisted `voice_chat` dock placements are migrated to the
+    // presented-app path (the Voice Chat app now lives in the shared app
+    // presentation pipeline, not the gh-2620 panel registry).
+    if (panelRegistry.placementFor(voiceChatPanelAppId) != null) {
+      panelRegistry.close(voiceChatPanelAppId);
+    }
   }
 
   /// The env-rooted identity the panel caches were built against (null =
@@ -1146,14 +1154,241 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (mounted) setState(() {});
   }
 
+  /// Shell-owned live voice controllers, ONE per main session: a voice call
+  /// launched from a session stays bound to that session's [AgentService]
+  /// (its own main agent, mailbox `<sessionId>/voice` and call history) and
+  /// keeps running while another session is active — two sessions' voice
+  /// agents can be live at once and message each other. The overlay renders
+  /// only the active session's controller.
+  final Map<String, VoiceLiveService> _voiceLives = {};
+  final Map<String, FlutterManagedSession> _voiceLiveSessions = {};
+  String? _voiceLiveActiveId;
+
+  /// Native Voice Chat panel registry: one voice agent per main session,
+  /// roster navigation and per-agent call state for the docked panel.
+  final VoiceAgentsHub voiceAgentsHub = VoiceAgentsHub();
+
+  /// Live voice controller of the ACTIVE session (null when none).
+  VoiceLiveService? get voiceLive =>
+      _voiceLiveActiveId == null ? null : _voiceLives[_voiceLiveActiveId];
+
   /// The service we're currently listening to (for model-change rebuilds).
   AgentService? _listenedService;
   bool? _lastServiceStreaming;
   int _lastServiceMessageCount = 0;
   String? _lastServiceModelKey;
 
+  void _bindVoiceLive(FlutterManagedSession? session) {
+    // Dispose controllers whose main session is gone (closed/deleted).
+    final liveIds = {for (final s in widget.manager.sessions) s.id};
+    for (final id in _voiceLives.keys.toList()) {
+      if (liveIds.contains(id)) continue;
+      _voiceLives.remove(id)?.dispose();
+      _voiceLiveSessions.remove(id);
+      voiceAgentsHub.remove(id);
+    }
+    if (session == null) {
+      _voiceLiveActiveId = null;
+      return;
+    }
+    _voiceLiveActiveId = session.id;
+    _voiceLiveFor(session);
+  }
+
+  /// The shell-owned live voice controller for [session] (one per main
+  /// session; reused while the session object is unchanged).
+  VoiceLiveService _voiceLiveFor(FlutterManagedSession session) {
+    final existing = _voiceLives[session.id];
+    if (existing != null &&
+        identical(_voiceLiveSessions[session.id], session)) {
+      return existing;
+    }
+    existing?.dispose();
+    _voiceLiveSessions[session.id] = session;
+    final live = VoiceLiveService(service: session.service, asr: widget.asr);
+    _voiceLives[session.id] = live;
+    if (voiceAgentsHub.entry(session.id) != null) {
+      voiceAgentsHub.register(
+        sessionId: session.id,
+        title: voiceAgentTitle(session.id),
+        folder: voiceAgentFolder(session.id),
+        service: live,
+        agentService: session.service,
+      );
+    }
+    return live;
+  }
+
+  /// Display title for a voice agent's main session (same precedence as
+  /// [sessionDisplayTitle], generalized to any local session id).
+  String voiceAgentTitle(String sessionId) {
+    final names = widget.sessionNamesStore ?? namesStore;
+    final custom = names?.titleFor(sessionId)?.trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    final jsonl = _jsonlNames[sessionId]?.trim();
+    if (jsonl != null && jsonl.isNotEmpty) return jsonl;
+    final folder = voiceAgentFolder(sessionId);
+    if (folder.isNotEmpty) return folder;
+    final entry = chatController.localEntryFor(sessionId);
+    if (entry != null && entry.title.trim().isNotEmpty) return entry.title;
+    final createdAt = widget.manager.sessions
+        .where((s) => s.id == sessionId)
+        .firstOrNull
+        ?.createdAt;
+    return derivedSessionTitle(context, id: sessionId, createdAt: createdAt);
+  }
+
+  /// Project-folder basename of [sessionId]'s main session, when it is
+  /// bound to a real folder (empty string = personal/unbound).
+  String voiceAgentFolder(String sessionId) {
+    final session = widget.manager.sessions
+        .where((s) => s.id == sessionId)
+        .firstOrNull;
+    final cwd = session?.service.currentSessionCwd ?? session?.service.env.cwd;
+    if (cwd == null || cwd.trim().isEmpty) return '';
+    final name = p.basename(cwd);
+    if (name == '/' || name == '.' || name.isEmpty) return '';
+    return name;
+  }
+
+  /// Registers/selects the voice agent for [sessionId] and opens the native
+  /// Voice Chat app as a normal presented app — the SAME app chrome and
+  /// behaviour as every other app (minimize/full/pin/close/overflow in the
+  /// header, Duo rail, running-apps dock, quick apps). It is a native
+  /// Flutter body, not a JSR app.
+  void openVoiceChatPanelFor(String sessionId) {
+    if (!mounted) return;
+    var resolvedId = sessionId;
+    // A subagent session (including a persisted voice-call child opened
+    // from Recent Voice Sessions) is NOT a main session and must never be
+    // registered as a voice agent; resolve its parent main session instead.
+    final entry = chatController.localEntryFor(sessionId);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      if (parentId == null) return;
+      resolvedId = parentId;
+    }
+    final session = widget.manager.sessions
+        .where((s) => s.id == resolvedId)
+        .firstOrNull;
+    if (session == null) return;
+    final live = _voiceLiveFor(session);
+    voiceAgentsHub.register(
+      sessionId: session.id,
+      title: voiceAgentTitle(session.id),
+      folder: voiceAgentFolder(session.id),
+      service: live,
+      agentService: session.service,
+    );
+    unawaited(_presentVoiceChatApp(session));
+  }
+
+  JsAppInfo get _voiceChatAppInfo => JsAppInfo(
+    id: voiceChatPanelAppId,
+    name: 'Voice Chat',
+    description: 'Voice agents for every main session',
+    icon: '🎙️',
+    declaredPermissions: AppPermissions.fromJson(const {}),
+  );
+
+  /// Presents the native Voice Chat app through the presentation pipeline
+  /// shared with JSR apps, inheriting its chrome and behaviour 1:1.
+  Future<void> _presentVoiceChatApp(FlutterManagedSession session) async {
+    if (!mounted) return;
+    panelRegistry.closeDock(PanelDock.right);
+    final samePanel = panelRegistry.placementFor(voiceChatPanelAppId);
+    if (samePanel != null) panelRegistry.close(voiceChatPanelAppId);
+    final app = _voiceChatAppInfo;
+    setState(() {
+      if (section == WideShellSection.apps &&
+          FaDuoControlRail.widthOf(context) > 0) {
+        section = WideShellSection.chats;
+      }
+      final current = appPresentation;
+      if (current?.app.id == app.id) {
+        current!.fullScreen = isNarrow;
+      } else {
+        current?.fullScreen = false;
+        filesPresentation = null;
+        final existing = runningApps
+            .where((presentation) => presentation.app.id == app.id)
+            .firstOrNull;
+        final presentation =
+            existing ??
+            MessengerAppPresentation(
+              app: app,
+              service: session.service,
+              appService: session.service,
+              permissionsStore: AppPermissionsStore(
+                session.service.env,
+                const {},
+              ),
+              nativeBody: (_) => buildVoiceChatPanelView(),
+              panelSecondaryMenuLabel: 'Voice models',
+              panelSecondaryMenuIcon: FaIconThemeData().resolve(
+                FaSemanticIcon.tune,
+              ),
+              onPanelSecondaryMenu: openVoiceChatModelsSettings,
+            );
+        if (existing == null) runningApps.add(presentation);
+        presentation.fullScreen = isNarrow;
+        appPresentation = presentation;
+      }
+    });
+    presentSurface();
+  }
+
+  /// Opens the Voice Chat app for the active chat session without
+  /// starting a call (used by the launcher's Voice Chat tile).
+  void openVoiceChatForActiveSession() {
+    final active = widget.manager.active;
+    if (active == null) return;
+    final entry = chatController.localEntryFor(active.id);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      final parent = parentId == null
+          ? null
+          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
+      if (parent != null) {
+        openVoiceChatPanelFor(parent.id);
+        return;
+      }
+      // No loaded parent: keep the current roster; never register the
+      // child as an agent.
+      unawaited(_presentVoiceChatApp(active));
+      return;
+    }
+    openVoiceChatPanelFor(active.id);
+  }
+
+  /// Empty-state CTA in the Voice Chat panel: registers the active chat
+  /// session's voice agent, opens the panel and starts its call.
+  void startVoiceForActiveSession() {
+    final active = widget.manager.active;
+    if (active == null) return;
+    final entry = chatController.localEntryFor(active.id);
+    if (entry?.isSubagent ?? false) {
+      final parentId = entry?.parentId;
+      final parent = parentId == null
+          ? null
+          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
+      if (parent == null) return;
+      startVoiceForActiveSessionFor(parent);
+      return;
+    }
+    startVoiceForActiveSessionFor(active);
+  }
+
+  void startVoiceForActiveSessionFor(FlutterManagedSession active) {
+    final live = _voiceLiveFor(active);
+    openVoiceChatPanelFor(active.id);
+    if (!live.isActive) unawaited(live.toggle());
+  }
+
   void _subscribeToActiveService() {
-    final active = widget.manager.active?.service;
+    final activeSession = widget.manager.active;
+    final active = activeSession?.service;
+    _bindVoiceLive(activeSession);
     if (active == _listenedService) return;
     _listenedService?.removeListener(_onServiceChanged);
     _listenedService = active;
@@ -1234,6 +1469,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     FaChatHost.jsAppNavigatorKey = appsNavigatorKey;
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
+    FaChatHost.openSession = openSessionById;
     FaChatHost.onFilesPanelChanged = _onChatFilesPanelChanged;
     // `task*` tool tiles get a jump chip per subagent they name.
     FaChatHost.subagentOpener = (context, id) => openSubagentById(id);
@@ -1392,6 +1628,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
+    voiceAgentsHub.dispose();
+    for (final live in _voiceLives.values) {
+      live.dispose();
+    }
+    _voiceLives.clear();
+    _voiceLiveSessions.clear();
+    _voiceLiveActiveId = null;
     _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);
@@ -1419,6 +1662,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     }
     if (FaChatHost.revealActiveChat == revealActiveChat) {
       FaChatHost.revealActiveChat = null;
+    }
+    if (FaChatHost.openSession == openSessionById) {
+      FaChatHost.openSession = null;
     }
     if (FaChatHost.onFilesPanelChanged == _onChatFilesPanelChanged) {
       FaChatHost.onFilesPanelChanged = null;
@@ -1564,7 +1810,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
       final presentation = appPresentation;
       if (presentation != null) {
         presentation.fullScreen = false;
-        if (changed && !presentation.pinned) minimizeApp = true;
+        // The native Voice Chat call is a live conversation: switching the
+        // left navigation must not hide it — the user minimizes/closes it
+        // explicitly, like any other running app.
+        if (changed &&
+            !presentation.pinned &&
+            presentation.app.id != voiceChatPanelAppId) {
+          minimizeApp = true;
+        }
       }
       if (changed && filesPresentation != null) dismissPresentation = true;
       if (changed) {
@@ -1768,7 +2021,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (section != WideShellSection.chats || presentationMounted) {
       setState(() {
         section = WideShellSection.chats;
-        if (narrow) {
+        if (narrow && appPresentation?.app.id != voiceChatPanelAppId) {
           // The narrow presentation covers everything — minimize its live
           // runtime rather than disposing it on a chat switch.
           unawaited(minimizePresentedApp());
@@ -2193,7 +2446,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (activeNetworkEntry != null) {
       setState(() => activeNetworkEntry = null);
     }
-    if (appPresentation?.pinned != true) {
+    // The Voice Chat app is a live conversation: switching sessions must
+    // not hide it — the user minimizes/closes it explicitly.
+    if (appPresentation?.pinned != true &&
+        appPresentation?.app.id != voiceChatPanelAppId) {
       unawaited(minimizePresentedApp());
     }
     final relayOpen = active.service.openSessionAction;
@@ -2218,7 +2474,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (activeNetworkEntry != null) {
       setState(() => activeNetworkEntry = null);
     }
-    if (appPresentation?.pinned != true) {
+    if (appPresentation?.pinned != true &&
+        appPresentation?.app.id != voiceChatPanelAppId) {
       unawaited(minimizePresentedApp());
     }
     final relayOpen = service.openSessionAction;

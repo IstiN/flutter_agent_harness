@@ -67,3 +67,4 @@ export 'src/network/connector/connector_daemon_recovery_io.dart'
     hide ensureConnectorDaemonRunning;
 export 'src/network/connector/connector_autostart_io.dart';
 export 'src/network/connector/connector_autostart_backfill_io.dart';
+export 'src/voice/voice_audio_io.dart';

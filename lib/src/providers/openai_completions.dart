@@ -265,13 +265,19 @@ final class _OpenAICompletionsSession {
     try {
       response = await _startRequest();
     } on ProviderHttpError catch (error) {
-      if (!_isImageContentRejection(error) ||
-          !messagesContainImages(context.messages)) {
+      if (_isAudioContentRejection(error) &&
+          messagesContainAudio(context.messages)) {
+        response = await _startRequest(
+          messages: downgradeAllAudio(context.messages),
+        );
+      } else if (_isImageContentRejection(error) &&
+          messagesContainImages(context.messages)) {
+        response = await _startRequest(
+          messages: downgradeAllImages(context.messages),
+        );
+      } else {
         rethrow;
       }
-      response = await _startRequest(
-        messages: downgradeAllImages(context.messages),
-      );
     }
     await _consumeSse(response);
     _finish();
@@ -1091,6 +1097,11 @@ bool _isGoogleModel(Model model) {
       model.baseUrl.contains('generativelanguage.googleapis.com');
 }
 
+/// AIIN models may reason by default; an explicit off must reach the wire.
+bool _isAiinModel(Model model) {
+  return model.provider == 'aiin' || model.baseUrl.contains('api.aiin.by');
+}
+
 /// Matches a 400 whose body rejects the request's content-block types —
 /// the text-only-endpoint shape (issue #42, z.ai glm-5.3:
 /// `messages.content.type is invalid, allowed values: ['text']`; other
@@ -1103,6 +1114,16 @@ final _imageContentRejection = RegExp(
   '|image_url[^\\n]{0,40}(not supported|invalid|unsupported)',
   caseSensitive: false,
 );
+
+/// Whether [error] is a provider rejection of audio content parts (a
+/// text-only endpoint refusing a request whose transcript carries audio).
+bool _isAudioContentRejection(ProviderHttpError error) {
+  final body = error.body.toLowerCase();
+  return error.statusCode >= 400 &&
+      (body.contains('input audio') ||
+          body.contains('audio input') ||
+          body.contains('support audio'));
+}
 
 bool _isImageContentRejection(ProviderHttpError error) {
   return error.statusCode == 400 && _imageContentRejection.hasMatch(error.body);
@@ -1359,6 +1380,14 @@ void _applyReasoningParam(
     } else {
       params['reasoning_effort'] = effort;
     }
+  } else if (effort == null && _isAiinModel(model)) {
+    // AIN models think by default when no reasoning field is sent; explicit
+    // off sends "none" so the UI's off rung actually disables thinking.
+    if (compat.thinkingFormat == ThinkingFormat.openrouter) {
+      params['reasoning'] = {'effort': 'none'};
+    } else {
+      params['reasoning_effort'] = 'none';
+    }
   }
 }
 
@@ -1374,7 +1403,10 @@ List<Map<String, dynamic>> _convertMessages(
     params.add({'role': 'system', 'content': context.systemPrompt});
   }
 
-  final messages = downgradeUnsupportedImages(context.messages, model);
+  final messages = downgradeUnsupportedAudio(
+    downgradeUnsupportedImages(context.messages, model),
+    model,
+  );
   for (var i = 0; i < messages.length; i++) {
     final message = messages[i];
     if (message is UserMessage) {

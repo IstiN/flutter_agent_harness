@@ -170,7 +170,7 @@ Android TODO (Kotlin handler in `MainActivity.kt`, manifest permissions):
 | HomeKit | `jsr.fa.home.*` (legacy `jsr.fa.homekit(action, …)`) | `homekit` | HomeKit via `fah/home` (iOS only; macOS channel answers unsupported) | `home_devices`, `home_turn_on`/`home_turn_off`, `home_set` | works |
 | Health | `jsr.fa.health.*` | `health` | HealthKit via `fah/health` (iOS) | `health_summary` | works |
 | Contacts | `jsr.fa.contacts.*` | `contacts` | stub | — | stub |
-| Mic / audio record | `jsr.fa.asr.*` | `microphone` | AVAudioRecorder via `fah/mic` (iOS/macOS) | — | works |
+| Mic / audio record | `jsr.fa.asr.*` | `microphone` | native capture via `fah/mic` (macOS/iOS/Android/Windows) | — | works |
 | TTS | `speak` media tool | `media` | media models | `speak` | works |
 | Video generation | `jsr.fa.media.generateVideo` | `media` | media models (`videoGeneration` slot; async OpenAI/OpenRouter `/videos` contract) | `generate_video` | works |
 

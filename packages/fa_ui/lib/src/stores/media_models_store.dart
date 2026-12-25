@@ -7,8 +7,6 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-import 'package:fa_ui/src/stores/versioned_store_file.dart';
-
 /// The per-modality model slots [MediaModelsStore] manages.
 ///
 /// Each slot may carry an override pointing at a dedicated endpoint. A slot
@@ -71,6 +69,10 @@ final class MediaSlotOverride {
     this.unsupported = false,
     this.keyless = false,
     this.wire = TranscriptionWire.whisperMultipart,
+    this.thinkingLevel,
+    this.voiceSpeed = 1.0,
+    this.voiceLanguage,
+    this.streaming,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -86,6 +88,10 @@ final class MediaSlotOverride {
         unsupported: json['unsupported'] == true,
         keyless: json['keyless'] == true,
         wire: transcriptionWireFromName(json['wire']),
+        thinkingLevel: json['thinkingLevel']?.toString(),
+        voiceSpeed: (json['voiceSpeed'] as num?)?.toDouble() ?? 1.0,
+        voiceLanguage: json['voiceLanguage']?.toString(),
+        streaming: json['streaming'] is bool ? json['streaming'] as bool : null,
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -134,6 +140,43 @@ final class MediaSlotOverride {
   /// chat-completions transport so existing stores remain byte-stable.
   final TranscriptionWire wire;
 
+  /// Optional thinking/reasoning rung (`minimal|low|medium|high`; null is
+  /// off) for the generic role/default-chat picker flow.
+  final String? thinkingLevel;
+
+  /// TTS speaking speed multiplier (1.0 = normal) for the live voice path.
+  final double voiceSpeed;
+
+  /// TTS/ASR language hint (`null`/`auto` = auto-detect).
+  final String? voiceLanguage;
+
+  /// Explicit voice transport choice for `audioTts` / `transcription`:
+  /// `true` = streaming WebSocket, `false` = non-streaming HTTP, `null` =
+  /// auto (by model id + provider host).
+  final bool? streaming;
+
+  /// Copies the live-voice tuning fields, preserving every endpoint field.
+  MediaSlotOverride copyWithVoiceTuning({
+    String? voice,
+    double? voiceSpeed,
+    String? voiceLanguage,
+  }) => MediaSlotOverride(
+    providerKind: providerKind,
+    baseUrl: baseUrl,
+    modelId: modelId,
+    apiKeyName: apiKeyName,
+    voice: voice ?? this.voice,
+    providerId: providerId,
+    useMainConnection: useMainConnection,
+    unsupported: unsupported,
+    keyless: keyless,
+    wire: wire,
+    thinkingLevel: thinkingLevel,
+    voiceSpeed: voiceSpeed ?? this.voiceSpeed,
+    voiceLanguage: voiceLanguage ?? this.voiceLanguage,
+    streaming: streaming,
+  );
+
   /// JSON form persisted in the store file; absent fields stay absent.
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
@@ -146,10 +189,72 @@ final class MediaSlotOverride {
     if (unsupported) 'unsupported': true,
     if (keyless) 'keyless': true,
     if (wire != TranscriptionWire.whisperMultipart) 'wire': wire.wireName,
+    if (thinkingLevel != null) 'thinkingLevel': thinkingLevel,
+    if (voiceSpeed != 1.0) 'voiceSpeed': voiceSpeed,
+    if (voiceLanguage != null && voiceLanguage!.isNotEmpty)
+      'voiceLanguage': voiceLanguage,
+    if (streaming != null) 'streaming': streaming,
   };
 
   @override
   String toString() => 'MediaSlotOverride($providerKind, $baseUrl, $modelId)';
+}
+
+/// Per-voice-agent overrides bound to ONE main session: the voice id,
+/// speaking speed and language hint for the live voice subagent launched
+/// from that session. Absent fields fall back to the global `audioTts`
+/// slot tuning; the voice agent's own session/history and its parent main
+/// session stay independent of every other session's voice agent.
+final class VoiceSessionSettings {
+  /// Creates session-scoped voice tuning.
+  const VoiceSessionSettings({this.voice, this.voiceSpeed, this.voiceLanguage});
+
+  /// Restores session tuning from its JSON form.
+  factory VoiceSessionSettings.fromJson(Map<String, dynamic> json) =>
+      VoiceSessionSettings(
+        voice: json['voice']?.toString(),
+        voiceSpeed: (json['voiceSpeed'] as num?)?.toDouble(),
+        voiceLanguage: json['voiceLanguage']?.toString(),
+      );
+
+  /// TTS voice id; null keeps the global `audioTts` voice.
+  final String? voice;
+
+  /// Speaking speed multiplier; null keeps the global speed (1.0 default).
+  final double? voiceSpeed;
+
+  /// Language hint; null/empty keeps the global hint (auto-detect default).
+  final String? voiceLanguage;
+
+  /// True when no field overrides the global tuning.
+  bool get isEmpty =>
+      (voice == null || voice!.isEmpty) &&
+      voiceSpeed == null &&
+      (voiceLanguage == null || voiceLanguage!.isEmpty);
+
+  /// Copies with explicit nullable clears (pass `clearVoice: true` etc.).
+  VoiceSessionSettings copyWith({
+    String? voice,
+    double? voiceSpeed,
+    String? voiceLanguage,
+    bool clearVoice = false,
+    bool clearVoiceSpeed = false,
+    bool clearVoiceLanguage = false,
+  }) => VoiceSessionSettings(
+    voice: clearVoice ? null : (voice ?? this.voice),
+    voiceSpeed: clearVoiceSpeed ? null : (voiceSpeed ?? this.voiceSpeed),
+    voiceLanguage: clearVoiceLanguage
+        ? null
+        : (voiceLanguage ?? this.voiceLanguage),
+  );
+
+  /// JSON form persisted in the store file; empty fields stay absent.
+  Map<String, dynamic> toJson() => {
+    if (voice != null && voice!.isNotEmpty) 'voice': voice,
+    if (voiceSpeed != null) 'voiceSpeed': voiceSpeed,
+    if (voiceLanguage != null && voiceLanguage!.isNotEmpty)
+      'voiceLanguage': voiceLanguage,
+  };
 }
 
 /// The effective endpoint one media call should use — the resolved merge of
@@ -168,6 +273,9 @@ final class MediaEndpoint {
     this.voice,
     this.keyless = false,
     this.wire = TranscriptionWire.whisperMultipart,
+    this.voiceSpeed = 1.0,
+    this.voiceLanguage,
+    this.streaming,
   });
 
   /// Provider adapter kind (usable media endpoints are
@@ -202,6 +310,16 @@ final class MediaEndpoint {
 
   /// Transcription request dialect; irrelevant to other media slots.
   final TranscriptionWire wire;
+
+  /// TTS speaking speed multiplier for the live voice path.
+  final double voiceSpeed;
+
+  /// TTS/ASR language hint for the live voice path (null = auto-detect).
+  final String? voiceLanguage;
+
+  /// Explicit voice transport choice (`true` stream, `false` HTTP, `null`
+  /// auto) carried from the slot override.
+  final bool? streaming;
 }
 
 /// The main connection's endpoint details, supplied by the caller (built
@@ -295,6 +413,7 @@ class MediaModelsStore extends ChangeNotifier {
 
   final ExecutionEnv? _env;
   final Map<String, MediaSlotOverride> _slots = {};
+  final Map<String, VoiceSessionSettings> _voiceSessions = {};
 
   /// Loads the store persisted in [env]; a missing, unreadable, or corrupt
   /// file yields an empty store.
@@ -306,6 +425,28 @@ class MediaModelsStore extends ChangeNotifier {
 
   /// The override for [slot], if any.
   MediaSlotOverride? overrideFor(String slot) => _slots[slot];
+
+  /// Session-scoped voice tuning for the voice agent launched from [sessionId].
+  VoiceSessionSettings? voiceSessionSettings(String? sessionId) {
+    if (sessionId == null || sessionId.isEmpty) return null;
+    return _voiceSessions[sessionId];
+  }
+
+  /// Sets (or clears, with null) the session-scoped voice tuning for
+  /// [sessionId]. Persisted best effort like the slot overrides.
+  Future<void> setVoiceSessionSettings(
+    String sessionId,
+    VoiceSessionSettings? settings,
+  ) async {
+    if (sessionId.isEmpty) return;
+    if (settings == null || settings.isEmpty) {
+      if (_voiceSessions.remove(sessionId) == null) return;
+    } else {
+      _voiceSessions[sessionId] = settings;
+    }
+    notifyListeners();
+    await _save();
+  }
 
   /// The slot names carrying an override, in [MediaSlot.all] order.
   List<String> get configuredSlots =>
@@ -392,6 +533,9 @@ class MediaModelsStore extends ChangeNotifier {
         voice: override.voice,
         keyless: override.keyless,
         wire: override.wire,
+        voiceSpeed: override.voiceSpeed,
+        voiceLanguage: override.voiceLanguage,
+        streaming: override.streaming,
       ),
     );
   }
@@ -420,17 +564,26 @@ class MediaModelsStore extends ChangeNotifier {
       voice: endpoint.voice,
       keyless: endpoint.keyless,
       wire: endpoint.wire,
+      voiceSpeed: endpoint.voiceSpeed,
+      voiceLanguage: endpoint.voiceLanguage,
     );
   }
 
   Future<void> _load() async {
-    await faLoadVersionedStore(
-      _env,
-      fileName: fileName,
-      version: _version,
-      payloadKey: 'slots',
-      decode: (env, slots) {
-        _slots.clear();
+    final loadEnv = _env;
+    if (loadEnv == null) return;
+    try {
+      final text = (await loadEnv.readTextFile(
+        '${loadEnv.cwd}/$fileName',
+      )).valueOrNull;
+      if (text == null) return;
+      final decoded = jsonDecode(text);
+      if (decoded is! Map<String, dynamic>) return;
+      if (decoded['version'] != _version) return;
+      _slots.clear();
+      _voiceSessions.clear();
+      final slots = decoded['slots'];
+      if (slots is Map) {
         for (final slot in MediaSlot.all) {
           final entry = slots[slot];
           if (entry is Map) {
@@ -439,8 +592,24 @@ class MediaModelsStore extends ChangeNotifier {
             );
           }
         }
-      },
-    );
+      }
+      final voiceSessions = decoded['voiceSessions'];
+      if (voiceSessions is Map) {
+        for (final entry in voiceSessions.entries) {
+          final value = entry.value;
+          if (entry.key is String && value is Map) {
+            final settings = VoiceSessionSettings.fromJson(
+              value.cast<String, dynamic>(),
+            );
+            if (!settings.isEmpty) {
+              _voiceSessions[entry.key as String] = settings;
+            }
+          }
+        }
+      }
+    } on Object {
+      // Corrupt or incompatible file → keep the current state, never crash.
+    }
   }
 
   Future<void> _save() async {
@@ -454,6 +623,11 @@ class MediaModelsStore extends ChangeNotifier {
           'slots': {
             for (final entry in _slots.entries) entry.key: entry.value.toJson(),
           },
+          if (_voiceSessions.isNotEmpty)
+            'voiceSessions': {
+              for (final entry in _voiceSessions.entries)
+                entry.key: entry.value.toJson(),
+            },
         }),
       );
     } on Object {

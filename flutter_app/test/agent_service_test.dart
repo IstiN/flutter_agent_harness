@@ -889,6 +889,45 @@ void main() {
     });
 
     test(
+      'sendVoiceAudio appends an audio content block to the user message',
+      () async {
+        final env = MemoryExecutionEnv();
+        late UserMessage sent;
+        final service = AgentService(
+          agent: _createAgent((model, context, {cancelToken}) {
+            sent = context.messages.last as UserMessage;
+            return _singleTextResponse('ok')(
+              model,
+              context,
+              cancelToken: cancelToken,
+            );
+          }),
+          env: env,
+          sessionsRoot: '/sessions',
+        );
+        await service.initialize();
+        final bytes = Uint8List.fromList([4, 5, 6]);
+        await service.sendVoiceAudio(bytes: bytes, filename: 'voice.m4a');
+        await service.waitForIdle();
+        expect(service.messages.first.content, isEmpty);
+        expect(service.messages.first.audioAttachments.single.bytes, bytes);
+        expect(
+          service.messages.first.audioAttachments.single.mimeType,
+          'audio/mp4',
+        );
+        expect(sent.content, isA<List<ContentBlock>>());
+        final blocks = sent.content as List<ContentBlock>;
+        expect(
+          blocks.whereType<TextContent>().single.text,
+          contains(voiceLiveControlInstruction),
+        );
+        final audio = blocks.whereType<AudioContent>().single;
+        expect(audio.mimeType, 'audio/mp4');
+        expect(base64Decode(audio.data), bytes);
+      },
+    );
+
+    test(
       'cap drops surface in the app log, never silent (issue #195 F4)',
       () async {
         final env = MemoryExecutionEnv();

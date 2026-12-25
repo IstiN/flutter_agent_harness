@@ -5,9 +5,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/media_tools.dart';
 
@@ -46,6 +48,30 @@ abstract interface class AsrApi {
 
   /// Reads the bytes of a recording (or any audio file) at a host [path].
   Future<Uint8List> readRecording(String path);
+}
+
+/// Optional metering capability on an [AsrApi]: normalized level 0..1.
+abstract interface class AsrLevelSource {
+  /// Latest normalized microphone level (0..1), or null when unavailable.
+  Future<double?> recordingLevel();
+}
+
+/// Optional capability: while the native recorder is running, expose the
+/// PCM16 16 kHz mono bytes already written, so a live STT WebSocket can be
+/// fed during the utterance (true realtime instead of post-stop upload).
+abstract interface class AsrLivePcmSource {
+  /// Starts tailing the active recording; [onPcm] receives chunks as they
+  /// are flushed to disk. Returns null when the platform cannot stream.
+  Future<AsrLivePcmTap?> startLivePcm(void Function(Uint8List pcm) onPcm);
+}
+
+/// Handle for a running live PCM tailer.
+abstract interface class AsrLivePcmTap {
+  /// Stops polling and flushes any bytes written since the last poll.
+  Future<void> finish();
+
+  /// Stops polling and releases resources without flushing.
+  Future<void> cancel();
 }
 
 /// Longest single recording in seconds — enforced natively (the recorder
@@ -141,6 +167,7 @@ Future<AsrTranscriber?> whisperTranscriberForGateway(
       wire: endpoint.wire,
     ),
     httpClient: httpClient,
+    streaming: endpoint.streaming,
   );
 }
 
@@ -148,9 +175,14 @@ Future<AsrTranscriber?> whisperTranscriberForGateway(
 /// endpoint (OpenAI, Groq, or a local whisper.cpp server) — the same wire
 /// shape as the harness's `transcribe_audio` tool.
 final class WhisperTranscriber implements AsrTranscriber {
-  /// Creates a transcriber for [config]; [httpClient] is injectable for
-  /// tests.
-  const WhisperTranscriber({required this.config, this.httpClient});
+  /// Creates a transcriber for [config]; [httpClient] and [ainWsConnector]
+  /// are injectable for tests.
+  const WhisperTranscriber({
+    required this.config,
+    this.httpClient,
+    this.ainWsConnector,
+    this.streaming,
+  });
 
   /// Endpoint configuration (key, base URL, model id).
   final TranscribeAudioConfig config;
@@ -158,12 +190,63 @@ final class WhisperTranscriber implements AsrTranscriber {
   /// Optional HTTP client override (tests).
   final http.Client? httpClient;
 
+  /// Optional WebSocket connector override for the AIIN streaming protocol.
+  final AiinWsConnector? ainWsConnector;
+
+  /// Explicit transport choice (`true` streaming, `false` HTTP batch,
+  /// `null` auto by model/host).
+  final bool? streaming;
+
   @override
   Future<String> transcribe({
     required Uint8List bytes,
     required String filename,
     String? language,
+    bool preferBatch = false,
   }) async {
+    if (!preferBatch &&
+        useAiinTranscriptionStreamConfig(
+          baseUrl: config.baseUrl,
+          modelId: config.modelId,
+          streaming: streaming,
+        )) {
+      final watch = Stopwatch()..start();
+      debugPrint(
+        '[voice] ASR AIIN realtime-stream endpoint baseUrl=${config.baseUrl} '
+        'model=${config.modelId} bytes=${bytes.length}',
+      );
+      try {
+        final streamed = await aiinTranscribeStream(
+          wav: bytes,
+          baseUrl: config.baseUrl ?? 'https://api.aiin.by/v1',
+          apiKey: config.apiKey,
+          modelId: config.modelId,
+          language: (language == null || language.isEmpty)
+              ? config.language
+              : language,
+          connector: ainWsConnector,
+        );
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream done '
+          'ms=${watch.elapsedMilliseconds} chars=${streamed.length}',
+        );
+        return streamed;
+      } on AiinUnsupportedAudioException catch (error) {
+        // Non-PCM16 container (m4a/webm) — fall back to the batch endpoint.
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream skipped (${error.message}); '
+          'using batch endpoint',
+        );
+      } on Object catch (error, stack) {
+        // Never freeze the live call on a streaming-protocol failure: log
+        // the exact error and use the batch endpoint.
+        debugPrint(
+          '[voice] ASR AIIN realtime-stream failed ($error); '
+          'using batch endpoint',
+        );
+        debugPrint('[voice] ASR AIIN stack $stack');
+      }
+    }
     if (config.wire == TranscriptionWire.chatCompletionsAudio) {
       return _transcribeChatCompletions(bytes, filename, language);
     }
@@ -191,11 +274,12 @@ final class WhisperTranscriber implements AsrTranscriber {
   ) {
     final client = httpClient;
     final sameClient = client == null || identical(client, config.httpClient);
+    final modelId = aiinBatchTranscriptionModelId(config.modelId);
     return transcribeAudioWithConfig(
-      sameClient
+      sameClient && modelId == config.modelId
           ? config
           : TranscribeAudioConfig(
-              modelId: config.modelId,
+              modelId: modelId,
               apiKey: config.apiKey,
               baseUrl: config.baseUrl,
               language: config.language,
@@ -220,7 +304,7 @@ final class WhisperTranscriber implements AsrTranscriber {
             Uri.parse('$baseUrl/audio/transcriptions'),
           )
           ..headers['authorization'] = 'Bearer ${config.apiKey}'
-          ..fields['model'] = config.modelId
+          ..fields['model'] = aiinBatchTranscriptionModelId(config.modelId)
           ..fields['response_format'] = 'json'
           ..files.add(
             // The file part's content type stays application/octet-stream;

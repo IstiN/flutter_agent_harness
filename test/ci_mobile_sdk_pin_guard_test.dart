@@ -48,7 +48,7 @@ const selfHostedAction = './.github/actions/setup-flutter-selfhosted';
 /// office-addin-suite pin. Bump ONLY together with a regenerated
 /// lockfile, in the same PR. Keep the AC1 `3.50.x` regex below in sync
 /// with this line.
-const expectedSdkLine = '3.50.0';
+const expectedSdkLine = '3.50.4';
 
 YamlMap loadWorkflow() =>
     loadYaml(File(workflowPath).readAsStringSync()) as YamlMap;

@@ -449,4 +449,34 @@ void main() {
       expect(plain!.voice, isNull);
     });
   });
+
+  group('VoiceSessionSettings persistence', () {
+    test('per-session voice tuning round-trips isolated by session', () async {
+      final env = MemoryExecutionEnv();
+      final store = await MediaModelsStore.load(env);
+      await store.setVoiceSessionSettings(
+        'sess-a',
+        const VoiceSessionSettings(
+          voice: 'maya',
+          voiceSpeed: 1.25,
+          voiceLanguage: 'ru',
+        ),
+      );
+      await store.setVoiceSessionSettings(
+        'sess-b',
+        const VoiceSessionSettings(voice: 'adam'),
+      );
+      final reloaded = await MediaModelsStore.load(env);
+      expect(reloaded.voiceSessionSettings('sess-a')!.voice, 'maya');
+      expect(reloaded.voiceSessionSettings('sess-a')!.voiceSpeed, 1.25);
+      expect(reloaded.voiceSessionSettings('sess-a')!.voiceLanguage, 'ru');
+      expect(reloaded.voiceSessionSettings('sess-b')!.voice, 'adam');
+      expect(reloaded.voiceSessionSettings('sess-c'), isNull);
+
+      await reloaded.setVoiceSessionSettings('sess-b', null);
+      final cleared = await MediaModelsStore.load(env);
+      expect(cleared.voiceSessionSettings('sess-b'), isNull);
+      expect(cleared.voiceSessionSettings('sess-a')!.voice, 'maya');
+    });
+  });
 }

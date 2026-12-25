@@ -85,10 +85,10 @@ jobs:
       # gh-2635: the drive web E2E (test/browser_ext/drive_web_e2e_test.dart)
       # compiles a fixture entry that imports package:fa, so the leg needs
       # the Flutter SDK + flutter_app's resolution before dart test runs.
-      # Pinned 3.50.0 (gh-2120: floating stable fails --enforce-lockfile).
+      # Pinned 3.50.4 (gh-2120: floating stable fails --enforce-lockfile).
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 

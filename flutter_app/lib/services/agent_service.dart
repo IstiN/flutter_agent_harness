@@ -110,7 +110,8 @@ export 'agent_service_connection_guard.dart'
         decorateHostSession;
 export 'agent_service_history.dart' show AgentServiceHistory;
 export 'agent_service_wiring.dart' show AgentServiceWiring;
-export 'agent_service_inbox.dart' show AgentServiceInbox;
+export 'agent_service_inbox.dart'
+    show AgentServiceInbox, VoiceCallTranscriptTurn, RecentVoiceCallSession;
 export 'agent_service_host_builder.dart' show AgentServiceHostBuilder;
 export 'agent_service_skills.dart'
     show AgentServiceSkills, seedBuiltinSkillPointers;
@@ -135,8 +136,6 @@ export 'agent_service_runs.dart'
 export 'agent_service_subagents.dart' show AgentServiceSubagents;
 export 'agent_service_types.dart';
 export 'app_memory_user_root.dart';
-
-/// Internal string pair alias used by facade extensions.
 typedef StringStringPair = (String, String);
 
 /// Wraps an [Agent] for the Flutter chat UI.
@@ -215,7 +214,7 @@ class AgentService extends ChangeNotifier
     /// The owner context-window cap (`agent.contextWindowCap`, gh-1077):
     /// drives the compaction wiring and the loop's over-window guard.
     @visibleForTesting int? contextWindowCap,
-
+    @visibleForTesting int? voiceContextWindowCap, // voice.contextWindowCap
     /// Test seam for the per-model capability override layer
     /// (`models.overrides`, gh-2479): injected INSTEAD of the config-file
     /// read so widget tests stay home-free. Null = the boot read (the
@@ -256,8 +255,11 @@ class AgentService extends ChangeNotifier
     /// config file inside [withEnv].
     @visibleForTesting
     MessagingConfig messagingConfig = const MessagingConfig(),
+    /// Test seam for media-model overrides (voice TTS voice/speed store).
+    @visibleForTesting MediaModelsStore? mediaModelsStore,
   }) : resolveSecretName = null,
-       mediaModelsStore = null,
+       // ignore: prefer_initializing_formals
+       mediaModelsStore = mediaModelsStore,
        bootProviderRegistry = null,
        // ignore: prefer_initializing_formals
        watchExternalSessions = watchExternalSessions,
@@ -282,6 +284,8 @@ class AgentService extends ChangeNotifier
            trajectorySettingsStore?.enabled ?? trajectoryEnabled,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
+       // ignore: prefer_initializing_formals
+       voiceContextWindowCap = voiceContextWindowCap,
        // ignore: prefer_initializing_formals
        capabilityOverridesLayer = capabilityOverrides,
        approval = ApprovalManager(
@@ -995,6 +999,8 @@ class AgentService extends ChangeNotifier
     // Owner context-window cap (gh-1077): `agent.contextWindowCap`, the
     // same project < user config chain the CLI honors. Null = uncapped.
     contextWindowCap = loadAppContextWindowCap(env.sessionCwd);
+    voiceContextWindowCap =
+        appConfig?.voiceContextWindowCap ?? defaultVoiceContextWindowCap;
     // Per-model capability overrides (`models.overrides`, gh-2479): the
     // SAME process-wide layer the CLI installs at boot — roles chains and
     // the active model resolve the pins. A test seam wins (home-free
@@ -1020,6 +1026,11 @@ class AgentService extends ChangeNotifier
     );
     _toolRegistry = stack.registry;
     agent = stack.agent;
+    // Surface provider-phase steering interrupts in the app log: a
+    // mid-stream voice/agent mail steering can cancel a zero-byte request
+    // (finalizeAssistant shows "Request was aborted" with 0 content blocks)
+    // and resubmit with the steering message — this line names that cause.
+    agent.onSteeringInterruptNotice = (line) => debugPrint('[Fa] $line');
     // GOAL #2394 (D6/E37): record tags on the wire only under the
     // structured engine; re-synced at every auto-compaction run.
     agent.recordTagsEnabled =
@@ -1277,7 +1288,7 @@ class AgentService extends ChangeNotifier
   /// loop's over-window guard (via the [Agent] constructor). Null =
   /// uncapped.
   int? contextWindowCap;
-
+  int? voiceContextWindowCap; // voice.contextWindowCap (child sessions).
   /// The config-carried window of the ACTIVE connection
   /// (endpoint-reported / picker-stored / catalog, resolved by
   /// [resolveAppContextWindow] at config build) — the base the per-model
@@ -2332,7 +2343,9 @@ class AgentService extends ChangeNotifier
       'filled the window (huge tool outputs, whole files) — use targeted '
       'reads (offset/limit or :A-B selectors) instead.\n'
       '</system-notice>';
-
+  /// Voice-owner routing hook: a job tagged with [ownerSubagentId] is
+  /// consumed by the voice call (true) instead of waking main; dispose clears.
+  Future<bool> Function(ShellJobEntry job)? shellJobOwnerSettleHandler;
   /// Interactive dynamic messages of this session (issue #102): the host
   /// machinery behind the `dynamic_message` tool. UI reads it for the
   /// ✦ list, the inline widget tiles, and save-as-app.
@@ -2672,6 +2685,9 @@ class AgentService extends ChangeNotifier
       '[Fa] reconfigure: baseUrl=${config.baseUrl}, '
       'apiKey.len=${config.apiKey.length}, '
       'isCodeMie=${isCodeMieProvider(config.baseUrl)}, '
+      'thinkingLevel=${config.thinkingLevel ?? 'off'} '
+      'model.reasoning=${newModel.reasoning} '
+      'model.thinkingLevel=${newModel.thinkingLevel ?? 'off'} '
       'model.headers=${newModel.headers?.keys.toList()}, '
       'streamApiKey.len=${isCodeMieProvider(config.baseUrl) ? 0 : config.apiKey.length}',
     );

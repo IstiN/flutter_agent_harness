@@ -42,6 +42,9 @@ const _topLevelParserSources = [
   // `providersQueue:` is read from both config files by the boot resolver
   // (issue #418).
   'lib/src/cli/startup.dart',
+  // `voice:` is read from the user config by the app sections parser
+  // (gh-2813): the per-call voice child session context cap.
+  'lib/src/config/app_config_sections.dart',
 ];
 
 /// All ```yaml fenced blocks in the skill, parsed (config examples are
@@ -195,6 +198,7 @@ const _nestedKeySources = <String, String>{
   'subagents.stallMinutes': 'lib/src/task/subagent_heartbeat.dart',
   'subagents.replyAutoSpill': 'lib/src/task/subagent_heartbeat.dart',
   'output.streamThinking': 'lib/src/cli/cli_config.dart',
+  'voice.contextWindowCap': 'lib/src/config/app_config_sections.dart',
 };
 
 /// Resolves a walked key path against the pins (`*` = exactly one segment).

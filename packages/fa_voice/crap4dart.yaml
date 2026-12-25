@@ -1,0 +1,44 @@
+# crap4dart configuration for the fa_voice package.
+# The new package is pinned at the repo-wide 12.0 ceiling; every public
+# class ships unit tests and the package is expected to stay fully covered.
+sources: [lib]
+
+exclude:
+  - '**.g.dart'
+  - '**.freezed.dart'
+  - '**.mocks.dart'
+  - 'build/**'
+
+crap:
+  enabled: true
+  threshold: 12.0
+
+coverage:
+  lcov_path: coverage/lcov.info
+  required: true
+  branch_coverage: true
+  run_tests: false
+
+gates:
+  loc: {enabled: false}
+  test_coverage: {enabled: false}
+  complexity: {enabled: false}
+  method_size: {enabled: false}
+  nesting: {enabled: false}
+  class_size: {enabled: false}
+  weight_of_class: {enabled: false}
+  unused_code: {enabled: false}
+  unused_files: {enabled: false}
+  banned_imports: {enabled: false}
+  duplication: {enabled: false}
+  file_naming: {enabled: false}
+  magic_constants: {enabled: false}
+  test_assertions: {enabled: false}
+  folder_structure: {enabled: false}
+  external: {enabled: false}
+  public_docs: {enabled: false}
+  golden: {enabled: false}
+  broken_goldens: {enabled: false}
+  accessibility: {enabled: false}
+  hardcoded_strings: {enabled: false}
+  similarity: {enabled: false}

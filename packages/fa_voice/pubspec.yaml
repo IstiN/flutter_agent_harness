@@ -1,0 +1,14 @@
+name: fa_voice
+description: >-
+  Pure-Dart voice2voice primitives for the Flutter Agent Harness: PCM/WAV
+  framing, energy+ZCR voice activity detection, smart end-of-turn, barge-in
+  state machine, sentence chunking and the transport-neutral live session.
+version: 0.1.0
+repository: https://github.com/IstiN/flutter_agent_harness
+homepage: https://github.com/IstiN/flutter_agent_harness/tree/main/packages/fa_voice
+issue_tracker: https://github.com/IstiN/flutter_agent_harness/issues
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dev_dependencies:
+  coverage: ^1.15.1
+  test: ^1.31.2

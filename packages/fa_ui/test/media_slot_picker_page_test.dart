@@ -948,6 +948,67 @@ void main() {
       expect(result!.override!.voice, 'my-custom-voice');
     });
 
+    testWidgets(
+      'AIN TTS voices come from /audio/speech/models, no legacy alloy',
+      (tester) async {
+        MediaSlotEditorResult? result;
+        final client = MockClient((request) async {
+          if (request.url.path.endsWith('/audio/speech/models')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 'aiin/aiin_tts',
+                    'output_modalities': [
+                      {
+                        'type': 'speech',
+                        'supported_parameters': {
+                          'voice': {
+                            'type': 'enum',
+                            'values': ['auto', 'maya', 'adam'],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode({'models': const []}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+        addTearDown(client.close);
+        await _pumpWithOpener(
+          tester,
+          MediaSlotModelPage(
+            slot: MediaSlot.audioTts,
+            provider: ProviderPreset.aiin,
+            initialModel: 'aiin/aiin_tts',
+            initialVoice: 'alloy',
+            modelsFetcher: _someModels,
+            priceClient: client,
+          ),
+          (value) => result = value,
+        );
+        await _open(tester);
+        await tester.pumpAndSettle();
+        expect(find.byType(FaVoicePresetPicker), findsOneWidget);
+        expect(find.textContaining('alloy'), findsNothing);
+
+        await tester.ensureVisible(find.text('Save'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(result!.override!.voice, isNull);
+      },
+    );
+
     testWidgets('the picker tracks the typed model id live', (tester) async {
       await _pumpWithOpener(
         tester,

@@ -325,6 +325,51 @@ void main() {
     });
   });
 
+  group('audio downgrade for text-only models', () {
+    final textOnly = Model(
+      id: 'ain/ain_flash',
+      api: 'openai-completions',
+      provider: 'openrouter',
+      baseUrl: 'https://api.aiin.by/v1',
+      input: const ['text'],
+      contextWindow: 128000,
+      maxTokens: 16384,
+    );
+    UserMessage voiceTurn() => UserMessage(
+      content: const [
+        TextContent(text: '[voice message]'),
+        AudioContent(data: 'AAAA', mimeType: 'audio/mp4'),
+      ],
+      timestamp: DateTime.utc(2026),
+    );
+
+    test('replaces audio with a placeholder for a text-only model', () {
+      final out = downgradeUnsupportedAudio([voiceTurn()], textOnly);
+      final blocks = (out.single as UserMessage).content as List<ContentBlock>;
+      expect(blocks.whereType<AudioContent>(), isEmpty);
+      expect(
+        blocks.whereType<TextContent>().map((b) => b.text),
+        contains(nonVisionUserAudioPlaceholder),
+      );
+      expect(messagesContainAudio(out), isFalse);
+    });
+
+    test('keeps audio for an audio-capable model', () {
+      final audioModel = Model(
+        id: 'google/gemini-3.1-flash-lite',
+        api: 'openai-completions',
+        provider: 'openrouter',
+        baseUrl: 'https://api.aiin.by/v1',
+        input: const ['text', 'image', 'audio'],
+        contextWindow: 128000,
+        maxTokens: 16384,
+      );
+      final out = downgradeUnsupportedAudio([voiceTurn()], audioModel);
+      final blocks = (out.single as UserMessage).content as List<ContentBlock>;
+      expect(blocks.whereType<AudioContent>(), hasLength(1));
+    });
+  });
+
   group('vision-model no-op fast path (gh-2007 review thread 4)', () {
     // The hottest path in the library: every request of an
     // image-capable/video-incapable model (today's whole roster) with no
@@ -561,6 +606,71 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('downgradeAllAudio / _replaceAudio coverage', () {
+    test('replaces audio in user and tool-result messages', () {
+      final user = UserMessage(
+        content: const [
+          TextContent(text: 'keep'),
+          AudioContent(data: 'aGk=', mimeType: 'audio/mp4'),
+        ],
+        timestamp: DateTime.utc(2026),
+      );
+      final tool = ToolResultMessage(
+        toolCallId: 't1',
+        toolName: 'listen',
+        content: const [
+          AudioContent(data: 'aGk=', mimeType: 'audio/wav'),
+          TextContent(text: 'tail'),
+        ],
+        isError: false,
+        timestamp: DateTime.utc(2026),
+      );
+      final plain = UserMessage.text('plain', timestamp: DateTime.utc(2026));
+      expect(messagesContainAudio([user, tool]), isTrue);
+      final out = downgradeAllAudio([user, tool, plain]);
+      expect(identical(out, [user, tool, plain]), isFalse);
+      expect((out[0] as UserMessage).content, isA<List<ContentBlock>>());
+      final userText = ((out[0] as UserMessage).content as List<ContentBlock>)
+          .whereType<TextContent>()
+          .map((b) => b.text)
+          .toList();
+      expect(userText, containsAll(['keep', nonVisionUserAudioPlaceholder]));
+      final toolText = (out[1] as ToolResultMessage).content
+          .whereType<TextContent>()
+          .map((b) => b.text)
+          .toList();
+      expect(toolText, containsAll([nonVisionToolAudioPlaceholder, 'tail']));
+      expect(identical(out[2], plain), isTrue);
+      expect(messagesContainAudio(out), isFalse);
+    });
+
+    test('returns the same list when no audio is present', () {
+      final messages = <Message>[
+        UserMessage.text('plain', timestamp: DateTime.utc(2026)),
+        ToolResultMessage(
+          toolCallId: 't1',
+          toolName: 'read',
+          content: const [TextContent(text: 'ok')],
+          isError: false,
+          timestamp: DateTime.utc(2026),
+        ),
+      ];
+      expect(identical(downgradeAllAudio(messages), messages), isTrue);
+      expect(messagesContainAudio(messages), isFalse);
+    });
+
+    test('user message with a list but no audio keeps its identity', () {
+      final user = UserMessage(
+        content: const [TextContent(text: 'no audio')],
+        timestamp: DateTime.utc(2026),
+      );
+      final messages = <Message>[user];
+      final out = downgradeAllAudio(messages);
+      expect(identical(out, messages), isTrue);
+      expect(identical(out.single, user), isTrue);
     });
   });
 }

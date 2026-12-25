@@ -3890,4 +3890,49 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get settingsCategoryOthers => 'Другое';
+
+  @override
+  String get voicePanelStartActive => 'Начать в активной сессии';
+
+  @override
+  String get voicePanelRemoveFromCall => 'Убрать из звонка';
+
+  @override
+  String get voicePanelVoiceSettings => 'Настройки голоса';
+
+  @override
+  String get voicePanelStopPlayback => 'Остановить воспроизведение';
+
+  @override
+  String get voicePanelEndCall => 'Завершить звонок';
+
+  @override
+  String get voicePanelStartCall => 'Начать звонок';
+
+  @override
+  String get voicePanelChooseAsr => 'Выбрать модель ASR';
+
+  @override
+  String get voicePanelChooseTts => 'Выбрать модель TTS';
+
+  @override
+  String get voicePanelSpeakInterrupt => 'Говорить / прервать';
+
+  @override
+  String get voicePanelPausePlayback => 'Приостановить воспроизведение';
+
+  @override
+  String get voicePanelResumePlayback => 'Продолжить воспроизведение';
+
+  @override
+  String get voicePanelMuteAll => 'Выключить все микрофоны';
+
+  @override
+  String get voicePanelUnmuteAll => 'Включить все микрофоны';
+
+  @override
+  String get voicePanelMute => 'Выключить микрофон';
+
+  @override
+  String get voicePanelUnmute => 'Включить микрофон';
 }

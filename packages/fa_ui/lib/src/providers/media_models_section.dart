@@ -38,6 +38,8 @@ class MediaModelsSection extends StatelessWidget {
     this.modelsFetcher,
     this.onSlotEditorOpened,
     this.onSlotOverrideSaved,
+    this.slots = MediaSlot.all,
+    this.showHeader = true,
   });
 
   /// Store override; falls back to the nearest [MediaModelsScope].
@@ -60,6 +62,13 @@ class MediaModelsSection extends StatelessWidget {
 
   /// Host hook fired after a slot override was saved or cleared (analytics).
   final void Function(String slot)? onSlotOverrideSaved;
+
+  /// Slots rendered as rows; defaults to every [MediaSlot.all] entry.
+  final List<String> slots;
+
+  /// Whether the section eyebrow/note is rendered (false when a parent
+  /// section supplies its own heading, e.g. the Voice chat settings).
+  final bool showHeader;
 
   /// The icon each slot's row (and the model preset combo summary) shows.
   static const slotIcons = <String, IconData>{
@@ -89,34 +98,36 @@ class MediaModelsSection extends StatelessWidget {
       final tokens = FaDesignTokens.of(context);
       final strings = FaUiStrings.of(context);
       return [
-        // The section eyebrow: the shared dim label treatment so the
-        // card reads as one settings group.
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-          child: Text(
-            strings.mediaModelsSectionTitle,
-            style: TextStyle(
-              color: tokens.ink2,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: .2,
+        if (showHeader) ...[
+          // The section eyebrow: the shared dim label treatment so the
+          // card reads as one settings group.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+            child: Text(
+              strings.mediaModelsSectionTitle,
+              style: TextStyle(
+                color: tokens.ink2,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: .2,
+              ),
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-          child: Text(
-            strings.mediaModelsSectionNote,
-            style: TextStyle(color: tokens.ink2, fontSize: 12, height: 1.35),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              strings.mediaModelsSectionNote,
+              style: TextStyle(color: tokens.ink2, fontSize: 12, height: 1.35),
+            ),
           ),
-        ),
+        ],
         // One grouped card: 44px+ token rows with hairline separators
         // (the bare list-with-chevrons idiom leaked stock M3 ink).
         FaSurface(
           borderRadius: BorderRadius.circular(14),
           child: Column(
             children: [
-              for (final (i, slot) in MediaSlot.all.indexed) ...[
+              for (final (i, slot) in slots.indexed) ...[
                 if (i > 0)
                   Divider(
                     height: 1,

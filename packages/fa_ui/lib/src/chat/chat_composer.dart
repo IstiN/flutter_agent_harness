@@ -121,6 +121,8 @@ class ChatComposer extends StatefulWidget {
     this.dropBridge,
     this.leadingBuilder,
     this.hideMicWhenNotEmpty = false,
+    this.onVoiceChat,
+    this.voiceChatActive = false,
     this.onSent,
     this.onSubmit,
     this.onVoiceInputSettings,
@@ -187,6 +189,13 @@ class ChatComposer extends StatefulWidget {
   /// and the send/stop button both always visible (full chat screen
   /// behavior).
   final bool hideMicWhenNotEmpty;
+
+  /// Starts/stops the live voice chat from the composer's circular waveform
+  /// button. Null (default) hides the button (hosts without live voice).
+  final VoidCallback? onVoiceChat;
+
+  /// Whether the live voice chat is currently active (accent button state).
+  final bool voiceChatActive;
 
   /// Fired after a message was sent successfully (the launcher's bar uses
   /// it to open the session panel).
@@ -1449,8 +1458,13 @@ class ChatComposerState extends State<ChatComposer>
   ) {
     return [
       if (_slotShowsMic) _buildMicButton(context),
+      if (widget.onVoiceChat != null) ...[
+        if (_slotShowsMic) const SizedBox(width: 4),
+        _buildVoiceChatButton(context),
+      ],
       // One compact, explicit gap: no legacy trailing inset on the mic.
-      if (_slotShowsMic && _slotShowsSendStop) const SizedBox(width: 4),
+      if ((_slotShowsMic || widget.onVoiceChat != null) && _slotShowsSendStop)
+        const SizedBox(width: 4),
       if (_slotShowsSendStop) _buildSendStopButton(palette, strings),
     ];
   }
@@ -1543,6 +1557,36 @@ class ChatComposerState extends State<ChatComposer>
               onPressed: onPressed,
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// The composer's live voice-chat button: a circular waveform control
+  /// (the same two-button composer language as the reference call UI). The
+  /// accent fill means a call is active — tapping it ends the call.
+  Widget _buildVoiceChatButton(BuildContext context) {
+    final palette = fahChatColorsOf(context);
+    final active = widget.voiceChatActive;
+    return Container(
+      key: const ValueKey('voice-live-toggle'),
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: active ? palette.indigo : palette.panelAlt,
+        shape: BoxShape.circle,
+        border: Border.all(color: active ? palette.indigo : palette.border),
+      ),
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        style: _compactControlStyle(),
+        tooltip: active ? 'Voice chat on' : 'Start voice chat',
+        onPressed: widget.onVoiceChat,
+        icon: Icon(
+          Icons.graphic_eq_rounded,
+          size: 18,
+          color: active ? palette.onAccent : palette.dim,
         ),
       ),
     );

@@ -125,9 +125,21 @@ class _ModelsSettingsPageState extends State<ModelsSettingsPage> {
         if (taskModels != null) ...[
           faui.TaskModelsSection(
             store: taskModels,
+            roles: const [faui.TaskRole.smol, faui.TaskRole.subagent],
             mainBaseUrl: widget.service.activeBaseUrl,
             mainModelId: widget.service.agentModelId,
             registry: widget.registry,
+          ),
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 16),
+          faui.VoiceChatSection(
+            taskStore: taskModels,
+            mediaStore: widget.service.mediaModelsStore,
+            mainBaseUrl: widget.service.activeBaseUrl,
+            mainModelId: widget.service.agentModelId,
+            registry: widget.registry,
+            modelsFetcher: widget.modelsFetcher,
           ),
           const SizedBox(height: 24),
           const Divider(),

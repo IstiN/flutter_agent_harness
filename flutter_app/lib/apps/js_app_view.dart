@@ -18,13 +18,13 @@ import 'package:fa_ui/fa_ui.dart'
     show
         FaChatHost,
         FaChatStrings,
-        FaDesignTokens,
         FaDuoControlRail,
         FaFloatingHeaderBar,
         FaHeaderAction,
         FaIconActionButton,
         FaIconActionBand,
-        FaVisualDirection,
+        FaIconThemeData,
+        FaSemanticIcon,
         FahColors;
 import 'package:flutter_map/flutter_map.dart' show TileProvider;
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -44,8 +44,6 @@ import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/secret_request_sheet.dart';
 import 'package:fa/ui/widgets/fa_route_header.dart'
     show FaWindowChrome, faAppBar;
-import 'package:fa/ui/widgets/messenger_section_header.dart'
-    show MessengerGlassUnderlay;
 import 'package:fa/apps/app_icon.dart';
 import 'package:fa/apps/fa_media_host.dart';
 import 'package:fa/apps/fa_webview_host.dart';
@@ -145,6 +143,10 @@ final class JsAppPanelChrome {
     this.onMinimize,
     this.onBack,
     this.onQuickApps,
+    this.showAccessActions = true,
+    this.secondaryMenuLabel,
+    this.secondaryMenuIcon,
+    this.onSecondaryMenu,
   });
 
   final bool fullScreen;
@@ -161,6 +163,18 @@ final class JsAppPanelChrome {
   /// Opens the shell's installed/running app chooser without replacing the
   /// center destination. Exposed as a Duo rail action only.
   final VoidCallback? onQuickApps;
+
+  /// JS-app-only permission/reload affordances. Native Flutter apps hosted
+  /// in the same chrome set this false so their header matches the shared
+  /// app chrome without dead JS actions.
+  final bool showAccessActions;
+
+  /// Optional host action in the chrome overflow (⋮) menu — a native app's
+  /// own settings entry, so the header keeps the same action band shape as
+  /// JSR apps.
+  final String? secondaryMenuLabel;
+  final IconData? secondaryMenuIcon;
+  final VoidCallback? onSecondaryMenu;
 }
 
 /// Full-screen host for one JS app: renders the JS-driven UI via
@@ -188,6 +202,7 @@ class JsAppView extends StatefulWidget {
     this.webViewHost,
     this.embeddedInPanel = false,
     this.panelChrome,
+    this.nativeBody,
     this.onEngine,
   });
 
@@ -253,6 +268,11 @@ class JsAppView extends StatefulWidget {
   /// Non-null replaces route chrome with the messenger panel header.
   final JsAppPanelChrome? panelChrome;
 
+  /// Non-null hosts a native Flutter app body in the SAME app chrome as JSR
+  /// apps (header, minimize/full/pin/close/overflow, Duo rail) without
+  /// starting a JSR engine. Used by the built-in Voice Chat app.
+  final WidgetBuilder? nativeBody;
+
   /// gh-2620: called with the engine once it boots (and again on every
   /// reload) — the panel host uses the handle to route inter-panel
   /// messages (`panels.message` events) into the running app. Null args
@@ -309,7 +329,9 @@ class _JsAppViewState extends State<JsAppView> {
     widget.fsRevision?.addListener(_onFsRevision);
     _agentService?.addListener(_onAgentServiceEvent);
     _seenReplyText = _lastAssistantText(_agentService);
-    unawaited(_restart());
+    if (widget.nativeBody == null) {
+      unawaited(_restart());
+    }
   }
 
   @override
@@ -793,7 +815,7 @@ class _JsAppViewState extends State<JsAppView> {
             label: context.l10n.chatCollapse,
             onPressed: minimize,
           ),
-      if (duoRailWidth > 0) ...[
+      if (duoRailWidth > 0 && chrome.showAccessActions) ...[
         FaHeaderAction(
           key: const ValueKey('appPermissions'),
           icon: Icons.shield_outlined,
@@ -1081,23 +1103,26 @@ class _JsAppViewState extends State<JsAppView> {
   /// affordance, plus the permissions and reload actions, closed by the
   /// original trailing action.
   List<FaHeaderAction> _denseChromeActions(List<FaHeaderAction> chromeActions) {
+    final showAccess = widget.panelChrome?.showAccessActions ?? true;
     return [
       ...chromeActions.take(chromeActions.length - 1),
-      FaHeaderAction(
-        key: const ValueKey('appPermissions'),
-        icon: Icons.shield_outlined,
-        label: context.l10n.appsPermissionsTooltip,
-        onPressed: () => unawaited(_openPermissions()),
-      ),
-      FaHeaderAction(
-        key: const ValueKey('appReload'),
-        icon: Icons.refresh,
-        label: context.l10n.appsReloadTooltip,
-        onPressed: () {
-          AppAnalytics.instance.jsAppReloaded();
-          unawaited(_restart());
-        },
-      ),
+      if (showAccess) ...[
+        FaHeaderAction(
+          key: const ValueKey('appPermissions'),
+          icon: Icons.shield_outlined,
+          label: context.l10n.appsPermissionsTooltip,
+          onPressed: () => unawaited(_openPermissions()),
+        ),
+        FaHeaderAction(
+          key: const ValueKey('appReload'),
+          icon: Icons.refresh,
+          label: context.l10n.appsReloadTooltip,
+          onPressed: () {
+            AppAnalytics.instance.jsAppReloaded();
+            unawaited(_restart());
+          },
+        ),
+      ],
       chromeActions.last,
     ];
   }
@@ -1106,7 +1131,16 @@ class _JsAppViewState extends State<JsAppView> {
   List<PopupMenuItem<String>> _denseChromeMenuEntries(
     List<FaHeaderAction> denseChromeActions,
   ) {
+    final chrome = widget.panelChrome;
     return [
+      if (chrome?.onSecondaryMenu != null)
+        _chromeMenuEntry(
+          value: 'secondary',
+          icon:
+              chrome?.secondaryMenuIcon ??
+              FaIconThemeData().resolve(FaSemanticIcon.tune),
+          label: chrome?.secondaryMenuLabel ?? '',
+        ),
       for (final action in denseChromeActions)
         _chromeMenuEntry(
           value: _denseMenuValue((action.key as ValueKey<String>).value),
@@ -1373,23 +1407,37 @@ class _JsAppViewState extends State<JsAppView> {
 
   /// The ⋮ menu rows shared by the app-bar circle and the floating
   /// full-chrome menu.
-  List<PopupMenuItem<String>> _chromeMenuEntries() => [
-    _chromeMenuEntry(
-      value: 'permissions',
-      icon: Icons.shield_outlined,
-      label: context.l10n.appsPermissionsTooltip,
-    ),
-    _chromeMenuEntry(
-      value: 'reload',
-      icon: Icons.refresh,
-      label: context.l10n.appsReloadTooltip,
-    ),
-    _chromeMenuEntry(
-      value: 'close',
-      icon: Icons.close,
-      label: context.l10n.appsCloseTooltip,
-    ),
-  ];
+  List<PopupMenuItem<String>> _chromeMenuEntries() {
+    final chrome = widget.panelChrome;
+    final showAccess = chrome?.showAccessActions ?? true;
+    return [
+      if (chrome?.onSecondaryMenu != null)
+        _chromeMenuEntry(
+          value: 'secondary',
+          icon:
+              chrome?.secondaryMenuIcon ??
+              FaIconThemeData().resolve(FaSemanticIcon.tune),
+          label: chrome?.secondaryMenuLabel ?? '',
+        ),
+      if (showAccess) ...[
+        _chromeMenuEntry(
+          value: 'permissions',
+          icon: Icons.shield_outlined,
+          label: context.l10n.appsPermissionsTooltip,
+        ),
+        _chromeMenuEntry(
+          value: 'reload',
+          icon: Icons.refresh,
+          label: context.l10n.appsReloadTooltip,
+        ),
+      ],
+      _chromeMenuEntry(
+        value: 'close',
+        icon: Icons.close,
+        label: context.l10n.appsCloseTooltip,
+      ),
+    ];
+  }
 
   /// Dispatches a full-chrome menu selection — the same actions the
   /// header AppBar offers.
@@ -1406,6 +1454,8 @@ class _JsAppViewState extends State<JsAppView> {
       case 'reload':
         AppAnalytics.instance.jsAppReloaded();
         unawaited(_restart());
+      case 'secondary':
+        widget.panelChrome?.onSecondaryMenu?.call();
       case 'close':
         _closeFromMenu();
     }
@@ -1458,6 +1508,8 @@ class _JsAppViewState extends State<JsAppView> {
   );
 
   Widget _buildBody(ThemeData theme) {
+    final nativeBody = widget.nativeBody;
+    if (nativeBody != null) return nativeBody(context);
     final error = _startError;
     if (error != null) {
       return _errorCard(theme, error);

@@ -33,5 +33,6 @@ String plainSpeechText(String markdown) {
   text = text.replaceAll(RegExp(r'<[^>]+>'), ' ');
   text = text.replaceAll(RegExp(r'\|'), ' ');
   text = text.replaceAll(RegExp(r'^\s*-{3,}\s*$', multiLine: true), ' ');
+  text = text.replaceAll(RegExp(r'\.{3,}|…'), ', ');
   return text.replaceAll(RegExp(r'\s+'), ' ').trim();
 }

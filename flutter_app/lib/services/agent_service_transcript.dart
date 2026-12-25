@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaChatAttachment,
+        FaChatAudioAttachment,
         FaChatExpandControl,
         FaChatMessage,
         isFaSystemNoticeContent;
@@ -40,6 +41,12 @@ StringListPair _projectAttachmentText(String text) {
   return (text.replaceAll(_attachedFilePattern, '').trim(), attachments);
 }
 
+String _stripVoiceLiveControl(String text) => text
+    .replaceAll(voiceLiveControlInstruction, '')
+    .replaceAll(voiceEndCallTag, '')
+    .replaceAll(voiceIgnoreTag, '')
+    .trim();
+
 /// Projects a persisted context [Message] back into the UI transcript.
 FahChatMessage toChatMessage(Message message) {
   switch (message) {
@@ -66,6 +73,19 @@ FahChatMessage toChatMessage(Message message) {
       // the tile shows the `[image unavailable]` placeholder. Other
       // references render as file chips; leftover image content (bytes
       // sent without a reference — in-app screenshots) as thumbnails.
+      final audioAttachments = <FaChatAudioAttachment>[];
+      for (final block in blocks.whereType<AudioContent>()) {
+        try {
+          audioAttachments.add(
+            FaChatAudioAttachment(
+              bytes: base64Decode(block.data),
+              mimeType: block.mimeType,
+            ),
+          );
+        } on FormatException {
+          // A corrupted record degrades to its caption, never a crash.
+        }
+      }
       final text = blocks
           .whereType<TextContent>()
           .map((b) => b.text)
@@ -87,16 +107,24 @@ FahChatMessage toChatMessage(Message message) {
       ];
       // Strip the agent-facing references from the visible text — the
       // attachment row carries the content, the paths are for the agent.
-      final visible = text.replaceAll(_attachedFilePattern, '').trim();
+      var visible = _stripVoiceLiveControl(
+        text.replaceAll(_attachedFilePattern, ''),
+      );
+      if (audioAttachments.isNotEmpty && visible == '[voice message]') {
+        visible = '';
+      }
       return FahChatMessage(
         role: isFaSystemNoticeContent(visible) ? 'systemNotice' : 'user',
         content: visible,
         attachments: attachments,
+        audioAttachments: audioAttachments,
       );
     case AssistantMessage(:final content):
       return FahChatMessage(
         role: 'assistant',
-        content: content.whereType<TextContent>().map((b) => b.text).join(),
+        content: _stripVoiceLiveControl(
+          content.whereType<TextContent>().map((b) => b.text).join(),
+        ),
       );
     case ToolResultMessage(:final content, :final toolName, :final isError):
       return FahChatMessage(
@@ -182,13 +210,12 @@ extension AgentServiceTranscript on AgentService {
       return;
     }
     final rows = await session.buildChatTranscriptRows();
+    final rebuilt = spliceRevealedHistory(
+      chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
+    );
     messages
       ..clear()
-      ..addAll(
-        spliceRevealedHistory(
-          chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
-        ),
-      )
+      ..addAll(await appendVoiceCallRows(session, rebuilt))
       // gh-2651: the relief path runs MID-RUN — the live rows (streaming
       // assistant/thinking bubbles, in-flight tool tiles) are not records
       // yet; a records-only rebuild drops them and the rest of the turn

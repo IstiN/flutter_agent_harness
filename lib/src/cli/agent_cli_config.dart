@@ -58,6 +58,7 @@ import '../tools/sqlite/sqlite_reader.dart';
 import '../tools/transcribe_audio.dart';
 import '../ttsr/ttsr_config.dart';
 import '../types.dart';
+import '../voice/voice_cli_edge.dart';
 import '../web_search/web_search_tool.dart';
 
 import 'browser_bridge_commands.dart';
@@ -126,6 +127,7 @@ final class AgentCliConfig {
     this.promptOverrides,
     this.visionConfig,
     this.transcribeConfig,
+    this.voiceAudioFactory,
     this.visionResolver,
     this.onImageInspectUsage,
     this.mediaFileReadNotes = false,
@@ -1124,6 +1126,10 @@ final class AgentCliConfig {
   /// Prefer using the `transcribe_audio` plugin via [plugins] /
   /// [pluginConfig].
   final TranscribeAudioConfig? transcribeConfig;
+
+  /// Host-provided CLI audio edge factory (ffmpeg/ffplay); null = audio
+  /// backend unavailable, `/voice` prints an actionable message.
+  final VoiceCliAudioEdgeFactory? voiceAudioFactory;
 
   /// The live vision-slot resolver (gh-1984 AC5/AC8): invoked per image
   /// read so the persisted `models.slots.vision` (and a later-arriving

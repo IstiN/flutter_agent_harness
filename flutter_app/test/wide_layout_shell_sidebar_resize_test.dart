@@ -149,6 +149,75 @@ void main() {
   /// handle hugs — starts after it.
   double railLeading() => MessengerNavRail.width + MessengerNavRail.seam * 2;
 
+  testWidgets(
+    'shell keeps one voice controller per session and survives switches',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      final serviceA = _fakeService(env);
+      final serviceB = _fakeService(env);
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('voice-a', serviceA)
+        ..addSession('voice-b', serviceB);
+      await manager.switchTo('voice-a');
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      final liveA = state.voiceLive;
+      expect(liveA, isNotNull);
+      expect(liveA!.service, same(serviceA));
+      await manager.switchTo('voice-b');
+      await tester.pumpAndSettle();
+      final liveB = state.voiceLive;
+      expect(liveB, isNotNull);
+      expect(liveB!.service, same(serviceB));
+      expect(liveB, isNot(same(liveA)));
+      await manager.switchTo('voice-a');
+      await tester.pumpAndSettle();
+      expect(state.voiceLive, same(liveA));
+    },
+  );
+
+  testWidgets(
+    'voice chat opens the native Voice Chat panel instead of a chat overlay',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      final service = _fakeService(env);
+      final serviceB = _fakeService(env);
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('voice-a', service)
+        ..addSession('voice-b', serviceB);
+      await manager.switchTo('voice-a');
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      state.openVoiceChatPanelFor('voice-a');
+      await tester.pumpAndSettle();
+      expect(find.text('Voice Chat'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
+      // Switching sessions keeps the live call surface open.
+      await state.openLiveSession('voice-b');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
+      expect(manager.active?.id, 'voice-b');
+      // Hosted in the SAME presented-app chrome as JSR apps: leading
+      // minimize, full/pin/close/overflow header actions, view stays in
+      // the presented apps stack (no gh-2620 panel error slate).
+      expect(
+        find.byKey(const ValueKey('presentedAppMinimizeButton')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('appChromeActions')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appFull')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appPin')), findsOneWidget);
+      expect(find.byKey(const ValueKey('appOverflow')), findsOneWidget);
+      expect(find.byKey(const ValueKey('messengerAppPanel')), findsOneWidget);
+      addTearDown(service.dispose);
+      addTearDown(serviceB.dispose);
+    },
+  );
+
   testWidgets('the divider drag resizes the sessions sidebar, clamps to '
       'the 220-480 range, and persists on release (issue #426 item 4)', (
     tester,

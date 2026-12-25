@@ -1,0 +1,57 @@
+name: Publish fa_voice
+
+on:
+  push:
+    tags: ['fa_voice-v*']
+
+# Cancel superseded runs of the same ref (issue #177).
+concurrency:
+  group: Publish fa_voice-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  id-token: write # OIDC — pub.dev verifies the GitHub identity, no secrets
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/fa_voice
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1
+        with:
+          sdk: stable
+
+      - run: dart pub get
+
+      # Pre-flight: pub.dev OIDC publishing can only upload new
+      # VERSIONS of an existing package — the first upload must be manual.
+      # Probe the package; on 404 fail loudly with the actionable steps.
+      - name: Pre-flight — package must already exist on pub.dev
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w '%{http_code}' -I \
+            --retry 3 --retry-all-errors --connect-timeout 15 --max-time 60 \
+            https://pub.dev/api/packages/fa_voice || true)
+          if [ "$code" = "404" ]; then
+            echo "::error::fa_voice does not exist on pub.dev yet."
+            echo "Automated (OIDC) publishing can only upload new VERSIONS of an"
+            echo "existing package — the first upload must be done manually by an"
+            echo "authenticated owner:"
+            echo "  cd packages/fa_voice && dart pub publish"
+            echo "Then add the OIDC publisher on pub.dev (package admin → automated"
+            echo "publishing → GitHub Actions, repo IstiN/flutter_agent_harness,"
+            echo "workflow publish-fa-voice.yml, tag pattern fa_voice-v*)."
+            echo "See https://github.com/IstiN/flutter_agent_harness/issues/2813"
+            exit 10
+          fi
+          if [ "$code" != "200" ]; then
+            echo "::warning::pub.dev probe returned HTTP '${code:-<none>}' (expected 200); continuing anyway."
+          fi
+
+      - name: Publish to pub.dev
+        run: dart pub publish --force

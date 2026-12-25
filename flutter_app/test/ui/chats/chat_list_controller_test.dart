@@ -642,6 +642,35 @@ void main() {
       expect(c.subagentsByParent['Main session'], hasLength(1));
     });
   });
+  test('duplicate local session ids collapse to the freshest row', () async {
+    final c = await controller([
+      local('dup', activity: t1),
+      local('dup', activity: t3),
+      local('other', activity: t2),
+    ]);
+    expect(c.visibleEntries.map((e) => e.id.value), ['dup', 'other']);
+    expect(c.visibleEntries.first.lastActivity, t3);
+
+    await c.replaceLocalEntries([
+      local('new', activity: t3),
+      local('dup', activity: t1),
+      local('dup', activity: t2),
+    ]);
+    expect(c.visibleEntries.map((e) => e.id.value), ['new', 'dup']);
+    expect(c.visibleEntries.last.lastActivity, t2);
+  });
+  test('duplicate network rows collapse by canonical id', () async {
+    final c = await controller(
+      const [],
+      network: FixtureNetworkInboxAdapter(
+        items: [
+          remote('same', activity: t2),
+          remote('same', activity: t3),
+        ],
+      ),
+    );
+    expect(c.visibleEntries.map((e) => e.id.value), ['same']);
+  });
 }
 
 /// Waits (bounded) until [condition] holds, pumping the event loop.

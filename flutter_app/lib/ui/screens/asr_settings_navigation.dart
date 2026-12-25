@@ -12,21 +12,23 @@ import 'package:fa/ui/screens/settings_navigation.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
 import 'package:flutter/widgets.dart';
 
-/// Opens the existing transcription-model configuration flow.
+/// Opens the existing model configuration flow for a media slot.
 ///
-/// A mounted [fa_ui.MediaModelsScope] goes straight to the
-/// [fa_ui.MediaSlot.transcription] provider/model editor and persists the
-/// result in that same store. Lightweight embedders without a media store
-/// still land on the Providers & Models settings surface rather than a dead
-/// Settings button.
-Future<void> openAsrTranscriptionSettings(
+/// A mounted [fa_ui.MediaModelsScope] goes straight to the slot's
+/// provider/model editor and persists the result in that same store.
+/// Lightweight embedders without a media store still land on the Providers &
+/// Models settings surface rather than a dead Settings button.
+Future<void> openMediaSlotSettings(
   BuildContext context, {
   required AgentService service,
+  required String slot,
   ProviderRegistry? registry,
   LastConnectionStore? lastConnectionStore,
 }) async {
-  AppAnalytics.instance.screenOpened('asr_transcription_settings');
-  const slot = fa_ui.MediaSlot.transcription;
+  final isTts = slot == fa_ui.MediaSlot.audioTts;
+  AppAnalytics.instance.screenOpened(
+    isTts ? 'tts_audio_settings' : 'asr_transcription_settings',
+  );
   final store = fa_ui.MediaModelsScope.maybeOf(context);
   if (store == null) {
     await fa_ui.pushFaPage<void>(
@@ -44,13 +46,14 @@ Future<void> openAsrTranscriptionSettings(
     return;
   }
 
+  final slotLabel = isTts
+      ? context.l10n.mediaModelsSlotAudioTts
+      : context.l10n.mediaModelsSlotTranscription;
   final result = await fa_ui.pushFaPage<fa_ui.MediaSlotEditorResult>(
     context,
     fa_ui.MediaSlotProviderPickerPage(
       slot: slot,
-      title: context.l10n.mediaModelsEditTitle(
-        context.l10n.mediaModelsSlotTranscription,
-      ),
+      title: context.l10n.mediaModelsEditTitle(slotLabel),
       initial: store.overrideFor(slot),
       mainBaseUrl: service.activeBaseUrl,
       registry: registry,
@@ -60,3 +63,31 @@ Future<void> openAsrTranscriptionSettings(
   if (result == null) return;
   await store.setOverride(slot, result.cleared ? null : result.override);
 }
+
+/// Opens the existing transcription-model configuration flow.
+Future<void> openAsrTranscriptionSettings(
+  BuildContext context, {
+  required AgentService service,
+  ProviderRegistry? registry,
+  LastConnectionStore? lastConnectionStore,
+}) => openMediaSlotSettings(
+  context,
+  service: service,
+  slot: fa_ui.MediaSlot.transcription,
+  registry: registry,
+  lastConnectionStore: lastConnectionStore,
+);
+
+/// Opens the existing speech-synthesis-model configuration flow.
+Future<void> openTtsAudioSettings(
+  BuildContext context, {
+  required AgentService service,
+  ProviderRegistry? registry,
+  LastConnectionStore? lastConnectionStore,
+}) => openMediaSlotSettings(
+  context,
+  service: service,
+  slot: fa_ui.MediaSlot.audioTts,
+  registry: registry,
+  lastConnectionStore: lastConnectionStore,
+);

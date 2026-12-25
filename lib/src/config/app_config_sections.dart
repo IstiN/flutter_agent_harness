@@ -46,6 +46,14 @@ import '../tools/availability.dart';
 import '../tools/load_modes.dart';
 import '../ttsr/ttsr.dart';
 
+/// Default context-window limit for the voice child session (tokens):
+/// the main session keeps the full model window (e.g. 500k), a voice call
+/// runs with this smaller cap (e.g. 200k) so prompts stay fast.
+const int defaultVoiceContextWindowCap = 200000;
+
+/// Minimum legal `voice.contextWindowCap` (mirrors the agent cap floor).
+const int minVoiceContextWindowCap = 16384;
+
 /// The parsed config sections the Flutter app applies (issue #1078).
 ///
 /// Absent sections are null/empty; a present-but-invalid section carries a
@@ -63,6 +71,7 @@ final class AppFahSections {
     this.subagents,
     this.messaging,
     this.compactionTuning,
+    this.voiceContextWindowCap,
     this.loadMode = AgentLoadMode.defaultMode,
     this.mcpConfigured = false,
     this.warnings = const [],
@@ -106,6 +115,11 @@ final class AppFahSections {
   /// one — the structured defaults apply. Review round 1: the app used to
   /// run the defaults forever while the CLI honored user config.
   final CompactionTuning? compactionTuning;
+
+  /// The `voice:` section's context-window cap for voice child sessions
+  /// (`voice.contextWindowCap`), or null when the section is absent/invalid
+  /// (callers use [defaultVoiceContextWindowCap]).
+  final int? voiceContextWindowCap;
 
   /// The resolved tool-load preset: `FA_AGENT_MODE` env > `agent.mode`
   /// config (the app has no `--omp` flag; the CLI's flag rung is its own).
@@ -165,6 +179,11 @@ AppFahSections parseAppConfigSections({
     projectSource,
     warnings,
   );
+  final voiceContextWindowCap = _parseVoiceContextWindowCap(
+    user,
+    userSource,
+    warnings,
+  );
   final loadMode = _resolveLoadMode(envMode, user, userSource, warnings);
   // Inventory #2 interim: `mcp:` stays CLI-only on mobile — say so instead
   // of silently ignoring it.
@@ -185,6 +204,7 @@ AppFahSections parseAppConfigSections({
     subagents: subagents,
     messaging: messaging,
     compactionTuning: compactionTuning,
+    voiceContextWindowCap: voiceContextWindowCap,
     loadMode: loadMode,
     mcpConfigured: mcpConfigured,
     warnings: warnings,
@@ -495,4 +515,32 @@ String? _modeLabelOrWarn(Object? mode, String source, List<String> warnings) {
     '${agentLoadModeLabels.join('|')}',
   );
   return null;
+}
+
+/// The `voice:` section — currently one knob: `contextWindowCap` (tokens)
+/// for the per-call voice child session. Tolerant like the app sections:
+/// a malformed value becomes a warning and reads as absent (the default
+/// [defaultVoiceContextWindowCap] applies).
+int? _parseVoiceContextWindowCap(
+  YamlMap? user,
+  String source,
+  List<String> warnings,
+) {
+  if (user == null || user['voice'] == null) return null;
+  final section = user['voice'];
+  if (section is! YamlMap) {
+    warnings.add('invalid voice section in $source: expected a map');
+    return null;
+  }
+  final raw = section['contextWindowCap'];
+  if (raw == null) return null;
+  final value = raw is YamlScalar ? raw.value : raw;
+  if (value is! int || value < minVoiceContextWindowCap) {
+    warnings.add(
+      'invalid voice.contextWindowCap in $source: must be an integer >= '
+      '$minVoiceContextWindowCap (tokens)',
+    );
+    return null;
+  }
+  return value;
 }

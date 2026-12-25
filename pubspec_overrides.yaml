@@ -4,3 +4,7 @@
 dependency_overrides:
   dart_tui:
     path: vendor/dart_tui
+  fa_llm:
+    path: packages/fa_llm
+  fa_voice:
+    path: packages/fa_voice

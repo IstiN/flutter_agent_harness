@@ -19,12 +19,28 @@ final class MessengerAppPresentation {
     required this.service,
     required this.appService,
     required this.permissionsStore,
+    this.nativeBody,
+    this.panelSecondaryMenuLabel,
+    this.panelSecondaryMenuIcon,
+    this.onPanelSecondaryMenu,
   });
 
   final JsAppInfo app;
   final AgentService service;
   final AgentService appService;
   final AppPermissionsStore permissionsStore;
+
+  /// When non-null the presentation hosts a native Flutter app body in the
+  /// shared app chrome (header/actions like every other app) instead of a
+  /// JSR app view. Used by the built-in Voice Chat app.
+  final WidgetBuilder? nativeBody;
+
+  /// Optional overflow (⋮) action for a native app hosted in the shared
+  /// app chrome.
+  final String? panelSecondaryMenuLabel;
+  final IconData? panelSecondaryMenuIcon;
+  final VoidCallback? onPanelSecondaryMenu;
+
   final GlobalKey viewKey = GlobalKey();
   bool pinned = false;
   bool fullScreen = false;
@@ -61,27 +77,43 @@ final class MessengerAppPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final service = presentation.service;
-    final view = JsAppView(
-      key: presentation.viewKey,
-      app: presentation.app,
-      env: service.env,
-      permissionsStore: presentation.permissionsStore,
-      llmHandler: service.completeOnce,
-      onSendToAgent: (message) => forwardAppMessageToAgent(manager, message),
-      fsRevision: service.fsRevision,
-      agentService: presentation.appService,
-      embeddedInPanel: !presentation.fullScreen,
-      panelChrome: JsAppPanelChrome(
-        fullScreen: presentation.fullScreen,
-        pinned: presentation.pinned,
-        onFullScreen: onFullScreen,
-        onPin: onPin,
-        onClose: onClose,
-        onMinimize: onMinimize,
-        onBack: onBack,
-        onQuickApps: onQuickApps,
-      ),
+    final chrome = JsAppPanelChrome(
+      fullScreen: presentation.fullScreen,
+      pinned: presentation.pinned,
+      onFullScreen: onFullScreen,
+      onPin: onPin,
+      onClose: onClose,
+      onMinimize: onMinimize,
+      onBack: onBack,
+      onQuickApps: onQuickApps,
+      showAccessActions: presentation.nativeBody == null,
+      secondaryMenuLabel: presentation.panelSecondaryMenuLabel,
+      secondaryMenuIcon: presentation.panelSecondaryMenuIcon,
+      onSecondaryMenu: presentation.onPanelSecondaryMenu,
     );
+    final view = presentation.nativeBody != null
+        ? JsAppView(
+            key: presentation.viewKey,
+            app: presentation.app,
+            env: service.env,
+            permissionsStore: presentation.permissionsStore,
+            embeddedInPanel: !presentation.fullScreen,
+            panelChrome: chrome,
+            nativeBody: presentation.nativeBody,
+          )
+        : JsAppView(
+            key: presentation.viewKey,
+            app: presentation.app,
+            env: service.env,
+            permissionsStore: presentation.permissionsStore,
+            llmHandler: service.completeOnce,
+            onSendToAgent: (message) =>
+                forwardAppMessageToAgent(manager, message),
+            fsRevision: service.fsRevision,
+            agentService: presentation.appService,
+            embeddedInPanel: !presentation.fullScreen,
+            panelChrome: chrome,
+          );
     if (presentation.fullScreen) {
       return ColoredBox(
         key: const ValueKey('messengerAppPanel'),

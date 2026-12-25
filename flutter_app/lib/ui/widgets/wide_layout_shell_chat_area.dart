@@ -137,6 +137,8 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
       uploadPicker: widget.uploadPicker,
       asr: widget.asr,
       asrTranscriber: widget.asrTranscriber,
+      voiceLive: voiceLive,
+      onVoicePanelRequest: () => openVoiceChatPanelFor(active.id),
       audioControllerFactory: widget.audioControllerFactory,
       videoControllerFactory: widget.videoControllerFactory,
       projectIcon: Icons.folder_outlined,

@@ -18,6 +18,7 @@ import 'package:fa_ui/src/providers/voice_presets.dart';
 import 'package:fa_ui/src/stores/media_models_store.dart';
 import 'package:fa_ui/src/stores/provider_registry.dart';
 import 'package:fa_ui/src/stores/session_keys_store.dart';
+import 'package:fa_ui/src/stores/task_models_store.dart';
 import 'package:fa_ui/src/utils/page_presentation.dart';
 import 'package:fa_ui/src/strings/fa_ui_strings.dart';
 import 'package:fa_ui/src/widgets/fa_route_header.dart';
@@ -86,6 +87,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     this.addProviderPage,
     this.restrictToProviderId,
     this.skipSingleProviderStep = false,
+    this.initialThinkingLevel,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -146,6 +148,10 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
   /// keep their provider step unchanged.
   final bool skipSingleProviderStep;
 
+  /// Pre-selected thinking rung for the generic role/default-chat flow
+  /// (`minimal|low|medium|high`; null = off).
+  final String? initialThinkingLevel;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -188,6 +194,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
           registry: registry,
           initialModel: _initialModelFor(only.single),
           initialVoice: _initialVoiceFor(only.single),
+          initialThinkingLevel: _initialThinkingLevelFor(only.single),
           modelsFetcher: modelsFetcher,
         );
       }
@@ -196,8 +203,15 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
       appBar: faRouteAppBar(context: context, title: Text(title)),
       body: SafeArea(
         child: ListenableBuilder(
-          listenable: registry,
+          listenable: Listenable.merge([
+            registry,
+            if (TaskModelsScope.maybeOf(context) != null)
+              TaskModelsScope.maybeOf(context)!,
+          ]),
           builder: (context, _) {
+            final voiceRouter = slot == MediaSlot.transcription
+                ? TaskModelsScope.maybeOf(context)?.overrideFor(TaskRole.voice)
+                : null;
             return ListView(
               padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
@@ -235,6 +249,38 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
                                 useMainConnection: true,
                               ),
                             ),
+                    ),
+                  ),
+                if (slot == MediaSlot.transcription && voiceRouter != null)
+                  _providerTile(
+                    context,
+                    theme,
+                    label: 'Same as voice router model',
+                    subtitle:
+                        '${voiceRouter.modelId} · '
+                        '${providerHostOf(voiceRouter.baseUrl)}',
+                    leading: Icons.graphic_eq_rounded,
+                    checked:
+                        initial?.providerId == 'voice-router' &&
+                        initial?.modelId == voiceRouter.modelId &&
+                        initial?.baseUrl == voiceRouter.baseUrl,
+                    onTap: () => Navigator.of(context).pop(
+                      MediaSlotEditorResult.save(
+                        MediaSlotOverride(
+                          providerKind: voiceRouter.providerKind,
+                          baseUrl: voiceRouter.baseUrl,
+                          modelId: voiceRouter.modelId,
+                          apiKeyName: voiceRouter.apiKeyName,
+                          keyless: voiceRouter.keyless,
+                          providerId: 'voice-router',
+                          // Voice router models are chat-completion models:
+                          // transcribe through their audio chat wire, not
+                          // Whisper multipart.
+                          wire: TranscriptionWire.chatCompletionsAudio,
+                          voiceSpeed: initial?.voiceSpeed ?? 1.0,
+                          voiceLanguage: initial?.voiceLanguage,
+                        ),
+                      ),
                     ),
                   ),
                 // Issue #2085: a media slot can be marked UNSUPPORTED —
@@ -367,6 +413,20 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     };
   }
 
+  /// The thinking rung the model page prefills for [provider].
+  String? _initialThinkingLevelFor(Object provider) {
+    final initial = this.initial;
+    final baseUrl = switch (provider) {
+      ProviderPreset preset => preset.baseUrl ?? '',
+      CustomProvider custom => custom.baseUrl,
+      _ => '',
+    };
+    if (initial != null && initial.baseUrl == baseUrl) {
+      return initial.thinkingLevel;
+    }
+    return initialThinkingLevel;
+  }
+
   /// The voice the model page prefills for [provider]: the current
   /// override's voice when it points at this provider, otherwise null
   /// (a provider switch must not leak the old endpoint's voice).
@@ -378,6 +438,19 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
       _ => '',
     };
     if (initial != null && initial.baseUrl == baseUrl) return initial.voice;
+    return null;
+  }
+
+  /// The transport choice the model page prefills for [provider]: only
+  /// when the saved override points at the same provider.
+  bool? _initialStreamingFor(Object provider) {
+    final initial = this.initial;
+    final baseUrl = switch (provider) {
+      ProviderPreset preset => preset.baseUrl ?? '',
+      CustomProvider custom => custom.baseUrl,
+      _ => '',
+    };
+    if (initial != null && initial.baseUrl == baseUrl) return initial.streaming;
     return null;
   }
 
@@ -394,6 +467,8 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
         registry: registry,
         initialModel: _initialModelFor(provider),
         initialVoice: _initialVoiceFor(provider),
+        initialStreaming: _initialStreamingFor(provider),
+        initialThinkingLevel: _initialThinkingLevelFor(provider),
         modelsFetcher: modelsFetcher,
       ),
     );
@@ -460,6 +535,8 @@ class MediaSlotModelPage extends StatefulWidget {
     this.registry,
     this.initialModel = '',
     this.initialVoice,
+    this.initialStreaming,
+    this.initialThinkingLevel,
     this.apiKeyOverride,
     this.modelsFetcher,
     this.priceClient,
@@ -486,6 +563,13 @@ class MediaSlotModelPage extends StatefulWidget {
   /// the field only renders for the [MediaSlot.audioTts] slot.
   final String? initialVoice;
 
+  /// The explicit voice transport choice the page starts with
+  /// (`true` streaming, `false` HTTP, `null` auto).
+  final bool? initialStreaming;
+
+  /// Pre-selected thinking rung for generic role/default-chat pickers.
+  final String? initialThinkingLevel;
+
   /// The API key the `/models` fetch authorizes with INSTEAD of the stored
   /// one — the provider editor passes the freshly typed (unsaved) key so
   /// the picker works before the provider is saved. Null falls back to
@@ -507,6 +591,15 @@ class MediaSlotModelPage extends StatefulWidget {
 class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   late final TextEditingController _modelController;
   late final TextEditingController _voiceController;
+  String? _thinkingLevel;
+  bool? _streaming;
+  static const _thinkingLevels = <String?>[
+    null,
+    'minimal',
+    'low',
+    'medium',
+    'high',
+  ];
 
   /// The endpoint's `/models` ids feeding the model field's quick select.
   List<String> _endpointModels = const [];
@@ -517,6 +610,12 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   /// `/models` catalog and shown as the picker row subtitle. Empty when the
   /// endpoint reports no price metadata (most third-party endpoints).
   var _priceLabels = const <String, String>{};
+
+  /// Live voice enum fetched from `GET {base}/audio/speech/models` for the
+  /// current model (null until the fetch lands; no hardcoded voice list).
+  List<FaVoicePreset>? _remoteVoicePresets;
+  String? _remoteVoicePresetsKey;
+  Timer? _voiceFetchDebounce;
 
   /// Whether the list answered from the bundled offline catalog (the live
   /// fetch failed) — drives the picker's provenance note.
@@ -578,20 +677,82 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     _ => null,
   };
 
-  void _onModelChanged() => setState(() {});
+  String get _voiceKey =>
+      '$_baseUrl|${_modelController.text.trim().toLowerCase()}';
+
+  void _onModelChanged() {
+    setState(() {});
+    _scheduleVoicePresetsFetch();
+  }
 
   /// The voice presets matching the currently typed model id (empty → the
-  /// free-text voice field stays).
-  List<FaVoicePreset> get _voicePresets => faVoicePresetsFor(
-    baseUrl: _baseUrl.isEmpty ? null : _baseUrl,
-    modelId: _modelController.text,
-  );
+  /// free-text voice field stays). Known static presets win; AIIN models
+  /// use the endpoint's fetched enum.
+  List<FaVoicePreset> get _voicePresets {
+    final local = faVoicePresetsFor(
+      baseUrl: _baseUrl.isEmpty ? null : _baseUrl,
+      modelId: _modelController.text,
+    );
+    if (local.isNotEmpty) return local;
+    if (_remoteVoicePresetsKey == _voiceKey) {
+      return _remoteVoicePresets ?? const [];
+    }
+    return const [];
+  }
+
+  void _scheduleVoicePresetsFetch() {
+    final model = _modelController.text.trim();
+    if (!isAiinSpeechModelId(model)) return;
+    if (_remoteVoicePresetsKey == _voiceKey && _remoteVoicePresets != null) {
+      return;
+    }
+    _voiceFetchDebounce?.cancel();
+    _voiceFetchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) unawaited(_fetchVoicePresets());
+    });
+  }
+
+  Future<void> _fetchVoicePresets() async {
+    final base = _baseUrl.trim();
+    final model = _modelController.text.trim();
+    if (base.isEmpty || !isAiinSpeechModelId(model)) return;
+    final key = _voiceKey;
+    if (_remoteVoicePresetsKey == key && _remoteVoicePresets != null) return;
+    try {
+      final presets = await faFetchAiinVoicePresets(
+        baseUrl: base,
+        modelId: model,
+        client: widget.priceClient,
+      );
+      if (!mounted || key != _voiceKey) return;
+      setState(() {
+        _remoteVoicePresetsKey = key;
+        _remoteVoicePresets = presets;
+        // A legacy voice from another provider (e.g. OpenAI `alloy`) is
+        // not valid for this model: clear it instead of keeping a raw
+        // stale entry in the picker.
+        final current = _voiceController.text.trim();
+        final lower = current.toLowerCase();
+        if (presets.isNotEmpty &&
+            current.isNotEmpty &&
+            lower != 'ru' &&
+            lower != 'en' &&
+            !presets.any((preset) => preset.id.toLowerCase() == lower)) {
+          _voiceController.text = '';
+        }
+      });
+    } on Object {
+      // Best effort — the free-text voice field remains available.
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _modelController = TextEditingController(text: widget.initialModel);
     _voiceController = TextEditingController(text: widget.initialVoice);
+    _thinkingLevel = widget.initialThinkingLevel;
+    _streaming = widget.initialStreaming;
     // The TTS voice presets derive from the typed model id — rebuild on
     // every edit so the picker appears/disappears live.
     _modelController.addListener(_onModelChanged);
@@ -601,12 +762,14 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       if (mounted) {
         unawaited(_fetchEndpointModels());
         unawaited(_fetchPriceLabels());
+        unawaited(_fetchVoicePresets());
       }
     });
   }
 
   @override
   void dispose() {
+    _voiceFetchDebounce?.cancel();
     _modelController.dispose();
     _voiceController.dispose();
     super.dispose();
@@ -876,6 +1039,12 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
             ProviderPreset preset => preset.name,
             _ => null,
           },
+          thinkingLevel: widget.slot == null ? _thinkingLevel : null,
+          streaming:
+              widget.slot == MediaSlot.audioTts ||
+                  widget.slot == MediaSlot.transcription
+              ? _streaming
+              : null,
         ),
       ),
     );
@@ -918,6 +1087,29 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                 emptyReason: _endpointModelsEmptyReason,
                 priceLabels: _priceLabels,
               ),
+              if (widget.slot == null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Thinking',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final level in _thinkingLevels)
+                      ChoiceChip(
+                        label: Text(level ?? 'off'),
+                        selected: _thinkingLevel == level,
+                        onSelected: (_) =>
+                            setState(() => _thinkingLevel = level),
+                      ),
+                  ],
+                ),
+              ],
               if (widget.slot == MediaSlot.audioTts) ...[
                 const SizedBox(height: 16),
                 // Known models get the preset picker (with sample previews);
@@ -939,6 +1131,46 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                       hintText: strings.mediaModelsVoiceHint,
                     ),
                   ),
+              ],
+              if (widget.slot == MediaSlot.audioTts ||
+                  widget.slot == MediaSlot.transcription) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Voice transport',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Auto'),
+                      selected: _streaming == null,
+                      onSelected: (_) => setState(() => _streaming = null),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Streaming'),
+                      selected: _streaming == true,
+                      onSelected: (_) => setState(() => _streaming = true),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Non-streaming'),
+                      selected: _streaming == false,
+                      onSelected: (_) => setState(() => _streaming = false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Auto picks the AIIN WebSocket for AIIN speech/transcribe '
+                  'models; Streaming forces it; Non-streaming uses HTTP.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
               if (capabilities.isNotEmpty) ...[
                 const SizedBox(height: 16),

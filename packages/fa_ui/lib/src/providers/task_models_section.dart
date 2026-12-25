@@ -32,6 +32,7 @@ class TaskModelsSection extends StatelessWidget {
     this.mainModelId = '',
     this.registry,
     this.modelsFetcher,
+    this.roles = TaskRole.all,
   });
 
   /// Store override; falls back to the nearest [TaskModelsScope].
@@ -49,16 +50,21 @@ class TaskModelsSection extends StatelessWidget {
   /// `/models` fetch override (tests), forwarded to the model page.
   final ModelsEndpointFetcher? modelsFetcher;
 
+  /// Roles rendered as rows; defaults to every [TaskRole.all] entry.
+  final List<String> roles;
+
   /// The icon each role's row shows.
   static const roleIcons = <String, IconData>{
     TaskRole.smol: Icons.bolt_outlined,
     TaskRole.subagent: Icons.groups_outlined,
+    TaskRole.voice: Icons.graphic_eq_outlined,
   };
 
   /// Display labels for known roles (the rest fall back to the raw id).
   static const roleTitles = <String, String>{
     TaskRole.smol: 'Quick model', // l10n:ignore
     TaskRole.subagent: 'Subagents model', // l10n:ignore
+    TaskRole.voice: 'Voice router model', // l10n:ignore
   };
 
   @override
@@ -67,7 +73,7 @@ class TaskModelsSection extends StatelessWidget {
     return faStoreSection(
       store,
       (context, store) => [
-        for (final role in TaskRole.all) _buildRoleRow(context, store, role),
+        for (final role in roles) _buildRoleRow(context, store, role),
       ],
     );
   }
@@ -112,6 +118,7 @@ class TaskModelsSection extends StatelessWidget {
                 modelId: current.modelId,
                 apiKeyName: current.apiKeyName,
                 keyless: current.keyless,
+                thinkingLevel: current.thinkingLevel,
               ),
         mainBaseUrl: mainBaseUrl,
         registry: registry,
@@ -136,6 +143,7 @@ class TaskModelsSection extends StatelessWidget {
         // gh-2660: the shared picker result must not lose keyless
         // provenance on the way into the role store.
         keyless: override.keyless,
+        thinkingLevel: override.thinkingLevel,
       ),
     );
   }

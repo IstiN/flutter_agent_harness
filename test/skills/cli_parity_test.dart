@@ -116,6 +116,9 @@ const _nonSettingsCommands = <String, String>{
       'knobs live in the messaging: section, edited in the file)',
   '/key': 'OS secure store only — key values never live in config.yaml',
   '/queue': 'in-memory queued follow-ups (view/clear), nothing persisted',
+  '/voice':
+      'live voice2voice session over the active agent (in-memory, no '
+      'persisted setting)',
   '/power': 'read-only sleep-prevention level/held state',
   '/termios': 'read-only stty -a dump (issue #735 steering-freeze triage)',
   '/quota':

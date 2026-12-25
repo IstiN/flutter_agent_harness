@@ -34,6 +34,7 @@ final class AgentConfig {
     this.contextWindow = fallbackContextWindow,
     this.maxTokens = fallbackMaxTokens,
     this.supportsImages,
+    this.thinkingLevel,
   });
 
   /// Provider adapter kind: `openai-completions`, `anthropic`, `google`,
@@ -67,6 +68,10 @@ final class AgentConfig {
   /// passes the user's explicit checkbox value.
   final bool? supportsImages;
 
+  /// Optional thinking/reasoning rung (`minimal|low|medium|high`); null is
+  /// "off" (no reasoning request).
+  final String? thinkingLevel;
+
   /// A copy with a different model id — used when a persisted session
   /// records the model it was run with (CLI sessions carry it in their
   /// metadata): reopening the session must run THAT model, not the
@@ -80,6 +85,7 @@ final class AgentConfig {
     contextWindow: contextWindow,
     maxTokens: maxTokens,
     supportsImages: supportsImages,
+    thinkingLevel: thinkingLevel,
   );
 
   Model toModel() => Model(
@@ -88,6 +94,8 @@ final class AgentConfig {
     api: providerKind,
     provider: providerKind,
     baseUrl: baseUrl,
+    reasoning: thinkingLevel != null,
+    thinkingLevel: thinkingLevel,
     contextWindow: contextWindow,
     maxTokens: maxTokens,
     // CodeMie authenticates via cookies: the stored apiKey is the full
@@ -195,6 +203,7 @@ final class StoreBackedRolesMap
           // gh-2660: a deliberate keyless role ref serves the EMPTY
           // credential instead of probing a secret that does not exist.
           keyless: config.keyless,
+          thinkingLevel: config.thinkingLevel,
         ),
       ];
     }

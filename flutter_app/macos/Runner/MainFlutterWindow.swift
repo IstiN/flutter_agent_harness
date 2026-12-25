@@ -1,6 +1,7 @@
 import AVFoundation
 import Cocoa
 import Contacts
+import CoreAudio
 import EventKit
 import FlutterMacOS
 import UserNotifications
@@ -56,6 +57,7 @@ class MainFlutterWindow: NSWindow {
     registerNotifyChannel(messenger: messenger)
     registerVideoChannel(messenger: messenger)
     registerClipboardFilesChannel(messenger: messenger)
+    registerStreamAudioChannel(messenger: messenger)
 
     super.awakeFromNib()
 
@@ -999,8 +1001,8 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
   }
 }
 
-/// The `fah/mic` method channel: microphone capture to a temporary .m4a
-/// file (AVAudioRecorder, AAC 44.1 kHz mono, auto-stop at 120 s — no
+/// The `fah/mic` method channel: microphone capture to a temporary .wav
+/// file (AVAudioRecorder, PCM16 16 kHz mono, auto-stop at 120 s — no
 /// streaming). Methods: `isAvailable`, `requestAccess`, `startRecording`,
 /// and `stopRecording` → {path, durationMs, sampleRate}. Needs the
 /// `com.apple.security.device.audio-input` entitlement (sandbox) and the
@@ -1029,47 +1031,304 @@ private func registerMicChannel(messenger: FlutterBinaryMessenger) {
       result(micStartRecording())
     case "stopRecording":
       result(micStopRecording())
+    case "recordingLevel":
+      result(micRecordingLevel())
+    case "recordingPath":
+      result(micFileURL?.path ?? NSNull())
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 }
 
-private var micRecorder: AVAudioRecorder?
+private var micEngine: AVAudioEngine?
+private var micFileHandle: FileHandle?
+private var micFileURL: URL?
 private var micStartedAt: Date?
+private var micSampleCount = 0
+private var micLastLevel: Float = 0
+private var micResamplePos: Double = 0
+private var micInputFormat: AVAudioFormat?
+private var micTapInstalled = false
+private var micConfigObserver: NSObjectProtocol?
+private var micRebuilding = false
+private var micConfigWork: DispatchWorkItem?
+private var micRebuildWork: DispatchWorkItem?
+private var micInputDeviceID: AudioDeviceID = 0
 
-/// Longest single take in seconds — the recorder auto-stops there.
+private func micDefaultInputDeviceID() -> AudioDeviceID {
+  var deviceID = AudioDeviceID(0)
+  var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  let status = AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject),
+    &address,
+    0,
+    nil,
+    &size,
+    &deviceID
+  )
+  return status == noErr ? deviceID : 0
+}
+private let micWriteQueue = DispatchQueue(label: "fa.mic.aec.write")
+private let micTargetFormat = AVAudioFormat(
+  commonFormat: .pcmFormatInt16,
+  sampleRate: 16000,
+  channels: 1,
+  interleaved: true,
+)!
+
+/// Longest single take in seconds — the engine auto-stops there.
 private let micMaxRecordSeconds: TimeInterval = 120
+private var micAutoStopWork: DispatchWorkItem?
+
+private func micWavHeader(dataBytes: UInt32) -> Data {
+  var header = Data()
+  func appendLE<T: FixedWidthInteger>(_ value: T) {
+    var v = value.littleEndian
+    withUnsafeBytes(of: &v) { header.append(contentsOf: $0) }
+  }
+  header.append(contentsOf: Array("RIFF".utf8))
+  appendLE(UInt32(36 + dataBytes))
+  header.append(contentsOf: Array("WAVEfmt ".utf8))
+  appendLE(UInt32(16))
+  appendLE(UInt16(1))
+  appendLE(UInt16(1))
+  appendLE(UInt32(16000))
+  appendLE(UInt32(32000))
+  appendLE(UInt16(2))
+  appendLE(UInt16(16))
+  header.append(contentsOf: Array("data".utf8))
+  appendLE(dataBytes)
+  return header
+}
+
+/// Creates an AVAudioEngine wired for acoustic echo cancellation (channel 0
+/// is the mic; the remaining channels carry Apple's far-end reference).
+private func micCreateEngine() -> (AVAudioEngine, AVAudioFormat)? {
+  let created = AVAudioEngine()
+  let input = created.inputNode
+  // Validate the hardware format BEFORE enabling voice processing: during an
+  // audio-route transition (AirPods plug-in) the input node can report an
+  // invalid format, and -[AVAudioIONode setVoiceProcessingEnabled:error:]
+  // raises an ObjC NSException (SIGABRT) instead of returning an error.
+  let rawIn = input.inputFormat(forBus: 0)
+  let rawOut = input.outputFormat(forBus: 0)
+  let rawUsable =
+    rawIn.sampleRate > 0 && rawIn.channelCount > 0 &&
+    rawOut.sampleRate > 0 && rawOut.channelCount > 0
+  if !rawUsable {
+    NSLog(
+      "fa.mic input format not ready yet (in=\(rawIn.sampleRate)Hz/\(rawIn.channelCount)ch "
+        + "out=\(rawOut.sampleRate)Hz/\(rawOut.channelCount)ch)"
+    )
+    return nil
+  }
+  // AVFAudio can still raise NSException here on some route transitions
+  // (Bluetooth/AirPods voice-processing IO creation). Catch it in ObjC so
+  // the app falls back to a plain input graph instead of aborting.
+  var vpError: NSString?
+  let vpEnabled = FACatchException({
+    do {
+      try input.setVoiceProcessingEnabled(true)
+      if #available(macOS 14.0, *) {
+        input.voiceProcessingOtherAudioDuckingConfiguration =
+          AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+            enableAdvancedDucking: false,
+            duckingLevel: .min
+          )
+      }
+    } catch {
+      NSLog("fa.mic voice processing unavailable: \(error)")
+    }
+  }, &vpError)
+  if !vpEnabled {
+    NSLog(
+      "fa.mic voice processing exception: "
+        + (vpError.map { String(describing: $0) } ?? "unknown")
+    )
+  }
+  let fmt = input.outputFormat(forBus: 0)
+  guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return nil }
+  created.prepare()
+  return (created, fmt)
+}
+
+private func micInstallTap(_ engine: AVAudioEngine, _ fmt: AVAudioFormat) {
+  if micTapInstalled {
+    engine.inputNode.removeTap(onBus: 0)
+  }
+  engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: fmt) {
+    buffer, _ in
+    micConsumeInput(buffer, sampleRate: fmt.sampleRate)
+  }
+  micTapInstalled = true
+}
+
+private func micRemoveConfigObserver() {
+  if let observer = micConfigObserver {
+    NotificationCenter.default.removeObserver(observer)
+    micConfigObserver = nil
+  }
+}
+
+private func micAddConfigObserver(_ engine: AVAudioEngine) {
+  micRemoveConfigObserver()
+  micConfigObserver = NotificationCenter.default.addObserver(
+    forName: .AVAudioEngineConfigurationChange,
+    object: engine,
+    queue: .main
+  ) { _ in
+    // AirPods/route switches fire a burst of config-change notifications;
+    // debounce the rebuild so the graph is not torn down mid-transition.
+    micConfigWork?.cancel()
+    let work = DispatchWorkItem { micHandleConfigurationChange() }
+    micConfigWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+  }
+}
+
+/// macOS fires AVAudioEngineConfigurationChange when the default input
+/// device changes (e.g. switching to headphones) or the hardware format
+/// changes. The old engine/tap keeps "running" but delivers silence, so
+/// rebuild the graph with the new input format and keep recording into the
+/// same take file.
+private func micHandleConfigurationChange() {
+  guard micFileURL != nil, !micRebuilding else { return }
+  // Enabling voice processing / starting the engine can itself post
+  // AVAudioEngineConfigurationChange for the freshly created graph. If the
+  // input device and format are unchanged and the engine is running, that
+  // is a self-triggered notification: rebuilding here would loop forever
+  // (tearing the tap down every ~0.3 s and recording only silence).
+  let currentDevice = micDefaultInputDeviceID()
+  if let engine = micEngine,
+    engine.isRunning,
+    currentDevice == micInputDeviceID,
+    let fmt = micInputFormat
+  {
+    let current = engine.inputNode.outputFormat(forBus: 0)
+    if abs(current.sampleRate - fmt.sampleRate) < 0.5,
+      current.channelCount == fmt.channelCount
+    {
+      return
+    }
+  }
+  micRebuilding = true
+  defer { micRebuilding = false }
+  NSLog("fa.mic config change — rebuilding engine")
+  micCleanupEngine(removeTap: micTapInstalled)
+  guard let (engine, fmt) = micCreateEngine() else {
+    NSLog("fa.mic rebuild failed: invalid microphone format; retrying")
+    // AirPods may still be switching the route: retry until the input
+    // format is usable (or the take ends).
+    micRebuildWork?.cancel()
+    let retry = DispatchWorkItem {
+      guard micFileURL != nil else { return }
+      micHandleConfigurationChange()
+    }
+    micRebuildWork = retry
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: retry)
+    return
+  }
+  micEngine = engine
+  micInputFormat = fmt
+  micInputDeviceID = micDefaultInputDeviceID()
+  micResamplePos = 0
+  micLastLevel = 0
+  micInstallTap(engine, fmt)
+  micAddConfigObserver(engine)
+  do {
+    try engine.start()
+  } catch {
+    NSLog("fa.mic rebuild start failed: \(error)")
+    return
+  }
+  NSLog(
+    "fa.mic rebuilt fmt=\(fmt.channelCount)ch@\(Int(fmt.sampleRate)) "
+      + "running=\(engine.isRunning) device=\(micInputDeviceID)"
+  )
+}
 
 private func micStartRecording() -> Any {
-  guard micRecorder == nil else {
+  guard micFileURL == nil else {
     return FlutterError(
       code: "busy",
       message: "a recording is already in progress",
       details: nil,
     )
   }
+  micRebuildWork?.cancel()
+  micRebuildWork = nil
   let url = FileManager.default.temporaryDirectory
-    .appendingPathComponent("fah-mic-\(UUID().uuidString).m4a")
-  let settings: [String: Any] = [
-    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-    AVSampleRateKey: 44100,
-    AVNumberOfChannelsKey: 1,
-    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-  ]
+    .appendingPathComponent("fah-mic-\(UUID().uuidString).wav")
   do {
-    let recorder = try AVAudioRecorder(url: url, settings: settings)
-    guard recorder.record(forDuration: micMaxRecordSeconds) else {
-      return FlutterError(
-        code: "record_failed",
-        message: "the microphone could not start (permission denied?)",
-        details: nil,
-      )
+    FileManager.default.createFile(atPath: url.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: url)
+    handle.write(micWavHeader(dataBytes: 0))
+    let engine: AVAudioEngine
+    let tapFormat: AVAudioFormat
+    let deviceID = micDefaultInputDeviceID()
+    var reuse = false
+    if let existing = micEngine, let existingFormat = micInputFormat {
+      let current = existing.inputNode.outputFormat(forBus: 0)
+      reuse =
+        deviceID == micInputDeviceID &&
+        current.sampleRate > 0 &&
+        current.sampleRate == existingFormat.sampleRate &&
+        current.channelCount == existingFormat.channelCount
     }
-    micRecorder = recorder
+    if reuse, let existing = micEngine, let existingFormat = micInputFormat {
+      engine = existing
+      tapFormat = existingFormat
+    } else {
+      micCleanupEngine(removeTap: micTapInstalled)
+      guard let (created, fmt) = micCreateEngine() else {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: url)
+        return FlutterError(
+          code: "record_failed",
+          message: "invalid microphone audio format",
+          details: nil,
+        )
+      }
+      micEngine = created
+      micInputFormat = fmt
+      micInputDeviceID = deviceID
+      engine = created
+      tapFormat = fmt
+    }
+    // Voice processing changes the input format to a multichannel format
+    // (mic on channel 0 + echo-reference metadata channels); the tap reads
+    // channel 0 directly and resamples it to 16 kHz mono.
+    micFileHandle = handle
+    micFileURL = url
     micStartedAt = Date()
+    micSampleCount = 0
+    micLastLevel = 0
+    micResamplePos = 0
+    micInstallTap(engine, tapFormat)
+    micAddConfigObserver(engine)
+    if !engine.isRunning {
+      try engine.start()
+    }
+    NSLog(
+      "fa.mic start fmt=\(tapFormat.channelCount)ch@\(Int(tapFormat.sampleRate)) "
+        + "running=\(engine.isRunning) reuse=\(reuse) device=\(deviceID)"
+    )
+    let work = DispatchWorkItem { _ = micStopRecording() }
+    micAutoStopWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + micMaxRecordSeconds, execute: work)
     return true
   } catch {
+    micCleanupEngine(removeTap: micTapInstalled)
+    try? micFileHandle?.close()
+    micFileHandle = nil
+    micFileURL = nil
+    try? FileManager.default.removeItem(at: url)
     return FlutterError(
       code: "record_failed",
       message: error.localizedDescription,
@@ -1078,22 +1337,96 @@ private func micStartRecording() -> Any {
   }
 }
 
+private func micCleanupEngine(removeTap: Bool) {
+  micRemoveConfigObserver()
+  if let engine = micEngine {
+    if removeTap && micTapInstalled {
+      engine.inputNode.removeTap(onBus: 0)
+    }
+    engine.stop()
+  }
+  micTapInstalled = false
+}
+
+private func micConsumeInput(
+  _ buffer: AVAudioPCMBuffer,
+  sampleRate: Double
+) {
+  let frames = Int(buffer.frameLength)
+  guard frames > 0 else { return }
+  let floats = buffer.floatChannelData?[0]
+  let ints = buffer.int16ChannelData?[0]
+  guard floats != nil || ints != nil else { return }
+  func sampleAt(_ index: Int) -> Float {
+    let i = max(0, min(frames - 1, index))
+    if let f = floats {
+      return f[i]
+    }
+    return Float(ints![i]) / 32768.0
+  }
+  let step = sampleRate / micTargetFormat.sampleRate
+  var pos = micResamplePos
+  var out = [Int16]()
+  out.reserveCapacity(Int(Double(frames) / max(1, step)) + 2)
+  while pos < Double(frames) {
+    let idx = Int(pos)
+    let frac = Float(pos - Double(idx))
+    let a = sampleAt(idx)
+    let b = sampleAt(idx + 1)
+    let value = max(-1.0, min(1.0, a + (b - a) * frac))
+    out.append(Int16(value * 32767.0))
+    pos += step
+  }
+  micResamplePos = pos - Double(frames)
+  guard !out.isEmpty else { return }
+  let data = out.withUnsafeBufferPointer { Data(buffer: $0) }
+  var sum = 0.0
+  for sample in out {
+    let v = Double(sample) / 32768.0
+    sum += v * v
+  }
+  let rms = Float(min(1.0, sqrt(sum / Double(out.count)) * 4.0))
+  micWriteQueue.async {
+    guard let handle = micFileHandle else { return }
+    handle.write(data)
+    micSampleCount += out.count
+    micLastLevel = rms
+  }
+}
+
+private func micRecordingLevel() -> Any {
+  guard micFileURL != nil else { return NSNull() }
+  return micLastLevel
+}
+
 private func micStopRecording() -> Any {
-  guard let recorder = micRecorder else {
+  micAutoStopWork?.cancel()
+  micAutoStopWork = nil
+  guard let engine = micEngine, let url = micFileURL else {
     return FlutterError(
       code: "not_recording",
       message: "no recording is in progress",
       details: nil,
     )
   }
-  recorder.stop()
+  _ = engine
+  micCleanupEngine(removeTap: true)
   let durationMs = Int(((micStartedAt.map { Date().timeIntervalSince($0) }) ?? 0) * 1000)
-  micRecorder = nil
   micStartedAt = nil
+  micWriteQueue.sync {
+    let dataBytes = UInt32(max(0, micSampleCount) * 2)
+    if let handle = micFileHandle {
+      try? handle.seek(toOffset: 0)
+      try? handle.write(contentsOf: micWavHeader(dataBytes: dataBytes))
+      try? handle.close()
+    }
+    micFileHandle = nil
+  }
+  micFileURL = nil
   return [
-    "path": recorder.url.path,
+    "path": url.path,
     "durationMs": durationMs,
-    "sampleRate": 44100,
+    "sampleRate": 16000,
   ]
 }
 
@@ -1336,5 +1669,343 @@ private enum FaClipboardFilesReader {
       "name": url.lastPathComponent,
       "bytes": data,
     ]
+  }
+}
+
+
+// ── Streaming PCM player (`fah/stream_audio`) ─────────────────────────────
+// One AVAudioEngine graph per utterance: PCM16 LE 24 kHz mono frames are
+// scheduled on an AVAudioPlayerNode and play back-to-back; `drain` resolves
+// when every scheduled buffer finished; `AVAudioUnitTimePitch` applies the
+// live speed slider without restarting playback (pitch-preserving).
+private final class StreamAudioEnginePlayer {
+  private var engine: AVAudioEngine?
+  private var player: AVAudioPlayerNode?
+  private var varispeed: AVAudioUnitTimePitch?
+  private var format: AVAudioFormat?
+  private var pending = 0
+  private var generation = 0
+  private var paused = false
+  private var volume: Float = 1.0
+  private var drainResults: [FlutterResult] = []
+  private var pendingPcm = Data()
+  private var configObserver: NSObjectProtocol?
+  private let minBufferBytes = 24 * 1024
+
+  func start(sampleRate: Double, channels: AVAudioChannelCount, speed: Double) throws {
+    stop()
+    generation += 1
+    guard let format = AVAudioFormat(
+      commonFormat: .pcmFormatFloat32,
+      sampleRate: sampleRate,
+      channels: channels,
+      interleaved: false,
+    ) else {
+      throw NSError(domain: "fah/stream_audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "invalid PCM format"])
+    }
+    #if os(iOS)
+    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    try? AVAudioSession.sharedInstance().setActive(true)
+    #endif
+    let engine = AVAudioEngine()
+    let player = AVAudioPlayerNode()
+    let varispeed = AVAudioUnitTimePitch()
+    engine.attach(player)
+    engine.attach(varispeed)
+    engine.connect(player, to: varispeed, format: format)
+    engine.connect(varispeed, to: engine.mainMixerNode, format: format)
+    varispeed.rate = Float(max(0.5, min(2.0, speed)))
+    player.volume = volume
+    engine.prepare()
+    try engine.start()
+    player.play()
+    self.engine = engine
+    self.player = player
+    self.varispeed = varispeed
+    self.format = format
+    self.pending = 0
+    self.paused = false
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    // Output-route changes (AirPods plug-in/out) stop the AVAudioEngine
+    // silently; rebuild the graph and keep playing the next chunks.
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: engine,
+      queue: .main
+    ) { [weak self] _ in
+      self?.handleConfigurationChange()
+    }
+  }
+
+  private func handleConfigurationChange() {
+    guard let fmt = format, engine != nil, player != nil else { return }
+    let speed = Double(varispeed?.rate ?? 1.0)
+    NSLog(
+      "fa.stream_audio config change — rebuilding graph "
+        + "(fmt=\(fmt.channelCount)ch@\(Int(fmt.sampleRate)) speed=\(speed))"
+    )
+    // Keep pendingPcm (not yet scheduled); already scheduled frames are
+    // dropped when the old engine stops. Any waiting drain completes so the
+    // Dart turn can finish and the next utterance uses the new route.
+    do {
+      try start(
+        sampleRate: fmt.sampleRate,
+        channels: fmt.channelCount,
+        speed: speed
+      )
+    } catch {
+      NSLog("fa.stream_audio rebuild failed: \(error)")
+    }
+  }
+
+  func push(_ data: Data) {
+    guard player != nil, format != nil else { return }
+    pendingPcm.append(data)
+    // Coalesce the ~8 KB frames from the TTS websocket into ~0.5 s buffers
+    // before scheduling: scheduling hundreds of tiny buffers on
+    // AVAudioPlayerNode (and dispatching a completion per buffer) sounded
+    // choppy. The first Dart jitter batch is already 24 KB, so the first
+    // scheduled buffer still fires immediately.
+    while pendingPcm.count >= minBufferBytes {
+      let chunk = Data(pendingPcm.prefix(minBufferBytes))
+      pendingPcm.removeFirst(minBufferBytes)
+      scheduleChunk(chunk)
+    }
+  }
+
+  private func scheduleChunk(_ data: Data) {
+    guard let player = player, let format = format else { return }
+    let frameCount = data.count / 2
+    guard frameCount > 0,
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format,
+        frameCapacity: AVAudioFrameCount(frameCount),
+      )
+    else { return }
+    buffer.frameLength = AVAudioFrameCount(frameCount)
+    data.withUnsafeBytes { raw in
+      guard let src = raw.bindMemory(to: Int16.self).baseAddress else { return }
+      guard let dst = buffer.floatChannelData?[0] else { return }
+      for i in 0..<frameCount {
+        dst[i] = Float(Int16(littleEndian: src[i])) / 32768.0
+      }
+    }
+    pending += 1
+    let gen = generation
+    player.scheduleBuffer(buffer) { [weak self] in
+      DispatchQueue.main.async {
+        guard let self = self, self.generation == gen else { return }
+        if self.pending > 0 { self.pending -= 1 }
+        self.flushDrains()
+      }
+    }
+    // Always kick playback: after a buffer underrun AVAudioPlayerNode can
+    // report isPlaying == true while it has nothing scheduled/rendering, so
+    // an `if !isPlaying` guard left later chunks silently queued and their
+    // completion handlers never fired (voice stuck in speaking until stop).
+    if let engine = self.engine, !engine.isRunning { try? engine.start() }
+    // Always kick playback on every scheduled buffer: after an underrun the
+    // player can report isPlaying == true while silently rendering nothing,
+    // so the old pending<=1 guard could leave later chunks muted forever.
+    if !paused { player.play() }
+  }
+
+  private func flushPendingPcm() {
+    if pendingPcm.isEmpty { return }
+    let remainder = Data(pendingPcm)
+    pendingPcm.removeAll(keepingCapacity: true)
+    scheduleChunk(remainder)
+  }
+
+  func drain(_ result: @escaping FlutterResult) {
+    flushPendingPcm()
+    if pending == 0 || player == nil {
+      result(nil)
+      return
+    }
+    drainResults.append(result)
+  }
+
+  private func flushDrains() {
+    guard pending == 0 else { return }
+    let results = drainResults
+    drainResults.removeAll()
+    for result in results { result(nil) }
+  }
+
+  func setSpeed(_ speed: Double) {
+    varispeed?.rate = Float(max(0.5, min(2.0, speed)))
+  }
+
+  func setVolume(_ value: Double) {
+    volume = Float(max(0.0, min(1.0, value)))
+    player?.volume = volume
+  }
+
+  func pause() {
+    paused = true
+    player?.pause()
+  }
+
+  func resume() {
+    paused = false
+    if let engine = self.engine, !engine.isRunning { try? engine.start() }
+    player?.play()
+  }
+
+  func stop() {
+    paused = false
+    generation += 1
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+      configObserver = nil
+    }
+    pendingPcm.removeAll(keepingCapacity: true)
+    pending = 0
+    player?.stop()
+    engine?.stop()
+    engine = nil
+    player = nil
+    varispeed = nil
+    format = nil
+    let results = drainResults
+    drainResults.removeAll()
+    for result in results { result(nil) }
+  }
+}
+
+/// Owns one independent [StreamAudioEnginePlayer] per `streamId`. Live voice
+/// agents each push their own stream, so their TTS graphs run in parallel
+/// (mixed by the OS/audio engine) instead of interleaving frames into a
+/// single sequential queue. `stop` without a streamId tears down all streams
+/// for older Dart callers.
+private final class StreamAudioHub {
+  private var players: [String: StreamAudioEnginePlayer] = [:]
+
+  private func player(_ streamId: String) -> StreamAudioEnginePlayer {
+    if let existing = players[streamId] { return existing }
+    let created = StreamAudioEnginePlayer()
+    players[streamId] = created
+    return created
+  }
+
+  func start(
+    streamId: String,
+    sampleRate: Double,
+    channels: AVAudioChannelCount,
+    speed: Double
+  ) throws {
+    try player(streamId).start(sampleRate: sampleRate, channels: channels, speed: speed)
+  }
+
+  func push(streamId: String, data: Data) {
+    players[streamId]?.push(data)
+  }
+
+  func drain(streamId: String, _ result: @escaping FlutterResult) {
+    if let existing = players[streamId] {
+      existing.drain(result)
+    } else {
+      result(nil)
+    }
+  }
+
+  func setSpeed(streamId: String, speed: Double) {
+    players[streamId]?.setSpeed(speed)
+  }
+
+  func setVolume(streamId: String, volume: Double) {
+    players[streamId]?.setVolume(volume)
+  }
+
+  func pause(streamId: String) {
+    players[streamId]?.pause()
+  }
+
+  func resume(streamId: String) {
+    players[streamId]?.resume()
+  }
+
+  func stop(streamId: String?) {
+    guard let streamId else {
+      for player in players.values { player.stop() }
+      players.removeAll()
+      return
+    }
+    players.removeValue(forKey: streamId)?.stop()
+  }
+}
+
+private func registerStreamAudioChannel(messenger: FlutterBinaryMessenger) {
+  let audio = StreamAudioHub()
+  let channel = FlutterMethodChannel(
+    name: "fah/stream_audio",
+    binaryMessenger: messenger,
+  )
+  channel.setMethodCallHandler { call, result in
+    switch call.method {
+    case "start":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      let sampleRate = (args["sampleRate"] as? NSNumber)?.doubleValue ?? 24000
+      let channels = AVAudioChannelCount((args["channels"] as? NSNumber)?.intValue ?? 1)
+      let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+      do {
+        try audio.start(streamId: streamId, sampleRate: sampleRate, channels: channels, speed: speed)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "start_failed", message: "\(error)", details: nil))
+      }
+    case "push":
+      if let map = call.arguments as? [String: Any],
+        let typed = map["pcm"] as? FlutterStandardTypedData
+      {
+        let streamId = map["streamId"] as? String ?? "default"
+        audio.push(streamId: streamId, data: typed.data)
+        result(nil)
+        return
+      }
+      // Legacy raw-bytes payload.
+      guard let typed = call.arguments as? FlutterStandardTypedData else {
+        result(FlutterError(code: "bad_args", message: "push expects pcm bytes", details: nil))
+        return
+      }
+      audio.push(streamId: "default", data: typed.data)
+      result(nil)
+    case "drain":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.drain(streamId: streamId, result)
+    case "setVolume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      let volume = (args["volume"] as? NSNumber)?.doubleValue ?? 1.0
+      audio.setVolume(streamId: streamId, volume: volume)
+      result(nil)
+    case "setSpeed":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+      audio.setSpeed(streamId: streamId, speed: speed)
+      result(nil)
+    case "pause":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.pause(streamId: streamId)
+      result(nil)
+    case "resume":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let streamId = args["streamId"] as? String ?? "default"
+      audio.resume(streamId: streamId)
+      result(nil)
+    case "stop":
+      let args = call.arguments as? [String: Any] ?? [:]
+      audio.stop(streamId: args["streamId"] as? String)
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 }

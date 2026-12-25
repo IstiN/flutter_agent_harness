@@ -73,6 +73,7 @@ class DefaultChatModelSection extends StatelessWidget {
     this.onDeviceProviders = const [],
     this.providerKindLabels = const {},
     this.addProviderPage,
+    this.initialThinkingLevel,
   });
 
   /// The active connection, displayed and listened to.
@@ -102,6 +103,9 @@ class DefaultChatModelSection extends StatelessWidget {
   /// `AddProviderPresetPickerPage` from its registry via
   /// `pushAddProviderFlow` (issue #975).
   final WidgetBuilder? addProviderPage;
+
+  /// Current thinking rung of the main model (pre-selects the picker).
+  final String? initialThinkingLevel;
 
   String _activeProviderLabel(BuildContext context) {
     final kindLabel = providerKindLabels[connection.providerKind];
@@ -146,6 +150,7 @@ class DefaultChatModelSection extends StatelessWidget {
                     allowMainConnection: false,
                     onDeviceRoutes: onDeviceProviders,
                     addProviderPage: addProviderPage,
+                    initialThinkingLevel: initialThinkingLevel,
                   ),
                   allowDuoDialog: true,
                 );
@@ -168,6 +173,7 @@ class DefaultChatModelSection extends StatelessWidget {
                       baseUrl: override.baseUrl,
                       apiKey: _resolveKeyByName(registry, override.apiKeyName),
                       providerId: override.providerId,
+                      thinkingLevel: override.thinkingLevel,
                     ),
                   );
                 } catch (error) {

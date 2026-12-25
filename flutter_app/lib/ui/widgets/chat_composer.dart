@@ -44,6 +44,8 @@ class ChatComposer extends StatelessWidget {
     this.onSubmit,
     this.onOpenAsrSettings,
     this.onFocusChanged,
+    this.onVoiceChat,
+    this.voiceChatActive = false,
     this.autofocus = true,
   });
 
@@ -110,6 +112,12 @@ class ChatComposer extends StatelessWidget {
   /// opens its panel on focus).
   final ValueChanged<bool>? onFocusChanged;
 
+  /// Starts/stops the live voice chat from the composer's waveform button.
+  final VoidCallback? onVoiceChat;
+
+  /// Whether the live voice chat is currently active.
+  final bool voiceChatActive;
+
   /// Whether the field grabs focus on mount/session switch. The always-
   /// visible launcher bar passes false so the keyboard stays down until
   /// the user actually taps the field.
@@ -161,6 +169,8 @@ class ChatComposer extends StatelessWidget {
         return openAsrTranscriptionSettings(context, service: service);
       },
       onFocusChanged: onFocusChanged,
+      onVoiceChat: onVoiceChat,
+      voiceChatActive: voiceChatActive,
       autofocus: autofocus,
     );
   }

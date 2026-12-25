@@ -44,6 +44,14 @@ dependencies:
   fa_llm:
     path: ../packages/fa_llm
 
+  # Pure-Dart voice2voice core/adapters (issue #2813).
+  fa_voice:
+    path: ../packages/fa_voice
+
+  # Streaming PCM player for the live voice path (fah/stream_audio channel).
+  fa_stream_audio:
+    path: ../packages/fa_stream_audio
+
   # The DAP/1 hub client (hosted): powers the settings DAP-hub section —
   # the machine-shared `~/.dap` config, identity, and the connection probe.
   # IO-bound (dart:io WebSocket + files); web gets the honest stub.
@@ -218,6 +226,9 @@ dependencies:
   firebase_crashlytics: 5.2.6
   # WS channel abstraction for the fa_network realtime socket.
   stream_channel: ^2.1.0
+  # Latest maintained ONNX Runtime FFI plugin (native 1.23.x): the old
+  # onnxruntime 1.4.1 package pulled dead onnxruntime-objc 1.15.1 iOS binaries.
+  onnxruntime_v2: ^1.23.2+2
 
 dev_dependencies:
   # Settled-memory probe (flutter_app/test/memory_probe.dart, issue #1850):
@@ -262,6 +273,10 @@ dependency_overrides:
   flutter_agent_memory: ^0.3.1
   fa_llm:
     path: ../packages/fa_llm
+
+  # Pure-Dart voice2voice core/adapters (issue #2813).
+  fa_voice:
+    path: ../packages/fa_voice
   # Same as the root pubspec_overrides.yaml: the vendored patched fork is
   # the renderer the real CLI runs; cli_visual tests compile its sources.
   # (composer fa_tui needs LineEditor, which the hosted 2.x predates.)
@@ -360,6 +375,7 @@ flutter:
     - assets/wasm/LICENSE.lua
     - assets/wasm/ATTRIBUTION.md
     - assets/fonts/
+    - assets/models/silero_vad.onnx
 
   fonts:
     # Fa 2.0 styleguide presets plus the direction-specific families.

@@ -1376,4 +1376,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.filter, ChatListFilter.all);
   });
+  testWidgets(
+    'duplicate session ids collapse and adding a session keeps the list stable',
+    (tester) async {
+      final controller = await makeController([
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 1)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 2)),
+        entry('other', lastActivity: DateTime.utc(2026, 1, 3)),
+      ]);
+      await pumpPanel(tester, controller);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:dup')),
+        findsOneWidget,
+      );
+
+      await controller.replaceLocalEntries([
+        entry('new', lastActivity: DateTime.utc(2026, 1, 5)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 2)),
+        entry('dup', lastActivity: DateTime.utc(2026, 1, 1)),
+        entry('other', lastActivity: DateTime.utc(2026, 1, 3)),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:dup')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:new')),
+        findsOneWidget,
+      );
+    },
+  );
+  testWidgets(
+    'prepending a fresh session reorders many rows without tripping the sliver',
+    (tester) async {
+      final now = DateTime.utc(2026, 1, 2);
+      final rows = [
+        for (var i = 0; i < 60; i++)
+          entry('s$i', lastActivity: now.subtract(Duration(minutes: i))),
+      ];
+      final controller = await makeController(rows);
+      await pumpPanel(tester, controller);
+      expect(tester.takeException(), isNull);
+
+      await controller.replaceLocalEntries([
+        entry('brand-new', lastActivity: now.add(const Duration(minutes: 1))),
+        for (var i = 0; i < 60; i++)
+          entry('s$i', lastActivity: now.subtract(Duration(minutes: i))),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const ValueKey('chatRowState-local:brand-new')),
+        findsOneWidget,
+      );
+    },
+  );
 }

@@ -62,7 +62,7 @@ AgentTool micRecordTool(
     description:
         "Record audio from the user's microphone. Starts recording, waits "
         '`seconds` (default 10, max $asrMaxRecordSeconds), stops, and saves '
-        'the take as an audio file inside the sandbox (native .m4a or the '
+        'the take as an audio file inside the sandbox (native .wav or the '
         'browser recorder container). Returns the sandbox '
         'path and duration — transcribe it with transcribe_audio. Confirm '
         'with the user before recording.',

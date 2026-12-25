@@ -107,9 +107,17 @@ List<AgentTool> subagentMonitoringTools({
     if (jobs != null) _taskCancelTool(jobs, manager, executor),
     _replyTool(manager, currentSubagentId, capture),
     _agentMessageTool(manager, currentSubagentId, capture),
-    _agentDirectoryTool(manager),
+    _agentDirectoryTool(manager, currentSubagentId),
   ];
 }
+
+/// The `agent_directory` tool for a host/child surface that needs discovery
+/// without the task-management surface (e.g. the live voice subagent):
+/// [currentSubagentId] overrides which mailbox is marked as "you".
+AgentTool agentDirectoryTool(
+  SubagentManager manager, {
+  CurrentSubagentIdProvider? currentSubagentId,
+}) => _agentDirectoryTool(manager, currentSubagentId);
 
 /// `task_cancel` — abort a running background subagent job.
 ///
@@ -256,7 +264,10 @@ Future<String> cancelSubagentWithoutJob({
 /// mail, registered subagents, and this agent's own address (marked).
 /// Long-dead mailboxes from finished sessions are hidden by default and
 /// visible with `all: true`.
-AgentTool _agentDirectoryTool(SubagentManager manager) {
+AgentTool _agentDirectoryTool(
+  SubagentManager manager, [
+  CurrentSubagentIdProvider? currentSubagentId,
+]) {
   return AgentTool(
     name: 'agent_directory',
     description:
@@ -293,7 +304,11 @@ AgentTool _agentDirectoryTool(SubagentManager manager) {
     execute: (args, cancelToken, onUpdate) async {
       final includeStale = args['all'] == true;
       return ToolExecutionResult.text(
-        await _renderAgentDirectory(manager, includeStale),
+        await _renderAgentDirectory(
+          manager,
+          includeStale,
+          selfId: currentSubagentId?.call(),
+        ),
       );
     },
   );
@@ -305,10 +320,11 @@ AgentTool _agentDirectoryTool(SubagentManager manager) {
 /// footer. [includeStale] lifts the hiding of long-dead mailboxes.
 Future<String> _renderAgentDirectory(
   SubagentManager manager,
-  bool includeStale,
-) async {
+  bool includeStale, {
+  String? selfId,
+}) async {
   final fabric = manager.messaging;
-  final self = manager.mailboxOf(manager.selfId);
+  final self = manager.mailboxOf(selfId ?? manager.selfId);
   final entries = await fabric?.directory() ?? const <MailboxEntry>[];
   final buffer = StringBuffer('agent mailboxes (you are "$self"):');
   var stale = 0;
@@ -330,7 +346,12 @@ Future<String> _renderAgentDirectory(
   }
   // Registered children get mailboxes on first mail — list them
   // explicitly so they are addressable before that.
-  _writeDirectoryChildren(manager, buffer, entries.map((e) => e.id).toSet());
+  _writeDirectoryChildren(
+    manager,
+    buffer,
+    entries.map((e) => e.id).toSet(),
+    selfId: selfId,
+  );
   _writeDirectoryNetworkPeers(manager, buffer);
   if (stale > 0) {
     buffer
@@ -362,13 +383,15 @@ void _writeDirectoryNetworkPeers(SubagentManager manager, StringBuffer buffer) {
 void _writeDirectoryChildren(
   SubagentManager manager,
   StringBuffer buffer,
-  Set<String> knownIds,
-) {
+  Set<String> knownIds, {
+  String? selfId,
+}) {
   final supersededIds = {
     for (final h in manager.handles)
       if (h.supersedes != null) h.supersedes!,
   };
   for (final handle in manager.handles) {
+    if (handle.id == (selfId ?? manager.selfId)) continue;
     if (supersededIds.contains(handle.id)) continue;
     final mailbox = manager.mailboxOf(handle.id);
     if (knownIds.contains(mailbox)) continue;
@@ -1161,6 +1184,14 @@ StringNullableStringPair? _resolvePrefixedTail(
   final named = manager.handles.where((h) => h.name == tail).toList();
   if (named.length == 1) return (manager.mailboxOf(named.single.id), null);
   if (named.length > 1) return (to, _ambiguousChildName(tail, named));
+  // A child mailbox of THIS session family may live in another process
+  // sharing the session repo (the Flutter app's live voice subagent is
+  // `<prefix>/voice`, polled by that process and absent from this
+  // process's local registry/directory until the first delivery). Keep
+  // the absolute mailbox verbatim instead of falling through to
+  // truncated-prefix matching (which saw the many sibling subagents and
+  // reported an ambiguity, breaking the reply to a voice agent).
+  if (tail.isNotEmpty) return (to, null);
   return null;
 }
 

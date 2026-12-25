@@ -32,6 +32,7 @@ import '../env/execution_env.dart';
 import '../env/job_log_ceiling.dart';
 import '../env/job_log_redaction.dart';
 import 'job_id_resolution.dart';
+import '../task/subagent_scope.dart';
 // The boot-sweep process-table probe is VM-only infrastructure (`ps` via
 // dart:io); web builds get a stub that always reports "no process table".
 import '../env/process_probe_stub.dart'
@@ -197,11 +198,18 @@ final class ShellJobEntry {
     bool adopted = false,
     DateTime? startedAt,
     this.adoptedFrom,
+    this.ownerSubagentId,
   }) : startedAt = startedAt ?? DateTime.now(),
        isAdopted = adopted;
 
   /// The backend handle.
   final ShellJob job;
+
+  /// The subagent whose run started this job (zone-scoped at start time),
+  /// or null for the main agent/host. Hosts use this to route the settle
+  /// notice back to the owner (a live voice subagent) instead of waking the
+  /// main chat.
+  final String? ownerSubagentId;
 
   /// Where an ADOPTED entry was adopted from (gh-2413): the clause the
   /// settle notices carry so the model never mistakes a previous run's
@@ -314,6 +322,10 @@ final class ShellJobEntry {
   /// notice so the model is not told twice. The job board and waiting row
   /// still settle through [ShellJobRegistry.onSettled] (issue #562).
   void suppressSettleNotification() => _notifyOnSettle = false;
+
+  /// Re-arms the settle notice after a stop attempt was REFUSED (the job is
+  /// still running and will settle later on its own).
+  void restoreSettleNotification() => _notifyOnSettle = true;
 
   /// Whether the model-facing settle notice is still pending; hosts check
   /// this before steering the completion into the conversation.
@@ -562,6 +574,7 @@ final class ShellJobRegistry {
       started.valueOrNull!,
       cwd: options?.cwd,
       timeout: options?.timeout,
+      ownerSubagentId: activeSubagentId(),
     );
     _jobs.add(entry);
     // Registered inside [_bootZone], so the settle callback — and the

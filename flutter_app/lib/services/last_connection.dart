@@ -30,6 +30,7 @@ final class LastConnection {
     this.webllmPresetId,
     this.transformersJsPresetId,
     this.supportsImages,
+    this.thinkingLevel,
   });
 
   /// Restores a record from its JSON form (see [toJson]). Unknown fields
@@ -42,6 +43,7 @@ final class LastConnection {
     webllmPresetId: json['webllmPresetId'] as String?,
     transformersJsPresetId: json['transformersJsPresetId'] as String?,
     supportsImages: json['supportsImages'] as bool?,
+    thinkingLevel: json['thinkingLevel'] as String?,
   );
 
   /// Captures a successful [AgentConfig]. The API key is dropped here — it
@@ -57,6 +59,7 @@ final class LastConnection {
         ? config.modelId
         : null,
     supportsImages: config.supportsImages,
+    thinkingLevel: config.thinkingLevel,
   );
 
   /// [AgentConfig.providerKind] of the connection (`openai-completions`,
@@ -85,6 +88,9 @@ final class LastConnection {
   /// owning those. Non-secret: a capability bit, not a credential.
   final bool? supportsImages;
 
+  /// Optional thinking/reasoning rung persisted with the connection.
+  final String? thinkingLevel;
+
   /// JSON form persisted in the store file; absent fields stay absent (no
   /// explicit nulls).
   Map<String, dynamic> toJson() => {
@@ -95,6 +101,7 @@ final class LastConnection {
     if (transformersJsPresetId != null)
       'transformersJsPresetId': transformersJsPresetId,
     if (supportsImages != null) 'supportsImages': supportsImages,
+    if (thinkingLevel != null) 'thinkingLevel': thinkingLevel,
   };
 }
 

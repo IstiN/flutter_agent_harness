@@ -1829,5 +1829,20 @@
   "settingsCategoryAccountsSecrets": "Аккаунты и ключи",
   "settingsCategorySkillsTools": "Навыки и инструменты",
   "settingsCategoryAgentConfig": "Настройки агента",
-  "settingsCategoryOthers": "Другое"
+  "settingsCategoryOthers": "Другое",
+  "voicePanelStartActive": "Начать в активной сессии",
+  "voicePanelRemoveFromCall": "Убрать из звонка",
+  "voicePanelVoiceSettings": "Настройки голоса",
+  "voicePanelStopPlayback": "Остановить воспроизведение",
+  "voicePanelEndCall": "Завершить звонок",
+  "voicePanelStartCall": "Начать звонок",
+  "voicePanelChooseAsr": "Выбрать модель ASR",
+  "voicePanelChooseTts": "Выбрать модель TTS",
+  "voicePanelSpeakInterrupt": "Говорить / прервать",
+  "voicePanelPausePlayback": "Приостановить воспроизведение",
+  "voicePanelResumePlayback": "Продолжить воспроизведение",
+  "voicePanelMuteAll": "Выключить все микрофоны",
+  "voicePanelUnmuteAll": "Включить все микрофоны",
+  "voicePanelMute": "Выключить микрофон",
+  "voicePanelUnmute": "Включить микрофон"
 }

@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        registerStreamAudioChannel(messenger)
+        registerMicChannel(this, messenger)
         MethodChannel(
             messenger,
             "fah/background",
@@ -271,4 +273,14 @@ class MainActivity : FlutterActivity() {
     } catch (e: IllegalArgumentException) {
         null
     }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        onMicPermissionResult(requestCode, grantResults)
+    }
+
 }

@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:audioplayers/audioplayers.dart' show AudioPlayer;
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 /// audioplayers' method channels (audioplayers_platform_interface 7.x):
 /// one global, one shared per-player channel carrying the playerId, and
@@ -192,6 +196,40 @@ void main() {
       expect(presets, hasLength(30));
     });
 
+    test('AIIN TTS does not use a hardcoded voice list', () {
+      for (final modelId in [
+        'aiin/aiin_tts',
+        'ain/aiin_tts',
+        'ain/ain_tts',
+        'ain/aiin_speech',
+      ]) {
+        expect(faVoicePresetsFor(modelId: modelId), isEmpty);
+      }
+    });
+
+    test('parses voices from the endpoint speech-models catalog', () {
+      final presets = faVoicePresetsFromSpeechModelsJson({
+        'data': [
+          {
+            'id': 'aiin/aiin_tts',
+            'output_modalities': [
+              {
+                'type': 'speech',
+                'supported_parameters': {
+                  'voice': {
+                    'type': 'enum',
+                    'values': ['auto', 'maya', 'adam'],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      }, modelId: 'ain/aiin_speech');
+      expect(presets.map((preset) => preset.id), ['auto', 'maya', 'adam']);
+      expect(presets.map((preset) => preset.label), ['Auto', 'Maya', 'Adam']);
+    });
+
     test('matches Kokoro by model id (no sample urls)', () {
       final presets = faVoicePresetsFor(modelId: 'kokoro-82m');
       expect(presets.map((preset) => preset.id), [
@@ -238,6 +276,63 @@ void main() {
         faVoicePresetsFor(
           baseUrl: 'https://openrouter.ai/api/v1',
           modelId: 'gpt-image-1',
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('faFetchAiinVoicePresets', () {
+    test('fetches the AIIN speech catalog and parses voices', () async {
+      final client = MockClient((request) async {
+        expect(
+          request.url.toString(),
+          'https://api.aiin.by/v1/audio/speech/models',
+        );
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'aiin/aiin_tts',
+                'output_modalities': [
+                  {
+                    'supported_parameters': {
+                      'voice': {
+                        'type': 'enum',
+                        'values': ['auto', 'maya', 'adam'],
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final presets = await faFetchAiinVoicePresets(
+        baseUrl: 'https://api.aiin.by/v1',
+        modelId: 'ain/ain_tts',
+        client: client,
+      );
+      expect(presets.map((preset) => preset.id), ['auto', 'maya', 'adam']);
+    });
+
+    test('returns empty on non-AIIN model or HTTP failure', () async {
+      final client = MockClient((_) async => http.Response('nope', 500));
+      expect(
+        await faFetchAiinVoicePresets(
+          baseUrl: 'https://api.aiin.by/v1',
+          modelId: 'ain/ain_tts',
+          client: client,
+        ),
+        isEmpty,
+      );
+      expect(
+        await faFetchAiinVoicePresets(
+          baseUrl: 'https://api.openai.com/v1',
+          modelId: 'tts-1',
+          client: client,
         ),
         isEmpty,
       );

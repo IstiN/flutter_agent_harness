@@ -1359,6 +1359,23 @@ void main() {
       },
     );
 
+    test(
+      'agent_message keeps own-prefix child mailbox verbatim when not listed',
+      () async {
+        final repo = _FakeMessagingRepository(entries: []);
+        final m = await fabricManager(repo);
+        final tool = await messageTool(m);
+        final result = await tool.execute(
+          {'to': 'sess1/voice', 'message': 'status update'},
+          null,
+          null,
+        );
+        final text = (result.content.first as dynamic).text as String;
+        expect(text, isNot(contains('error')), reason: text);
+        expect(repo._inboxes['sess1/voice'], hasLength(1));
+      },
+    );
+
     test('agent_message resolves an ellipsis-decorated short id', () async {
       final repo = _FakeMessagingRepository(
         entries: [

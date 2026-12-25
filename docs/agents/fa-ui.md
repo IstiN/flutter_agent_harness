@@ -22,3 +22,11 @@ Reusable Flutter package for hosts embedding the Fa agent. See [flutter-app.md](
 | `FaChatHost.track` | analytics |
 
 `flutter_app` consumes it via path dep + thin `export` shims at the old paths; the app's `lib/ui/screens/providers_section.dart` additionally keeps a `DefaultChatModelSection` ADAPTER (old constructor) wiring `AgentService`, `LastConnectionStore`, and the on-device engines into the package flow.
+
+## Voice2Voice widgets
+
+`FaVoiceLiveOverlay` (`packages/fa_ui/lib/src/voice/fa_voice_live_overlay.dart`)
+renders the deterministic live-voice surface (state pill, waveform, transcript
+chip, answer, mute/close/barge-in affordances) over the chat. The
+`UnifiedModelPickerPage`/`MediaSlotModelPage` role flows also expose the
+thinking-level rung (`off`/`minimal`/`low`/`medium`/`high`).

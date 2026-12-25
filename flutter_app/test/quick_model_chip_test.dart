@@ -182,6 +182,9 @@ void main() {
       'acme-1',
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('low'));
+    await tester.tap(find.text('low'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Save'));
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -189,6 +192,7 @@ void main() {
     // The picker closed and the switch applied through the shared path.
     expect(find.byType(MediaSlotProviderPickerPage), findsNothing);
     expect(harness.service.modelId, 'acme-1');
+    expect(harness.service.agent.state.model.thinkingLevel, 'low');
     expect(
       find.descendant(of: _chip(), matching: find.text('acme-1')),
       findsOneWidget,

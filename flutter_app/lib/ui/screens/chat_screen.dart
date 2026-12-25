@@ -37,6 +37,7 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/trajectory_settings_store.dart';
 import 'package:fa/services/upload.dart';
+import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/screens/asr_settings_navigation.dart';
 import 'package:fa/ui/screens/settings.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
@@ -130,6 +131,8 @@ class ChatScreen extends StatefulWidget {
     this.onModelChipTap,
     this.chipMenuLabel,
     this.inputHeader,
+    this.voiceLive,
+    this.onVoicePanelRequest,
   });
 
   /// The multi-session manager owning the active [AgentService].
@@ -232,16 +235,30 @@ class ChatScreen extends StatefulWidget {
   /// docks nothing.
   final Widget? inputHeader;
 
+  /// Test/golden override for the live voice controller; null builds the
+  /// real one over the active session and [asr].
+  final VoiceLiveService? voiceLive;
+
+  /// Called when the user starts a voice call from the composer: the shell
+  /// opens the native Voice Chat panel for this session's voice agent.
+  final VoidCallback? onVoicePanelRequest;
+
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
   late final fa_ui.FaChatSpeech _chatSpeech;
+  late VoiceLiveService _voiceLive;
+  String? _voiceBoundSessionId;
 
   @override
   void initState() {
     super.initState();
+    _voiceLive =
+        widget.voiceLive ??
+        VoiceLiveService(service: widget.service, asr: widget.asr);
+    _voiceBoundSessionId = widget.manager.activeId;
     widget.manager.addListener(_onManagerChanged);
     widget.service.chatImageNotice.addListener(_onImageNoticeChanged);
     _installAppLauncher();
@@ -278,6 +295,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _uninstallAppLauncher();
     _uninstallDynamicHosts();
     _uninstallSpeech();
+    if (widget.voiceLive == null) _voiceLive.dispose();
     super.dispose();
   }
 
@@ -307,7 +325,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _onManagerChanged() {
-    if (widget.manager.active == null) {
+    final active = widget.manager.active;
+    if (active == null) {
       // The active session was closed and none remain: create a fresh one so
       // the chat never points at a removed session.
       widget.manager.ensureActiveSession(
@@ -316,6 +335,22 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
+    // Only a real session switch may tear down live voice. The manager also
+    // notifies for lazy title/preview fills and listing refreshes during a
+    // run — those arrive while the agent is answering and must not cancel
+    // TTS or close the overlay.
+    if (active.id == _voiceBoundSessionId) return;
+    _voiceBoundSessionId = active.id;
+    // Shell-owned controllers are per session: the shell keeps each
+    // session's live voice running in the background and this screen is
+    // replaced by the new active session's screen. Only the local fallback
+    // (no shell controller injected) tears the old call down here.
+    if (widget.voiceLive != null) return;
+    // Session switch: stop a voice session bound to the old service and
+    // rebuild the controller over the new active one.
+    unawaited(_voiceLive.stop());
+    _voiceLive.dispose();
+    _voiceLive = VoiceLiveService(service: widget.service, asr: widget.asr);
     // Session switch: the rebuild below hands the shared screen the new
     // active service; it re-subscribes and re-syncs in place.
     _installAppLauncher();
@@ -481,125 +516,141 @@ class _ChatScreenState extends State<ChatScreen> {
     final trajectoryEnabled =
         TrajectorySettingsScope.maybeOf(context)?.enabled ??
         service.trajectoryEnabled;
-    return fa_ui.FaChatScreen(
-      service: service,
-      features: fa_ui.FaChatFeatures(trajectory: trajectoryEnabled),
-      title: widget.sessionTitle ?? context.l10n.appTitle,
-      noticeBanner: _imageNoticeBanner,
-      dynamicWidgetTileBuilder: _buildDynamicTile,
-      onOpenWidgetAsApp: _openWidgetAsApp,
-      // Issue #207: "High-quality image previews" — the scope notifies on
-      // toggle, so the open transcript re-decodes live. Null = full
-      // resolution; the default keeps the downscaled 600px previews.
-      imagePreviewCacheWidth:
-          ImagePreviewScope.maybeOf(context)?.highQuality ?? false
-          ? null
-          : fa_ui.kDefaultImagePreviewCacheWidth,
-      projectIcon: widget.projectIcon,
-      projectIconColor: widget.projectIconColor,
-      projectLabel: widget.projectLabel,
-      onProjectTap: widget.onProjectTap,
-      modelChip: widget.modelChip,
-      onModelChipTap: widget.onModelChipTap,
-      chipMenuLabel: widget.chipMenuLabel,
-      inputHeader: widget.inputHeader,
-      settingsBuilder: (_) => SettingsScreen(
-        service: service,
-        env: service.env,
-        registry: widget.registry,
-        lastConnectionStore: widget.lastConnectionStore,
-      ),
-      fileBrowserBuilder: (context) => FilesAppPanel(
-        presentation: FilesAppPresentation(
-          env: service.env,
-          // gh-2631 R1/R3: the Files = Drive controller (null = stock Fa)
-          // drives the sync band, per-file badges and conflict/quota UI.
-          driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
-          drivePathMapper: (envPath) =>
-              DriveSyncScope.drivePathOf(context, envPath),
-          // The listing opens in the SESSION's folder — but only when the
-          // env can actually open it ([visibleFolderRoot]): a host path
-          // outside the sandbox/mount roots would list as "could not open
-          // folder". Null keeps the env cwd, which for a mounted session
-          // already is the session's folder.
-          initialPath: visibleFolderRoot(
-            service.env,
-            service.currentSessionCwd,
-          ),
-          // The session's own folder rides along: when it is NOT the
-          // visible root the browser shows the access gate (allow-access
-          // flow switches the mount) instead of silently listing the
-          // active mount — a session in folder X must never pose as a
-          // listing of folder Y.
-          sessionFolder: service.currentSessionCwd,
-          fsRevision: service.fsRevision,
-          onProjectMountChanged: service.refreshProjectMountPrompt,
-          speak: fileSpeechFor(service),
-        ),
-        // The wide docked panel previews inline; the narrow end drawer
-        // pushes the preview route.
-        // The docked pane sits beside the chat header: its band X rides
-        // the header's shared action centerline (the collapse toggle).
-        topCenterline:
-            MediaQuery.sizeOf(context).width >= fa_ui.kWideLayoutBreakpoint,
-      ),
-      composerBuilder: (context, chatService, drop) => ChatComposer(
-        service: chatService as AgentService,
-        draftKey: widget.manager.activeId,
-        draftStore: widget.draftStore,
-        uploadPicker: widget.uploadPicker,
-        asr: widget.asr,
-        asrTranscriber: widget.asrTranscriber,
-        onOpenAsrSettings:
-            widget.onOpenAsrSettings ??
-            () => openAsrTranscriptionSettings(
-              context,
-              service: service,
-              registry: widget.registry,
-              lastConnectionStore: widget.lastConnectionStore,
-            ),
-        dropBridge: drop,
-        onSubmit: _interceptDapSubmit,
-      ),
-      onPermissionAction: (permission, action) {
-        if (action == 'openSettings') {
-          _openSystemSettings(permission);
-        } else if (action == 'tryAgain') {
-          unawaited(
-            service.sendText(
-              'Please try again — I just granted access.',
-            ), // l10n:ignore — agent-facing text
-          );
-        }
-      },
-      onAuthRecovery: (providerId) async {
-        // The host session (gh-2391) owns its own recovery path — kept
-        // out of this build method (the CRAP ratchet: build is at the
-        // ratchet's edge; the branch-heavy recovery lives in
-        // [_handleHostAuthRecovery]).
-        if (providerId == 'host') {
-          unawaited(_handleHostAuthRecovery(context));
-          return;
-        }
-        if (providerId != 'codemie') return;
-        final ok = await runCodemieSsoFlow(
-          context: context,
-          registry: widget.registry ?? ProviderRegistry.inMemory(),
+    return Stack(
+      children: [
+        fa_ui.FaChatScreen(
           service: service,
-          lastConnectionStore:
-              widget.lastConnectionStore ?? LastConnectionStore.inMemory(),
-        );
-        if (!context.mounted) return;
-        ok
-            ? fa_ui.showFahSnack(
-                context,
-                'Authorization successful — try sending your message again.',
-              )
-            : fa_ui.showFahErrorSnack(context, 'Authorization cancelled.');
-      },
-      audioControllerFactory: widget.audioControllerFactory,
-      wallpaperBuilder: (_) => const FahWallpaper(),
-      videoControllerFactory: widget.videoControllerFactory,
+          features: fa_ui.FaChatFeatures(trajectory: trajectoryEnabled),
+          title: widget.sessionTitle ?? context.l10n.appTitle,
+          noticeBanner: _imageNoticeBanner,
+          dynamicWidgetTileBuilder: _buildDynamicTile,
+          onOpenWidgetAsApp: _openWidgetAsApp,
+          // Issue #207: "High-quality image previews" — the scope notifies on
+          // toggle, so the open transcript re-decodes live. Null = full
+          // resolution; the default keeps the downscaled 600px previews.
+          imagePreviewCacheWidth:
+              ImagePreviewScope.maybeOf(context)?.highQuality ?? false
+              ? null
+              : fa_ui.kDefaultImagePreviewCacheWidth,
+          projectIcon: widget.projectIcon,
+          projectIconColor: widget.projectIconColor,
+          projectLabel: widget.projectLabel,
+          onProjectTap: widget.onProjectTap,
+          modelChip: widget.modelChip,
+          onModelChipTap: widget.onModelChipTap,
+          chipMenuLabel: widget.chipMenuLabel,
+          inputHeader: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [if (widget.inputHeader != null) widget.inputHeader!],
+          ),
+          settingsBuilder: (_) => SettingsScreen(
+            service: service,
+            env: service.env,
+            registry: widget.registry,
+            lastConnectionStore: widget.lastConnectionStore,
+          ),
+          fileBrowserBuilder: (context) => FilesAppPanel(
+            presentation: FilesAppPresentation(
+              env: service.env,
+              // gh-2631 R1/R3: the Files = Drive controller (null = stock Fa)
+              // drives the sync band, per-file badges and conflict/quota UI.
+              driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+              drivePathMapper: (envPath) =>
+                  DriveSyncScope.drivePathOf(context, envPath),
+              // The listing opens in the SESSION's folder — but only when the
+              // env can actually open it ([visibleFolderRoot]): a host path
+              // outside the sandbox/mount roots would list as "could not open
+              // folder". Null keeps the env cwd, which for a mounted session
+              // already is the session's folder.
+              initialPath: visibleFolderRoot(
+                service.env,
+                service.currentSessionCwd,
+              ),
+              // The session's own folder rides along: when it is NOT the
+              // visible root the browser shows the access gate (allow-access
+              // flow switches the mount) instead of silently listing the
+              // active mount — a session in folder X must never pose as a
+              // listing of folder Y.
+              sessionFolder: service.currentSessionCwd,
+              fsRevision: service.fsRevision,
+              onProjectMountChanged: service.refreshProjectMountPrompt,
+              speak: fileSpeechFor(service),
+            ),
+            // The wide docked panel previews inline; the narrow end drawer
+            // pushes the preview route.
+            // The docked pane sits beside the chat header: its band X rides
+            // the header's shared action centerline (the collapse toggle).
+            topCenterline:
+                MediaQuery.sizeOf(context).width >= fa_ui.kWideLayoutBreakpoint,
+          ),
+          composerBuilder: (context, chatService, drop) => ListenableBuilder(
+            listenable: _voiceLive,
+            builder: (context, _) => ChatComposer(
+              service: chatService as AgentService,
+              draftKey: widget.manager.activeId,
+              draftStore: widget.draftStore,
+              uploadPicker: widget.uploadPicker,
+              asr: widget.asr,
+              asrTranscriber: widget.asrTranscriber,
+              onOpenAsrSettings:
+                  widget.onOpenAsrSettings ??
+                  () => openAsrTranscriptionSettings(
+                    context,
+                    service: service,
+                    registry: widget.registry,
+                    lastConnectionStore: widget.lastConnectionStore,
+                  ),
+              dropBridge: drop,
+              onSubmit: _interceptDapSubmit,
+              onVoiceChat: () {
+                final starting = !_voiceLive.isActive;
+                unawaited(_voiceLive.toggle());
+                if (starting) widget.onVoicePanelRequest?.call();
+              },
+              voiceChatActive: _voiceLive.isActive,
+            ),
+          ),
+          onPermissionAction: (permission, action) {
+            if (action == 'openSettings') {
+              _openSystemSettings(permission);
+            } else if (action == 'tryAgain') {
+              unawaited(
+                service.sendText(
+                  'Please try again — I just granted access.',
+                ), // l10n:ignore — agent-facing text
+              );
+            }
+          },
+          onAuthRecovery: (providerId) async {
+            // The host session (gh-2391) owns its own recovery path — kept
+            // out of this build method (the CRAP ratchet: build is at the
+            // ratchet's edge; the branch-heavy recovery lives in
+            // [_handleHostAuthRecovery]).
+            if (providerId == 'host') {
+              unawaited(_handleHostAuthRecovery(context));
+              return;
+            }
+            if (providerId != 'codemie') return;
+            final ok = await runCodemieSsoFlow(
+              context: context,
+              registry: widget.registry ?? ProviderRegistry.inMemory(),
+              service: service,
+              lastConnectionStore:
+                  widget.lastConnectionStore ?? LastConnectionStore.inMemory(),
+            );
+            if (!context.mounted) return;
+            ok
+                ? fa_ui.showFahSnack(
+                    context,
+                    'Authorization successful — try sending your message again.',
+                  )
+                : fa_ui.showFahErrorSnack(context, 'Authorization cancelled.');
+          },
+          audioControllerFactory: widget.audioControllerFactory,
+          wallpaperBuilder: (_) => const FahWallpaper(),
+          videoControllerFactory: widget.videoControllerFactory,
+        ),
+      ],
     );
   }
 
@@ -685,7 +736,6 @@ void _openSystemSettings(String permission) {
     ),
   );
 }
-
 
 /// Saves a chat media asset through the browser/app save flow.
 Future<bool> saveChatMediaFile(String name, Uint8List bytes) =>

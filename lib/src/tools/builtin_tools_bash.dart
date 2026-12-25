@@ -20,6 +20,7 @@ import 'builtin_tools.dart';
 import 'builtin_tools_truncate.dart';
 import 'job_id_resolution.dart';
 import 'password_prompt.dart';
+import '../task/subagent_scope.dart';
 import 'shell_jobs.dart';
 
 typedef StringStringPair = (String, String?);
@@ -1528,9 +1529,19 @@ Future<ToolExecutionResult> _bashJobStopResult(
   if (entry != null) {
     final already = _alreadyFinishedStopResult(entry, id);
     if (already != null) return already;
+    // The stopping agent already receives the stop result inline; the
+    // settle notice would be redundant — and for a voice subagent's job it
+    // would wake the main chat on the exit (-15) after cancellation. A
+    // DIFFERENT agent stopping someone else's job keeps the notice so the
+    // owner learns its job was stopped.
+    final ownsJob = activeSubagentId() == entry.ownerSubagentId;
+    if (ownsJob) entry.suppressSettleNotification();
     await entry.stop();
-    return _refusedAdoptedStopResult(entry, id) ??
-        _stoppedAdoptedResult(entry, id);
+    final refused = _refusedAdoptedStopResult(entry, id);
+    if (ownsJob && refused != null && entry.isRunning) {
+      entry.restoreSettleNotification();
+    }
+    return refused ?? _stoppedAdoptedResult(entry, id);
   }
   return _unknownJobStopResult(jobs, id);
 }

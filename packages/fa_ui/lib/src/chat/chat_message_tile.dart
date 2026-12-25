@@ -1,4 +1,5 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
+import 'dart:async';
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
@@ -28,6 +29,7 @@ import 'fa_kaomoji.dart';
 import 'speech_playback.dart';
 import 'speech_text.dart';
 import 'upload_utils.dart' show isInlineImageMimeType, mimeTypeForUploadName;
+import 'voice_call_detail_page.dart';
 
 /// Builds the leading avatar for a transcript message [role] (`user` /
 /// `assistant` / `system` / `tool`); return null for roles without one.
@@ -176,7 +178,72 @@ class ChatMessageTile extends StatelessWidget {
     if (message.role == 'user') return _textBubble(context, isUser: true);
     if (message.role == 'assistant') return _textBubble(context, isUser: false);
     if (message.role == 'thinking') return _thinkingTile(context);
+    if (message.role == 'voiceCall') return _voiceCallTile(context);
     return _toolOrSystemTile(context);
+  }
+
+  Widget _voiceCallTile(BuildContext context) {
+    final theme = Theme.of(context);
+    final card = message.data is FaVoiceCallCard
+        ? message.data as FaVoiceCallCard
+        : null;
+    final title = card?.title ?? message.content;
+    final duration = card?.duration ?? Duration.zero;
+    final transcript = card?.transcript ?? const <FaVoiceCallTurn>[];
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60);
+    final durationLabel =
+        '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final payload = FaVoiceCallCard(
+      title: title,
+      duration: duration,
+      transcript: transcript,
+      sessionId: card?.sessionId,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              final sessionId = payload.sessionId;
+              final open = FaChatHost.openSession;
+              if (sessionId != null && open != null) {
+                unawaited(open(sessionId));
+                return;
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => FaVoiceCallDetailPage(card: payload),
+                ),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.graphic_eq_rounded, size: 16, color: muted),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '$title · $durationLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   List<String>? get _systemNotices {
@@ -222,7 +289,9 @@ class ChatMessageTile extends StatelessWidget {
     // assistant card or blue user capsule behind. A user message with real
     // attachments still renders its attachment strip without a text body.
     if (message.content.trim().isEmpty &&
-        (!isUser || message.attachments.isEmpty)) {
+        (!isUser ||
+            (message.attachments.isEmpty &&
+                message.audioAttachments.isEmpty))) {
       return const SizedBox.shrink();
     }
     final withCopy = _wrapWithCopyButton(
@@ -397,7 +466,9 @@ class ChatMessageTile extends StatelessWidget {
   /// attachment's bytes are gone from the record, and a compact file chip
   /// for non-image attachments.
   Widget _userAttachments(BuildContext context) {
-    if (message.attachments.isEmpty) return const SizedBox.shrink();
+    if (message.attachments.isEmpty && message.audioAttachments.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final strings = FaChatStrings.of(context);
     final palette = fahChatColorsOf(context);
     final thumbs = <int, Uint8List>{
@@ -412,6 +483,14 @@ class ChatMessageTile extends StatelessWidget {
         spacing: 6,
         runSpacing: 6,
         children: [
+          for (final audio in message.audioAttachments)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: SandboxAudioPlayer(
+                bytes: Future<Uint8List?>.value(audio.bytes),
+                controllerFactory: audioControllerFactory,
+              ),
+            ),
           for (final (i, thumb)
               in thumbs.entries.take(_kMaxBubbleThumbs).indexed)
             GestureDetector(

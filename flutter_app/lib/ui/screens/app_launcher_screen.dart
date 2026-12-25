@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/services/speech_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/project_mount_flow.dart';
@@ -82,6 +83,7 @@ class AppLauncherScreen extends StatefulWidget {
     this.onOpenSettings,
     this.filesRecentFolders,
     this.controller,
+    this.onOpenVoiceChat,
   });
 
   /// The multi-session manager owning the active [AgentService].
@@ -141,6 +143,10 @@ class AppLauncherScreen extends StatefulWidget {
   /// Shares section and search state with the Apps directory.
   final AppLauncherController? controller;
 
+  /// Opens the built-in Voice Chat app from its launcher tile (null hides
+  /// the tile on hosts without the voice surface).
+  final VoidCallback? onOpenVoiceChat;
+
   @override
   State<AppLauncherScreen> createState() => _AppLauncherScreenState();
 }
@@ -196,6 +202,15 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
   /// Debounce for re-reading `launcher_layout.json` on fsRevision bumps
   /// (the agent/user may have edited grid/tileSizes/order — see §3).
   Timer? _layoutReloadDebounce;
+
+  JsAppInfo get _voiceChatAppInfo => JsAppInfo(
+    id: voiceChatPanelAppId,
+    name: 'Voice Chat',
+    description: 'Voice agents for every main session',
+    icon: '🎙️',
+    declaredPermissions: AppPermissions.fromJson(const {}),
+    bundled: true,
+  );
 
   Map<String, JsAppInfo> get _appsById => {
     for (final app in _apps ?? const <JsAppInfo>[]) app.id: app,
@@ -354,8 +369,12 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
       unawaited(initSharedWidgetPublicationStore(widget.manager.env));
       await _appsStore.seedBundledApps();
       if (stale()) return;
-      final apps = await _appsStore.listApps();
+      final listedApps = await _appsStore.listApps();
       if (stale()) return;
+      final apps = [
+        ...listedApps.where((app) => app.id != voiceChatPanelAppId),
+        if (widget.onOpenVoiceChat != null) _voiceChatAppInfo,
+      ];
       // Publish eligibility (issue #35): catalog downloads are already
       // published BY the catalog — only user/agent-created widgets publish.
       final installed = <String>{};
@@ -762,7 +781,9 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
             ],
           ),
         ),
-        if (!isDemo && !_catalogInstalled.contains(appId))
+        if (!isDemo &&
+            appId != voiceChatPanelAppId &&
+            !_catalogInstalled.contains(appId))
           PopupMenuItem<Object?>(
             value: 'publish',
             child: Row(
@@ -800,7 +821,7 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
             value: 'restore',
             child: Text(context.l10n.launcherRestoreDemoApp),
           ),
-        if (!isDemo)
+        if (!isDemo && appId != voiceChatPanelAppId)
           PopupMenuItem<Object?>(
             value: 'remove',
             child: Row(
@@ -997,6 +1018,10 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
   // --- navigation ----------------------------------------------------------
 
   Future<void> _launchApp(JsAppInfo app) async {
+    if (app.id == voiceChatPanelAppId) {
+      widget.onOpenVoiceChat?.call();
+      return;
+    }
     // Every launch surface funnels through the broken-app guard (issue
     // #866 review): home tiles, search results, deep links.
     if (await guardBrokenApp(context, app)) return;

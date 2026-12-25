@@ -2694,5 +2694,20 @@
   "settingsCategoryAccountsSecrets": "Accounts & Secrets",
   "settingsCategorySkillsTools": "Skills & Tools",
   "settingsCategoryAgentConfig": "Agent Config",
-  "settingsCategoryOthers": "Others"
+  "settingsCategoryOthers": "Others",
+  "voicePanelStartActive": "Start on active session",
+  "voicePanelRemoveFromCall": "Remove from call",
+  "voicePanelVoiceSettings": "Voice settings",
+  "voicePanelStopPlayback": "Stop playback",
+  "voicePanelEndCall": "End call",
+  "voicePanelStartCall": "Start call",
+  "voicePanelChooseAsr": "Choose ASR model",
+  "voicePanelChooseTts": "Choose TTS model",
+  "voicePanelSpeakInterrupt": "Speak / interrupt",
+  "voicePanelPausePlayback": "Pause playback",
+  "voicePanelResumePlayback": "Resume playback",
+  "voicePanelMuteAll": "Mute all",
+  "voicePanelUnmuteAll": "Unmute all",
+  "voicePanelMute": "Mute",
+  "voicePanelUnmute": "Unmute"
 }

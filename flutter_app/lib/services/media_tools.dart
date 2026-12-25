@@ -2,14 +2,16 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
+import 'package:fa/services/aiin_voice_stream.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/media_models_store.dart';
 
@@ -92,12 +94,13 @@ final class MediaGateway {
   /// Creates a gateway over [env]. [_fallback] supplies the main
   /// connection's endpoint details (called per request, so provider
   /// switches are picked up). [_httpClient] is injectable for tests.
-  const MediaGateway({
+  MediaGateway({
     required this.env,
     required this._fallback,
     this._store,
     this._resolveKey,
     this._httpClient,
+    this._ainWsConnector,
     this._videoPollInterval = const Duration(seconds: 3),
     this._videoPollTimeout = const Duration(minutes: 4),
   });
@@ -109,6 +112,71 @@ final class MediaGateway {
   final MediaModelsStore? _store;
   final MediaKeyResolver? _resolveKey;
   final http.Client? _httpClient;
+
+  /// Optional WebSocket connector override for AIIN streaming voice tests.
+  final AiinWsConnector? _ainWsConnector;
+
+  /// Persistent AIIN TTS WebSockets reused across live voice replies.
+  /// Two slots preserve sentence prefetch concurrency while still keeping
+  /// the handshake out of sequential replies.
+  final List<AiinTtsSession> _ainTtsSessions = [];
+  String? _ainTtsSessionKey;
+  int _ainTtsSessionCursor = 0;
+
+  /// Public accessor for the live-text voice path: returns a persistent
+  /// AIIN TTS session for [endpoint] (created/reused).
+  AiinTtsSession ainTtsSessionFor(MediaEndpoint endpoint) =>
+      _ainTtsSessionFor(endpoint);
+
+  AiinTtsSession _ainTtsSessionFor(MediaEndpoint endpoint) {
+    final key = '${endpoint.baseUrl}\n${endpoint.modelId}\n${endpoint.apiKey}';
+    if (_ainTtsSessionKey != key) {
+      for (final session in _ainTtsSessions) {
+        unawaited(session.close());
+      }
+      _ainTtsSessions.clear();
+      _ainTtsSessionKey = key;
+    }
+    for (final session in _ainTtsSessions) {
+      if (session.isIdle) return session;
+    }
+    if (_ainTtsSessions.length < 2) {
+      final created = AiinTtsSession(
+        baseUrl: endpoint.baseUrl,
+        apiKey: endpoint.apiKey,
+        modelId: endpoint.modelId,
+        connector: _ainWsConnector,
+      );
+      _ainTtsSessions.add(created);
+      return created;
+    }
+    final session =
+        _ainTtsSessions[_ainTtsSessionCursor++ % _ainTtsSessions.length];
+    return session;
+  }
+
+  /// Opens the persistent AIIN TTS WebSocket ahead of the first voice
+  /// reply (voice call start) so the WS/TLS handshake overlaps the user's
+  /// speech. Best effort — failures retry lazily in [speakStream].
+  Future<void> prewarmAiinTtsSession(
+    MediaEndpoint endpoint, {
+    String? voice,
+  }) async {
+    if (!useAiinTtsStreamEndpoint(endpoint)) return;
+    await _ainTtsSessionFor(endpoint).prewarm(voice: voice);
+  }
+
+  /// Closes the persistent AIIN TTS WebSockets (voice call end / provider
+  /// switch); the next live synthesis reconnects lazily.
+  Future<void> closeAiinTtsSession() async {
+    final sessions = List<AiinTtsSession>.of(_ainTtsSessions);
+    _ainTtsSessions.clear();
+    _ainTtsSessionKey = null;
+    _ainTtsSessionCursor = 0;
+    for (final session in sessions) {
+      await session.close();
+    }
+  }
 
   /// Shared HTTP override for another media consumer (notably the live
   /// inspect_image resolver). Null retains the standard per-call client.
@@ -197,6 +265,18 @@ final class MediaGateway {
     final argument = voice?.trim();
     final configured = endpoint.voice?.trim();
     final usedModel = _overrideOrEndpointModel(model, endpoint.modelId);
+    if (useAiinTtsStreamEndpoint(endpoint)) {
+      final usedVoice = aiinVoiceName(
+        (argument != null && argument.isNotEmpty) ? argument : configured,
+      );
+      final audio = await _synthesizeAiinSpeech(endpoint, trimmed, usedVoice);
+      return _save(
+        'speech',
+        audio.extension,
+        audio.bytes,
+        detail: 'voice "$usedVoice"',
+      );
+    }
     if (_isGoogleEndpoint(endpoint)) {
       return _speakGoogle(
         endpoint,
@@ -223,11 +303,12 @@ final class MediaGateway {
     String usedModel,
     Map<String, Object?>? parameters,
   ) async {
-    final explicit = argument != null && argument.isNotEmpty ? argument : '';
+    // Managed alias: leave `voice` empty; the server routes the default
+    // voice for its upstream (a saved/argument voice may be invalid there).
     final response = await _postSpeech(
       endpoint,
       text,
-      explicit,
+      '',
       managed: true,
       model: usedModel,
       parameters: parameters,
@@ -237,7 +318,7 @@ final class MediaGateway {
       'speech',
       audio.extension,
       audio.bytes,
-      detail: 'voice "${explicit.isEmpty ? 'auto' : explicit}"',
+      detail: 'voice "auto"',
     );
   }
 
@@ -255,10 +336,11 @@ final class MediaGateway {
       model: usedModel,
       parameters: parameters,
     );
+    final audio = _speechAudioFromResponse(response);
     return _save(
       'speech',
-      'mp3',
-      response.bodyBytes,
+      audio.extension,
+      audio.bytes,
       detail: 'voice "$usedVoice"',
     );
   }
@@ -267,8 +349,17 @@ final class MediaGateway {
       (model != null && model.trim().isNotEmpty) ? model.trim() : fallback;
 
   static bool _isManagedSpeechModelId(String model) =>
-      model.trim().toLowerCase() == 'aiin/aiin_speech' ||
-      model.trim().toLowerCase() == 'ain/aiin_speech';
+      _isManagedSpeechAliasId(model);
+
+  static bool _isManagedSpeechAliasId(String model) {
+    final normalized = model.trim().toLowerCase();
+    return normalized == 'aiin/aiin_speech' ||
+        normalized == 'ain/aiin_speech' ||
+        normalized == 'aiin/ain_speech' ||
+        normalized == 'ain/ain_speech' ||
+        normalized == 'aiin_speech' ||
+        normalized == 'ain_speech';
+  }
 
   static Map<String, Object?> _imageOptionalFields({
     String? size,
@@ -283,6 +374,239 @@ final class MediaGateway {
       'resolution': resolution.trim(),
     if (quality != null && quality.trim().isNotEmpty) 'quality': quality.trim(),
   };
+
+  /// Streams speech as playable audio chunks for the live voice path.
+  ///
+  /// Requests OpenRouter/OpenAI-compatible `response_format: "pcm"`, reads
+  /// the chunked response to completion, wraps the raw PCM (16-bit, 24 kHz
+  /// mono by default) into one WAV container and yields that single playable
+  /// chunk. Per-chunk playback through `audioplayers` adds a set_source gap
+  /// (~100 ms) at every boundary, which makes speech sound choppy; sentence
+  /// level prefetching keeps consecutive sentences overlapping instead.
+  /// Non-PCM responses and cached clips are yielded as one chunk too.
+  /// Caches the full WAV under `generated/tts/`.
+  Stream<Uint8List> speakStream({
+    required String text,
+    String? voice,
+    bool liveChunks = false,
+  }) async* {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw StateError('text is required');
+    final endpoint = await _requireEndpoint(MediaSlot.audioTts);
+    final plan = _speechCachePlan(endpoint, trimmed, voice);
+    final dir = '$generatedMediaDir/tts';
+    final cached = await _readCachedSpeech(
+      dir,
+      plan.key,
+      plan.possibleExtensions,
+      plan.usedVoice,
+    );
+    if (cached != null) {
+      if (useAiinTtsStreamEndpoint(endpoint)) {
+        debugPrint(
+          '[voice] AIIN TTS stream cache hit model=${endpoint.modelId} '
+          'bytes=${cached.bytes.length}',
+        );
+      }
+      yield cached.bytes;
+      return;
+    }
+    if (useAiinTtsStreamEndpoint(endpoint)) {
+      final usedVoice = (voice != null && voice.trim().isNotEmpty)
+          ? voice.trim()
+          : endpoint.voice;
+      if (liveChunks) {
+        final watch = Stopwatch()..start();
+        var frames = 0;
+        var pcmBytes = 0;
+        debugPrint(
+          '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
+          'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
+        );
+        // Native streaming playback wants small frames: holding the first
+        // three (~0.5 s) gives the player a jitter cushion against the
+        // server's slow first frames, then every ~8 KB frame is yielded
+        // immediately instead of waiting for a 144 KB batch (which starved
+        // the player for seconds while the phrase was still synthesizing).
+        const firstBatchBytes = 24 * 1024;
+        final firstBatch = BytesBuilder(copy: false);
+        var chunks = 0;
+        await for (final pcm in _ainTtsSessionFor(
+          endpoint,
+        ).synthesize(trimmed, voice: usedVoice)) {
+          frames++;
+          pcmBytes += pcm.length;
+          if (chunks == 0 && firstBatch.length + pcm.length < firstBatchBytes) {
+            firstBatch.add(pcm);
+            continue;
+          }
+          if (chunks == 0) {
+            final batch = <int>[...firstBatch.takeBytes(), ...pcm];
+            chunks++;
+            yield _wrapPcmInWav(
+              Uint8List.fromList(batch),
+              sampleRate: 24000,
+              channels: 1,
+            );
+            continue;
+          }
+          chunks++;
+          yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
+        }
+        if (chunks == 0 && firstBatch.isNotEmpty) {
+          chunks++;
+          yield _wrapPcmInWav(
+            firstBatch.takeBytes(),
+            sampleRate: 24000,
+            channels: 1,
+          );
+        }
+        if (chunks == 0) {
+          throw StateError('AIIN TTS returned no audio');
+        }
+        debugPrint(
+          '[voice] AIIN TTS live done ms=${watch.elapsedMilliseconds} '
+          'frames=$frames chunks=$chunks pcm_bytes=$pcmBytes',
+        );
+        return;
+      }
+      final audio = await _synthesizeAiinSpeech(endpoint, trimmed, usedVoice);
+      await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+      yield audio.bytes;
+      return;
+    }
+    if (plan.google) {
+      final file = await speakCached(text: trimmed, voice: voice);
+      yield file.bytes;
+      return;
+    }
+    if (plan.managed) {
+      final response = await _postSpeech(
+        endpoint,
+        trimmed,
+        plan.usedVoice ?? '',
+        managed: true,
+      );
+      final audio = _managedSpeechAudio(response);
+      await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+      yield audio.bytes;
+      return;
+    }
+    final client = _httpClient ?? http.Client();
+    try {
+      http.StreamedResponse? response;
+      String? lastError;
+      for (final format in const ['pcm', 'wav', 'mp3']) {
+        response = await _openSpeechStream(
+          client,
+          endpoint,
+          trimmed,
+          plan.usedVoice,
+          managed: false,
+          format: format,
+        );
+        if (response.statusCode == 200) break;
+        lastError = await response.stream.bytesToString();
+        if (response.statusCode != 400) {
+          throw StateError(
+            'Speech synthesis failed (HTTP ${response.statusCode}): '
+            '$lastError',
+          );
+        }
+      }
+      if (response == null || response.statusCode != 200) {
+        throw StateError('Speech synthesis failed: ${lastError ?? 'unknown'}');
+      }
+      final contentType = (response.headers['content-type'] ?? '')
+          .toLowerCase();
+      final isPcm =
+          contentType.startsWith('audio/pcm') ||
+          contentType.contains('audio/l16') ||
+          contentType.contains('linear16');
+      if (!isPcm) {
+        final bytes = await _readResponseBytes(response);
+        final audio = (bytes: bytes, extension: _speechExtensionFor(bytes));
+        await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+        yield audio.bytes;
+        return;
+      }
+      final rate =
+          int.tryParse(
+            RegExp(r'rate=(\d+)').firstMatch(contentType)?.group(1) ?? '',
+          ) ??
+          24000;
+      final channels =
+          int.tryParse(
+            RegExp(r'channels=(\d+)').firstMatch(contentType)?.group(1) ?? '',
+          ) ??
+          1;
+      final all = BytesBuilder(copy: false);
+      await for (final part in response.stream) {
+        if (part.isEmpty) continue;
+        all.add(part);
+      }
+      final fullWav = _wrapPcmInWav(
+        all.takeBytes(),
+        sampleRate: rate,
+        channels: channels,
+      );
+      await _cacheSpeechBytes(dir, plan.key, 'wav', fullWav);
+      yield fullWav;
+    } finally {
+      if (_httpClient == null) client.close();
+    }
+  }
+
+  Future<http.StreamedResponse> _openSpeechStream(
+    http.Client client,
+    MediaEndpoint endpoint,
+    String text,
+    String? voice, {
+    required bool managed,
+    required String format,
+  }) async {
+    final payload = <String, Object?>{
+      'model': endpoint.modelId,
+      'input': text,
+      'response_format': format,
+    };
+    if (managed) {
+      if (voice != null && voice.isNotEmpty) payload['voice'] = voice;
+    } else {
+      payload['voice'] = voice ?? '';
+    }
+    final request =
+        http.Request('POST', Uri.parse('${endpoint.baseUrl}/audio/speech'))
+          ..headers.addAll({
+            ..._authHeaders(endpoint),
+            'content-type': 'application/json',
+          })
+          ..body = jsonEncode(payload);
+    return client.send(request);
+  }
+
+  Future<Uint8List> _readResponseBytes(http.StreamedResponse response) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final part in response.stream) {
+      builder.add(part);
+    }
+    return builder.takeBytes();
+  }
+
+  Future<void> _cacheSpeechBytes(
+    String dir,
+    String key,
+    String extension,
+    Uint8List bytes,
+  ) async {
+    try {
+      await _ensureGeneratedDir(dir);
+      await env.writeBinaryFile('$dir/$key.$extension', bytes);
+      AppAnalytics.instance.mediaGenerated('speak');
+    } on Object {
+      // Caching is best effort: streamed playback already reached the user.
+    }
+  }
 
   /// Synthesizes speech and caches the audio under `generated/tts/`.
   ///
@@ -335,19 +659,19 @@ final class MediaGateway {
     // Ignore a saved OpenAI-style voice on the managed alias: the server
     // routes by upstream (Gemini wants Kore, Qwen wants serena, …) and a
     // stale `alloy` is exactly what made the Gemini leg answer 400.
-    final configuredUsable =
-        configured != null &&
-            configured.isNotEmpty &&
-            configured.toLowerCase() != 'alloy'
-        ? configured
-        : null;
-    final usedVoice = _speechCacheVoice(
-      argument,
-      configured,
-      configuredUsable,
-      google,
-      managed,
-    );
+    // The managed alias routes server-side and its default voice depends on
+    // the upstream; a saved voice from another TTS model can be invalid, so
+    // the alias always goes voice-less (the server picks the default).
+    const String? configuredUsable = null;
+    final usedVoice = managed
+        ? null
+        : _speechCacheVoice(
+            argument,
+            configured,
+            configuredUsable,
+            google,
+            managed,
+          );
     final key = sha256
         .convert(
           utf8.encode(
@@ -362,7 +686,7 @@ final class MediaGateway {
         .toString();
     final possibleExtensions = managed
         ? const ['wav', 'mp3', 'ogg', 'flac']
-        : [google ? 'wav' : 'mp3'];
+        : const ['wav', 'mp3'];
     return _SpeechCachePlan(
       usedVoice: usedVoice,
       key: key,
@@ -380,7 +704,7 @@ final class MediaGateway {
     bool google,
     bool managed,
   ) => managed
-      ? (argument != null && argument.isNotEmpty ? argument : configuredUsable)
+      ? null
       : _resolveVoice(argument, configured, google ? 'Kore' : 'alloy');
 
   Future<GeneratedMediaFile?> _readCachedSpeech(
@@ -404,11 +728,58 @@ final class MediaGateway {
     return null;
   }
 
+  /// AIIN streaming TTS (`/v1/text-to-speech/stream`): `text.delta` /
+  /// `text.done`, binary PCM16 24 kHz frames → one playable WAV.
+  Future<_SpeechAudio> _synthesizeAiinSpeech(
+    MediaEndpoint endpoint,
+    String text,
+    String? voice,
+  ) async {
+    debugPrint(
+      '[voice] AIIN TTS stream endpoint model=${endpoint.modelId} '
+      'voice=${voice ?? '-'} chars=${text.length}',
+    );
+    final watch = Stopwatch()..start();
+    final builder = BytesBuilder(copy: false);
+    var frames = 0;
+    await for (final chunk in aiinSynthesizeStream(
+      text: text,
+      baseUrl: endpoint.baseUrl,
+      apiKey: endpoint.apiKey,
+      modelId: endpoint.modelId,
+      voice: voice,
+      connector: _ainWsConnector,
+    )) {
+      frames++;
+      builder.add(chunk);
+    }
+    final pcm = builder.takeBytes();
+    if (pcm.isEmpty) {
+      debugPrint('[voice] AIIN TTS stream empty model=${endpoint.modelId}');
+      throw StateError('AIIN TTS returned no audio');
+    }
+    debugPrint(
+      '[voice] AIIN TTS stream done ms=${watch.elapsedMilliseconds} '
+      'frames=$frames pcm_bytes=${pcm.length}',
+    );
+    return (
+      bytes: _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1),
+      extension: 'wav',
+    );
+  }
+
   Future<_SpeechAudio> _synthesizeSpeech(
     MediaEndpoint endpoint,
     String text,
     _SpeechCachePlan plan,
   ) async {
+    if (useAiinTtsStreamEndpoint(endpoint)) {
+      return _synthesizeAiinSpeech(
+        endpoint,
+        text,
+        plan.usedVoice ?? endpoint.voice,
+      );
+    }
     if (plan.google) {
       return (
         bytes: await _speakGoogleBytes(
@@ -426,7 +797,23 @@ final class MediaGateway {
       managed: plan.managed,
     );
     if (plan.managed) return _managedSpeechAudio(response);
-    return (bytes: response.bodyBytes, extension: 'mp3');
+    return _speechAudioFromResponse(response);
+  }
+
+  /// Sniffs the response container (wrapping raw PCM in WAV); shared by the
+  /// OpenAI-compatible speech paths so wav/pcm-only providers are saved with
+  /// an honest extension.
+  static _SpeechAudio _speechAudioFromResponse(http.Response response) {
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.startsWith('audio/pcm') ||
+        contentType.contains('audio/l16') ||
+        contentType.contains('linear16')) {
+      return (bytes: _wrapPcmInWav(response.bodyBytes), extension: 'wav');
+    }
+    return (
+      bytes: response.bodyBytes,
+      extension: _speechExtensionFor(response.bodyBytes),
+    );
   }
 
   Future<void> _ensureGeneratedDir(String dir) async {
@@ -441,17 +828,13 @@ final class MediaGateway {
   /// Whether [endpoint] is AIIN's managed speech alias, whose server-side
   /// router chooses per-upstream default voice/format when the request
   /// leaves them unset.
-  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) {
-    final model = endpoint.modelId.trim().toLowerCase();
-    return model == 'aiin/aiin_speech' || model == 'ain/aiin_speech';
-  }
+  static bool _isManagedSpeechAlias(MediaEndpoint endpoint) =>
+      _isManagedSpeechAliasId(endpoint.modelId);
 
   /// Normalizes a managed-alias audio response: raw `audio/pcm` (the
   /// OpenRouter default when no format is requested, e.g. Fish Audio legs)
   /// is wrapped into a playable WAV; otherwise the container is sniffed.
-  static _SpeechAudio _managedSpeechAudio(
-    http.Response response,
-  ) {
+  static _SpeechAudio _managedSpeechAudio(http.Response response) {
     final contentType = (response.headers['content-type'] ?? '').toLowerCase();
     final raw = response.bodyBytes;
     if (contentType.startsWith('audio/pcm') ||
@@ -507,20 +890,19 @@ final class MediaGateway {
     Map<String, Object?>? parameters,
   }) async {
     final client = _httpClient ?? http.Client();
-    final payload = <String, Object?>{
-      ...?parameters,
-      'model': model ?? endpoint.modelId,
-      'input': text,
-    };
-    if (managed) {
-      if (voice.isNotEmpty) payload['voice'] = voice;
-    } else {
-      payload['voice'] = voice;
-      payload['response_format'] = parameters?['response_format'] ?? 'mp3';
-    }
-    final http.Response response;
-    try {
-      response = await client.post(
+    Future<http.Response> post(String format) {
+      final payload = <String, Object?>{
+        ...?parameters,
+        'model': model ?? endpoint.modelId,
+        'input': text,
+      };
+      if (managed) {
+        // Leave voice empty for the managed alias: server-side default.
+      } else {
+        payload['voice'] = voice;
+        payload['response_format'] = format;
+      }
+      return client.post(
         Uri.parse('${endpoint.baseUrl}/audio/speech'),
         headers: {
           ..._authHeaders(endpoint),
@@ -528,6 +910,40 @@ final class MediaGateway {
         },
         body: jsonEncode(payload),
       );
+    }
+
+    final http.Response response;
+    try {
+      if (managed) {
+        response = await post('');
+      } else {
+        final preferred = parameters?['response_format']?.toString() ?? 'mp3';
+        final formats = <String>[
+          preferred,
+          for (final candidate in const ['wav', 'pcm', 'mp3'])
+            if (candidate != preferred) candidate,
+        ];
+        http.Response? last;
+        String? lastBody;
+        for (final format in formats) {
+          last = await post(format);
+          if (last.statusCode == 200) break;
+          lastBody = last.body.trim();
+          if (last.statusCode != 400 ||
+              !lastBody.toLowerCase().contains('response_format')) {
+            throw StateError(
+              'Speech synthesis failed (HTTP ${last.statusCode}): $lastBody',
+            );
+          }
+        }
+        if (last == null || last.statusCode != 200) {
+          throw StateError(
+            'Speech synthesis failed (HTTP ${last?.statusCode ?? 0}): '
+            '${lastBody ?? 'unknown'}',
+          );
+        }
+        response = last;
+      }
     } finally {
       if (_httpClient == null) client.close();
     }
@@ -1307,10 +1723,13 @@ final class MediaGateway {
 
   /// Wraps raw LINEAR16 PCM (24 kHz mono — the Gemini TTS output format) in
   /// a 44-byte RIFF/WAVE header so the bytes play as a `.wav` file.
-  static Uint8List _wrapPcmInWav(Uint8List pcm, {int sampleRate = 24000}) {
-    const channels = 1;
+  static Uint8List _wrapPcmInWav(
+    Uint8List pcm, {
+    int sampleRate = 24000,
+    int channels = 1,
+  }) {
     const bitsPerSample = 16;
-    const blockAlign = channels * bitsPerSample ~/ 8;
+    final blockAlign = channels * bitsPerSample ~/ 8;
     final header = ByteData(44);
     void ascii(int offset, String text) {
       for (var i = 0; i < text.length; i++) {

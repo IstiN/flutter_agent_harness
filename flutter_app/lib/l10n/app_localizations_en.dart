@@ -3848,4 +3848,49 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsCategoryOthers => 'Others';
+
+  @override
+  String get voicePanelStartActive => 'Start on active session';
+
+  @override
+  String get voicePanelRemoveFromCall => 'Remove from call';
+
+  @override
+  String get voicePanelVoiceSettings => 'Voice settings';
+
+  @override
+  String get voicePanelStopPlayback => 'Stop playback';
+
+  @override
+  String get voicePanelEndCall => 'End call';
+
+  @override
+  String get voicePanelStartCall => 'Start call';
+
+  @override
+  String get voicePanelChooseAsr => 'Choose ASR model';
+
+  @override
+  String get voicePanelChooseTts => 'Choose TTS model';
+
+  @override
+  String get voicePanelSpeakInterrupt => 'Speak / interrupt';
+
+  @override
+  String get voicePanelPausePlayback => 'Pause playback';
+
+  @override
+  String get voicePanelResumePlayback => 'Resume playback';
+
+  @override
+  String get voicePanelMuteAll => 'Mute all';
+
+  @override
+  String get voicePanelUnmuteAll => 'Unmute all';
+
+  @override
+  String get voicePanelMute => 'Mute';
+
+  @override
+  String get voicePanelUnmute => 'Unmute';
 }

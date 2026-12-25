@@ -400,4 +400,16 @@ void main() {
       expect(parseAppConfigSections().compactionTuning, isNull);
     });
   });
+
+  test('voice.contextWindowCap parses; a bad value warns and is null', () {
+    final app = parseAppConfigSections(
+      userDoc: _doc('voice:\n  contextWindowCap: 200000\n'),
+    );
+    expect(app.voiceContextWindowCap, 200000);
+    final bad = parseAppConfigSections(
+      userDoc: _doc('voice:\n  contextWindowCap: 100\n'),
+    );
+    expect(bad.voiceContextWindowCap, isNull);
+    expect(bad.warnings.join(' '), contains('voice.contextWindowCap'));
+  });
 }

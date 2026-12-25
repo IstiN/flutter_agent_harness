@@ -68,6 +68,7 @@ final class FaChatModelConfig {
     this.maxTokens = fallbackMaxTokens,
     this.supportsImages,
     this.providerId,
+    this.thinkingLevel,
   });
 
   /// Provider adapter kind (fa_ui's endpoint pickers always produce
@@ -98,6 +99,10 @@ final class FaChatModelConfig {
   /// provider preset's name; null for on-device routes. Lets hosts tell
   /// providers apart when several share one base URL.
   final String? providerId;
+
+  /// Optional thinking/reasoning rung (`off` is represented by null):
+  /// `minimal | low | medium | high` (the CLI `thinkingLevel` ladder).
+  final String? thinkingLevel;
 
   @override
   String toString() => 'FaChatModelConfig($providerKind, $baseUrl, $modelId)';

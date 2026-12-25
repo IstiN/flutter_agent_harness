@@ -42,7 +42,8 @@ void main() {
 
       expect(find.text('Quick model'), findsOneWidget);
       expect(find.text('Subagents model'), findsOneWidget);
-      expect(find.text('Same as main'), findsOneWidget); // smol
+      expect(find.text('Voice router model'), findsOneWidget);
+      expect(find.text('Same as main'), findsNWidgets(2)); // smol + voice
       expect(find.text('delegate-1'), findsOneWidget); // subagent
     });
 
@@ -92,6 +93,9 @@ void main() {
       await tester.tap(find.widgetWithText(ListTile, 'fast-2'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('high'));
+      await tester.tap(find.text('high'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Save'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
@@ -101,6 +105,7 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.baseUrl, 'https://acme.example/v1');
       expect(saved.modelId, 'fast-2');
+      expect(saved.thinkingLevel, 'high');
       // gh-2660: the registry row never remembered a key — the save
       // records the KEYLESS intent instead of synthesizing a host-scoped
       // slot name no credential resolves. Key values never ride a config.

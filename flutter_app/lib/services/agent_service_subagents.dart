@@ -9,6 +9,9 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_service.dart';
 
+/// Result of opening/recalling the voice child session.
+typedef OpenedVoiceChildSession = ({Session session, bool recalled});
+
 typedef StringStringPair = (String, String);
 
 /// Subagent observe/send surface of [AgentService] (the settings
@@ -28,6 +31,77 @@ extension AgentServiceSubagents on AgentService {
   @visibleForTesting
   set subagentManager(SubagentManager? manager) =>
       subagentManagerValue = manager;
+
+  /// Creates the persisted child session for ONE voice call (1 session per
+  /// voice session): its own subagent JSONL hanging off the parent, using
+  /// the host's child-session factory when wired (same path a task child
+  /// takes) and the repo directly in lightweight/test services. Returns
+  /// null when the host cannot create sessions.
+  Future<Session?> createVoiceChildSession({required String modelId}) async {
+    final manager = subagentManagerValue;
+    final parentId = manager?.parentSessionId ?? sessionId ?? 'main';
+    final childId = 'voice-${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      return await repo.create(
+        JsonlSessionCreateOptions(
+          cwd: env.sessionCwd,
+          metadata: {
+            'agent': 'subagent',
+            'id': childId,
+            'parent': parentId,
+            'model': modelId,
+            'name': 'Voice call',
+          },
+        ),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Opens the main session's most recent persisted voice-call child
+  /// session when one exists (recall across calls), otherwise creates a
+  /// fresh one. The returned `recalled` flag tells the caller whether the
+  /// session already carries history to restore into the live voice agent.
+  Future<OpenedVoiceChildSession?> openOrCreateVoiceChildSession({
+    required String modelId,
+  }) async {
+    final manager = subagentManagerValue;
+    final parentId = manager?.parentSessionId ?? sessionId ?? 'main';
+    try {
+      final sessions = await repo.list();
+      final candidates = sessions.where((metadata) {
+        final meta = metadata.metadata;
+        if (meta == null) return false;
+        if (meta['agent'] != 'subagent' || meta['name'] != 'Voice call') {
+          return false;
+        }
+        if (meta['parent'] != parentId) return false;
+        final cwd = metadata.cwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
+        final wanted = env.sessionCwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
+        return cwd == wanted;
+      }).toList();
+      if (candidates.isNotEmpty) {
+        candidates.sort((a, b) {
+          final at = a.lastUpdatedAt ?? a.createdAt;
+          final bt = b.lastUpdatedAt ?? b.createdAt;
+          return bt.compareTo(at);
+        });
+        final existing = await repo.open(candidates.first);
+        debugPrint(
+          '[voice] recall previous call id=${candidates.first.id} '
+          'created='
+          '${candidates.first.createdAt.toIso8601String()}',
+        );
+        return (session: existing, recalled: true);
+      }
+    } on Object catch (error) {
+      debugPrint('[voice] recall lookup failed: $error');
+    }
+    final created = await createVoiceChildSession(modelId: modelId);
+    if (created == null) return null;
+    return (session: created, recalled: false);
+  }
 
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when

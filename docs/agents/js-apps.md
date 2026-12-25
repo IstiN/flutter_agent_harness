@@ -42,7 +42,7 @@ Demo seeding is **ownership-aware**: `apps/.demo_seeds.json` records sha256 of e
 | `map` | `map` node | center / zoom / markers / polylines / `fitBounds` |
 | `health` | real bridge on iOS, honest demo-panel fallback elsewhere | HomeKit demo too |
 | `homekit` | demo panel fallback outside iOS | — |
-| `voice-notes` | `jsr.fa.asr.*` | iOS/macOS microphone record → local transcript list (`voice-notes` permission); backed by `asr_service_io.dart` + `fah/mic` channel |
+| `voice-notes` | `jsr.fa.asr.*` | macOS/iOS/Android/Windows microphone record → local transcript list (`voice-notes` permission); backed by `asr_service_io.dart` + `fah/mic` channel |
 | `reminders` | `jsr.fa.notify.*` | iOS/macOS local notifications (schedule / cancel list); uses `notify_service_io.dart` over `fah/notify` channel; `widget` 2x2 tile |
 | `fitness-trainer` | `scene3d` + flame_3d | 3D coach from NAVER's anny body model (Apache-2.0) baked to `coach_anny.glb` with 10 skeletal clips; baker at `references/anny/tools/bake_coach_glb.py` — anny `local-bone` deltas in world axes → glTF: IBMs column-major, mesh split into ≤16-joint surfaces, skinned node NOT parented to a joint (flame_3d dependency count then never settles); START-driven exercise/rest steps via `scene3d` + `jsr.storage`; `integration_test/fitness_coach_screenshot_test.dart` verifies on macOS |
 | `english-teacher` | "Language Tutor" | Duolingo-style quiz (hearts/XP/streak, choice + typing), per-language offline word bank (en/de/es/fr/pl via `jsr.storage`), LLM-generated extra words via `jsr.fa.llm.chat` (manifest `llm: true`) |

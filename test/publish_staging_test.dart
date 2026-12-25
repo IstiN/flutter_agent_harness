@@ -514,9 +514,10 @@ void main() {
     test('.pubignore negations are an explicit allowlist', () {
       // Every negated tree ships on the pub payload; fa_llm_mock,
       // vendor/xterm and vendor/pty2 are mirrored by a stage INCLUDE
-      // (core path dev-deps), fa_llm is pubignore-only (gh-1511). A
-      // negation outside this set is mirror drift the anti-drift test
-      // would otherwise silently tolerate.
+      // (core path dev-deps), fa_llm and fa_voice are pubignore-only
+      // (sub-package publishes, gh-1511 / PR #2814). A negation outside
+      // this set is mirror drift the anti-drift test would otherwise
+      // silently tolerate.
       final negated = _pubIgnoreRules()
           .where((r) => r.negated)
           .map((r) => r.body)
@@ -528,6 +529,7 @@ void main() {
           'vendor/pty2',
           'packages/fa_llm_mock',
           'packages/fa_llm',
+          'packages/fa_voice',
         ]),
       );
     });
@@ -550,8 +552,8 @@ void main() {
           isFalse,
           reason:
               '$probe is not part of the pub package — only fa_llm_mock '
-              '(core path dev-dep) and fa_llm (gh-1511 sub-package '
-              'publish) may negate /packages/*',
+              '(core path dev-dep), fa_llm (gh-1511) and fa_voice '
+              '(PR #2814) may negate /packages/*',
         );
       }
     });
