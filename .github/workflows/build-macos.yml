@@ -986,24 +986,27 @@ jobs:
           # dump machine state on final failure — the same doctrine the
           # codesign retry loop above applies to shared-host flakiness.
           detach_stale_dmg_volumes() {
-            # (1) any mounted /Volumes/Fa … volume — covers both
-            # volname variants, old versions and " 1"-suffixed
-            # duplicate mounts.
-            mount \
-              | sed -n 's/^[^ ]* on \(\/Volumes\/Fa .*\) ([^()]*)$/\1/p' \
-              | while IFS= read -r MNT; do
-                  echo "gh-2827: detaching stale mounted volume: $MNT"
-                  hdiutil detach "$MNT" -force || true
-                done || true
-            # (2) any disk image attached from a workspace tmp-fa*.dmg
-            # backing file — including -nomount attaches, which have no
-            # volume to show in `mount` but still hold the `-ov`
-            # overwrite busy. Detach via the dev entries hdiutil info
-            # reports.
+            # PRRT_kwDOTXdlLc7I3B_V: detach ONLY provably stale state.
+            # The fa-m5 pool is one host under one user hosting three
+            # runner registrations and the workflow concurrency gate is
+            # per-ref, so two build-macos runs CAN legally overlap
+            # here; a blanket `/Volumes/Fa …` sweep would force-detach
+            # a sibling run's ACTIVE volume mid-create — manufacturing
+            # the very busy class this hardening removes. Every DMG
+            # mount (and every -nomount attach) is an attached disk
+            # image, so one `hdiutil info -plist` scan covers both
+            # classes: detach an image only when its backing file no
+            # longer exists — stale by construction, because this step
+            # `rm -f`s its tmp/final .dmg files up front so its own
+            # leftovers always match — while a sibling's live image
+            # keeps its backing file and stays untouched.
+            # plistlib.loads(read()) because load() seeks and pipes are
+            # not seekable; `|| true` keeps a broken `hdiutil info`
+            # from killing the step under set -e.
             hdiutil info -plist 2>/dev/null \
-              | python3 -c 'import plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) if "tmp-fa.dmg" in str(img.get("image-path","")) or "tmp-fa-nosandbox.dmg" in str(img.get("image-path","")) for se in img.get("system-entities",[]) if se.get("dev-entry")]' 2>/dev/null \
+              | python3 -c 'import os,plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) for se in img.get("system-entities",[]) if se.get("dev-entry") and not os.path.exists(str(img.get("image-path","")))]' 2>/dev/null \
               | while IFS= read -r DEV; do
-                  echo "gh-2827: detaching stale attached image: $DEV"
+                  echo "gh-2827: detaching stale attached image (backing file gone): $DEV"
                   hdiutil detach "$DEV" -force || true
                 done || true
           }
@@ -1263,6 +1266,11 @@ jobs:
           APP_PATH="build/macos/Build/Products/ReleaseNoSandbox/Fa.app"
           NO_DMG="fa-macos-nosandbox-${ARCH}-${VERSION}.dmg"
           NO_DMGTMP="tmp-fa-nosandbox.dmg"
+          # Mirror of the sandboxed step's early `rm -f`: the stale
+          # cleanup below detaches an attached image only when its
+          # backing file is gone (PRRT_kwDOTXdlLc7I3B_V), so this
+          # site's own leftovers must be unlinked BEFORE the scan.
+          rm -f fa-macos-nosandbox-*.dmg tmp-fa-nosandbox.dmg
           # The size diet (prune_flutter_assets.sh, #1096) runs INSIDE
           # build_macos_nosandbox.sh, BEFORE its re-sign (#2132): the fresh
           # no-sandbox build carries the full flutter_assets, and pruning a
@@ -1284,24 +1292,27 @@ jobs:
           # cleanup only touches /Volumes and cwd-relative tmp names,
           # so it is cwd-safe.
           detach_stale_dmg_volumes() {
-            # (1) any mounted /Volumes/Fa … volume — covers both
-            # volname variants, old versions and " 1"-suffixed
-            # duplicate mounts.
-            mount \
-              | sed -n 's/^[^ ]* on \(\/Volumes\/Fa .*\) ([^()]*)$/\1/p' \
-              | while IFS= read -r MNT; do
-                  echo "gh-2827: detaching stale mounted volume: $MNT"
-                  hdiutil detach "$MNT" -force || true
-                done || true
-            # (2) any disk image attached from a workspace tmp-fa*.dmg
-            # backing file — including -nomount attaches, which have no
-            # volume to show in `mount` but still hold the `-ov`
-            # overwrite busy. Detach via the dev entries hdiutil info
-            # reports.
+            # PRRT_kwDOTXdlLc7I3B_V: detach ONLY provably stale state.
+            # The fa-m5 pool is one host under one user hosting three
+            # runner registrations and the workflow concurrency gate is
+            # per-ref, so two build-macos runs CAN legally overlap
+            # here; a blanket `/Volumes/Fa …` sweep would force-detach
+            # a sibling run's ACTIVE volume mid-create — manufacturing
+            # the very busy class this hardening removes. Every DMG
+            # mount (and every -nomount attach) is an attached disk
+            # image, so one `hdiutil info -plist` scan covers both
+            # classes: detach an image only when its backing file no
+            # longer exists — stale by construction, because this step
+            # `rm -f`s its tmp/final .dmg files up front so its own
+            # leftovers always match — while a sibling's live image
+            # keeps its backing file and stays untouched.
+            # plistlib.loads(read()) because load() seeks and pipes are
+            # not seekable; `|| true` keeps a broken `hdiutil info`
+            # from killing the step under set -e.
             hdiutil info -plist 2>/dev/null \
-              | python3 -c 'import plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) if "tmp-fa.dmg" in str(img.get("image-path","")) or "tmp-fa-nosandbox.dmg" in str(img.get("image-path","")) for se in img.get("system-entities",[]) if se.get("dev-entry")]' 2>/dev/null \
+              | python3 -c 'import os,plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) for se in img.get("system-entities",[]) if se.get("dev-entry") and not os.path.exists(str(img.get("image-path","")))]' 2>/dev/null \
               | while IFS= read -r DEV; do
-                  echo "gh-2827: detaching stale attached image: $DEV"
+                  echo "gh-2827: detaching stale attached image (backing file gone): $DEV"
                   hdiutil detach "$DEV" -force || true
                 done || true
           }

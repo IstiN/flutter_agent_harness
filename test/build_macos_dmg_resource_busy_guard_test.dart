@@ -100,8 +100,53 @@ void expectHdiutilBusyHardening(String script, {required String site}) {
     reason:
         '$site: the first `hdiutil detach` runs AFTER the first '
         '`hdiutil create` — the gh-2827 failure class hits on the '
-        'FIRST attempt of a job (the stale mount predates the job), '
+        'FIRST attempt of a job (the stale state predates the job), '
         'so cleanup must be proactive, not only between retries.',
+  );
+
+  // PRRT_kwDOTXdlLc7I3B_V — the cleanup must detach ONLY provably
+  // stale state. The fa-m5 pool is one host under one user hosting
+  // three runner registrations and the workflow concurrency gate is
+  // per-ref, so two build-macos runs CAN legally overlap: a blanket
+  // `/Volumes/Fa …` mount sweep would force-detach a sibling run's
+  // ACTIVE volume mid-create — the fix would manufacture the very
+  // busy class it exists to remove. The safe predicate is the backing
+  // file: every DMG mount (and every -nomount attach) is an attached
+  // disk image, so one `hdiutil info -plist` scan covers both, and an
+  // image whose backing file no longer exists is stale by
+  // construction (this step `rm -f`s its tmp/final .dmg files up
+  // front), while a sibling's live image keeps its backing file and
+  // is left alone.
+  expect(
+    script.contains(r"on \(\/Volumes\/Fa"),
+    isFalse,
+    reason:
+        '$site: the cleanup sweeps `mount` output for /Volumes/Fa… '
+        'and force-detaches host-global state (PRRT_kwDOTXdlLc7I3B_V '
+        'class) — a concurrent build-macos run on the shared fa-m5 '
+        'host can lose its ACTIVE mount mid-create. Scope the cleanup '
+        'to `hdiutil info -plist` images whose backing file is gone '
+        'instead; drop the mount sweep.',
+  );
+  expect(
+    script.contains('hdiutil info -plist'),
+    isTrue,
+    reason:
+        '$site: cleanup no longer scans `hdiutil info -plist` — '
+        'attached images (mounted volumes AND -nomount attaches) are '
+        'only reachable through it, and it is the only safe way to '
+        'resolve a mount to its backing file for the provably-stale '
+        'predicate (PRRT_kwDOTXdlLc7I3B_V).',
+  );
+  expect(
+    script.contains('os.path.exists'),
+    isTrue,
+    reason:
+        '$site: the image scan does not check the backing file — '
+        'without the backing-file-gone predicate the cleanup cannot '
+        'tell a killed-run leftover from a sibling run’s ACTIVE '
+        'image, and force-detaching the latter re-introduces the '
+        'cross-run busy class (PRRT_kwDOTXdlLc7I3B_V).',
   );
 
   expect(
@@ -115,21 +160,37 @@ void expectHdiutilBusyHardening(String script, {required String site}) {
         '`for attempt in 1 2 3 4 5`).',
   );
 
+  // PRRT_kwDOTXdlLc7I3CAf — pin the machine-state dump to the failure
+  // branch itself. `hdiutil info`/`mount` substring checks are already
+  // satisfied by the cleanup function, so they cannot see a drift
+  // that deletes the dump; `df -h . || true` is unique to the dump.
+  final dumpMarker = script.indexOf('::error::hdiutil create failed after');
+  final dfProbe = script.indexOf('df -h . || true');
   expect(
-    script.contains('hdiutil info'),
-    isTrue,
+    dumpMarker,
+    isNot(-1),
     reason:
-        '$site: final failure exits without dumping `hdiutil '
-        'info` — the blocking resource is host state invisible from '
-        'CI; the diagnostics dump is what makes the next recurrence '
-        'explainable from the log alone (gh-2827 RCA had to guess).',
+        '$site: the retry loop has no final-failure '
+        '`::error::…machine state dump` marker — a exhausted-retry '
+        'death would be unexplained again (the gh-2827 RCA had to '
+        'guess from three logs).',
   );
   expect(
-    script.contains('mount'),
-    isTrue,
+    dfProbe,
+    isNot(-1),
     reason:
-        '$site: final failure exits without dumping `mount` — '
-        'stale volume detection depends on it.',
+        '$site: the failure branch does not probe disk state '
+        '(`df -h . || true` is unique to the dump) — the dump block '
+        'was deleted while `hdiutil info`/`mount` substrings survived '
+        'in the cleanup (PRRT_kwDOTXdlLc7I3CAf).',
+  );
+  expect(
+    dfProbe,
+    greaterThan(dumpMarker),
+    reason:
+        '$site: the `df` probe runs before the failure marker — the '
+        'dump must live on the exit-1 branch (after all retries '
+        'failed), not as loose prologue.',
   );
 }
 
@@ -192,10 +253,16 @@ void main() {
           'sandboxed DMG volname drifted — release assets and '
           'mount naming are contract',
     );
+    // Anchored to the create invocation itself — a bare contains('-ov')
+    // matches any occurrence anywhere in the step (digest pickup on
+    // PRRT_kwDOTXdlLc7I3CAf's file).
     expect(
-      dmg.contains('-ov'),
+      RegExp(r'-srcfolder "\$DMG_STAGING" \\\s*\n\s*-ov \\\s*\n\s*-format UDRW')
+          .hasMatch(dmg),
       isTrue,
-      reason: 'sandboxed create lost -ov overwrite',
+      reason:
+          'sandboxed create lost -ov overwrite (or UDRW staging) '
+          'inside the hdiutil create invocation',
     );
     expect(
       dmg.contains('-format UDRW'),
@@ -226,6 +293,15 @@ void main() {
       nosb.contains('tmp-fa-nosandbox.dmg'),
       isTrue,
       reason: 'no-sandbox tmp backing file name drifted',
+    );
+    expect(
+      RegExp(
+        r'-srcfolder dmg-staging-nosandbox \\\s*\n\s*-ov \\\s*\n\s*-format UDRW',
+      ).hasMatch(nosb),
+      isTrue,
+      reason:
+          'no-sandbox create lost -ov overwrite (or UDRW staging) '
+          'inside the hdiutil create invocation',
     );
     expect(
       nosb.contains('cp -R "\$APP_PATH"'),
