@@ -1,9 +1,10 @@
 /// Live voice2voice CLI mode (`/voice`).
 ///
-/// The CLI panel uses the same pure `fa_voice` session as the app: audio
-/// enters through the host edge, transcripts steer the ONE active agent via
-/// [AgentCliSteering.steerResolved], and assistant deltas are spoken through
-/// the configured TTS adapter.
+/// The CLI panel uses the shared SDK [VoiceAgentMode] over the ONE active
+/// agent: audio enters through the host edge, transcripts steer the active
+/// agent, assistant deltas are spoken through the configured TTS adapter,
+/// and the voice-agent prompt plus `VOICE.md` is injected into that agent
+/// (restored when voice mode stops).
 library;
 
 import 'dart:async';
@@ -16,8 +17,7 @@ import 'agent_cli.dart';
 final Expando<_CliVoiceState> _cliVoiceStates = Expando<_CliVoiceState>();
 
 final class _CliVoiceState {
-  VoiceLiveSession? session;
-  AgentVoiceChatBridge? bridge;
+  VoiceAgentMode? mode;
   StreamSubscription<VoiceLiveEvent>? events;
   VoiceCliAudioEdge? edge;
 }
@@ -25,37 +25,45 @@ final class _CliVoiceState {
 /// `/voice` live session members of [AgentCli].
 extension AgentCliVoice on AgentCli {
   /// Whether a live voice session is currently active.
-  bool get voiceLiveActive => _cliVoiceStates[this]?.session != null;
+  bool get voiceLiveActive => _cliVoiceStates[this]?.mode?.active ?? false;
 
-  /// `/voice [stop]`: start a live voice session on top of the active
-  /// session, or stop the running one. Transcripts steer the active agent.
+  /// `/voice [on|off|stop|toggle]`: toggle voice mode on the active agent
+  /// (bare `/voice` switches it on when off and off when on).
   Future<void> voiceSlash(String rest) async {
     final state = _cliVoiceStates[this] ??= _CliVoiceState();
     final arg = rest.trim().toLowerCase();
-    if (state.session != null &&
-        (arg.isEmpty || arg == 'stop' || arg == 'off')) {
+    final active = state.mode?.active ?? false;
+    if (arg.isEmpty || arg == 'toggle') {
+      if (active) {
+        await _stopVoice(state);
+      } else {
+        await _startVoice(state);
+      }
+      return;
+    }
+    if (arg == 'on' || arg == 'start') {
+      if (active) {
+        io.writeln('[voice] already active; use /voice off');
+        return;
+      }
+      await _startVoice(state);
+      return;
+    }
+    if (arg == 'off' || arg == 'stop') {
+      if (!active) {
+        io.writeln('[voice] no active voice session');
+        return;
+      }
       await _stopVoice(state);
-      io.writeln('[voice] stopped');
       return;
     }
-    if (state.session != null) {
-      io.writeln('[voice] already active; use /voice stop');
-      return;
-    }
-    if (arg == 'stop' || arg == 'off') {
-      io.writeln('[voice] no active voice session');
-      return;
-    }
-    await _startVoice(state);
+    io.writeln('[voice] usage: /voice [on|off]');
   }
 
   Future<void> _startVoice(_CliVoiceState state) async {
     final factory = config.voiceAudioFactory;
     if (factory == null) {
-      io.writeln(
-        '[voice] audio backend unavailable: this host has no microphone '
-        'edge (macOS needs ffmpeg + ffplay)',
-      );
+      _printNoBackend();
       return;
     }
     VoiceCliAudioEdge? edge;
@@ -66,10 +74,7 @@ extension AgentCliVoice on AgentCli {
       return;
     }
     if (edge == null) {
-      io.writeln(
-        '[voice] audio backend unavailable: this host has no microphone '
-        'edge (macOS needs ffmpeg + ffplay)',
-      );
+      _printNoBackend();
       return;
     }
     final key =
@@ -82,53 +87,65 @@ extension AgentCliVoice on AgentCli {
       io.writeln('[voice] no API key: set OPENROUTER_API_KEY');
       return;
     }
-    final env = config.envVarValue;
-    final sttModel = env?.call('FA_VOICE_STT_MODEL');
-    final ttsModel = env?.call('FA_VOICE_TTS_MODEL');
-    final voice = env?.call('FA_VOICE_TTS_VOICE');
-    final language = env?.call('FA_VOICE_LANGUAGE');
-    final configAudio = OpenRouterAudioConfig(
-      apiKey: key,
-      baseUrl: env?.call('FA_VOICE_BASE_URL') ?? 'https://openrouter.ai/api/v1',
-      sttModel: sttModel ?? 'google/gemini-2.5-flash-lite',
-      ttsModel: ttsModel ?? 'openai/gpt-audio-mini',
-      voice: voice ?? 'alloy',
-    );
-    final http.Client client = config.modelsHttpClient ?? http.Client();
-    final bridge = AgentVoiceChatBridge(
+    final mode = VoiceAgentMode(
       agent: agent,
-      steer: (text) => steerResolved(text),
-      attributionPrefix: '',
-    );
-    final session = VoiceLiveSession(
       source: edge.source,
       sink: edge.sink,
       stt: OpenRouterVoiceSttAdapter(
-        configAudio,
-        client: client,
-        model: sttModel,
+        _audioConfig(envOrNull: config.envVarValue, apiKey: key),
+        client: config.modelsHttpClient ?? http.Client(),
+        model: config.envVarValue?.call('FA_VOICE_STT_MODEL'),
       ),
       tts: OpenRouterVoiceTtsAdapter(
-        configAudio,
-        client: client,
-        model: ttsModel,
+        _audioConfig(envOrNull: config.envVarValue, apiKey: key),
+        client: config.modelsHttpClient ?? http.Client(),
+        model: config.envVarValue?.call('FA_VOICE_TTS_MODEL'),
       ),
-      chat: bridge,
-      config: VoiceLiveConfig(language: language, voice: voice),
+      steer: (text) => steerResolved(text),
+      voiceInstructionsLoader: voiceMdLoader(
+        config.env,
+        homeDir: config.homeDir,
+      ),
+      language: config.envVarValue?.call('FA_VOICE_LANGUAGE'),
+      voice: config.envVarValue?.call('FA_VOICE_TTS_VOICE'),
+      logger: (message) {
+        if (message.startsWith('[voice]')) io.writeln(message);
+      },
     );
     state
-      ..session = session
-      ..bridge = bridge
+      ..mode = mode
       ..edge = edge
-      ..events = session.events.listen(_onVoiceEvent);
+      ..events = null;
     try {
-      await session.start();
+      await mode.start();
+      state.events = mode.events.listen(_onVoiceEvent);
       io.writeln('[voice] live — speak; /voice to stop');
       io.writeln('[voice] listening');
     } on Object catch (error) {
       io.writeln('[voice] could not start: $error');
       await _stopVoice(state);
+      return;
     }
+  }
+
+  OpenRouterAudioConfig _audioConfig({
+    required String? Function(String name)? envOrNull,
+    required String apiKey,
+  }) => OpenRouterAudioConfig(
+    apiKey: apiKey,
+    baseUrl:
+        envOrNull?.call('FA_VOICE_BASE_URL') ?? 'https://openrouter.ai/api/v1',
+    sttModel:
+        envOrNull?.call('FA_VOICE_STT_MODEL') ?? 'google/gemini-2.5-flash-lite',
+    ttsModel: envOrNull?.call('FA_VOICE_TTS_MODEL') ?? 'openai/gpt-audio-mini',
+    voice: envOrNull?.call('FA_VOICE_TTS_VOICE') ?? 'alloy',
+  );
+
+  void _printNoBackend() {
+    io.writeln(
+      '[voice] audio backend unavailable: this host has no microphone '
+      'edge (macOS needs ffmpeg + ffplay)',
+    );
   }
 
   void _onVoiceEvent(VoiceLiveEvent event) {
@@ -137,19 +154,19 @@ extension AgentCliVoice on AgentCli {
   }
 
   Future<void> _stopVoice(_CliVoiceState state) async {
-    final session = state.session;
-    final bridge = state.bridge;
+    final mode = state.mode;
     final events = state.events;
     final edge = state.edge;
     state
-      ..session = null
-      ..bridge = null
+      ..mode = null
       ..events = null
       ..edge = null;
     await events?.cancel();
-    await session?.dispose();
-    await bridge?.dispose();
-    if (session == null && edge != null) {
+    if (mode != null) {
+      await mode.dispose();
+      io.writeln('[voice] stopped');
+    }
+    if (mode == null && edge != null) {
       await edge.source.stop();
       await edge.sink.clear();
     }
