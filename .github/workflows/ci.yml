@@ -2704,8 +2704,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/materialize-goldens
+        # gh-2829: the macOS goldens also read the LFS-backed Play listing
+        # assets (flutter_app/fastlane/metadata/android/**). Without this
+        # pull the play store_* frames and the feature graphics decode LFS
+        # pointer text as PNG and die with "Invalid image data" (run
+        # 51768359658: 12 failures, 390 passed).
         with:
-          include: flutter_app/test/goldens/**
+          include: flutter_app/test/goldens/**,flutter_app/fastlane/**
       # EXACT patch — the golden baselines are pixel-sensitive to the
       # engine's text stack; capture and verification both pin 3.50.4.
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
