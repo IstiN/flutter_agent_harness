@@ -39,9 +39,35 @@ on:
         description: 'Type the version string again to confirm'
         required: true
         type: string
+      # gh-2830 AC2/AC10: the SHA the build under `version` was produced
+      # from. The publish-gate job reads its CI verdict (fail-closed) and
+      # probes the run-history claim. Empty sha = the verdict gate is not
+      # executable — the gate job skips green with a loud notice unless
+      # `force` (the documented owner override, E9: force bypasses the
+      # CLAIM probe, never the verdict gate).
+      sha:
+        description: 'Head SHA the build was produced from (enables the verdict gate)'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Owner override: bypass the claim probe (never the verdict gate)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+
+# gh-2830 AC5: release-appstore had NO concurrency block at all — two App
+# Store publishes could overlap (R4). Single-flight per channel inputs
+# (version + platforms): the second submission queues behind the holder
+# (cancel-in-progress: false — an in-flight submit is never cancelled)
+# and the store-side pre-flight turns it into a green no-op. The
+# publish-gate job adds the verdict gate + the run-history claim probe.
+concurrency:
+  group: App Store review submission-${{ inputs.version }}-${{ inputs.platforms }}
+  cancel-in-progress: false
 
 jobs:
   guard:
@@ -57,10 +83,65 @@ jobs:
           fi
           echo "Confirmed: submitting version ${{ inputs.version }} (${{ inputs.platforms }}) for App Store review"
 
+  # ── gh-2830 AC2/AC6/AC10: the publication gate ────────────────────────
+  # The submission lanes run only when this job says proceed: sha present
+  # ⇒ the CI verdict must be green (red/pending skip green-neutral;
+  # unknown skips AND files the dedup'd [publish-gate] issue); the claim
+  # probe is the run-history intent probe for THIS workflow (a killed
+  # producer's claim is never re-read as unclaimed, AC11) excluding this
+  # run; --force skips the claim probe only (E9).
+  publish-gate:
+    name: Publication gate (verdict + claim)
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read # the verdict gate reads commits/<sha>/check-runs
+      actions: read
+      issues: write # the dedup'd [publish-gate] issue on unknown (AC10)
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - name: Verdict gate + claim probe
+        id: gate
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          FORCE: ${{ inputs.force }}
+          SELF_RUN_ID: ${{ github.run_id }}
+          PUBLISH_GATE_ALARM: '1'
+        run: |
+          set -euo pipefail
+          args=(--channel appstore --self-run-id "$SELF_RUN_ID")
+          # The claim probe: THIS workflow's run history for the same
+          # (title, sha) — the run-name template the parent gate correlates
+          # by. A killed producer's recent failed/canceled run reads as
+          # intent (AC11), a success as claimed (AC6).
+          args+=(--workflow release-appstore.yml)
+          args+=(--title "App Store review ($PLATFORMS): $VERSION")
+          if [ -n "$SHA_INPUT" ]; then
+            args+=(--sha "$SHA_INPUT")
+          fi
+          if [ "$FORCE" = "true" ]; then
+            args+=(--force)
+          fi
+          bash scripts/publish_gate.sh "${args[@]}" --out "$GITHUB_OUTPUT"
+          # Without a sha there is no verdict to gate on (AC10 keeps the
+          # gate un-bypassable — force cannot invent a sha): the gate
+          # above skipped green with a notice naming the requirement.
+
   ios:
     name: Submit iOS for App Store review
-    needs: guard
-    if: inputs.platforms == 'ios' || inputs.platforms == 'both'
+    needs: [guard, publish-gate]
+    if: (inputs.platforms == 'ios' || inputs.platforms == 'both') && needs.publish-gate.outputs.publish == 'proceed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -84,8 +165,8 @@ jobs:
 
   macos:
     name: Submit macOS for App Store review
-    needs: guard
-    if: inputs.platforms == 'macos' || inputs.platforms == 'both'
+    needs: [guard, publish-gate]
+    if: (inputs.platforms == 'macos' || inputs.platforms == 'both') && needs.publish-gate.outputs.publish == 'proceed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

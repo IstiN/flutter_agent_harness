@@ -34,6 +34,35 @@ last_green=$(gh run list --repo "$repo" --workflow daily-publish.yml \
 head=$(git rev-parse origin/main)
 echo "last green daily: ${last_green:-<none>} — main: $head"
 
+# ── gh-2830: the publication gate — the head's CI verdict decides FIRST ────
+# AC3/IT-red-head-daily-6: a plan on a red/pending/unknown head exports
+# changed=false — ZERO legs dispatch and the run stays green-neutral with
+# a loud notice (run 51730746141's shape: three legs dispatched from a
+# head whose train had already gone red 66 minutes earlier). AC8:
+# head_sha is exported ALWAYS so every leg passes -f sha=<head_sha> and
+# the children assert freshness (a newer head is the next tick's job).
+# AC10: on an unknown verdict the gate itself files the dedup'd
+# [publish-gate] issue when PUBLISH_GATE_ALARM=1 (the plan job carries
+# issues: write for exactly this).
+verdict=unknown
+if gate_out="$(bash "$(dirname "$0")/ci_verdict_gate.sh" "$head" \
+    --channel daily-plan ${PUBLISH_GATE_ALARM:+--alarm} 2>/dev/null)"; then
+  verdict="$(printf '%s\n' "$gate_out" | tail -1)"
+fi
+case "$verdict" in
+  green) : ;;
+  *)
+    echo "::notice::verdict gate: head $head is ${verdict:-unknown} — publication stays stopped, zero legs dispatch (gh-2830 AC3; run 51730746141 class)"
+    echo "changed=false" >> "$out"
+    echo "verdict=$verdict" >> "$out"
+    echo "head_sha=$head" >> "$out"
+    exit 0
+    ;;
+esac
+echo "verdict gate: head $head is green — the legs may arm (gh-2830)"
+echo "verdict=$verdict" >> "$out"
+echo "head_sha=$head" >> "$out"
+
 changed=true
 if [ "$last_green" = "$head" ] && [ "${FORCE:-}" != "true" ]; then
   changed=false

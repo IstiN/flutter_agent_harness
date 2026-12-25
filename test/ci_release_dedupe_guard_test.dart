@@ -370,17 +370,28 @@ void main() {
             'conclusion — the projection must fetch it (the first cut '
             'fetched only createdAt and deduped on ANY status)',
       );
+      // gh-2830 AC9 supersedes gh-1625 review BLOCKING #2's success-only
+      // projection: the NEWEST push run decides, whatever its verdict —
+      // a red twin dedupes its gate re-run (R6: red CI doubled validation
+      // work) while nothing publishable ships (the publish job stays
+      // keyed on the gate legs the twin just skipped). The retired
+      // success-only projection must NOT come back:
       expect(
         script,
-        contains('select(.conclusion == "success")'),
+        isNot(contains('select(.conclusion == "success")')),
         reason:
-            'gh-1625 review BLOCKING #2, fail-closed: only a SUCCESSFUL '
-            'push run dedupes — a failed/cancelled push gate degrades to '
-            'the AC2 full-gate safety net, so publishable binaries can '
-            'never attach with no green gate anywhere. Strictly safe '
-            'behind the shared ci-<ref> concurrency group: the push twin '
-            'is already completed (never in_progress) when the release '
-            'twin\'s check executes',
+            'gh-2830 AC9: the success-only projection is retired — the '
+            'newest run decides (a red twin dedupes its gate re-run)',
+      );
+      expect(
+        script,
+        contains('dedupe=true'),
+        reason: 'the red-twin arm flips dedupe (AC9)',
+      );
+      expect(
+        script.toLowerCase(),
+        contains('inherits the red verdict'),
+        reason: 'the red-twin notice is loud, never a silent skip',
       );
       expect(
         script,

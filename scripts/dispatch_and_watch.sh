@@ -116,6 +116,8 @@ repo="${GITHUB_REPOSITORY:-}"
 ref="main"
 title=""
 out_run_id=""
+adopt_if_matching=0
+expect_sha=""
 inputs=()
 
 while [ $# -gt 0 ]; do
@@ -124,6 +126,8 @@ while [ $# -gt 0 ]; do
     --ref) ref="$2"; shift 2 ;;
     --title) title="$2"; shift 2 ;;
     --out-run-id) out_run_id="$2"; shift 2 ;;
+    --adopt-if-matching) adopt_if_matching=1; shift ;;
+    --expect-sha) expect_sha="$2"; shift 2 ;;
     -f) inputs+=( -f "$2" ); shift 2 ;;
     -*) echo "dispatch_and_watch: unknown flag: $1" >&2; exit 2 ;;
     *)
@@ -154,6 +158,29 @@ dispatch() {
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" ${inputs[@]+"${inputs[@]}"}
 }
 
+# ── gh-2830 AC7/E4: adopt-if-matching ──────────────────────────────────────
+# Before dispatching, probe for an in-flight child of the SAME
+# (workflow, displayTitle, headSha) and ADOPT-WATCH it read-only instead
+# of dispatching a second producer. Correlation is (title, expect-sha)
+# exact-match, queued/in_progress only — an in-flight child is adopted
+# regardless of age (the whole point: a leg re-run must join the producer
+# already running for this sha, never stack a second one, never cancel).
+# The post-dispatch correlation below stays (title, floor) — THAT path
+# never adopts a run created before the floor (#343).
+find_in_flight() {
+  local sha_select="" title_select="" f
+  if [ -n "$expect_sha" ]; then
+    sha_select=" | select(.headSha == \"${expect_sha}\")"
+  fi
+  if [ -n "$title" ]; then
+    title_select=" | select(.displayTitle == \"${title}\")"
+  fi
+  gh run list --repo "$repo" --workflow "$workflow" --event workflow_dispatch \
+    --limit 30 --json databaseId,createdAt,displayTitle,headSha,status \
+    --jq "[.[] | select(.status == \"queued\" or .status == \"in_progress\")${sha_select}${title_select}] | sort_by(.createdAt) | .[-1].databaseId // 0" \
+    2>/dev/null || echo 0
+}
+
 # The id of OUR run: workflow_dispatch runs created at/after the floor,
 # matching --title when given, NEWEST of the matches (#343).
 find_run_id() {
@@ -175,6 +202,30 @@ wait_for_run() {
   return 1
 }
 
+adopted=0
+if [ "$adopt_if_matching" -eq 1 ]; then
+  if adopt_id="$(find_in_flight)" && [ "${adopt_id:-0}" -gt 0 ] 2>/dev/null; then
+    run_id="$adopt_id"
+    adopted=1
+    echo "ADOPT: an in-flight $workflow child already runs for this (title, sha) — adopt-watching run $run_id, NO second dispatch, NO cancel (gh-2830 AC7/E4) — https://github.com/$repo/actions/runs/$run_id"
+    if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
+    watch_started=$(date +%s)
+  fi
+fi
+
+if [ "$adopted" -eq 0 ]; then
+  dispatch
+  epoch=$(date +%s)
+  if ! run_id=$(wait_for_run "$((epoch - 30))"); then
+    echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s)" >&2
+    exit 1
+  fi
+  echo "watching $workflow run $run_id${title:+ (\"$title\")} — https://github.com/$repo/actions/runs/$run_id — read-only wait, no stall timer, no re-dispatch (gh-1903)"
+  if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
+else
+  epoch=$(date +%s)
+fi
+
 # ── gh-1903 single cancel path: the orphan-cleanup trap ────────────────────
 # Leg timeout / manual cancel make the runner TERM (then KILL) this
 # script. On TERM/INT: if OUR child was never started and is not completed,
@@ -190,9 +241,10 @@ wait_for_run() {
 # DEATH=1 (test shim) installs a deliberately unparseable trap action,
 # reproducing the bash-5.3 poisoned-parse death (exit 2, handler never runs)
 # that lost the orphan-cancel on CI reds main b54f324c / PR #1958 6a49b3ec.
-run_id=0
+# (gh-2830: run_id/watch_started are initialized by the
+# adopt-or-dispatch block above — adopted runs land here with their id
+# already correlated and watch_started already stamped.)
 child_started=0
-watch_started=0
 last_state="(never polled)"
 pool_note="no pool observation yet"
 dw_state=""
@@ -200,6 +252,13 @@ dw_state=""
 orphan_cleanup() {
   local sig="$1" ec=143 now
   [ "$sig" = "INT" ] && ec=130
+  # gh-2830 AC7: an ADOPTED child is never cancelled — we did not create
+  # it; another producer (or its own leg) owns its lifecycle.
+  if [ "${adopted:-0}" -eq 1 ]; then
+    now=$(date +%s)
+    echo "::error::leg terminated by $sig after $((now - watch_started))s — adopted child $workflow run $run_id (started: $([ "$child_started" -eq 1 ] && echo yes || echo no); last observed: $last_state); NOTHING to cancel (gh-2830 AC7: adopted children are never cancelled, gh-1903)" >&2
+    exit "$ec"
+  fi
   if [ -n "$dw_state" ]; then
     : > "$dw_state/handler-ran" 2>/dev/null || true
   fi
@@ -225,14 +284,9 @@ else
   trap 'orphan_cleanup INT' INT
 fi
 
-dispatch
-epoch=$(date +%s)
-if ! run_id=$(wait_for_run "$((epoch - 30))"); then
-  echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s)" >&2
-  exit 1
-fi
-echo "watching $workflow run $run_id${title:+ (\"$title\")} — https://github.com/$repo/actions/runs/$run_id — read-only wait, no stall timer, no re-dispatch (gh-1903)"
-if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
+# (gh-2830: the dispatch + correlation block moved ABOVE the traps so an
+# adopted run is known before the orphan handler installs — see the
+# adopt-if-matching block at dispatch()/find_in_flight().)
 
 # ─ gh-1903 orphan backstop: the cancel must not depend on the trap parse ───
 # Spawned AFTER correlation (a run id exists to cancel) and detached via

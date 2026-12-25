@@ -75,19 +75,30 @@ void main() {
     });
 
     test(
-      'the group stays per-dispatch (run_id) and never cancels in progress',
+      'the group is single-flight per (leg, content, SHA) and never '
+      'cancels in progress',
       () {
+        // gh-2830 AC5: run_id in the key made single-flight structurally
+        // impossible (every dispatch its own group — two TestFlight/Play
+        // submissions of the same leg+sha ran in parallel). The key is
+        // now (android_content, ios_content, github.sha); the leg
+        // discriminator above keeps Play and TestFlight apart (gh-1801).
         expect(
           group,
-          contains('github.run_id'),
+          contains('github.sha'),
+          reason: 'AC5: the key must dedupe same-sha dispatches',
+        );
+        expect(
+          group,
+          isNot(contains('github.run_id')),
           reason:
-              '#351: every dispatch is its own group — no run may cancel '
-              'or queue behind another',
+              'AC5 REG-13: no publishing workflow may key its concurrency '
+              'group on github.run_id',
         );
         expect(
           concurrency['cancel-in-progress'].toString(),
           'false',
-          reason: 'self-cancel is forbidden (gh-1801 Bug 1)',
+          reason: 'self-cancel is forbidden (gh-1801 Bug 1; gh-1903)',
         );
       },
     );
@@ -183,7 +194,16 @@ void main() {
                 '(curated notes via release_notes.sh + the release-draft-owner '
                 'marker), gh-1801 rework',
           );
-          expect(read(wf), contains('release_lazy_draft.sh'));
+          // gh-2830 REG-14: build-macos.yml no longer lazy-drafts (its
+          // CLI/extension attaches were retired); release-macos creates
+          // through release_attach_or_create.sh, which is draft-first by
+          // construction (asserted below) and routes through the same
+          // gate. ci.yml keeps the direct lazy_draft call sites.
+          if (wf.endsWith('build-macos.yml')) {
+            expect(read(wf), contains('release_attach_or_create.sh'));
+          } else {
+            expect(read(wf), contains('release_lazy_draft.sh'));
+          }
         }
         final helper = read('scripts/release_lazy_draft.sh');
         expect(
@@ -275,10 +295,18 @@ void main() {
           'binaries/',
           '.github/workflows/ci.yml',
         );
-        expectLegIdentity(
-          stepMaps('.github/workflows/build-macos.yml'),
-          'build-macos-cli/',
-          '.github/workflows/build-macos.yml',
+        // gh-2830 REG-14: build-macos-cli no longer lazy-drafts (its
+        // attach retired; the ci.yml binaries matrix legs are the sole
+        // matrix lazy-create sites — both os/arch legs asserted above).
+        expect(
+          stepMaps('.github/workflows/build-macos.yml').values
+              .where((s) =>
+                  s['run']?.toString().contains('release_lazy_draft.sh') ==
+                  true)
+              .length,
+          0,
+          reason: 'build-macos.yml carries no lazy-draft call site anymore '
+              '(gh-2830 REG-14: the train owns the required-set attaches)',
         );
       },
     );
@@ -360,8 +388,11 @@ void main() {
               'the release it rides (gh-1801)',
         );
       }
-      final macBlocks = runBlocks('.github/workflows/build-macos.yml');
-      final extStep = macBlocks.entries
+      // gh-2830 REG-14: the extension's ONE producer is ci.yml's
+      // build-extension leg — scan there (build-macos.yml carries no
+      // extension upload anymore).
+      final extBlocks = runBlocks('.github/workflows/ci.yml');
+      final extStep = extBlocks.entries
           .where((e) => stripComments(e.value).contains('fa-extension.zip'))
           .map((e) => stripComments(e.value))
           .toList();

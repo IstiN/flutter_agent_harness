@@ -55,6 +55,46 @@ if [ -z "${GH_TOKEN:-}" ]; then
   exit 1
 fi
 
+# ── gh-2830 AC4/E5: the mint vector of the duplicate-tag-train class ───────
+# This script MINTS A TAG — the same act auto_release.sh performs, so it
+# carries the same one-train-per-sha guard: when the newest existing tag
+# dereferences to the SAME commit this mint would target and that tag's
+# train is RED or IN FLIGHT, the mint would start a duplicate train on an
+# already-judged (or already-running) sha. Refuse LOUD before any state
+# change (no push, no draft — the caller's leg goes red with the reason).
+# A newest tag on an OLDER sha does not block the mint (recovery path —
+# the new tag's own train verdicts the new sha). A failing probe fails
+# CLOSED: refuse the mint, the next tick re-arms.
+if [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
+  target_sha="${RELEASE_TARGET_SHA:-${GITHUB_SHA:-}}"
+  latest_existing="$(git ls-remote --tags origin 2>/dev/null \
+    | sed -n 's#.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' \
+    | tr -d v \
+    | sort -t. -k1,1n -k2,2n -k3,3n \
+    | tail -1)"
+  latest_existing="${latest_existing:+v$latest_existing}"
+  if [ -n "$latest_existing" ] && [ -n "$target_sha" ]; then
+    latest_commit="$(git ls-remote origin "refs/tags/$latest_existing^{}" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    if [ "$latest_commit" = "$target_sha" ]; then
+      if ! train_json="$(gh run list --repo "$repo" --branch "$latest_existing" \
+          --limit 10 --json status,conclusion,event 2>&1)"; then
+        echo "::error::gh-2830: refusing to mint $tag — the train-state probe for $latest_existing failed (fail closed): $train_json" >&2
+        exit 1
+      fi
+      mint_in_flight="$(printf '%s' "$train_json" | jq -r '[.[] | select(.status == "queued" or .status == "in_progress")] | length' 2>/dev/null || echo 0)"
+      mint_red="$(printf '%s' "$train_json" | jq -r '[.[] | select(.event == "push") | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "canceled" or .conclusion == "timed_out")] | length' 2>/dev/null || echo 0)"
+      if [ "${mint_in_flight:-0}" -gt 0 ]; then
+        echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is IN FLIGHT on the same sha (${target_sha:0:12}); one tag train per sha (AC4/E5). The next tick re-arms after it concludes." >&2
+        exit 1
+      fi
+      if [ "${mint_red:-0}" -gt 0 ]; then
+        echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is RED on the same sha (${target_sha:0:12}); recovery is a rerun of the failed run, never a second tag (AC4/E5)." >&2
+        exit 1
+      fi
+    fi
+  fi
+fi
+
 # Guard 1 — strip the persisted checkout credentials. actions/checkout
 # (persist-credentials defaults true) leaves the job token as an
 # `http.<host>/.extraheader` in the LOCAL git config; git sends that

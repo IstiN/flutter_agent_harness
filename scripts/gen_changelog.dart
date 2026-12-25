@@ -1,4 +1,5 @@
 #!/usr/bin/env dart
+
 // gh-2463 — changelog/ entries aggregator: the release-time replacement for
 // the single curated CHANGELOG.md.
 //
@@ -84,11 +85,11 @@ void main(List<String> args) {
   final entriesDir = Directory('changelog/entries');
   final files = entriesDir.existsSync()
       ? entriesDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.md'))
-          .map((f) => f.path)
-          .toList()
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.md'))
+            .map((f) => f.path)
+            .toList()
       : <String>[];
   files.sort();
 
@@ -190,8 +191,11 @@ Entry? _parseEntry(String path, String name, List<EntryProblem> problems) {
   final bodyStart = text.indexOf('\n', close + 1);
   if (bodyStart < 0) {
     problems.add(
-      EntryProblem(name, 'no body after the frontmatter close — the file '
-          'ends at `---`; add a blank line + 1–3 `- ` bullet lines after it'),
+      EntryProblem(
+        name,
+        'no body after the frontmatter close — the file '
+        'ends at `---`; add a blank line + 1–3 `- ` bullet lines after it',
+      ),
     );
     return null;
   }
@@ -209,7 +213,10 @@ Entry? _parseEntry(String path, String name, List<EntryProblem> problems) {
   }
   if (!_types.contains(type)) {
     problems.add(
-      EntryProblem(name, "unknown type '$type' — allowed: ${_types.join(', ')}"),
+      EntryProblem(
+        name,
+        "unknown type '$type' — allowed: ${_types.join(', ')}",
+      ),
     );
     return null;
   }
@@ -225,8 +232,11 @@ Entry? _parseEntry(String path, String name, List<EntryProblem> problems) {
   // bullet-less in the release notes.
   if (bullets == 0) {
     problems.add(
-      EntryProblem(name, 'body must be 1–3 `- ` bullet lines — prose without '
-          'bullets breaks the flat release-notes shape'),
+      EntryProblem(
+        name,
+        'body must be 1–3 `- ` bullet lines — prose without '
+        'bullets breaks the flat release-notes shape',
+      ),
     );
     return null;
   }
@@ -273,7 +283,8 @@ void _validate(
     if (e.issue.isNotEmpty) (byIssue[e.issue] ??= []).add(e);
   }
   for (final issue in byIssue.keys.toList()..sort()) {
-    final group = byIssue[issue]!..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    final group = byIssue[issue]!
+      ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
     if (group.length > 1) {
       final winner = group.last.sortKey;
       for (final loser in group.take(group.length - 1)) {
@@ -395,8 +406,7 @@ List<String> _archiveIndex(Directory archive) {
   String base(String n) => n.substring(0, n.length - 3); // strip .md
   final versions = names.where((n) => _versionNameRe.hasMatch(base(n))).toList()
     ..sort((a, b) {
-      List<int> v(String s) =>
-          base(s).split('.').map(int.parse).toList();
+      List<int> v(String s) => base(s).split('.').map(int.parse).toList();
       final va = v(a);
       final vb = v(b);
       for (var i = 0; i < 3; i++) {
@@ -405,7 +415,7 @@ List<String> _archiveIndex(Directory archive) {
       }
       return b.compareTo(a);
     });
-  final rest =
-      names.where((n) => !_versionNameRe.hasMatch(base(n))).toList()..sort();
+  final rest = names.where((n) => !_versionNameRe.hasMatch(base(n))).toList()
+    ..sort();
   return [...versions, ...rest];
 }

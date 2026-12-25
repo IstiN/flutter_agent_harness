@@ -48,6 +48,18 @@
 # (2h coalesce); the daily attaches mobile/desktop artifacts to the next
 # tag and verifies/republishes pub.dev. See docs/ci.md.
 #
+# ── gh-2830: the publication gate ────────────────────────────────────────
+# ZERO legs dispatch from a head whose CI verdict is not GREEN: the plan
+# job reads scripts/ci_verdict_gate.sh (the three SM-required contexts)
+# and exports changed=false + verdict + head_sha on red/pending/unknown —
+# the run stays green-neutral with a loud notice (run 51730746141's
+# shape: three legs dispatched from a head whose train had gone red 66
+# minutes earlier). Every leg passes the judged sha to its child
+# (-f sha=, asserted green-neutral in the child's publish-gate /
+# freshness job) and dispatches with --adopt-if-matching: an in-flight
+# producer for the same (workflow, title, sha) is ADOPT-WATCHED, never
+# dispatched twice, never cancelled (gh-1903 stays law).
+
 # Pause: gh workflow disable daily-publish.yml -R IstiN/flutter_agent_harness
 
 name: Daily auto-publish
@@ -109,8 +121,12 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read # the verdict gate reads commits/<sha>/check-runs
+      issues: write # the dedup'd [publish-gate] issue on unknown (AC10)
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
+      verdict: ${{ steps.plan.outputs.verdict }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       latest_tag: ${{ steps.plan.outputs.latest_tag }}
       pubspec_version: ${{ steps.plan.outputs.pubspec_version }}
@@ -130,6 +146,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          PUBLISH_GATE_ALARM: '1' # AC10: unknown verdict ⇒ dedup'd issue
         # gh-1192: the gate (baseline + the release-unresolved re-arm that
         # keeps AC1's «the next daily re-verifies» true on a quiet main)
         # lives in the extracted script — shell-harness tested by
@@ -245,7 +262,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-mobile.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-mobile (none/all)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f android_content=none -f ios_content=all \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -355,7 +374,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-mobile.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-mobile (all/none)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f android_content=all -f android_track=beta -f ios_content=none \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -412,7 +433,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-macos.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-macos (create_release=true)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f create_release=true \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -458,7 +481,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-windows.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-windows (create_release=true)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f create_release=true \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -509,6 +534,8 @@ jobs:
           rc=0
           bash scripts/dispatch_and_watch.sh pages.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -558,6 +585,8 @@ jobs:
           rc=0
           bash scripts/dispatch_and_watch.sh office-addin.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"

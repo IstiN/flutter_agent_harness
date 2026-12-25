@@ -50,13 +50,85 @@ case "${RELEASE_DRY_RUN:-0}" in 1|true|yes) dry_run=1 ;; esac
 
 # Coalescing guards: pub.dev rate-limits publishes (~12/day), so releases are
 # capped at one per 2h; runs with nothing new since the last tag are skipped.
+
+# ── gh-2830: one tag train per sha ─────────────────────────────────────────
+# (a) Stale-local-tag reconcile. `git fetch origin main --tags` NEVER
+#     force-updates an existing local tag, so a stale local v(n)
+#     dereferences an older commit and `git rev-list v(n)..origin/main`
+#     counts phantom pending commits — re-cutting v(n+1) on the SAME
+#     remote sha (the v1.0.908→v1.0.909 duplicate-train class). Reconcile
+#     the local last tag against its REMOTE peel before any decision.
+#     Local-only; nothing is force-pushed (the no-tag-rewrite invariant
+#     is untouched).
+# (b) AC4: when the sha is UNCHANGED (pending == 0 — the only "same sha"
+#     shape), the last tag's train must be terminal-GREEN before this
+#     tick does anything: a RED or IN-FLIGHT train on the same sha means
+#     the work is already being (or was) published and a second tag
+#     would start a duplicate train. Refuse = exit 0 + loud notice (the
+#     tick stays green-neutral; the next tick re-arms after the train
+#     concludes). A RED train on an OLDER sha does not block a newer
+#     sha's tag — that is the recovery path (the new train's own gate
+#     verdicts the new sha). A failing probe fails CLOSED: refuse.
+# (a') The reconcile must precede `git fetch origin main --tags`: a
+#     DIVERGED local tag makes that fetch fail outright (`! [rejected] …
+#     would clobber existing tag`, non-zero exit) and the whole tick
+#     dies under set -e before any guard runs.
+last_tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | head -1 || true)
+if [ -n "$last_tag" ]; then
+  # Compare TAG OBJECTS (not peeled commits): a stale commit AND a
+  # divergent object (same commit, different tag object) both make the
+  # plain `--tags` fetch fail with "would clobber existing tag".
+  tag_obj_local="$(git rev-parse --verify "refs/tags/$last_tag" 2>/dev/null || true)"
+  remote_obj="$(git ls-remote origin "refs/tags/$last_tag" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+  if [ -n "$tag_obj_local" ] && [ -n "$remote_obj" ] && [ "$tag_obj_local" != "$remote_obj" ]; then
+    tag_sha_local="$(git rev-parse --verify "$last_tag^{commit}" 2>/dev/null || true)"
+    remote_peel="$(git ls-remote origin "refs/tags/$last_tag^{}" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    echo "::warning::gh-2830: local $last_tag (${tag_sha_local:0:12}) diverges from the remote tag (${remote_peel:-?}) — reconciling the local tag (a stale local tag counts phantom pending commits, re-cuts a tag on the same sha, and clobbers the fetch)"
+    git fetch --force origin "refs/tags/$last_tag:refs/tags/$last_tag" --quiet
+  fi
+fi
+
 git fetch origin main --tags --quiet
-last_tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+
 if [ -n "$last_tag" ]; then
   pending=$(git rev-list --count "$last_tag..origin/main")
   if [ "$pending" -eq 0 ]; then
-    echo "Auto-release: nothing new since $last_tag, skipping."
-    exit 0
+    tag_sha="$(git rev-parse --verify "$last_tag^{commit}" 2>/dev/null || echo "")"
+    train_state="unprobed"
+    if [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
+      if train_json="$(gh run list --repo "$GITHUB_REPOSITORY" --branch "$last_tag" \
+          --limit 10 --json status,conclusion,event 2>&1)"; then
+        red_train="$(printf '%s' "$train_json" | jq -r '[.[] | select(.event == "push") | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "canceled" or .conclusion == "timed_out")] | length' 2>/dev/null || echo 0)"
+        in_flight="$(printf '%s' "$train_json" | jq -r '[.[] | select(.status == "queued" or .status == "in_progress")] | length' 2>/dev/null || echo 0)"
+        if [ "${in_flight:-0}" -gt 0 ]; then
+          train_state="in-flight"
+        elif [ "${red_train:-0}" -gt 0 ]; then
+          train_state="red"
+        else
+          train_state="green"
+        fi
+      else
+        train_state="probe-error"
+      fi
+    fi
+    case "$train_state" in
+      in-flight)
+        echo "::notice::gh-2830: refusing to cut a second tag on ${tag_sha:0:12} — the $last_tag train is still IN FLIGHT; one tag train per sha, the next tick re-arms after it concludes (AC4).${RELEASE_DRY_RUN:+ (DRY-RUN: the cut would have been refused)}" >&2
+        exit 0
+        ;;
+      red)
+        echo "::notice::gh-2830: refusing to cut a second tag on ${tag_sha:0:12} — the $last_tag train is RED; recovery is a rerun of the failed run (gh-1899 doctrine), never a second tag on the same sha (AC4).${RELEASE_DRY_RUN:+ (DRY-RUN: the cut would have been refused)}" >&2
+        exit 0
+        ;;
+      probe-error)
+        echo "::warning::gh-2830: the train-state probe for $last_tag failed — FAIL CLOSED, refusing to cut a tag on ${tag_sha:0:12} ($train_json); the next tick re-arms" >&2
+        exit 0
+        ;;
+      *)
+        echo "Auto-release: nothing new since $last_tag, skipping."
+        exit 0
+        ;;
+    esac
   fi
   # The 2h window runs from the RELEASE, not from the commit the tag points
   # at: commits can sit pending on main for hours before the cron/dispatch
