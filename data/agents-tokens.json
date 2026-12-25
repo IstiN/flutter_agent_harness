@@ -1987,6 +1987,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "51745269089"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-25T10:05:27Z",
+      "prompt": 77138,
+      "completion": 24119,
+      "total": 101257,
+      "cacheRead": 2352960,
+      "requests": 47,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "51763345987"
     }
   ],
   "issue-2827": [
