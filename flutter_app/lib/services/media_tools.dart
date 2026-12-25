@@ -402,72 +402,14 @@ final class MediaGateway {
       plan.usedVoice,
     );
     if (cached != null) {
-      if (useAiinTtsStreamEndpoint(endpoint)) {
-        debugPrint(
-          '[voice] AIIN TTS stream cache hit model=${endpoint.modelId} '
-          'bytes=${cached.bytes.length}',
-        );
-      }
+      _logSpeechCacheHit(endpoint, cached.bytes);
       yield cached.bytes;
       return;
     }
     if (useAiinTtsStreamEndpoint(endpoint)) {
-      final usedVoice = (voice != null && voice.trim().isNotEmpty)
-          ? voice.trim()
-          : endpoint.voice;
+      final usedVoice = _speechVoiceFor(voice, endpoint);
       if (liveChunks) {
-        final watch = Stopwatch()..start();
-        var frames = 0;
-        var pcmBytes = 0;
-        debugPrint(
-          '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
-          'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
-        );
-        // Native streaming playback wants small frames: holding the first
-        // three (~0.5 s) gives the player a jitter cushion against the
-        // server's slow first frames, then every ~8 KB frame is yielded
-        // immediately instead of waiting for a 144 KB batch (which starved
-        // the player for seconds while the phrase was still synthesizing).
-        const firstBatchBytes = 24 * 1024;
-        final firstBatch = BytesBuilder(copy: false);
-        var chunks = 0;
-        await for (final pcm in _ainTtsSessionFor(
-          endpoint,
-        ).synthesize(trimmed, voice: usedVoice)) {
-          frames++;
-          pcmBytes += pcm.length;
-          if (chunks == 0 && firstBatch.length + pcm.length < firstBatchBytes) {
-            firstBatch.add(pcm);
-            continue;
-          }
-          if (chunks == 0) {
-            final batch = <int>[...firstBatch.takeBytes(), ...pcm];
-            chunks++;
-            yield _wrapPcmInWav(
-              Uint8List.fromList(batch),
-              sampleRate: 24000,
-              channels: 1,
-            );
-            continue;
-          }
-          chunks++;
-          yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
-        }
-        if (chunks == 0 && firstBatch.isNotEmpty) {
-          chunks++;
-          yield _wrapPcmInWav(
-            firstBatch.takeBytes(),
-            sampleRate: 24000,
-            channels: 1,
-          );
-        }
-        if (chunks == 0) {
-          throw StateError('AIIN TTS returned no audio');
-        }
-        debugPrint(
-          '[voice] AIIN TTS live done ms=${watch.elapsedMilliseconds} '
-          'frames=$frames chunks=$chunks pcm_bytes=$pcmBytes',
-        );
+        yield* _speakAiinLive(endpoint, trimmed, usedVoice);
         return;
       }
       final audio = await _synthesizeAiinSpeech(endpoint, trimmed, usedVoice);
@@ -481,80 +423,180 @@ final class MediaGateway {
       return;
     }
     if (plan.managed) {
-      final response = await _postSpeech(
-        endpoint,
-        trimmed,
-        plan.usedVoice ?? '',
-        managed: true,
-      );
-      final audio = _managedSpeechAudio(response);
-      await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
-      yield audio.bytes;
+      yield* _speakManagedSpeech(endpoint, trimmed, plan, dir);
       return;
     }
+    yield* _speakHttpSpeech(endpoint, trimmed, plan, dir);
+  }
+
+  void _logSpeechCacheHit(MediaEndpoint endpoint, Uint8List bytes) {
+    if (!useAiinTtsStreamEndpoint(endpoint)) return;
+    debugPrint(
+      '[voice] AIIN TTS stream cache hit model=${endpoint.modelId} '
+      'bytes=${bytes.length}',
+    );
+  }
+
+  String? _speechVoiceFor(String? voice, MediaEndpoint endpoint) =>
+      (voice != null && voice.trim().isNotEmpty) ? voice.trim() : endpoint.voice;
+
+  Stream<Uint8List> _speakAiinLive(
+    MediaEndpoint endpoint,
+    String trimmed,
+    String? usedVoice,
+  ) async* {
+    final watch = Stopwatch()..start();
+    var frames = 0;
+    var pcmBytes = 0;
+    debugPrint(
+      '[voice] AIIN TTS live endpoint model=${endpoint.modelId} '
+      'voice=${usedVoice ?? '-'} chars=${trimmed.length}',
+    );
+    const firstBatchBytes = 24 * 1024;
+    final firstBatch = BytesBuilder(copy: false);
+    var chunks = 0;
+    await for (final pcm in _ainTtsSessionFor(
+      endpoint,
+    ).synthesize(trimmed, voice: usedVoice)) {
+      frames++;
+      pcmBytes += pcm.length;
+      if (chunks == 0 && firstBatch.length + pcm.length < firstBatchBytes) {
+        firstBatch.add(pcm);
+        continue;
+      }
+      if (chunks == 0) {
+        final batch = <int>[...firstBatch.takeBytes(), ...pcm];
+        chunks++;
+        yield _wrapPcmInWav(
+          Uint8List.fromList(batch),
+          sampleRate: 24000,
+          channels: 1,
+        );
+        continue;
+      }
+      chunks++;
+      yield _wrapPcmInWav(pcm, sampleRate: 24000, channels: 1);
+    }
+    if (chunks == 0 && firstBatch.isNotEmpty) {
+      chunks++;
+      yield _wrapPcmInWav(
+        firstBatch.takeBytes(),
+        sampleRate: 24000,
+        channels: 1,
+      );
+    }
+    if (chunks == 0) {
+      throw StateError('AIIN TTS returned no audio');
+    }
+    debugPrint(
+      '[voice] AIIN TTS live done ms=${watch.elapsedMilliseconds} '
+      'frames=$frames chunks=$chunks pcm_bytes=$pcmBytes',
+    );
+  }
+
+  Stream<Uint8List> _speakManagedSpeech(
+    MediaEndpoint endpoint,
+    String trimmed,
+    dynamic plan,
+    String dir,
+  ) async* {
+    final response = await _postSpeech(
+      endpoint,
+      trimmed,
+      plan.usedVoice ?? '',
+      managed: true,
+    );
+    final audio = _managedSpeechAudio(response);
+    await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
+    yield audio.bytes;
+  }
+
+  Stream<Uint8List> _speakHttpSpeech(
+    MediaEndpoint endpoint,
+    String trimmed,
+    dynamic plan,
+    String dir,
+  ) async* {
     final client = _httpClient ?? http.Client();
     try {
-      http.StreamedResponse? response;
-      String? lastError;
-      for (final format in const ['pcm', 'wav', 'mp3']) {
-        response = await _openSpeechStream(
-          client,
-          endpoint,
-          trimmed,
-          plan.usedVoice,
-          managed: false,
-          format: format,
-        );
-        if (response.statusCode == 200) break;
-        lastError = await response.stream.bytesToString();
-        if (response.statusCode != 400) {
-          throw StateError(
-            'Speech synthesis failed (HTTP ${response.statusCode}): '
-            '$lastError',
-          );
-        }
-      }
-      if (response == null || response.statusCode != 200) {
-        throw StateError('Speech synthesis failed: ${lastError ?? 'unknown'}');
-      }
+      final response = await _openSpeechWithFallback(
+        client,
+        endpoint,
+        trimmed,
+        plan.usedVoice,
+      );
       final contentType = (response.headers['content-type'] ?? '')
           .toLowerCase();
-      final isPcm =
-          contentType.startsWith('audio/pcm') ||
-          contentType.contains('audio/l16') ||
-          contentType.contains('linear16');
-      if (!isPcm) {
+      if (!_isPcmContentType(contentType)) {
         final bytes = await _readResponseBytes(response);
         final audio = (bytes: bytes, extension: _speechExtensionFor(bytes));
         await _cacheSpeechBytes(dir, plan.key, audio.extension, audio.bytes);
         yield audio.bytes;
         return;
       }
-      final rate =
-          int.tryParse(
-            RegExp(r'rate=(\d+)').firstMatch(contentType)?.group(1) ?? '',
-          ) ??
-          24000;
-      final channels =
-          int.tryParse(
-            RegExp(r'channels=(\d+)').firstMatch(contentType)?.group(1) ?? '',
-          ) ??
-          1;
-      final all = BytesBuilder(copy: false);
-      await for (final part in response.stream) {
-        if (part.isEmpty) continue;
-        all.add(part);
-      }
-      final fullWav = _wrapPcmInWav(
-        all.takeBytes(),
-        sampleRate: rate,
-        channels: channels,
-      );
-      await _cacheSpeechBytes(dir, plan.key, 'wav', fullWav);
-      yield fullWav;
+      yield await _readPcmWav(response, contentType, dir, plan);
     } finally {
       if (_httpClient == null) client.close();
     }
+  }
+
+  Future<http.StreamedResponse> _openSpeechWithFallback(
+    http.Client client,
+    MediaEndpoint endpoint,
+    String trimmed,
+    String? usedVoice,
+  ) async {
+    http.StreamedResponse? response;
+    String? lastError;
+    for (final format in const ['pcm', 'wav', 'mp3']) {
+      response = await _openSpeechStream(
+        client,
+        endpoint,
+        trimmed,
+        usedVoice,
+        managed: false,
+        format: format,
+      );
+      if (response.statusCode == 200) return response;
+      lastError = await response.stream.bytesToString();
+      if (response.statusCode != 400) {
+        throw StateError(
+          'Speech synthesis failed (HTTP ${response.statusCode}): '
+          '$lastError',
+        );
+      }
+    }
+    throw StateError('Speech synthesis failed: ${lastError ?? 'unknown'}');
+  }
+
+  bool _isPcmContentType(String contentType) =>
+      contentType.startsWith('audio/pcm') ||
+      contentType.contains('audio/l16') ||
+      contentType.contains('linear16');
+
+  int _contentTypeInt(String contentType, String key, int fallback) =>
+      int.tryParse(RegExp('$key=(\d+)').firstMatch(contentType)?.group(1) ?? '') ??
+      fallback;
+
+  Future<Uint8List> _readPcmWav(
+    http.StreamedResponse response,
+    String contentType,
+    String dir,
+    dynamic plan,
+  ) async {
+    final rate = _contentTypeInt(contentType, 'rate', 24000);
+    final channels = _contentTypeInt(contentType, 'channels', 1);
+    final all = BytesBuilder(copy: false);
+    await for (final part in response.stream) {
+      if (part.isNotEmpty) all.add(part);
+    }
+    final fullWav = _wrapPcmInWav(
+      all.takeBytes(),
+      sampleRate: rate,
+      channels: channels,
+    );
+    await _cacheSpeechBytes(dir, plan.key, 'wav', fullWav);
+    return fullWav;
   }
 
   Future<http.StreamedResponse> _openSpeechStream(

@@ -61,57 +61,15 @@ extension AgentCliVoice on AgentCli {
   }
 
   Future<void> _startVoice(_CliVoiceState state) async {
-    final factory = config.voiceAudioFactory;
-    if (factory == null) {
-      _printNoBackend();
-      return;
-    }
-    VoiceCliAudioEdge? edge;
-    try {
-      edge = await factory();
-    } on Object catch (error) {
-      io.writeln('[voice] audio backend failed: $error');
-      return;
-    }
-    if (edge == null) {
-      _printNoBackend();
-      return;
-    }
-    final key =
-        await resolveMediaKey('OPENROUTER_API_KEY') ??
-        config.envVarValue?.call('OPENROUTER_API_KEY') ??
-        apiKey;
+    final edge = await _openEdge();
+    if (edge == null) return;
+    final key = await _voiceKey();
     if (key.trim().isEmpty) {
-      await edge.source.stop();
-      await edge.sink.clear();
+      await _discardEdge(edge);
       io.writeln('[voice] no API key: set OPENROUTER_API_KEY');
       return;
     }
-    final mode = VoiceAgentMode(
-      agent: agent,
-      source: edge.source,
-      sink: edge.sink,
-      stt: OpenRouterVoiceSttAdapter(
-        _audioConfig(envOrNull: config.envVarValue, apiKey: key),
-        client: config.modelsHttpClient ?? http.Client(),
-        model: config.envVarValue?.call('FA_VOICE_STT_MODEL'),
-      ),
-      tts: OpenRouterVoiceTtsAdapter(
-        _audioConfig(envOrNull: config.envVarValue, apiKey: key),
-        client: config.modelsHttpClient ?? http.Client(),
-        model: config.envVarValue?.call('FA_VOICE_TTS_MODEL'),
-      ),
-      steer: (text) => steerResolved(text),
-      voiceInstructionsLoader: voiceMdLoader(
-        config.env,
-        homeDir: config.homeDir,
-      ),
-      language: config.envVarValue?.call('FA_VOICE_LANGUAGE'),
-      voice: config.envVarValue?.call('FA_VOICE_TTS_VOICE'),
-      logger: (message) {
-        if (message.startsWith('[voice]')) io.writeln(message);
-      },
-    );
+    final mode = _buildMode(edge, key);
     state
       ..mode = mode
       ..edge = edge
@@ -124,8 +82,64 @@ extension AgentCliVoice on AgentCli {
     } on Object catch (error) {
       io.writeln('[voice] could not start: $error');
       await _stopVoice(state);
-      return;
     }
+  }
+
+  Future<VoiceCliAudioEdge?> _openEdge() async {
+    final factory = config.voiceAudioFactory;
+    if (factory == null) {
+      _printNoBackend();
+      return null;
+    }
+    try {
+      final edge = await factory();
+      if (edge == null) _printNoBackend();
+      return edge;
+    } on Object catch (error) {
+      io.writeln('[voice] audio backend failed: $error');
+      return null;
+    }
+  }
+
+  Future<void> _discardEdge(VoiceCliAudioEdge edge) async {
+    await edge.source.stop();
+    await edge.sink.clear();
+  }
+
+  Future<String> _voiceKey() async =>
+      await resolveMediaKey('OPENROUTER_API_KEY') ??
+      config.envVarValue?.call('OPENROUTER_API_KEY') ??
+      apiKey;
+
+  VoiceAgentMode _buildMode(VoiceCliAudioEdge edge, String key) {
+    final env = config.envVarValue;
+    final audio = _audioConfig(envOrNull: env, apiKey: key);
+    final client = config.modelsHttpClient ?? http.Client();
+    return VoiceAgentMode(
+      agent: agent,
+      source: edge.source,
+      sink: edge.sink,
+      stt: OpenRouterVoiceSttAdapter(
+        audio,
+        client: client,
+        model: env?.call('FA_VOICE_STT_MODEL'),
+      ),
+      tts: OpenRouterVoiceTtsAdapter(
+        audio,
+        client: client,
+        model: env?.call('FA_VOICE_TTS_MODEL'),
+      ),
+      steer: (text) => steerResolved(text),
+      voiceInstructionsLoader: voiceMdLoader(
+        config.env,
+        homeDir: config.homeDir,
+      ),
+      language: env?.call('FA_VOICE_LANGUAGE'),
+      voice: env?.call('FA_VOICE_TTS_VOICE'),
+      logger: (message) {
+        if (message.startsWith('[voice]')) io.writeln(message);
+      },
+    );
   }
 
   OpenRouterAudioConfig _audioConfig({

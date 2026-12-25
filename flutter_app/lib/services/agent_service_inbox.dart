@@ -99,25 +99,41 @@ extension AgentServiceInbox on AgentService {
   /// Internal: shared across the agent_service facade files.
   void onShellJobSettled(ShellJobEntry job) {
     if (disposed || !job.notifyOnSettle) return;
-    final handler = shellJobOwnerSettleHandler;
-    if (job.ownerSubagentId != null && handler != null) {
-      unawaited(_routeOwnedShellJobSettle(job, handler));
+    _settleShellJob(job, shellJobOwnerSettleHandler);
+  }
+
+  void _settleShellJob(
+    ShellJobEntry job,
+    Future<bool> Function(ShellJobEntry job)? handler,
+  ) {
+    if (handler == null || job.ownerSubagentId == null) {
+      _sendShellJobSettleNoticeToMain(job);
       return;
     }
-    _sendShellJobSettleNoticeToMain(job);
+    unawaited(_routeOwnedShellJobSettle(job, handler));
+  }
+
+  bool _shouldNotifyOwnerSettle(ShellJobEntry job) =>
+      !disposed && job.notifyOnSettle;
+
+  Future<bool> _runOwnerSettleHandler(
+    ShellJobEntry job,
+    Future<bool> Function(ShellJobEntry job) handler,
+  ) async {
+    try {
+      return await handler(job);
+    } on Object catch (error) {
+      debugPrint('[fah][shell-job] owner settle handler failed: $error');
+      return false;
+    }
   }
 
   Future<void> _routeOwnedShellJobSettle(
     ShellJobEntry job,
     Future<bool> Function(ShellJobEntry job) handler,
   ) async {
-    var handled = false;
-    try {
-      handled = await handler(job);
-    } on Object catch (error) {
-      debugPrint('[fah][shell-job] owner settle handler failed: $error');
-    }
-    if (!handled && !disposed && job.notifyOnSettle) {
+    final handled = await _runOwnerSettleHandler(job, handler);
+    if (!handled && _shouldNotifyOwnerSettle(job)) {
       _sendShellJobSettleNoticeToMain(job);
     }
   }
@@ -426,37 +442,54 @@ extension AgentServiceInbox on AgentService {
     final branch = await s.getBranch();
     final rows = <FaChatMessage>[];
     for (final record in branch) {
-      if (record is! CustomRecord || record.customType != voiceCallRecordType) {
-        continue;
-      }
-      final data = record.data;
-      if (data is! Map) continue;
-      final title = _stripVoiceAttribution(
-        (data['title'] ?? 'Voice call').toString(),
-      );
-      final durationMs = (data['durationMs'] as num?)?.toInt() ?? 0;
-      final sessionId = data['sessionId'] as String?;
-      final transcript = <({String role, String text})>[];
-      final rawTurns = data['transcript'];
-      if (rawTurns is List) {
-        for (final raw in rawTurns) {
-          if (raw is! Map) continue;
-          transcript.add((
-            role: (raw['role'] ?? 'user').toString(),
-            text: _stripVoiceAttribution((raw['text'] ?? '').toString()),
-          ));
-        }
-      }
-      rows.add(
-        voiceCallMessage(
-          title: title,
-          duration: Duration(milliseconds: durationMs),
-          transcript: transcript,
-          sessionId: sessionId,
-        ),
-      );
+      final row = _voiceCallRowFromRecord(record);
+      if (row != null) rows.add(row);
     }
     return rows;
+  }
+
+  FaChatMessage? _voiceCallRowFromRecord(SessionRecord record) {
+    final data = _voiceCallData(record);
+    if (data == null) return null;
+    return voiceCallMessage(
+      title: _stripVoiceAttribution((data['title'] ?? 'Voice call').toString()),
+      duration: Duration(
+        milliseconds: (data['durationMs'] as num?)?.toInt() ?? 0,
+      ),
+      transcript: _voiceTranscriptFromRaw(data['transcript']),
+      sessionId: data['sessionId'] as String?,
+    );
+  }
+
+  bool _isVoiceCallRecord(SessionRecord record) =>
+      record is CustomRecord && record.customType == voiceCallRecordType;
+
+  Map? _voiceCallData(SessionRecord record) {
+    if (!_isVoiceCallRecord(record)) return null;
+    final data = (record as CustomRecord).data;
+    return data is Map ? data : null;
+  }
+
+  List<({String role, String text})> _voiceTranscriptFromRaw(Object? rawTurns) {
+    if (rawTurns is! List) return const [];
+    return _voiceTurnsFromList(rawTurns);
+  }
+
+  List<({String role, String text})> _voiceTurnsFromList(List<dynamic> rawTurns) {
+    final transcript = <({String role, String text})>[];
+    for (final raw in rawTurns) {
+      final turn = _voiceTurnFromRaw(raw);
+      if (turn != null) transcript.add(turn);
+    }
+    return transcript;
+  }
+
+  ({String role, String text})? _voiceTurnFromRaw(Object? raw) {
+    if (raw is! Map) return null;
+    return (
+      role: (raw['role'] ?? 'user').toString(),
+      text: _stripVoiceAttribution((raw['text'] ?? '').toString()),
+    );
   }
 
   /// Recent persisted voice-call records for the Voice Chat panel's
@@ -467,36 +500,42 @@ extension AgentServiceInbox on AgentService {
     final s = session;
     if (s == null) return const [];
     try {
-      final branch = await s.getBranch();
-      final rows = <RecentVoiceCallSession>[];
-      for (final record in branch) {
-        if (record is! CustomRecord ||
-            record.customType != voiceCallRecordType) {
-          continue;
-        }
-        final data = record.data;
-        if (data is! Map) continue;
-        rows.add((
-          title: _stripVoiceAttribution(
-            (data['title'] ?? 'Voice call').toString(),
-          ),
-          duration: Duration(
-            milliseconds: (data['durationMs'] as num?)?.toInt() ?? 0,
-          ),
-          sessionId: data['sessionId'] as String?,
-          at: record.timestamp,
-        ));
-      }
-      rows.sort(
-        (a, b) => (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
-          a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
-        ),
-      );
-      return rows.take(limit).toList(growable: false);
+      return _recentVoiceRowsFromBranch(await s.getBranch(), limit);
     } on Object {
       return const [];
     }
   }
+
+  List<RecentVoiceCallSession> _recentVoiceRowsFromBranch(
+    List<SessionRecord> branch,
+    int limit,
+  ) {
+    final rows = <RecentVoiceCallSession>[];
+    for (final record in branch) {
+      final row = _recentVoiceRow(record);
+      if (row != null) rows.add(row);
+    }
+    rows.sort(_recentRowSort);
+    return rows.take(limit).toList(growable: false);
+  }
+
+  RecentVoiceCallSession? _recentVoiceRow(SessionRecord record) {
+    final data = _voiceCallData(record);
+    if (data == null) return null;
+    return (
+      title: _stripVoiceAttribution((data['title'] ?? 'Voice call').toString()),
+      duration: Duration(
+        milliseconds: (data['durationMs'] as num?)?.toInt() ?? 0,
+      ),
+      sessionId: data['sessionId'] as String?,
+      at: (record as CustomRecord).timestamp,
+    );
+  }
+
+  int _recentRowSort(RecentVoiceCallSession a, RecentVoiceCallSession b) =>
+      (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+        a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
+      );
 
   /// The main agent's inbox as steering messages: each pending fabric
   /// message becomes a user message attributed to its sender, so the

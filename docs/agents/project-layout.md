@@ -195,6 +195,15 @@ See [flutter-app.md](flutter-app.md) for the chat example structure, shim re-exp
 - `scripts/` — codegen and quality-gate scripts.
 
 
+## `packages/fa_voice_app/`
+
+Flutter host adapter for the voice2voice live stack (issue #2824): AIIN
+realtime streaming STT/TTS, gateway STT/TTS clients, Silero VAD, the voice
+subagent (`VoiceChatSubagent`), and `VoiceLiveService`. The app imports it
+through thin `package:fa/services/voice_*.dart` shims; `VoiceHostAdapter`
+bridges the app `AgentService`. Host-agnostic live mode lives in the root
+SDK (`VoiceAgentMode`).
+
 ## `packages/fa_voice/`
 
 Pure-Dart voice2voice primitives (issue #2813): PCM16/WAV framing,

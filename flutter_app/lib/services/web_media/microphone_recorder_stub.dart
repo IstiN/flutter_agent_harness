@@ -1,15 +1,4 @@
-import 'microphone_recorder_types.dart';
+/// App shim: implementation lives in package:fa_voice_app.
+library;
 
-class UnsupportedMicrophoneRecorder implements MicrophoneRecorder {
-  const UnsupportedMicrophoneRecorder();
-
-  @override
-  bool get isSupported => false;
-
-  @override
-  Future<MicrophoneRecording> start() =>
-      Future.error(const MicrophoneException(MicrophoneErrorKind.unsupported));
-}
-
-MicrophoneRecorder createMicrophoneRecorder() =>
-    const UnsupportedMicrophoneRecorder();
+export 'package:fa_voice_app/web_media/microphone_recorder_stub.dart';

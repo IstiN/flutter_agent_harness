@@ -67,7 +67,7 @@ Full subsystem reference: `docs/agents/sdk-subsystems.md` (SDK) +
 
 **packages/ + app shells:**
 
-- `packages/fa_ui/` — reusable widgets (incl. trajectory) → `docs/agents/fa-ui.md`; `dap_hub`, `fa_llm`, `fa_llm_mock` → `docs/dap.md`.
+- `packages/fa_ui/` — reusable widgets (incl. trajectory) → `docs/agents/fa-ui.md`; `dap_hub`, `fa_llm`, `fa_llm_mock` → `docs/dap.md`; `fa_voice_app/` — Flutter voice live host adapter.
 - `flutter_app/` — the Flutter app (desktop/mobile/web) → `docs/agents/flutter-app.md`; services one-liner: `docs/agents/services.md`; JS apps: `docs/agents/js-apps.md`; HomeKit/Calendar/CodeMie: `docs/agents/system-integrations.md`.
 - `browser_ext/` + `lib/src/browser/` + `bin/serve_bridge.dart` — browser extension + WebSocket bridge → `docs/browser-extension.md`.
 - `office_addin/` + FA_HOST=office app host — Office add-in → `docs/outlook-addin.md`.

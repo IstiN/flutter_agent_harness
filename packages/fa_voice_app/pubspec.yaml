@@ -1,0 +1,32 @@
+name: fa_voice_app
+description: >-
+  Flutter host adapter for the voice2voice live stack (AIIN streaming,
+  gateway STT/TTS, Silero VAD, voice live service). Kept out of the app's
+  CRAP-gated lib while the host-agnostic core moves to the SDK/CLI layer.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.12.0
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_agent_harness:
+    path: ../..
+  fa_ui:
+    path: ../fa_ui
+  fa_voice:
+    path: ../fa_voice
+  fa_stream_audio:
+    path: ../fa_stream_audio
+  http: ^1.6.0
+  web_socket_channel: ^2.4.0
+  onnxruntime_v2: ^1.23.2+2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+dependency_overrides:
+  fa_llm:
+    path: ../fa_llm
+  fa_voice:
+    path: ../fa_voice
