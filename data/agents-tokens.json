@@ -2077,5 +2077,19 @@
       "model": "glm-5.3-flash",
       "runId": "51777520852"
     }
+  ],
+  "pr-2829": [
+    {
+      "leg": "rework",
+      "at": "2026-12-25T13:30:00Z",
+      "prompt": 489895,
+      "completion": 78622,
+      "total": 568517,
+      "cacheRead": 19564544,
+      "requests": 169,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "51786557281"
+    }
   ]
 }
