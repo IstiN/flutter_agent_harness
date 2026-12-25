@@ -821,6 +821,17 @@ projectContext:
 
 Applies at next boot.
 
+## Voice live mode
+
+User file section (gh-2813): cap the voice-chat child session's context
+window. One key — `voice.contextWindowCap`, an integer of at least 16384
+tokens; omit it to keep the built-in default. The app reads it at boot.
+
+```yaml
+voice:
+  contextWindowCap: 200000
+```
+
 ## Store & product links
 
 <!-- parity: none (config-only surface; web/macOS app banner reads it too) -->

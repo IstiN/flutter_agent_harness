@@ -460,6 +460,15 @@ const fileOnlyConfigKeys = <String, String>{
       'infrastructure (proxy URLs with env-secret references), '
       'provisioned per environment in the file.',
 
+  // Voice live-mode context cap (gh-2813): one operational knob
+  // (`contextWindowCap`) for the per-call voice child session, read by the
+  // app at boot and validated by `fa config check`; no interactive editor on
+  // either surface yet.
+  'voice':
+      'Voice live-mode context cap (`voice.contextWindowCap`, gh-2813) is '
+      'an operational cap for the voice child session, read from the file '
+      'by the app and CLI check; no surface edits it interactively.',
+
   // Wake-gating knobs (issue #2226): the legacy chatter cap (default
   // OFF), the autonomous-chain token budget, and the loop-detection
   // thresholds — operational anti-storm policy tuned in the file; both
