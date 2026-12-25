@@ -47,11 +47,44 @@ def ensure_onnxruntime_ios_pods(version)
   unless Dir.exist?(framework)
     FileUtils.mkdir_p(c_dir)
     nupkg = File.join(root, "microsoft.ml.onnxruntime.#{version}.nupkg")
-    unless File.file?(nupkg) && File.size?(nupkg)
-      url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/#{version}/microsoft.ml.onnxruntime.#{version}.nupkg"
-      raise "failed to download ONNX Runtime NuGet #{url}" unless system(
-        'curl', '-fL', '--retry', '3', '--connect-timeout', '15', '-o', nupkg, url
-      )
+    url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/#{version}/microsoft.ml.onnxruntime.#{version}.nupkg"
+    # The fa-m5 link drops this ~117 MB NuGet mid-transfer (curl 18 partial
+    # file on PR #2831, curl 28/56 on main). curl --retry does not retry a
+    # partial transfer, and restarting throws away the bytes already saved.
+    # Resume with -C - across attempts, same doctrine as the WasmRun restore
+    # loop (gh-2314): one retry layer, keep the partial, check size + sha256.
+    expected_bytes = version == '1.23.0' ? 122_633_649 : nil
+    expected_sha256 = version == '1.23.0' ? 'cadbf21358de4b6002eddce08329465071271d52bb1483779f6f09670af281fc' : nil
+    nupkg_complete = lambda do
+      return false unless File.file?(nupkg) && File.size?(nupkg)
+      return false if expected_bytes && File.size(nupkg) != expected_bytes
+      if expected_sha256
+        require 'digest'
+        return Digest::SHA256.file(nupkg).hexdigest == expected_sha256
+      end
+      system('unzip', '-tqq', nupkg)
+    end
+    unless nupkg_complete.call
+      downloaded = false
+      12.times do |i|
+        if expected_bytes && File.file?(nupkg) && File.size(nupkg) > expected_bytes
+          FileUtils.rm_f(nupkg)
+        end
+        curl_ok = system(
+          'curl', '--fail', '-L', '-C', '-', '--connect-timeout', '30', '--max-time', '540',
+          '-o', nupkg, url
+        )
+        if curl_ok && nupkg_complete.call
+          downloaded = true
+          break
+        end
+        # A complete-sized file that fails the digest is corrupt, not partial.
+        if expected_bytes && File.file?(nupkg) && File.size(nupkg) == expected_bytes
+          FileUtils.rm_f(nupkg)
+        end
+        sleep 5 unless i == 11
+      end
+      raise "failed to download ONNX Runtime NuGet #{url}" unless downloaded
     end
     zip = File.join(root, 'onnxruntime.xcframework.zip')
     system('unzip', '-q', '-o', nupkg, 'runtimes/ios/native/onnxruntime.xcframework.zip', '-d', root) or
