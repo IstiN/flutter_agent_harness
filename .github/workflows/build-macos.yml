@@ -969,13 +969,73 @@ jobs:
           cp -R "$APP_PATH" "$DMG_STAGING/"
           ln -s /Applications "$DMG_STAGING/Applications"
 
+          # gh-2827 (runs 51716821153 / 51731494099 / 51737871039,
+          # 2026-12-25): `hdiutil create -srcfolder` ATTACHES the sized
+          # image to copy the folder in — that attach (and the `-ov`
+          # overwrite of the tmp backing file) fails INSTANTLY with
+          # "Resource busy" when the host already holds the resource: a
+          # stale "Fa <version>" volume left mounted by an interrupted
+          # prior create (a leg timeout TERMs the runner mid-copy and
+          # orphans diskimages-helper), or a stale image attached from
+          # a workspace tmp-fa*.dmg. The fa-m5 pool is ONE persistent
+          # Mac under one user hosting three runner registrations, so
+          # the state survives between jobs: six consecutive packaging
+          # attempts died in ≤14 ms across two different version
+          # strings before this cleanup existed. Detach stale state
+          # BEFORE the first attempt, retry the transient class, and
+          # dump machine state on final failure — the same doctrine the
+          # codesign retry loop above applies to shared-host flakiness.
+          detach_stale_dmg_volumes() {
+            # (1) any mounted /Volumes/Fa … volume — covers both
+            # volname variants, old versions and " 1"-suffixed
+            # duplicate mounts.
+            mount \
+              | sed -n 's/^[^ ]* on \(\/Volumes\/Fa .*\) ([^()]*)$/\1/p' \
+              | while IFS= read -r MNT; do
+                  echo "gh-2827: detaching stale mounted volume: $MNT"
+                  hdiutil detach "$MNT" -force || true
+                done || true
+            # (2) any disk image attached from a workspace tmp-fa*.dmg
+            # backing file — including -nomount attaches, which have no
+            # volume to show in `mount` but still hold the `-ov`
+            # overwrite busy. Detach via the dev entries hdiutil info
+            # reports.
+            hdiutil info -plist 2>/dev/null \
+              | python3 -c 'import plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) if "tmp-fa.dmg" in str(img.get("image-path","")) or "tmp-fa-nosandbox.dmg" in str(img.get("image-path","")) for se in img.get("system-entities",[]) if se.get("dev-entry")]' 2>/dev/null \
+              | while IFS= read -r DEV; do
+                  echo "gh-2827: detaching stale attached image: $DEV"
+                  hdiutil detach "$DEV" -force || true
+                done || true
+          }
+          detach_stale_dmg_volumes
+
           TMP_DMG="tmp-fa.dmg"
-          hdiutil create \
-            -volname "Fa $VERSION" \
-            -srcfolder "$DMG_STAGING" \
-            -ov \
-            -format UDRW \
-            "$TMP_DMG"
+          create_dmg() {
+            hdiutil create \
+              -volname "Fa $VERSION" \
+              -srcfolder "$DMG_STAGING" \
+              -ov \
+              -format UDRW \
+              "$TMP_DMG"
+          }
+
+          for attempt in 1 2 3 4 5; do
+            if create_dmg; then
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "::error::hdiutil create failed after $attempt attempts (gh-2827) — machine state dump:"
+              df -h . || true
+              mount || true
+              hdiutil info || true
+              ls -la ./*.dmg "$DMG_STAGING" 2>/dev/null || true
+              exit 1
+            fi
+            sleep_seconds=$((attempt * 30))
+            echo "hdiutil create failed (gh-2827 busy class), cleaning stale mounts and retrying in ${sleep_seconds}s (attempt $attempt/5)..."
+            detach_stale_dmg_volumes
+            sleep "$sleep_seconds"
+          done
 
           hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG_NAME"
           rm -f "$TMP_DMG"
@@ -1213,12 +1273,64 @@ jobs:
           mkdir dmg-staging-nosandbox
           cp -R "$APP_PATH" dmg-staging-nosandbox/
           ln -s /Applications dmg-staging-nosandbox/Applications
-          hdiutil create \
-            -volname "Fa $VERSION (no sandbox)" \
-            -srcfolder dmg-staging-nosandbox \
-            -ov \
-            -format UDRW \
-            "$NO_DMGTMP"
+          # gh-2827 (2026-12-25): same hardening as the sandboxed
+          # "Package as DMG" step above — `hdiutil create -srcfolder`
+          # dies instantly with "Resource busy" when the host holds a
+          # stale "Fa <version>" mount or a stale image attached from a
+          # tmp-fa*.dmg backing file; the fa-m5 pool is one persistent
+          # host, so the state survives between jobs. Detach BEFORE the
+          # first attempt, bounded retry with backoff, machine-state
+          # dump on final failure. cwd here is flutter_app/ — the
+          # cleanup only touches /Volumes and cwd-relative tmp names,
+          # so it is cwd-safe.
+          detach_stale_dmg_volumes() {
+            # (1) any mounted /Volumes/Fa … volume — covers both
+            # volname variants, old versions and " 1"-suffixed
+            # duplicate mounts.
+            mount \
+              | sed -n 's/^[^ ]* on \(\/Volumes\/Fa .*\) ([^()]*)$/\1/p' \
+              | while IFS= read -r MNT; do
+                  echo "gh-2827: detaching stale mounted volume: $MNT"
+                  hdiutil detach "$MNT" -force || true
+                done || true
+            # (2) any disk image attached from a workspace tmp-fa*.dmg
+            # backing file — including -nomount attaches, which have no
+            # volume to show in `mount` but still hold the `-ov`
+            # overwrite busy. Detach via the dev entries hdiutil info
+            # reports.
+            hdiutil info -plist 2>/dev/null \
+              | python3 -c 'import plistlib,sys;info=plistlib.loads(sys.stdin.buffer.read());[print(se["dev-entry"]) for img in info.get("images",[]) if "tmp-fa.dmg" in str(img.get("image-path","")) or "tmp-fa-nosandbox.dmg" in str(img.get("image-path","")) for se in img.get("system-entities",[]) if se.get("dev-entry")]' 2>/dev/null \
+              | while IFS= read -r DEV; do
+                  echo "gh-2827: detaching stale attached image: $DEV"
+                  hdiutil detach "$DEV" -force || true
+                done || true
+          }
+          detach_stale_dmg_volumes
+          create_dmg() {
+            hdiutil create \
+              -volname "Fa $VERSION (no sandbox)" \
+              -srcfolder dmg-staging-nosandbox \
+              -ov \
+              -format UDRW \
+              "$NO_DMGTMP"
+          }
+          for attempt in 1 2 3 4 5; do
+            if create_dmg; then
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "::error::hdiutil create failed after $attempt attempts (gh-2827) — machine state dump:"
+              df -h . || true
+              mount || true
+              hdiutil info || true
+              ls -la ./*.dmg dmg-staging-nosandbox 2>/dev/null || true
+              exit 1
+            fi
+            sleep_seconds=$((attempt * 30))
+            echo "hdiutil create failed (gh-2827 busy class), cleaning stale mounts and retrying in ${sleep_seconds}s (attempt $attempt/5)..."
+            detach_stale_dmg_volumes
+            sleep "$sleep_seconds"
+          done
           hdiutil convert "$NO_DMGTMP" -format UDZO -o "$NO_DMG"
           rm -f "$NO_DMGTMP"
           rm -rf dmg-staging-nosandbox
