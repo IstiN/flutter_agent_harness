@@ -24,21 +24,12 @@ void main() {
   }
   final links = const LinksConfig();
   final placements = [
-    (
-      appStoreHeaderStartMarker,
-      appStoreHeaderEndMarker,
-      renderAppStoreHeaderBadgeHtml(links),
-    ),
-    (
-      appStoreHeroStartMarker,
-      appStoreHeroEndMarker,
-      renderAppStoreHeroCtaHtml(links),
-    ),
-    (
-      appStoreBlockStartMarker,
-      appStoreBlockEndMarker,
-      renderAppStoreBlockHtml(links),
-    ),
+    (appStoreHeaderStartMarker, appStoreHeaderEndMarker,
+        renderAppStoreHeaderBadgeHtml(links)),
+    (appStoreHeroStartMarker, appStoreHeroEndMarker,
+        renderAppStoreHeroCtaHtml(links)),
+    (appStoreBlockStartMarker, appStoreBlockEndMarker,
+        renderAppStoreBlockHtml(links)),
   ];
   var text = file.readAsStringSync();
   var changed = false;

@@ -201,6 +201,7 @@ Map<String, String> _run(
     'outPublish': grab('publish'),
     'outClaim': grab('claim'),
     'outVerdict': grab('verdict'),
+    'outReason': grab('reason'),
   };
 }
 
@@ -724,6 +725,110 @@ void main() {
       );
       expect(r['outPublish'], 'proceed');
       expect(r['stdout'], contains('::warning::'));
+    });
+  });
+
+  group('sha-required (PR review rework: AC2/AC10 — the verdict sha must '
+      'be the sha being published)', () {
+    test(
+      'empty sha + --sha-required ⇒ skip green, NO verdict judged, no probe',
+      () {
+        // release-appstore dispatches WITHOUT the sha input by default —
+        // the gate must never fall back to judging the CHECKOUT (main's
+        // tip): an unjudged build must not reach a submit step (R7 class).
+        final sha = _fixtureRepo('pg-sr-repo');
+        final repo = Directory('${_root.path}/pg-sr-repo');
+        final stub = _installStubs('pg-sr', repo);
+        // A GREEN checkout verdict is present — the gate must NOT consult
+        // it: the failure mode under review was "main's tip is green ⇒
+        // proceed" on a build whose own sha was never judged.
+        _writeAllSuccess(stub);
+        final r = _run(
+          'publish_gate.sh',
+          ['--channel', 'appstore', '--sha-required'],
+          stub,
+          cwd: repo.path,
+        );
+        expect(r['exit'], '0');
+        expect(r['outPublish'], 'skip');
+        expect(r['outReason'], 'sha-required');
+        expect(r['stdout'], contains('::notice::'));
+        expect(r['stdout'], contains('sha-required'));
+        // No verdict, no claim: nothing was judged.
+        final log = File('${stub.stubDir}/gh.log');
+        expect(
+          log.existsSync() ? log.readAsStringSync() : '',
+          isNot(contains('check-runs')),
+          reason:
+              'the sha-required skip fires BEFORE any verdict read — '
+              'judging the checkout is exactly the bug under review',
+        );
+      },
+    );
+
+    test(
+      '--sha-required WITH a sha ⇒ the normal freshness+verdict+claim path',
+      () {
+        final sha = _fixtureRepo('pg-sr2-repo');
+        final repo = Directory('${_root.path}/pg-sr2-repo');
+        final stub = _installStubs('pg-sr2', repo);
+        _writeAllSuccess(stub);
+        final r = _run(
+          'publish_gate.sh',
+          ['--channel', 'appstore', '--sha-required', '--sha', sha],
+          stub,
+          cwd: repo.path,
+        );
+        expect(r['exit'], '0');
+        expect(r['outPublish'], 'proceed');
+        expect(r['outVerdict'], 'green');
+      },
+    );
+
+    test('the verdict gate never inherits GITHUB_OUTPUT (no duplicate '
+        'verdict=/stray channel= keys in the step summary)', () {
+      final sha = _fixtureRepo('pg-go-repo');
+      final repo = Directory('${_root.path}/pg-go-repo');
+      final stub = _installStubs('pg-go', repo);
+      _writeAllSuccess(stub);
+      final out = File('${stub.stubDir}/out.txt');
+      final r = Process.runSync(
+        'bash',
+        [
+          '${Directory.current.path}/scripts/publish_gate.sh',
+          '--channel',
+          'appstore',
+          '--sha',
+          sha,
+          '--out',
+          out.path,
+        ],
+        environment: {
+          'PATH': '${stub.bin}:${Platform.environment['PATH'] ?? ''}',
+          'GH_STUB_DIR': stub.stubDir,
+          'GITHUB_REPOSITORY': 'IstiN/flutter_agent_harness',
+          'GH_TOKEN': 'fixture-token',
+          'FA_REAL_GIT': _realGit,
+          'GITHUB_OUTPUT': out.path,
+        },
+        workingDirectory: repo.path,
+      );
+      expect(r.exitCode, 0);
+      final content = out.readAsStringSync();
+      expect(
+        'verdict='.allMatches(content),
+        hasLength(1),
+        reason:
+            'the CHILD gate must not append its own verdict= to the '
+            'parent step summary (GITHUB_OUTPUT leak)',
+      );
+      expect(
+        content.contains('channel='),
+        isFalse,
+        reason:
+            'the child\'s stray channel= key must not land in the '
+            'parent output',
+      );
     });
   });
 }

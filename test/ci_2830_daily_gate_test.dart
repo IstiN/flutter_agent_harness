@@ -89,6 +89,17 @@ for arg in "$@"; do [ "$prev" = "--jq" ] && jq_expr="$arg"; prev="$arg"; done
 apply_jq() { if [ -n "$jq_expr" ]; then jq -r "$jq_expr" 2>/dev/null; else cat; fi; }
 case "$1 $2" in
   "run list"*)
+    # list-hold present: block this invocation (bounded 30s) until the
+    # file is removed — the parked-call trick from dispatch_watch_test
+    # #2326: the TERM trap dispatches when the parked child exits, so the
+    # handler provably runs while the watcher is inside the APPEAR window.
+    if [ -f "$GH_STUB_DIR/list-hold" ]; then
+      held=0
+      while [ "$held" -lt 300 ] && [ -f "$GH_STUB_DIR/list-hold" ]; do
+        sleep 0.1
+        held=$((held + 1))
+      done
+    fi
     # runs.json is NDJSON (one row per line) so DW_STUB_DISPATCH_ROW can
     # append a dispatched run; slurp into an array for the --jq selects.
     if [ -f "$GH_STUB_DIR/runs.json" ]; then
@@ -607,5 +618,111 @@ void main() {
       },
       timeout: const Timeout(Duration(seconds: 60)),
     );
+
+    test('NON-adopted dispatch + leg TERM during the APPEAR window ⇒ the '
+        'handler correlates the just-dispatched child and cancels it '
+        '(gh-1903 containment covers the pre-correlation window)', () async {
+      // PR-rework regression arm: the traps + backstop are installed
+      // BEFORE the adopt-or-dispatch block, so a TERM landing while the
+      // watcher is still correlating (the appear window) hits the
+      // orphan handler — never the default disposition — and the
+      // handler's one-shot find_run_id correlates the dispatched
+      // child so a queued run is cancelled, never abandoned (gh-172).
+      // The slow DW_APPEAR_POLL_SECONDS parks the watcher mid-window
+      // with no gh call in flight: in the pre-rework order (dispatch
+      // moved above the trap install) the same TERM silently
+      // default-killed the shell — no handler, no cancel.
+      final f = _fixture('appear-term', runs: const []);
+      final env = {
+        'PATH': '${f.bin}:${Platform.environment['PATH'] ?? ''}',
+        'GH_STUB_DIR': f.stubDir,
+        'GH_TOKEN': 'stub',
+        'DW_POLL_SECONDS': '1',
+        'DW_APPEAR_POLL_SECONDS': '1',
+        // The dispatch appends run 82. The FIRST correlation call is
+        // parked on list-hold: the watcher is provably inside the appear
+        // window when the TERM lands, and bash dispatches the pending
+        // signal when the parked gh child exits. In the pre-rework order
+        // (dispatch moved above the trap install) NO trap existed at
+        // that moment — the same TERM silently default-killed the shell:
+        // no handler, no cancel, no error line.
+        'DW_STUB_DISPATCH_ROW':
+            '{"databaseId": 82, "createdAt": "${_isoIn(5)}", "displayTitle": "$title", "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "in_progress", "event": "workflow_dispatch", "conclusion": null}',
+      };
+      // Park the correlation: the watcher's first `run list` blocks.
+      File('${f.stubDir}/list-hold').writeAsStringSync('1');
+      final p = await Process.start('bash', [
+        '${Directory.current.path}/scripts/dispatch_and_watch.sh',
+        'build-mobile.yml',
+        '--repo',
+        'OWNER/REPO',
+        '--ref',
+        'main',
+        '--title',
+        title,
+      ], environment: env);
+      final stderrBuf = StringBuffer();
+      p.stderr
+          .transform(const SystemEncoding().decoder)
+          .listen(stderrBuf.write);
+      // Wait until the watcher dispatched (the row lands in runs.json)
+      // AND its first correlation call is parked (gh.log shows one
+      // `run list` that has not returned — the watcher is inside the
+      // appear window, blocked on the hold).
+      final runsFile = File('${f.stubDir}/runs.json');
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      var parked = false;
+      while (DateTime.now().isBefore(deadline)) {
+        final c = runsFile.existsSync() ? runsFile.readAsStringSync() : '';
+        final log = File('${f.stubDir}/gh.log');
+        final listedCount = log.existsSync()
+            ? log.readAsLinesSync().where((l) => l.contains('run list')).length
+            : 0;
+        // The stub logs a `run list` line when the call STARTS; with the
+        // hold present that call is the parked one. Give the watcher a
+        // beat to reach the blocked read before judging it parked.
+        if (c.contains('"databaseId": 82') && listedCount >= 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          parked = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        parked,
+        isTrue,
+        reason:
+            'the watcher dispatched and its first correlation call is '
+            'parked — genuinely inside the appear window',
+      );
+      p.kill(ProcessSignal.sigterm);
+      // Release the parked call: bash dispatches the pending TERM when
+      // this gh child exits — the trap must already be installed (the
+      // pre-rework order installed it only AFTER correlation).
+      File('${f.stubDir}/list-hold').deleteSync();
+      final code = await p.exitCode.timeout(const Duration(seconds: 20));
+      expect(code, isNot(0), reason: 'a TERMed leg fails, loudly');
+      expect(
+        stderrBuf.toString(),
+        contains('leg terminated by TERM'),
+        reason:
+            'the HANDLER ran (the traps are installed before the '
+            'dispatch — the default disposition would print nothing)',
+      );
+      final cancelLog = File('${f.stubDir}/cancel.log');
+      expect(
+        cancelLog.existsSync(),
+        isTrue,
+        reason:
+            'the handler correlated the dispatched-but-uncorrelated child '
+            '(one bounded find_run_id) and cancelled it — a queued run is '
+            'never abandoned during the appear window (gh-172)',
+      );
+      expect(
+        stderrBuf.toString(),
+        contains('run 82'),
+        reason: 'the cancel targeted OUR dispatched run',
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
   });
 }

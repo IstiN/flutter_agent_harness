@@ -45,8 +45,8 @@ echo "last green daily: ${last_green:-<none>} — main: $head"
 # [publish-gate] issue when PUBLISH_GATE_ALARM=1 (the plan job carries
 # issues: write for exactly this).
 verdict=unknown
-if gate_out="$(bash "$(dirname "$0")/ci_verdict_gate.sh" "$head" \
-    --channel daily-plan ${PUBLISH_GATE_ALARM:+--alarm} 2>/dev/null)"; then
+if gate_out="$(GITHUB_OUTPUT= bash "$(dirname "$0")/ci_verdict_gate.sh" "$head" \
+    --channel daily-plan ${PUBLISH_GATE_ALARM:+--alarm})"; then
   verdict="$(printf '%s\n' "$gate_out" | tail -1)"
 fi
 case "$verdict" in

@@ -204,7 +204,9 @@ Future<void> main(List<String> args) async {
   final engineState = () {
     try {
       final v = ((engines['result'] as Map)['value'] as String?) ?? '';
-      return Map<String, dynamic>.from(jsonDecode(v) as Map<dynamic, dynamic>);
+      return Map<String, dynamic>.from(
+        jsonDecode(v) as Map<dynamic, dynamic>,
+      );
     } catch (_) {
       return <String, dynamic>{};
     }
@@ -266,9 +268,9 @@ String extensionIdForPath(String path) {
   // packaged copy is stripped strict JSON) — parse with the same
   // tolerance as scripts/check_cws_compliance.py.
   final raw = File('$path/manifest.json').readAsStringSync();
-  final manifest =
-      jsonDecode(raw.replaceAll(RegExp(r'^\s*//.*$', multiLine: true), ''))
-          as Map<String, dynamic>;
+  final manifest = jsonDecode(
+        raw.replaceAll(RegExp(r'^\s*//.*$', multiLine: true), ''),
+      ) as Map<String, dynamic>;
   final key = manifest['key'] as String?;
   final List<int> input = key != null ? base64Decode(key) : utf8.encode(path);
   final digest = sha256.convert(input).bytes;

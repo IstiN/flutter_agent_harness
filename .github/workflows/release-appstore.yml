@@ -40,11 +40,9 @@ on:
         required: true
         type: string
       # gh-2830 AC2/AC10: the SHA the build under `version` was produced
-      # from. The publish-gate job reads its CI verdict (fail-closed) and
-      # probes the run-history claim. Empty sha = the verdict gate is not
-      # executable — the gate job skips green with a loud notice unless
-      # `force` (the documented owner override, E9: force bypasses the
-      # CLAIM probe, never the verdict gate).
+      # from — REQUIRED for any submission to arm: empty ⇒ the gate job
+      # skips green with the sha-required notice (the verdict gate never
+      # judges a proxy sha, with or without `force`).
       sha:
         description: 'Head SHA the build was produced from (enables the verdict gate)'
         required: false
@@ -120,7 +118,13 @@ jobs:
           PUBLISH_GATE_ALARM: '1'
         run: |
           set -euo pipefail
-          args=(--channel appstore --self-run-id "$SELF_RUN_ID")
+          args=(--channel appstore --sha-required --self-run-id "$SELF_RUN_ID")
+          # AC2/AC10 (--sha-required): a dispatch without the `sha` input
+          # SKIPS GREEN with the sha-required notice — the gate NEVER
+          # falls back to judging the checkout (main's tip happening to be
+          # green says nothing about the build under `version`; that is
+          # the R7 class). `force` bypasses the claim probe only (E9) —
+          # force cannot invent a sha either.
           # The claim probe: THIS workflow's run history for the same
           # (title, sha) — the run-name template the parent gate correlates
           # by. A killed producer's recent failed/canceled run reads as
@@ -134,9 +138,6 @@ jobs:
             args+=(--force)
           fi
           bash scripts/publish_gate.sh "${args[@]}" --out "$GITHUB_OUTPUT"
-          # Without a sha there is no verdict to gate on (AC10 keeps the
-          # gate un-bypassable — force cannot invent a sha): the gate
-          # above skipped green with a notice naming the requirement.
 
   ios:
     name: Submit iOS for App Store review

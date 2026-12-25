@@ -6,6 +6,9 @@
 # publish_gate.sh — gh-2830's child-side publication gate (AC2/AC8): the
 # ONE step every publishing job's `if` consumes. Composition, in order:
 #
+#   0. SHA-REQUIRED (AC2/AC10) — --sha-required and no --sha ⇒ skip green
+#      naming the requirement (an unjudged sha is never published; the
+#      checkout's own verdict is NEVER a proxy for the build's sha).
 #   1. FRESHNESS (AC8/E6) — --sha given and `git rev-parse HEAD` differs
 #      ⇒ publish=skip, `::notice::skipped — head moved`, exit 0. A newer
 #      head is the next tick's job, never a publication of an unjudged sha.
@@ -30,16 +33,17 @@
 set -u
 
 usage() {
-  echo "usage: publish_gate.sh --channel <name> [--sha <expected>] [--tag T] [--asset a,b] [--workflow W] [--title T] [--self-run-id ID] [--force] [--alarm] [--out F]" >&2
+  echo "usage: publish_gate.sh --channel <name> [--sha <expected>] [--sha-required] [--tag T] [--asset a,b] [--workflow W] [--title T] [--self-run-id ID] [--force] [--alarm] [--out F]" >&2
   exit 2
 }
 
 channel=""; want_sha=""; tag=""; assets=""; workflow=""; title=""; self_run_id=""
-force=0; alarm=0; out_file=""
+force=0; alarm=0; sha_required=0; out_file=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --channel) channel="$2"; shift 2 ;;
     --sha) want_sha="$2"; shift 2 ;;
+    --sha-required) sha_required=1; shift ;;
     --tag) tag="$2"; shift 2 ;;
     --asset) assets="$2"; shift 2 ;;
     --workflow) workflow="$2"; shift 2 ;;
@@ -65,6 +69,19 @@ emit() { # $1 publish, $2 verdict, $3 claim, $4 reason
   fi
 }
 
+# 0 — sha-required (AC2/AC10, PR-rework): the caller publishes a SPECIFIC
+# sha (e.g. release-appstore's build under `version`). Without it there is
+# no verdict to judge — and judging the CHECKOUT would be the R7 bug the
+# card exists to kill (main's tip happens to be green ⇒ a build from a
+# never-judged sha proceeds). Skip green with the notice naming the
+# requirement; `--force` cannot bypass this (it skips the CLAIM probe
+# only, E9 — force cannot invent a sha either).
+if [ "$sha_required" -eq 1 ] && [ -z "$want_sha" ]; then
+  echo "::notice::publish_gate: skipped — sha-required: no judged sha given (pass the build's head sha so its CI verdict can be gated; an unjudged sha is never published — gh-2830 AC2/AC10)"
+  emit skip "unjudged" "unclaimed" "sha-required"
+  exit 0
+fi
+
 # 1 — freshness (AC8): the judged sha must be the sha we would publish.
 actual="$(git rev-parse HEAD 2>/dev/null)" || actual=""
 if [ -n "$want_sha" ] && [ -n "$actual" ] && [ "$want_sha" != "$actual" ]; then
@@ -75,7 +92,7 @@ fi
 [ -n "$actual" ] || { echo "::error::publish_gate: git rev-parse HEAD failed — cannot judge the checkout" >&2; emit skip "unjudged" "unclaimed" "no-head"; exit 0; }
 
 # 2 — verdict gate (AC2): fail closed on anything but green.
-verdict="$(bash "$here/ci_verdict_gate.sh" "$actual" --channel "$channel" ${alarm:+--alarm} 2>/dev/null | tail -1)"
+verdict="$(GITHUB_OUTPUT= bash "$here/ci_verdict_gate.sh" "$actual" --channel "$channel" ${alarm:+--alarm} 2>/dev/null | tail -1)"
 case "$verdict" in
   green) : ;;
   red)

@@ -104,11 +104,7 @@ Future<List<String>> builtinSkillSourceViolations(
   }
   final violations = <String>[];
   final names =
-      dir
-          .listSync()
-          .whereType<Directory>()
-          .map((d) => p.basename(d.path))
-          .toList()
+      dir.listSync().whereType<Directory>().map((d) => p.basename(d.path)).toList()
         ..sort();
   if (names.isEmpty) {
     violations.add(
@@ -168,9 +164,10 @@ Future<List<String>> verifyBuiltinSkills({String repoRoot = '.'}) async {
   final skillsDir = Directory('$repoRoot/prompts/skills');
   final sourceNames = <String>{
     if (skillsDir.existsSync())
-      ...skillsDir.listSync().whereType<Directory>().map(
-        (d) => p.basename(d.path),
-      ),
+      ...skillsDir
+          .listSync()
+          .whereType<Directory>()
+          .map((d) => p.basename(d.path)),
   };
   return [
     ...await builtinSkillSourceViolations(repoRoot),
