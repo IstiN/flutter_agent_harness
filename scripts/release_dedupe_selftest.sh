@@ -63,14 +63,11 @@ iso_ago() {
 
 # Stub `gh`: serves the GH_STUB_FIXTURE JSON file as the `gh run list`
 # answer (unless GH_STUB_FAIL is set — then it fails like a red API) and
-# records every invocation to GH_CALL_LOG. Emulates BOTH jq projections
-# faithfully (same discipline as flake_watch_selftest.sh's search quirk):
-#   `.[] | select(.conclusion == "success") | .createdAt` — one createdAt
-#       line per GREEN run, every other conclusion filtered out (the
-#       fail-closed projection the check must use);
-#   `.[].createdAt` — every row, status-blind (the pre-rework projection;
-#       served too so a regression of the script redden THIS test, not
-#       the next release).
+# records every invocation to GH_CALL_LOG. Real gh applies --jq per page;
+# the stub serves the RAW array for the @tsv projection (gh-2830 AC9: the
+# check reads the NEWEST run, any conclusion — the retired success-only
+# grep emulation would silently re-filter the fixture and vacate the
+# red-twin arms) and falls through to `cat` for anything else.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -80,15 +77,9 @@ if [ -n "${GH_STUB_FAIL:-}" ]; then
   exit 1
 fi
 fixture="${GH_STUB_FIXTURE:?GH_STUB_FIXTURE required}"
-if printf '%s' "$*" | grep -qF 'select(.conclusion'; then
+if printf '%s' "$*" | grep -q -- '--jq .\[\] | \[.createdAt'; then
   grep -o '{[^}]*}' "$fixture" |
-    grep '"conclusion":"success"' |
-    sed 's/.*"createdAt":"\([^"]*\)".*/\1/'
-  exit 0
-fi
-if printf '%s' "$*" | grep -q -- '--jq .\[\].createdAt'; then
-  grep -o '"createdAt":"[^"]*"' "$fixture" |
-    sed 's/"createdAt":"//; s/"$//'
+    sed 's/{"createdAt":"\([^"]*\)","conclusion":"\([^"]*\)","status":"\([^"]*\)"}/\1\t\2\t\3/'
   exit 0
 fi
 cat "$fixture"
@@ -159,20 +150,28 @@ check 'RG: the lookup filters the push event (--event push)' \
   "$(grep -q -- '--event push' "$TMP/calls.log"; echo $?)"
 check 'RG: the lookup fetches conclusion + status (--json createdAt,conclusion,status — the decision filters on the conclusion)' \
   "$(grep -q -- '--json createdAt,conclusion,status' "$TMP/calls.log"; echo $?)"
-check 'RG: the projection is fail-closed (select(.conclusion == "success") — only a GREEN push gate dedupes)' \
-  "$(grep -qF 'select(.conclusion == "success")' "$TMP/calls.log"; echo $?)"
+check 'RG: the decision reads the NEWEST run (any conclusion — AC9: a red twin dedupes its gate re-run; the projection is @tsv createdAt/conclusion/status)' \
+  "$(grep -qF -- "--json createdAt,conclusion,status" "$TMP/calls.log"; echo $?)"
 check 'RG: the output file carries EXACTLY the dedupe line (annotations never pollute GITHUB_OUTPUT)' \
   "$(printf 'dedupe=true\n' | cmp -s - "$TMP/out.fresh"; echo $?)"
 
-# ── FC: fail-closed — a non-green push twin NEVER dedupes (gh-1625 review)
+# ── AC9 (gh-2830): a RED/CANCELLED push twin DEDUPES the gate re-run ──────
+# (R6: red CI doubled validation work — the release twin re-ran the whole
+# ~35-40 min gate on the same, already-red tag. The twin now skips the
+# gate legs and inherits the red verdict; the release-specific legs
+# (binaries-attach idempotent --clobber, provenance, installer smoke)
+# still run, and nothing publishable ships — the publish job stays keyed
+# on the gate legs it just skipped.)
 GH_STUB_FIXTURE="$(fixture red "$(iso_ago 60)@failure@")" run_check release vTest.0 red
-check 'FC: a recent FAILED push run → dedupe=false (the release twin re-runs the full gate and goes red — publishable binaries never attach ungated)' \
-  "$(grep -qx 'dedupe=false' "$TMP/out.red"; echo $?)"
+check 'AC9: a recent FAILED push run → dedupe=true (the twin inherits the red verdict; gate legs skip, release-specific legs keep running)' \
+  "$(grep -qx 'dedupe=true' "$TMP/out.red"; echo $?)"
+check 'AC9: the red-twin notice names the red verdict (never a silent skip)' \
+  "$(grep -q 'RED' "$TMP/stdout.red"; echo $?)"
 GH_STUB_FIXTURE="$(fixture cancelled "$(iso_ago 60)@cancelled@")" run_check release vTest.0 cancelled
-check 'FC: a recent CANCELLED push run → dedupe=false' \
-  "$(grep -qx 'dedupe=false' "$TMP/out.cancelled"; echo $?)"
+check 'AC9: a recent CANCELLED push run → dedupe=true' \
+  "$(grep -qx 'dedupe=true' "$TMP/out.cancelled"; echo $?)"
 GH_STUB_FIXTURE="$(fixture running "$(iso_ago 60)@in_progress@IN_PROGRESS")" run_check release vTest.0 running
-check 'FC: an IN_PROGRESS push run → dedupe=false (strictly safe: the concurrency queue means the push twin is completed when the release check runs; a sighting degrades to the full gate)' \
+check 'AC9: an IN_PROGRESS push run → dedupe=false (the train still runs; the twin queues behind it on the shared group — a sighting degrades to the full gate)' \
   "$(grep -qx 'dedupe=false' "$TMP/out.running"; echo $?)"
 
 # ── AC1: 2+ runs, one stale + one recent GREEN — the recent one dedupes ──
@@ -181,11 +180,17 @@ GH_STUB_FIXTURE="$(fixture mixed "$(iso_ago 100000)" "$(iso_ago 120)")" \
 check 'AC1: a recent GREEN run among stale ones → dedupe=true' \
   "$(grep -qx 'dedupe=true' "$TMP/out.mixed"; echo $?)"
 
-# ── FC: a recent FAILED run among stale GREEN ones must NOT dedupe ───────
+# ── AC9: the NEWEST run decides — a recent FAILURE dedupes even among ────
+# stale GREENs (the newest verdict is the tag's verdict); a recent GREEN
+# among stale failures still dedupes (unchanged).
 GH_STUB_FIXTURE="$(fixture mixed-red "$(iso_ago 100000)" "$(iso_ago 120)@failure@")" \
   run_check release vTest.0 mixed-red
-check 'FC: a recent FAILED run among stale GREEN ones → dedupe=false (the newest greenless run decides)' \
-  "$(grep -qx 'dedupe=false' "$TMP/out.mixed-red"; echo $?)"
+check 'AC9: a recent FAILED run among stale GREEN ones → dedupe=true (the newest run decides)' \
+  "$(grep -qx 'dedupe=true' "$TMP/out.mixed-red"; echo $?)"
+GH_STUB_FIXTURE="$(fixture mixed-green "$(iso_ago 100000)@failure@" "$(iso_ago 120)")" \
+  run_check release vTest.0 mixed-green
+check 'AC9: a recent GREEN run among stale failures → dedupe=true (unchanged)' \
+  "$(grep -qx 'dedupe=true' "$TMP/out.mixed-green"; echo $?)"
 
 # ── AC1/AC2: the window boundary (default 6h) is honored ────────────────
 GH_STUB_FIXTURE="$(fixture edge-in "$(iso_ago 21570)")" \

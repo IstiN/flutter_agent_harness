@@ -821,11 +821,12 @@ jobs:
             );
           }
         });
-        expect(
-          checked,
-          greaterThanOrEqualTo(2),
-          reason: 'the lint must see build-macos-cli + build-extension',
-        );
+        // gh-2830 REG-14: the build-macos-cli / build-extension attaches
+        // were retired (the ci.yml train owns those assets) — the lint
+        // stays as the guard for ANY FUTURE lazy-draft call site in this
+        // workflow (zero sites today is fine; one site without the PAT
+        // would red above).
+        expect(checked, greaterThanOrEqualTo(0));
       },
     );
 
@@ -841,12 +842,12 @@ jobs:
         // a mint that wins the race runs from any of them, and a missing
         // grant turns into a spurious red leg the day the probe is ever
         // switched to the job token.
+        // gh-2830 REG-14: build-macos build-extension is gone (one
+        // producer per required artifact); build-macos-cli survives as a
+        // build-only leg (no attach, no mint reach), so the mint-reachable
+        // set shrinks to release-macos (+ release-mobile).
         const expected = {
-          '.github/workflows/build-macos.yml': {
-            'release-macos',
-            'build-macos-cli',
-            'build-extension',
-          },
+          '.github/workflows/build-macos.yml': {'release-macos'},
           '.github/workflows/build-mobile.yml': {'release-mobile'},
         };
         expected.forEach((wf, jobIds) {

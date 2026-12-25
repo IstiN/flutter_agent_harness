@@ -47,12 +47,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs of the same ref (issue #177) — a workflow_dispatch
-# run (daily-publish leg) gets its OWN group: a push landing mid-run
-# cancels the leg as "higher priority waiting request exists" (issue #423).
+# gh-2830 AC5: single-flight per SHA (run_id keyed every dispatch into
+# its own group — R4). cancel-in-progress is FALSE (gh-1903/issue #423: a
+# store metadata deploy is never cancelled mid-flight; duplicates queue).
 concurrency:
-  group: Store Metadata & Screenshots-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
-  cancel-in-progress: true
+  group: Store Metadata & Screenshots-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   ios:

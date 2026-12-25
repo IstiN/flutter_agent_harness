@@ -222,6 +222,22 @@ case "$cmd" in
       *) exit 0 ;;
     esac
     ;;
+  api)
+    # gh-2830: daily_plan's verdict gate reads commits/<sha>/check-runs.
+    # Default = the GREEN-head shape every plan fixture was written
+    # against (Quality gate success; the path-filtered JS-engine and
+    # binaries contexts satisfied by skip — GitHub required-check
+    # parity). A fixture may override via check-runs.json.
+    f="$GH_STUB_DIR/check-runs.json"
+    [ -f "$f" ] || cat > "$f" <<'EOF2'
+{"total_count": 3, "check_runs": [{"id": 1, "name": "Quality gate", "status": "completed", "conclusion": "success"}, {"id": 2, "name": "JS engine integration (quickjs-ng)", "status": "completed", "conclusion": "skipped"}, {"id": 3, "name": "Binaries smoke gate", "status": "completed", "conclusion": "skipped"}]}
+EOF2
+    jqf="."
+    while [ $# -gt 0 ]; do
+      case "$1" in --jq) jqf="$2"; shift 2 ;; *) shift ;; esac
+    done
+    jq -r "$jqf" "$f"
+    ;;
   release)
     # auto_release.sh's GitHub Release creation — expected, quiet success.
     exit 0 ;;
@@ -250,13 +266,7 @@ Map<String, String> _parseOutputs(String path) {
 }
 
 class VerifyRun {
-  VerifyRun(
-    this.exitCode,
-    this.output,
-    this.outputs,
-    this.ghLog,
-    this.origin,
-  );
+  VerifyRun(this.exitCode, this.output, this.outputs, this.ghLog, this.origin);
 
   final int exitCode;
   final String output; // stdout+stderr
@@ -379,10 +389,12 @@ VerifyRun runVerify(
   // 1) — file:// so git honors --depth on the local transport.
   _git(['clone', '-q', '--depth', '1', 'file://$origin', job], cwd: dir.path);
 
-  File('${dir.path}/pubdev.json')
-      .writeAsStringSync('{"latest":{"version":"$publishedVersion"}}');
-  File('${dir.path}/pubdev-new.json')
-      .writeAsStringSync('{"latest":{"version":"$version"}}');
+  File(
+    '${dir.path}/pubdev.json',
+  ).writeAsStringSync('{"latest":{"version":"$publishedVersion"}}');
+  File(
+    '${dir.path}/pubdev-new.json',
+  ).writeAsStringSync('{"latest":{"version":"$version"}}');
   File('${dir.path}/runs-v$version.json').writeAsStringSync(runsJson ?? '[]');
   if (secondReadJson != null) {
     File('${dir.path}/runs-v$version.2.json').writeAsStringSync(secondReadJson);
@@ -405,9 +417,7 @@ VerifyRun runVerify(
     ).writeAsStringSync('$curlFailAfterReads');
   }
   if (ghListFailOnRead != null) {
-    File(
-      '${dir.path}/gh-list-fail-on',
-    ).writeAsStringSync('$ghListFailOnRead');
+    File('${dir.path}/gh-list-fail-on').writeAsStringSync('$ghListFailOnRead');
   }
   if (pubdevNewAfterRerun != null) {
     File(
@@ -415,9 +425,9 @@ VerifyRun runVerify(
     ).writeAsStringSync('$pubdevNewAfterRerun');
   }
   if (secondConclusion != null) {
-    File(
-      '${dir.path}/run-4242-post2.json',
-    ).writeAsStringSync('{"status":"completed","conclusion":"$secondConclusion"}');
+    File('${dir.path}/run-4242-post2.json').writeAsStringSync(
+      '{"status":"completed","conclusion":"$secondConclusion"}',
+    );
   }
 
   // The run-view fixture mirrors EVERY listed run's status: a queued/
@@ -428,10 +438,9 @@ VerifyRun runVerify(
   // the stub serves the -post.json success when [rerunToSuccess].
   void plantRun(String listJson) {
     if (listJson.isEmpty || listJson == '[]') return;
-    final objs = RegExp(r'\{[^}]*\}')
-        .allMatches(listJson)
-        .map((m) => m.group(0)!)
-        .toList();
+    final objs = RegExp(
+      r'\{[^}]*\}',
+    ).allMatches(listJson).map((m) => m.group(0)!).toList();
     var first = true;
     for (final obj in objs) {
       final id = RegExp(r'"databaseId":\s*(\d+)').firstMatch(obj)?.group(1);
@@ -444,8 +453,9 @@ VerifyRun runVerify(
           : '{"status":"$listed","conclusion":null}';
       File('${dir.path}/run-$id.json').writeAsStringSync(base);
       if (rerunToSuccess) {
-        File('${dir.path}/run-$id-post.json')
-            .writeAsStringSync('{"status":"completed","conclusion":"success"}');
+        File(
+          '${dir.path}/run-$id-post.json',
+        ).writeAsStringSync('{"status":"completed","conclusion":"success"}');
       }
       if (firstViewJson != null && first) {
         File('${dir.path}/run-$id.1.json').writeAsStringSync(firstViewJson);
@@ -596,8 +606,9 @@ PlanRun runPlan(
   _git(['config', 'user.name', 't'], cwd: seed);
   // gh-1522: the committed pubspec is the 0.0.0-dev placeholder — the plan
   // gate reads only git tags and the pub.dev API.
-  File('$seed/pubspec.yaml')
-      .writeAsStringSync('name: demo\nversion: 0.0.0-dev\n');
+  File(
+    '$seed/pubspec.yaml',
+  ).writeAsStringSync('name: demo\nversion: 0.0.0-dev\n');
   _git(['add', '-A'], cwd: seed);
   _git(['commit', '-q', '-m', 'seed'], cwd: seed);
   if (tagPresent) {
@@ -618,7 +629,8 @@ PlanRun runPlan(
     null => '[]',
     'head' =>
       '[{"headSha":"$headSha","event":"schedule","displayTitle":"Daily"}]',
-    _ => '[{"headSha":"0000000000000000000000000000000000000000","event":"schedule","displayTitle":"Daily"}]',
+    _ =>
+      '[{"headSha":"0000000000000000000000000000000000000000","event":"schedule","displayTitle":"Daily"}]',
   };
   File('${dir.path}/runs-main.json').writeAsStringSync(green);
   if (pubdevApiDown) File('${dir.path}/curl-fail').writeAsStringSync('');
@@ -655,23 +667,26 @@ PlanRun runPlan(
 void main() {
   // ── AC1/AC4 — «release in flight» is neutral, never an alarm ────────────
   group('AC1/AC4 — verify classifies release-in-flight, no ::error::', () {
-    test('2026-10-03 timeline: tag 60s old, tag-run not visible yet -> neutral skip', () {
-      final r = runVerify('incident-timeline');
-      expect(r.exitCode, 0, reason: r.output);
-      expect(r.inFlight, isTrue, reason: r.output);
-      expect(r.errored, isFalse, reason: 'the #1189 false-alarm class');
-      expect(
-        r.outputs['run_url'] ?? '',
-        isEmpty,
-        reason: 'no run exists to link',
-      );
-      expect(r.output, contains('release in flight'));
-      expect(
-        r.ghLog.where((l) => l.contains('--branch v0.1.497')),
-        hasLength(1),
-        reason: 'the classification reads the tag-run list exactly once',
-      );
-    });
+    test(
+      '2026-10-03 timeline: tag 60s old, tag-run not visible yet -> neutral skip',
+      () {
+        final r = runVerify('incident-timeline');
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.inFlight, isTrue, reason: r.output);
+        expect(r.errored, isFalse, reason: 'the #1189 false-alarm class');
+        expect(
+          r.outputs['run_url'] ?? '',
+          isEmpty,
+          reason: 'no run exists to link',
+        );
+        expect(r.output, contains('release in flight'));
+        expect(
+          r.ghLog.where((l) => l.contains('--branch v0.1.497')),
+          hasLength(1),
+          reason: 'the classification reads the tag-run list exactly once',
+        );
+      },
+    );
 
     test('tag-run queued or in_progress -> skip, run linked', () {
       for (final status in ['queued', 'in_progress']) {
@@ -697,7 +712,8 @@ void main() {
         final r = runVerify(
           'starved-run',
           tagAge: const Duration(hours: 3),
-          runsJson: '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
+          runsJson:
+              '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
           extraEnv: const {'PUBDEV_MAX_POLLS': '2'},
         );
         expect(r.exitCode, 0, reason: r.output);
@@ -706,16 +722,19 @@ void main() {
       },
     );
 
-    test('grace is tunable (RELEASE_FLIGHT_GRACE_SECS): 2h-old tag inside a 3h grace skips', () {
-      final r = runVerify(
-        'grace-knob',
-        tagAge: const Duration(hours: 2),
-        runsJson: '[]',
-        extraEnv: {'RELEASE_FLIGHT_GRACE_SECS': '10800'},
-      );
-      expect(r.inFlight, isTrue, reason: r.output);
-      expect(r.errored, isFalse, reason: r.output);
-    });
+    test(
+      'grace is tunable (RELEASE_FLIGHT_GRACE_SECS): 2h-old tag inside a 3h grace skips',
+      () {
+        final r = runVerify(
+          'grace-knob',
+          tagAge: const Duration(hours: 2),
+          runsJson: '[]',
+          extraEnv: {'RELEASE_FLIGHT_GRACE_SECS': '10800'},
+        );
+        expect(r.inFlight, isTrue, reason: r.output);
+        expect(r.errored, isFalse, reason: r.output);
+      },
+    );
   });
 
   // ── AC2 — genuine trigger failure still alarms, unchanged text ──────────
@@ -753,7 +772,8 @@ void main() {
         'repush-second-read',
         tagAge: const Duration(hours: 2),
         runsJson: '[]',
-        secondReadJson: '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
+        secondReadJson:
+            '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
         extraEnv: const {'PUBDEV_MAX_POLLS': '2'},
       );
       expect(r.exitCode, 0, reason: r.output);
@@ -770,25 +790,30 @@ void main() {
       );
     });
 
-    test('completed run succeeded but pub.dev behind -> publish-did-not-upload alarm', () {
-      final r = runVerify(
-        'success-but-behind',
-        runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"success","event":"push"}]',
-      );
-      expect(r.exitCode, isNot(0), reason: r.output);
-      expect(r.errored, isTrue);
-      expect(r.output, contains('publish did not upload'));
-      expect(
-        r.ghLog.where((l) => l.contains('run rerun')),
-        isEmpty,
-        reason: 'a green run must not be rerun',
-      );
-    });
+    test(
+      'completed run succeeded but pub.dev behind -> publish-did-not-upload alarm',
+      () {
+        final r = runVerify(
+          'success-but-behind',
+          runsJson:
+              '[{"databaseId":4242,"status":"completed","conclusion":"success","event":"push"}]',
+        );
+        expect(r.exitCode, isNot(0), reason: r.output);
+        expect(r.errored, isTrue);
+        expect(r.output, contains('publish did not upload'));
+        expect(
+          r.ghLog.where((l) => l.contains('run rerun')),
+          isEmpty,
+          reason: 'a green run must not be rerun',
+        );
+      },
+    );
 
     test('completed run failed -> the existing rerun recovery path fires', () {
       final r = runVerify(
         'rerun-recovers',
-        runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
         conclusion: 'failure',
         rerunToSuccess: true,
       );
@@ -809,153 +834,143 @@ void main() {
     // skipped and pub.dev never catches up. The leg must escalate to ONE
     // full rerun (every job re-runs, including the skipped publish chain)
     // before reaching the manual alarm.
-    test(
-      'gh-2675: green --failed rerun without publish (skipped publish) '
-      'escalates to a FULL rerun and recovers',
-      () {
-        final r = runVerify(
-          'skipped-publish-escalates',
-          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          rerunToSuccess: true,
-          // pub.dev flips only after the SECOND rerun — the --failed rerun
-          // goes green without publishing; the full rerun publishes.
-          pubdevNewAfterRerun: 2,
-        );
-        expect(r.exitCode, 0, reason: r.output);
-        expect(r.status, 'recovered');
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && l.contains('--failed'),
-          ),
-          hasLength(1),
-          reason: 'rung 1 is the targeted --failed rerun',
-        );
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
-          ),
-          hasLength(1),
-          reason: 'rung 2 is the FULL rerun (no --failed flag)',
-        );
-        expect(r.outputs['published'], '0.1.497');
-      },
-    );
+    test('gh-2675: green --failed rerun without publish (skipped publish) '
+        'escalates to a FULL rerun and recovers', () {
+      final r = runVerify(
+        'skipped-publish-escalates',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        rerunToSuccess: true,
+        // pub.dev flips only after the SECOND rerun — the --failed rerun
+        // goes green without publishing; the full rerun publishes.
+        pubdevNewAfterRerun: 2,
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.status, 'recovered');
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && l.contains('--failed'),
+        ),
+        hasLength(1),
+        reason: 'rung 1 is the targeted --failed rerun',
+      );
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        hasLength(1),
+        reason: 'rung 2 is the FULL rerun (no --failed flag)',
+      );
+      expect(r.outputs['published'], '0.1.497');
+    });
 
-    test(
-      'gh-2675: a rerun that goes RED fails loud without escalating '
-      '(a fresh allocation cannot fix a defect)',
-      () {
-        final r = runVerify(
-          'rerun-red-no-escalation',
-          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          // rerunToSuccess stays false — the post-rerun view stays red.
-          pubdevNewAfterRerun: 2,
-        );
-        expect(r.exitCode, isNot(0), reason: r.output);
-        expect(r.errored, isTrue);
-        expect(r.output, contains('failed again'));
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
-          ),
-          isEmpty,
-          reason: 'a red rerun must not burn a full-rerun escalation',
-        );
-      },
-    );
+    test('gh-2675: a rerun that goes RED fails loud without escalating '
+        '(a fresh allocation cannot fix a defect)', () {
+      final r = runVerify(
+        'rerun-red-no-escalation',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        // rerunToSuccess stays false — the post-rerun view stays red.
+        pubdevNewAfterRerun: 2,
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.errored, isTrue);
+      expect(r.output, contains('failed again'));
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        isEmpty,
+        reason: 'a red rerun must not burn a full-rerun escalation',
+      );
+    });
 
-    test(
-      'gh-2675: a rerun that goes RED while its publish job still uploaded '
-      'recovers — pub.dev is the source of truth (gh-1522)',
-      () {
-        // The degraded-runner flake recurs on the rerun: an UNRELATED leg
-        // goes red while the publish job succeeds. The old (pre-gh-2675)
-        // flow recovered here; the first gh-2675 revision regressed it by
-        // hard-exiting on the red conclusion before consulting pub.dev.
-        final r = runVerify(
-          'rerun-red-but-published',
-          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          rerunToSuccess: false, // the rerun stays red…
-          pubdevNewAfterRerun: 1, // …but the publish job uploaded
-        );
-        expect(r.exitCode, 0, reason: r.output);
-        expect(r.status, 'recovered');
-        expect(
-          r.errored,
-          isFalse,
-          reason:
-              'an ::error:: annotation would file the manual-publish issue '
-              'while the store already serves the version',
-        );
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
-          ),
-          isEmpty,
-          reason: 'a red rung-1 rerun must not burn the full-rerun rung',
-        );
-      },
-    );
+    test('gh-2675: a rerun that goes RED while its publish job still uploaded '
+        'recovers — pub.dev is the source of truth (gh-1522)', () {
+      // The degraded-runner flake recurs on the rerun: an UNRELATED leg
+      // goes red while the publish job succeeds. The old (pre-gh-2675)
+      // flow recovered here; the first gh-2675 revision regressed it by
+      // hard-exiting on the red conclusion before consulting pub.dev.
+      final r = runVerify(
+        'rerun-red-but-published',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        rerunToSuccess: false, // the rerun stays red…
+        pubdevNewAfterRerun: 1, // …but the publish job uploaded
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.status, 'recovered');
+      expect(
+        r.errored,
+        isFalse,
+        reason:
+            'an ::error:: annotation would file the manual-publish issue '
+            'while the store already serves the version',
+      );
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        isEmpty,
+        reason: 'a red rung-1 rerun must not burn the full-rerun rung',
+      );
+    });
 
-    test(
-      'gh-2675: a green rung-1 + red FULL rerun whose publish still uploaded '
-      'recovers the same way (symmetric poll-before-alarm)',
-      () {
-        final r = runVerify(
-          'full-rerun-red-but-published',
-          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          rerunToSuccess: true, // rung 1 green (publish still skipped)
-          secondConclusion: 'failure', // rung 2 red (duplicate-upload or flake)
-          pubdevNewAfterRerun: 2, // …but the publish job uploaded at rung 2
-        );
-        expect(r.exitCode, 0, reason: r.output);
-        expect(r.status, 'recovered');
-        expect(r.errored, isFalse, reason: r.output);
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
-          ),
-          hasLength(1),
-          reason: 'rung 2 is the FULL rerun (no --failed flag)',
-        );
-      },
-    );
+    test('gh-2675: a green rung-1 + red FULL rerun whose publish still uploaded '
+        'recovers the same way (symmetric poll-before-alarm)', () {
+      final r = runVerify(
+        'full-rerun-red-but-published',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        rerunToSuccess: true, // rung 1 green (publish still skipped)
+        secondConclusion: 'failure', // rung 2 red (duplicate-upload or flake)
+        pubdevNewAfterRerun: 2, // …but the publish job uploaded at rung 2
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.status, 'recovered');
+      expect(r.errored, isFalse, reason: r.output);
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        hasLength(1),
+        reason: 'rung 2 is the FULL rerun (no --failed flag)',
+      );
+    });
 
-    test(
-      'gh-2675: a green FULL rerun that still does not publish is the '
-      'manual alarm — exactly one escalation, never a loop',
-      () {
-        final r = runVerify(
-          'full-rerun-still-stuck',
-          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          rerunToSuccess: true,
-          // 99 reruns: pub.dev NEVER serves the tag version — both reruns
-          // go green, nothing uploads → the manual alarm, no loop.
-          pubdevNewAfterRerun: 99,
-        );
-        expect(r.exitCode, isNot(0), reason: r.output);
-        expect(r.errored, isTrue);
-        expect(r.output, contains('publish did not upload'));
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && l.contains('--failed'),
-          ),
-          hasLength(1),
-        );
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
-          ),
-          hasLength(1),
-          reason: 'the escalation fires exactly once — no rerun loop',
-        );
-      },
-    );
+    test('gh-2675: a green FULL rerun that still does not publish is the '
+        'manual alarm — exactly one escalation, never a loop', () {
+      final r = runVerify(
+        'full-rerun-still-stuck',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        rerunToSuccess: true,
+        // 99 reruns: pub.dev NEVER serves the tag version — both reruns
+        // go green, nothing uploads → the manual alarm, no loop.
+        pubdevNewAfterRerun: 99,
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.errored, isTrue);
+      expect(r.output, contains('publish did not upload'));
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && l.contains('--failed'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        hasLength(1),
+        reason: 'the escalation fires exactly once — no rerun loop',
+      );
+    });
 
     test(
       'E4: re-pushed OLD tag with a fresh run never reads «never triggered»',
@@ -963,7 +978,8 @@ void main() {
         final r = runVerify(
           'repushed-old-tag',
           tagAge: const Duration(hours: 2),
-          runsJson: '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
+          runsJson:
+              '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
           extraEnv: const {'PUBDEV_MAX_POLLS': '2'},
         );
         expect(r.exitCode, 0, reason: r.output);
@@ -1149,7 +1165,8 @@ void main() {
       expect(
         r.ghLog,
         isEmpty,
-        reason: 'the leg dies at the top read — no classification or '
+        reason:
+            'the leg dies at the top read — no classification or '
             'recovery reads on empty data',
       );
     });
@@ -1232,7 +1249,11 @@ void main() {
         ghListFailOnRead: 4,
         extraEnv: const {'RELEASE_APP_TOKEN': 'stub-token'},
       );
-      expect(r.exitCode, 0, reason: 'a gh blip must not kill the leg: ${r.output}');
+      expect(
+        r.exitCode,
+        0,
+        reason: 'a gh blip must not kill the leg: ${r.output}',
+      );
       expect(r.inFlight, isTrue, reason: r.output);
       expect(r.errored, isFalse, reason: r.output);
       expect(r.output, contains('was re-armed by this leg'));
@@ -1269,13 +1290,15 @@ void main() {
       expect(
         mintBlock,
         contains('permission-contents: write'),
-        reason: 'the least-privilege ceiling (contents:write — the tag '
+        reason:
+            'the least-privilege ceiling (contents:write — the tag '
             're-push) must come from the honored input',
       );
       expect(
         mintBlock,
         isNot(contains(RegExp(r'^\s*permissions:', multiLine: true))),
-        reason: 'the composite `permissions` key is dead at this pin — '
+        reason:
+            'the composite `permissions` key is dead at this pin — '
             'keeping it would overclaim a ceiling that does not exist',
       );
     });
@@ -1283,32 +1306,36 @@ void main() {
 
   // ── #1368 — twin-run selection, bounded waits, true-state errors ─────────
   group('#1368 — push-twin selection and the bounded waits', () {
-    test('release-event-only runs past grace -> «never triggered», the exit-65 arm named', () {
-      // The old release arm: the release twin attempted the publish pub.dev
-      // OIDC always rejects. Its failure must read as never-published, and
-      // recovery must never rerun THAT twin. The tag is aged past the 900s
-      // grace (20 min) — INSIDE the grace the selection correctly keeps the
-      // leg in the neutral in-flight class (pinned by the young-tag
-      // companion case below); the alarm branch is grace-expired only.
-      final r = runVerify(
-        'release-twin-only',
-        tagAge: const Duration(minutes: 20),
-        runsJson: '[{"databaseId":77,"status":"completed","conclusion":"failure","event":"release"}]',
-      );
-      expect(r.exitCode, isNot(0), reason: r.output);
-      expect(r.errored, isTrue);
-      expect(
-        r.output,
-        contains(
-          'never triggered (only non-push run(s) exist — the publish job fires on push-event tag runs only)',
-        ),
-      );
-      expect(
-        r.ghLog.where((l) => l.contains('run rerun')),
-        isEmpty,
-        reason: 'rerunning the release twin can never publish',
-      );
-    });
+    test(
+      'release-event-only runs past grace -> «never triggered», the exit-65 arm named',
+      () {
+        // The old release arm: the release twin attempted the publish pub.dev
+        // OIDC always rejects. Its failure must read as never-published, and
+        // recovery must never rerun THAT twin. The tag is aged past the 900s
+        // grace (20 min) — INSIDE the grace the selection correctly keeps the
+        // leg in the neutral in-flight class (pinned by the young-tag
+        // companion case below); the alarm branch is grace-expired only.
+        final r = runVerify(
+          'release-twin-only',
+          tagAge: const Duration(minutes: 20),
+          runsJson:
+              '[{"databaseId":77,"status":"completed","conclusion":"failure","event":"release"}]',
+        );
+        expect(r.exitCode, isNot(0), reason: r.output);
+        expect(r.errored, isTrue);
+        expect(
+          r.output,
+          contains(
+            'never triggered (only non-push run(s) exist — the publish job fires on push-event tag runs only)',
+          ),
+        );
+        expect(
+          r.ghLog.where((l) => l.contains('run rerun')),
+          isEmpty,
+          reason: 'rerunning the release twin can never publish',
+        );
+      },
+    );
 
     test(
       'young tag with release-only runs visible -> grace skip, never alarms',
@@ -1321,7 +1348,8 @@ void main() {
         // above: both branches pinned.
         final r = runVerify(
           'young-release-twin',
-          runsJson: '[{"databaseId":77,"status":"queued","conclusion":null,"event":"release"}]',
+          runsJson:
+              '[{"databaseId":77,"status":"queued","conclusion":null,"event":"release"}]',
         );
         expect(r.exitCode, 0, reason: r.output);
         expect(r.inFlight, isTrue, reason: r.output);
@@ -1330,50 +1358,52 @@ void main() {
       },
     );
 
-    test('release-only run registers on the spaced re-read -> still alarms (past grace)', () {
-      final r = runVerify(
-        'release-twin-second-read',
-        tagAge: const Duration(hours: 2),
-        runsJson: '[]',
-        secondReadJson: '[{"databaseId":77,"status":"completed","conclusion":"failure","event":"release"}]',
-      );
-      expect(r.exitCode, isNot(0), reason: r.output);
-      expect(r.errored, isTrue);
-      expect(r.output, contains('only non-push run(s) exist'));
-    });
-
     test(
-      'twin runs: recovery targets the PUSH twin, never the release twin',
+      'release-only run registers on the spaced re-read -> still alarms (past grace)',
       () {
         final r = runVerify(
-          'twin-runs',
-          runsJson:
-              '[{"databaseId":55,"status":"completed","conclusion":"failure","event":"release"},'
-              '{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
-          conclusion: 'failure',
-          rerunToSuccess: true,
+          'release-twin-second-read',
+          tagAge: const Duration(hours: 2),
+          runsJson: '[]',
+          secondReadJson:
+              '[{"databaseId":77,"status":"completed","conclusion":"failure","event":"release"}]',
         );
-        expect(r.exitCode, 0, reason: r.output);
-        expect(r.status, 'recovered');
-        expect(
-          r.outputs['run_url'],
-          'https://github.com/OWNER/REPO/actions/runs/4242',
-          reason: 'the push twin is the only OIDC-valid publisher',
-        );
-        expect(
-          r.ghLog.where(
-            (l) => l.contains('run rerun 4242') && l.contains('--failed'),
-          ),
-          hasLength(1),
-        );
-        expect(r.ghLog.where((l) => l.contains('run rerun 55')), isEmpty);
+        expect(r.exitCode, isNot(0), reason: r.output);
+        expect(r.errored, isTrue);
+        expect(r.output, contains('only non-push run(s) exist'));
       },
     );
+
+    test('twin runs: recovery targets the PUSH twin, never the release twin', () {
+      final r = runVerify(
+        'twin-runs',
+        runsJson:
+            '[{"databaseId":55,"status":"completed","conclusion":"failure","event":"release"},'
+            '{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+        conclusion: 'failure',
+        rerunToSuccess: true,
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.status, 'recovered');
+      expect(
+        r.outputs['run_url'],
+        'https://github.com/OWNER/REPO/actions/runs/4242',
+        reason: 'the push twin is the only OIDC-valid publisher',
+      );
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && l.contains('--failed'),
+        ),
+        hasLength(1),
+      );
+      expect(r.ghLog.where((l) => l.contains('run rerun 55')), isEmpty);
+    });
 
     test('pending push run reaches terminal within the wait -> classified', () {
       final r = runVerify(
         'terminal-flip',
-        runsJson: '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
+        runsJson:
+            '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
         firstViewJson: '{"status":"queued","conclusion":null}',
         conclusion: 'failure',
         rerunToSuccess: true,
@@ -1389,21 +1419,25 @@ void main() {
       );
     });
 
-    test('pending push run past the terminal-wait budget -> neutral skip, no error', () {
-      // Acceptance 3: a simulated slow tag-ci (queued) must NOT fail the
-      // verify with the «never triggered» message — the outcome is merely
-      // unobserved.
-      final r = runVerify(
-        'terminal-budget-lapse',
-        runsJson: '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
-        extraEnv: const {'PUBDEV_MAX_POLLS': '2'},
-      );
-      expect(r.exitCode, 0, reason: r.output);
-      expect(r.inFlight, isTrue, reason: r.output);
-      expect(r.errored, isFalse, reason: r.output);
-      expect(r.output, contains('unobserved'));
-      expect(r.output, isNot(contains('never triggered')));
-    });
+    test(
+      'pending push run past the terminal-wait budget -> neutral skip, no error',
+      () {
+        // Acceptance 3: a simulated slow tag-ci (queued) must NOT fail the
+        // verify with the «never triggered» message — the outcome is merely
+        // unobserved.
+        final r = runVerify(
+          'terminal-budget-lapse',
+          runsJson:
+              '[{"databaseId":4242,"status":"queued","conclusion":null,"event":"push"}]',
+          extraEnv: const {'PUBDEV_MAX_POLLS': '2'},
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.inFlight, isTrue, reason: r.output);
+        expect(r.errored, isFalse, reason: r.output);
+        expect(r.output, contains('unobserved'));
+        expect(r.output, isNot(contains('never triggered')));
+      },
+    );
   });
 
   // ── unchanged paths pinned ────────────────────────────────────────────────
@@ -1681,31 +1715,37 @@ void main() {
   // force the legs while the LATEST TAG's version is not served by pub.dev
   // (gh-1522: the tag is the single source of truth, never the pubspec).
   group('plan gate — re-arms the daily while a release is unresolved', () {
-    test('main moved since the last green daily -> legs run, pub.dev not consulted', () {
-      final r = runPlan('main-moved', lastGreen: 'older');
-      expect(r.exitCode, 0, reason: r.output);
-      expect(r.changed, isTrue, reason: r.output);
-      expect(
-        r.curlLog,
-        isEmpty,
-        reason: 'the baseline decision already forces the legs',
-      );
-    });
+    test(
+      'main moved since the last green daily -> legs run, pub.dev not consulted',
+      () {
+        final r = runPlan('main-moved', lastGreen: 'older');
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.changed, isTrue, reason: r.output);
+        expect(
+          r.curlLog,
+          isEmpty,
+          reason: 'the baseline decision already forces the legs',
+        );
+      },
+    );
 
-    test('main quiet + pub.dev serves the latest tag version -> all legs skip (unchanged)', () {
-      final r = runPlan('quiet-served', lastGreen: 'head');
-      expect(r.exitCode, 0, reason: r.output);
-      expect(r.changed, isFalse, reason: r.output);
-      expect(r.outputs['latest_tag'], 'v0.1.497');
-      expect(r.outputs['next_tag'], 'v0.1.498');
-      expect(
-        r.outputs['pubspec_version'],
-        '0.1.497',
-        reason:
-            'gh-1522: the kept key name now carries the LATEST TAG '
-            'version, not a pubspec read',
-      );
-    });
+    test(
+      'main quiet + pub.dev serves the latest tag version -> all legs skip (unchanged)',
+      () {
+        final r = runPlan('quiet-served', lastGreen: 'head');
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.changed, isFalse, reason: r.output);
+        expect(r.outputs['latest_tag'], 'v0.1.497');
+        expect(r.outputs['next_tag'], 'v0.1.498');
+        expect(
+          r.outputs['pubspec_version'],
+          '0.1.497',
+          reason:
+              'gh-1522: the kept key name now carries the LATEST TAG '
+              'version, not a pubspec read',
+        );
+      },
+    );
 
     test(
       'main quiet + pub.dev BEHIND the latest tag (release-in-flight green '
@@ -1817,9 +1857,11 @@ void main() {
     };
 
     test('an unknown subcommand exits non-zero with a loud stderr', () {
+      // `gh api` is KNOWN now (gh-2830: the verdict gate reads
+      // check-runs) — drift is probed with a still-unknown subcommand.
       final r = Process.runSync('${stub.bin}/gh', [
-        'api',
-        'repos/OWNER/REPO',
+        'secrets',
+        'list',
       ], environment: stubEnv());
       expect(r.exitCode, isNot(0), reason: 'script drift must turn red');
       expect(r.stderr, contains('unexpected gh invocation'));
@@ -1842,8 +1884,9 @@ void main() {
     });
 
     test('the known subcommands still answer (no over-tightening)', () {
-      File('${dir.path}/runs-v1.json')
-          .writeAsStringSync('[{"databaseId":7,"status":"queued"}]');
+      File(
+        '${dir.path}/runs-v1.json',
+      ).writeAsStringSync('[{"databaseId":7,"status":"queued"}]');
       final list = Process.runSync('${stub.bin}/gh', [
         'run',
         'list',

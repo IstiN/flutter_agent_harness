@@ -24,6 +24,15 @@ on:
       - 'scripts/site_markdown.dart'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+    inputs:
+      # gh-2830 AC8 head-SHA freshness (second tier: the deploy is an
+      # idempotent redeploy, so no verdict gate here — only the freshness
+      # assert; empty = no assert, the push arm never passes a sha).
+      sha:
+        description: 'Judged head SHA (freshness assert; empty = skip)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -36,8 +45,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # gh-2830 AC8: green-neutral freshness assert (a newer head is the next
+  # tick's job — never a stale-sha deploy).
+  freshness:
+    name: Head-SHA freshness (gh-2830 AC8)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      fresh: ${{ steps.assert.outputs.fresh }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - id: assert
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SHA_INPUT" ]; then
+            echo "no judged sha passed — skipping the freshness assert"
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          actual="$(git rev-parse HEAD)"
+          if [ "$SHA_INPUT" != "$actual" ]; then
+            echo "::notice::skipped — head moved (judged ${SHA_INPUT:0:12}, checked out ${actual:0:12}); a newer head is the next tick's job (gh-2830 AC8)"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build landing + web demo
+    needs: freshness
+    if: needs.freshness.outputs.fresh != 'false'
     runs-on: ubuntu-latest
     # Ceiling for the daily website watcher's budget arithmetic (#351):
     # flutter web build + add-in build + a Playwright

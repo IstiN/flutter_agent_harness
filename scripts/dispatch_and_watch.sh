@@ -79,17 +79,31 @@ set -euo pipefail
 if [ "${1:-}" = "--dw-orphan-backstop" ]; then
   backstop_parent="$2"
   backstop_state="$3"
-  backstop_run_id="$4"
+  backstop_run_id="$4" # empty (or 0) = spawned pre-dispatch (gh-2830 rework):
+  # the id arrives via the state file once the parent correlates; a parent
+  # that dies BEFORE correlating leaves nothing to cancel (the id was
+  # never known — the TERM handler's own correlation covers that path).
   backstop_repo="$5"
   backstop_workflow="$6"
+  [ "$backstop_run_id" = "0" ] && backstop_run_id=""
   while kill -0 "$backstop_parent" 2>/dev/null; do
+    sleep "${DW_BACKSTOP_POLL_SECONDS:-1}"
     # The state dir is the watcher's side of the contract: it is removed on
     # every deliberate stop (stop_orphan_backstop). If it is gone while the
     # PID still answers (recycled PID), stop anyway — never a leaked
     # process on the shared pool (#1001 hygiene).
     [ -e "$backstop_state" ] || exit 0
-    sleep "${DW_BACKSTOP_POLL_SECONDS:-1}"
+    if [ -z "$backstop_run_id" ] && [ -e "$backstop_state/run-id" ]; then
+      backstop_run_id="$(head -1 "$backstop_state/run-id" 2>/dev/null)"
+    fi
   done
+  # Parent gone. Judge ONLY with an id in hand: a watcher that died before
+  # correlating never recorded one — nothing to cancel (the id was never
+  # known; the TERM handler's own one-shot correlation covers that path).
+  if [ -z "$backstop_run_id" ] && [ -e "$backstop_state/run-id" ]; then
+    backstop_run_id="$(head -1 "$backstop_state/run-id" 2>/dev/null)"
+  fi
+  [ -n "$backstop_run_id" ] || exit 0
   if [ -e "$backstop_state/handler-ran" ]; then
     rm -rf "$backstop_state" 2>/dev/null || true
     exit 0
@@ -116,6 +130,8 @@ repo="${GITHUB_REPOSITORY:-}"
 ref="main"
 title=""
 out_run_id=""
+adopt_if_matching=0
+expect_sha=""
 inputs=()
 
 while [ $# -gt 0 ]; do
@@ -124,6 +140,8 @@ while [ $# -gt 0 ]; do
     --ref) ref="$2"; shift 2 ;;
     --title) title="$2"; shift 2 ;;
     --out-run-id) out_run_id="$2"; shift 2 ;;
+    --adopt-if-matching) adopt_if_matching=1; shift ;;
+    --expect-sha) expect_sha="$2"; shift 2 ;;
     -f) inputs+=( -f "$2" ); shift 2 ;;
     -*) echo "dispatch_and_watch: unknown flag: $1" >&2; exit 2 ;;
     *)
@@ -154,6 +172,29 @@ dispatch() {
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" ${inputs[@]+"${inputs[@]}"}
 }
 
+# ── gh-2830 AC7/E4: adopt-if-matching ──────────────────────────────────────
+# Before dispatching, probe for an in-flight child of the SAME
+# (workflow, displayTitle, headSha) and ADOPT-WATCH it read-only instead
+# of dispatching a second producer. Correlation is (title, expect-sha)
+# exact-match, queued/in_progress only — an in-flight child is adopted
+# regardless of age (the whole point: a leg re-run must join the producer
+# already running for this sha, never stack a second one, never cancel).
+# The post-dispatch correlation below stays (title, floor) — THAT path
+# never adopts a run created before the floor (#343).
+find_in_flight() {
+  local sha_select="" title_select="" f
+  if [ -n "$expect_sha" ]; then
+    sha_select=" | select(.headSha == \"${expect_sha}\")"
+  fi
+  if [ -n "$title" ]; then
+    title_select=" | select(.displayTitle == \"${title}\")"
+  fi
+  gh run list --repo "$repo" --workflow "$workflow" --event workflow_dispatch \
+    --limit 30 --json databaseId,createdAt,displayTitle,headSha,status \
+    --jq "[.[] | select(.status == \"queued\" or .status == \"in_progress\")${sha_select}${title_select}] | sort_by(.createdAt) | .[-1].databaseId // 0" \
+    2>/dev/null || echo 0
+}
+
 # The id of OUR run: workflow_dispatch runs created at/after the floor,
 # matching --title when given, NEWEST of the matches (#343).
 find_run_id() {
@@ -175,6 +216,26 @@ wait_for_run() {
   return 1
 }
 
+# ── gh-1903 containment installs BEFORE any dispatch (PR-rework) ───────────
+# The traps and the detached backstop are in place BEFORE the
+# adopt-or-dispatch block: TERM during the up-to-600s appear window
+# (DW_APPEAR_POLL_SECONDS × DW_APPEAR_ATTEMPTS) must hit the orphan
+# handler, not the default disposition. The handler correlates a
+# dispatched-but-uncorrelated child itself (one bounded find_run_id call)
+# so a queued child is cancelled, never abandoned (gh-172 class). The
+# gh-2830 AC7 adopted-never-cancel behaviour is unchanged: the handler
+# reads `adopted` at handler time, long after this block ran.
+adopted=0
+run_id=0
+watch_started="$(date +%s)"
+dispatch_done=0
+dispatch_floor=0
+
+child_started=0
+last_state="(never polled)"
+pool_note="no pool observation yet"
+dw_state=""
+
 # ── gh-1903 single cancel path: the orphan-cleanup trap ────────────────────
 # Leg timeout / manual cancel make the runner TERM (then KILL) this
 # script. On TERM/INT: if OUR child was never started and is not completed,
@@ -185,25 +246,36 @@ wait_for_run() {
 # alone: its own per-job server-side timeouts (#344) bound it.
 #
 # The handler marks "$dw_state/handler-ran" BEFORE its first gh call so the
-# detached backstop (spawned at the correlation site below) can tell a
-# handled death from a lost handler and never double-cancel. DW_TRAP_PARSE_
-# DEATH=1 (test shim) installs a deliberately unparseable trap action,
-# reproducing the bash-5.3 poisoned-parse death (exit 2, handler never runs)
-# that lost the orphan-cancel on CI reds main b54f324c / PR #1958 6a49b3ec.
-run_id=0
-child_started=0
-watch_started=0
-last_state="(never polled)"
-pool_note="no pool observation yet"
-dw_state=""
-
+# detached backstop (spawned BEFORE the adopt-or-dispatch block, in
+# wait-for-id mode) can tell a handled death from a lost handler and never
+# double-cancel. DW_TRAP_PARSE_DEATH=1 (test shim) installs a deliberately
+# unparseable trap action, reproducing the bash-5.3 poisoned-parse death
+# (exit 2, handler never runs) that lost the orphan-cancel on CI reds main
+# b54f324c / PR #1958 6a49b3ec.
 orphan_cleanup() {
   local sig="$1" ec=143 now
   [ "$sig" = "INT" ] && ec=130
+  # gh-2830 AC7: an ADOPTED child is never cancelled — we did not create
+  # it; another producer (or its own leg) owns its lifecycle.
+  if [ "${adopted:-0}" -eq 1 ]; then
+    now=$(date +%s)
+    echo "::error::leg terminated by $sig after $((now - watch_started))s — adopted child $workflow run $run_id (started: $([ "$child_started" -eq 1 ] && echo yes || echo no); last observed: $last_state); NOTHING to cancel (gh-2830 AC7: adopted children are never cancelled, gh-1903)" >&2
+    exit "$ec"
+  fi
   if [ -n "$dw_state" ]; then
     : > "$dw_state/handler-ran" 2>/dev/null || true
   fi
   now=$(date +%s)
+  # PR-rework: TERM during the appear window — the child was dispatched
+  # but never correlated. ONE bounded find_run_id call (a single API
+  # read, no sleeps in a dying handler) correlates it; a miss degrades
+  # to the loud nothing-to-cancel arm below.
+  if [ ! "$run_id" -gt 0 ] 2>/dev/null && [ "$dispatch_done" -eq 1 ]; then
+    run_id="$(find_run_id "$dispatch_floor" 2>/dev/null || echo 0)"
+    if [ "$run_id" -gt 0 ] 2>/dev/null; then
+      last_state="(correlated at handler time)"
+    fi
+  fi
   if [ "$run_id" -gt 0 ] 2>/dev/null \
       && [ "$child_started" -eq 0 ] \
       && [ "${last_state%%/*}" != "completed" ]; then
@@ -225,20 +297,15 @@ else
   trap 'orphan_cleanup INT' INT
 fi
 
-dispatch
-epoch=$(date +%s)
-if ! run_id=$(wait_for_run "$((epoch - 30))"); then
-  echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s)" >&2
-  exit 1
-fi
-echo "watching $workflow run $run_id${title:+ (\"$title\")} — https://github.com/$repo/actions/runs/$run_id — read-only wait, no stall timer, no re-dispatch (gh-1903)"
-if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
-
 # ─ gh-1903 orphan backstop: the cancel must not depend on the trap parse ───
-# Spawned AFTER correlation (a run id exists to cancel) and detached via
-# setsid where available, so a leg-timeout tree-kill cannot take it down
-# with the watcher. Stopped explicitly on every NORMAL exit; on a handler
-# exit it self-terminates after seeing the handler-ran marker.
+# Spawned BEFORE the adopt-or-dispatch block and detached via setsid where
+# available, so a leg-timeout tree-kill cannot take it down with the
+# watcher. Pre-dispatch it waits for the correlation site to write the
+# run id into the state dir; a parent that dies before correlating leaves
+# it nothing to cancel (the id was never known — the trap handler's own
+# one-shot correlation covers that path). Stopped explicitly on every
+# NORMAL exit; on a handler exit it self-terminates after seeing the
+# handler-ran marker.
 dw_backstop_pid=""
 dw_state="$(mktemp -d "${TMPDIR:-/tmp}/dw-orphan-XXXXXX" 2>/dev/null)" || dw_state=""
 stop_orphan_backstop() {
@@ -253,13 +320,51 @@ stop_orphan_backstop() {
   fi
 }
 if [ -n "$dw_state" ]; then
-  printf '%s\n' "$run_id" > "$dw_state/run-id"
+  # The id may be unknown here (spawned pre-dispatch): an EMPTY id puts
+  # the backstop in wait-for-id mode (it polls the state file until the
+  # correlation site below writes it). run_id=0 means "not correlated" —
+  # never pass it as an id.
+  spawn_id=""
+  if [ "$run_id" -gt 0 ] 2>/dev/null; then
+    spawn_id="$run_id"
+    printf '%s\n' "$run_id" > "$dw_state/run-id"
+  fi
   if command -v setsid >/dev/null 2>&1; then
-    setsid bash "$0" --dw-orphan-backstop "$$" "$dw_state" "$run_id" "$repo" "$workflow" >/dev/null 2>&1 &
+    setsid bash "$0" --dw-orphan-backstop "$$" "$dw_state" "$spawn_id" "$repo" "$workflow" >/dev/null 2>&1 &
   else
-    bash "$0" --dw-orphan-backstop "$$" "$dw_state" "$run_id" "$repo" "$workflow" >/dev/null 2>&1 &
+    bash "$0" --dw-orphan-backstop "$$" "$dw_state" "$spawn_id" "$repo" "$workflow" >/dev/null 2>&1 &
   fi
   dw_backstop_pid=$!
+fi
+
+# ── adopt-or-dispatch (AC7/E4) ────────────────────────────────────────────
+if [ "$adopt_if_matching" -eq 1 ]; then
+  if adopt_id="$(find_in_flight)" && [ "${adopt_id:-0}" -gt 0 ] 2>/dev/null; then
+    run_id="$adopt_id"
+    adopted=1
+    echo "ADOPT: an in-flight $workflow child already runs for this (title, sha) — adopt-watching run $run_id, NO second dispatch, NO cancel (gh-2830 AC7/E4) — https://github.com/$repo/actions/runs/$run_id"
+    if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
+    watch_started=$(date +%s)
+  fi
+fi
+
+if [ "$adopted" -eq 0 ]; then
+  dispatch
+  dispatch_done=1
+  epoch=$(date +%s)
+  dispatch_floor=$((epoch - 30))
+  if ! run_id=$(wait_for_run "$dispatch_floor"); then
+    echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s)" >&2
+    exit 1
+  fi
+  echo "watching $workflow run $run_id${title:+ (\"$title\")} — https://github.com/$repo/actions/runs/$run_id — read-only wait, no stall timer, no re-dispatch (gh-1903)"
+  if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi
+else
+  epoch=$(date +%s)
+fi
+if [ "$run_id" -gt 0 ] 2>/dev/null && [ -n "$dw_state" ]; then
+  # The backstop (spawned pre-dispatch) was polling for this file.
+  printf '%s\n' "$run_id" > "$dw_state/run-id" 2>/dev/null || true
 fi
 
 watch_started=$(date +%s)

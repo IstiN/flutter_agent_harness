@@ -21,12 +21,23 @@ on:
         options:
           - 'true'
           - 'false'
+      # gh-2830 AC8 head-SHA freshness: the judged sha (empty = no assert).
+      sha:
+        description: 'Judged head SHA (freshness assert; empty = skip)'
+        required: false
+        default: ''
+        type: string
 
 # Release builds are never preempted (issue #194 pt 5, same principle as
 # ci.yml: tag/release runs must not be cancelled mid-flight; gh-1537
-# retired the post-merge main ci run).
+# retired the post-merge main ci run). gh-2830 AC5/R2: ref-keyed groups
+# kept the train (refs/tags/v*) and the daily (refs/heads/main) in
+# different groups that could not see each other — 3x build-macos on ONE
+# sha inside 2h49m. The key is now the SHA: same code = one group, a
+# duplicate dispatch queues behind the holder (never cancels) and the
+# child's publish-gate claim probe turns it into a green no-op.
 concurrency:
-  group: Build macOS Release (Fa)-${{ github.ref }}
+  group: Build macOS Release (Fa)-${{ github.sha }}
   cancel-in-progress: false
 
 # SEC-08 (#796): minimal default — release-attaching jobs grant
@@ -94,9 +105,52 @@ jobs:
           echo "version=$VERSION_CLEAN" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
+  # ── gh-2830 AC2/AC6/AC8: the publication gate (see build-mobile.yml's
+  # publish-gate for the full contract). Channel: macos-set — the claim
+  # probe reads the release's versioned DMGs (the gh-2718 set's core), so
+  # a pre-staged or train-attached set turns a duplicate dispatch into a
+  # green no-op (the ci.yml windows-app asset-probe precedent).
+  publish-gate:
+    name: Publication gate (verdict + freshness + claim)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read # the verdict gate reads commits/<sha>/check-runs
+      actions: read
+      issues: write # the dedup'd [publish-gate] issue on unknown (AC10)
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - name: Verdict gate + freshness + claim probe
+        id: gate
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PUBLISH_GATE_ALARM: '1'
+        run: |
+          set -euo pipefail
+          bash scripts/publish_gate.sh \
+            --channel macos-set \
+            --sha "$SHA_INPUT" \
+            --tag "$TAG" \
+            --asset "fa-macos-arm64-$VERSION.dmg,fa-macos-x86_64-$VERSION.dmg" \
+            --out "$GITHUB_OUTPUT"
+
   build-macos:
     name: Build macOS ${{ matrix.arch }}
-    needs: version
+    needs: [version, publish-gate]
+    # gh-2830 AC2: the DMG build never runs ungated (the release-macos
+    # attach below is gated the same way; this job is the set's producer).
+    if: needs.publish-gate.outputs.publish == 'proceed'
     # gh-1600 F-A: pin the ONE self-hosted macOS runner (fa-m5-1) via its
     # unique registration label — the generic [self-hosted, macOS, ARM64]
     # list also matched the Linux self-hosted box's labels (same routing
@@ -1286,14 +1340,14 @@ jobs:
 
   build-macos-cli:
     name: Build macOS CLI ${{ matrix.arch }}
-    needs: version
+    needs: [version, publish-gate]
     runs-on: ${{ matrix.runner }}
     # Ceiling for the daily cli watcher's budget arithmetic (#351): dart
     # CLI bundle + release upload; the two arches run in PARALLEL on
     # GitHub-hosted runners (they do not serialize like the self-hosted
     # build-macos matrix does).
     timeout-minutes: 45
-    if: inputs.create_release == 'true'
+    if: inputs.create_release == 'true' && needs.publish-gate.outputs.publish == 'proceed'
     strategy:
       fail-fast: false
       matrix:
@@ -1559,146 +1613,41 @@ jobs:
           codesign --force --sign - build/out/bundle/bin/fa-clip
           test -x build/out/bundle/bin/fa-clip
 
-      - name: Archive and upload CLI bundle
+      - name: Archive the CLI bundle (artifact only, REG-14)
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          # gh-2830 REG-14 (one producer per artifact): the CLI tarballs
+          # (fa-macos-<arch>.tar.gz) are `fa update` assets owned by
+          # EXACTLY ONE producer — ci.yml's tag-train `binaries` job. This
+          # daily job builds + UPLOADS THE ARTIFACT ONLY (the emergency
+          # producer path is gone): a second producer cannot be added
+          # silently (the required-asset producer audit reds). No draft is
+          # created here — the train owns draft creation, the signed
+          # SHA256SUMS (provenance) and the --draft=false --latest flip.
+          #
           # Matrix legs share GITHUB_JOB=build-macos-cli — the leg-suffixed
-          # draft owner identity keeps the guard below scoped to the leg
-          # that created the draft, never the sibling's mid-upload one.
-          RELEASE_DRAFT_IDENTITY: run/${{ github.run_id }}/job/${{ github.job }}-${{ matrix.arch }}
+          # artifact name keeps the legs distinguishable.
+          RELEASE_ARTIFACT_STEM: fa-macos-cli-${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="fa-macos-${{ matrix.arch }}.tar.gz"
+          asset="$RELEASE_ARTIFACT_STEM.tar.gz"
           tar -czf "$asset" -C build/out bundle
           ls -lh "$asset"
 
-          # gh-1801 (rework): DRAFT-first, publish is PROVENANCE-OWNED.
-          # The CLI tarball is a `fa update` asset, but servability needs
-          # the SIGNED SHA256SUMS — which only the tag-run's
-          # release-provenance job uploads (ci.yml). So: create the draft
-          # lazily (curated notes via release_notes.sh + THIS leg's
-          # draft-owner marker the guard below can reclaim), upload, and
-          # let provenance own the --draft=false --latest flip.
-          bash scripts/release_lazy_draft.sh "$RELEASE_TAG"
-          # gh-2042 AC1: the immutability gate owns the attach — a
-          # PUBLISHED release (the same-tag convergence race) skips
-          # attached assets and refuses unattached fa-* assets loud
-          # instead of silently drifting the signed SHA256SUMS.
-          bash scripts/release_asset_gate.sh "$RELEASE_TAG" "$asset"
-
-      # Draft lifecycle invariant (issue #282): this job creates releases,
-      # so a failed/cancelled run must not leave one behind as a draft.
-      # Leg-scoped (gh-1801): matches only THIS arch leg's marker.
-      - name: Draft lifecycle guard (delete orphaned draft on failure)
-        if: always() && job.status != 'success'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          RELEASE_TAG: ${{ needs.version.outputs.tag }}
-          RELEASE_DRAFT_IDENTITY: run/${{ github.run_id }}/job/${{ github.job }}-${{ matrix.arch }}
-        run: bash scripts/release_draft_guard.sh "$RELEASE_TAG"
-
-  build-extension:
-    name: Build Chrome extension
-    needs: version
-    runs-on: ubuntu-latest
-    # Ceiling for the daily cli watcher's budget arithmetic (#351).
-    timeout-minutes: 30
-    if: inputs.create_release == 'true'
-    permissions:
-      contents: write
-      # gh-2026: defense-in-depth for the release_tag_mint.sh
-      # train-verification probe (`gh run list` on the tag ref); the
-      # probe itself authenticates with RELEASE_PAT (gh prefers
-      # GH_TOKEN, which every mint-reachable call site exports), so
-      # this grant matters only if the probe is ever switched to the
-      # job token. Granted on every mint-reachable job.
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Upload CLI bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Blobless full history: the lazy draft create (gh-1801 rework)
-          # builds the release body via scripts/release_notes.sh — same
-          # reason as release-macos's checkout (gh-1477).
-          fetch-depth: 0
-          filter: blob:none
-
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
-        with:
-          # gh-1684 decision 4 (gate symmetry): the SAME exact patch pin
-          # the pages.yml leg carried and the PR gate carries (#1431 —
-          # the rev normalization absorbs canvaskit rev-hash churn, the
-          # pin keeps every fa-extension.zip build comparable across
-          # legs). The old unpinned `channel: stable` floated the engine
-          # per run — one of the two ways the release and Pages legs
-          # diverged.
-          flutter-version: '3.50.4'
-          channel: stable
-
-      - name: dart pub get (root)
-        run: dart pub get
-
-      # browser_ext/dart is a separate package (path dep on this root), so
-      # its pub get must follow the root's — same as browser-ext.yml.
-      - name: dart pub get (browser_ext/dart)
-        run: cd browser_ext/dart && dart pub get
-
-      # Full artifact: SW agent (dart2js) + the Flutter panel app embedded,
-      # exactly what "Load unpacked" expects. --clobber keeps the stable
-      # asset name fa-extension.zip pointing at the newest build (the
-      # landing page links it directly).
-      - name: Build extension zip
-        run: bash scripts/build_browser_ext.sh --with-app
-
-      # AC1 (#1096): per-entry uncompressed size table + +5% budget gate
-      # against the committed baseline (gh-2004: reseeded to the post-gemma
-      # vendored-engines shape — transformers/webllm are intentional CWS
-      # policy; growth beyond the floor fails the release).
-      # Identical invocation as the PR-time gate (ci.yml
-      # extension-size-gate): one baseline, one enforcement rule.
-      - name: Size manifest + budget gate (fa-extension.zip)
-        run: python3 scripts/size_manifest.py check build/fa-extension.zip --baseline scripts/size_budget/fa-extension.tsv
-
-      - name: Upload extension to the release
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          RELEASE_TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          asset="fa-extension.zip"
-          cp build/fa-extension.zip "$asset"
-          ls -lh "$asset"
-
-          # gh-1801 (rework): DRAFT-first, NEVER publish here. The
-          # extension zip is not a `fa update` asset — and even a CLI
-          # asset alone would not make the release servable: the SIGNED
-          # SHA256SUMS only lands in the tag-run's release-provenance job,
-          # which owns the --draft=false --latest flip. Create the draft
-          # with the curated notes + the draft-owner marker (so the guard
-          # step below can reclaim it on failure) and upload.
-          bash scripts/release_lazy_draft.sh "$RELEASE_TAG"
-          # gh-2042 AC1: the immutability gate owns the attach — a
-          # PUBLISHED release (the same-tag convergence race) skips
-          # attached assets and refuses unattached fa-* assets loud
-          # instead of silently drifting the signed SHA256SUMS.
-          bash scripts/release_asset_gate.sh "$RELEASE_TAG" "$asset"
-
-      # Draft lifecycle invariant (issue #282): this job creates releases,
-      # so a failed/cancelled run must not leave one behind as a draft.
-      - name: Draft lifecycle guard (delete orphaned draft on failure)
-        if: always() && job.status != 'success'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          RELEASE_TAG: ${{ needs.version.outputs.tag }}
-        run: bash scripts/release_draft_guard.sh "$RELEASE_TAG"
+          name: fa-macos-cli-${{ matrix.arch }}
+          path: fa-macos-cli-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
   release-macos:
     name: Create macOS GitHub Release
-    needs: [version, build-macos]
+    needs: [version, build-macos, publish-gate]
     runs-on: ubuntu-latest
     # Ceiling for the daily cli watcher's budget arithmetic (#351).
     timeout-minutes: 15
-    if: inputs.create_release == 'true'
+    if: inputs.create_release == 'true' && needs.publish-gate.outputs.publish == 'proceed'
     permissions:
       contents: write
       # gh-2026: defense-in-depth for the release_tag_mint.sh

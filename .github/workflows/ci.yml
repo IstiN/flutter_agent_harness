@@ -187,6 +187,19 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # gh-2830: the duplicate-train short-circuit (scripts/
+      # release_train_gate.sh) runs on TAG-PUSH and RELEASE arms — a
+      # hosted runner's empty workspace has no scripts/ (the gh-1625
+      # exit-127 class), so those arms need their own shallow checkout.
+      # A shallow + blobless fetch costs seconds inside the 5-minute
+      # budget; the gate itself is gh-only (no git reads).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          github.event_name == 'release'
+        with:
+          fetch-depth: 1
+          filter: blob:none
       - id: check
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -214,7 +227,29 @@ jobs:
               fi
             fi
           else
-            echo "$EVENT_NAME arm — the pending check never blocks tag pushes, release events or dispatch arms (gh-1551)"
+            # gh-2830: the duplicate-train short-circuit (E5 — one tag
+            # train per sha). The v1.0.909 incident (2026-12-25): a
+            # release-create on a nonexistent tag minted a SECOND tag on
+            # the sha whose v1.0.908 train was already red — a vector no
+            # repo-side script runs before, so the train itself is the
+            # only hook. An older v* tag on the SAME sha with a train
+            # (any conclusion, or in flight) ⇒ pending=false: every leg
+            # green-skips in seconds with an explicit notice. Fail-open:
+            # an API error or an older same-sha tag with no train at all
+            # keeps pending=true (the full gate runs — the gh-1551/AC2
+            # safety net stays). Tag pushes and release events only; the
+            # script short-circuits every other arm before any API call.
+            if [ "$EVENT_NAME" = "release" ] || { [ "$EVENT_NAME" = "push" ] && case "$GITHUB_REF_NAME" in v[0-9]*.[0-9]*.[0-9]*) true ;; *) false ;; esac; }; then
+              gate_out="$(mktemp)"
+              if bash scripts/release_train_gate.sh "$gate_out"; then
+                gate_pending="$(sed -n 's/^pending=//p' "$gate_out" | tail -1)"
+                [ -n "$gate_pending" ] && pending="$gate_pending"
+              else
+                echo "::warning::release-train gate failed — fail-open, running the full gate (gh-2830)"
+              fi
+            else
+              echo "$EVENT_NAME arm — the pending check never blocks tag pushes, release events or dispatch arms (gh-1551)"
+            fi
           fi
           echo "release pending: $pending"
           echo "pending=$pending" >> "$GITHUB_OUTPUT"
@@ -5956,8 +5991,10 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-windows.yml \
             --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
             --title 'build-windows (create_release=false)' \
+            --adopt-if-matching --expect-sha "${GITHUB_SHA}" \
             -f version="${GITHUB_REF_NAME}" \
             -f create_release=false \
+            -f sha="${GITHUB_SHA}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_id=$(cat run_id.txt)" >> "$GITHUB_OUTPUT"

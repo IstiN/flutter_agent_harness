@@ -117,16 +117,21 @@ void main() {
     test(
       'every fa-* upload call site invokes the gate (ci.yml binaries/web-spa/extension, build-macos legs)',
       () {
-        for (final wf in [
-          '.github/workflows/ci.yml',
-          '.github/workflows/build-macos.yml',
-        ]) {
-          expect(
-            read(wf),
-            contains('release_asset_gate.sh'),
-            reason: '$wf attaches fa-* assets — the gate must guard them',
-          );
-        }
+        expect(
+          read('.github/workflows/ci.yml'),
+          contains('release_asset_gate.sh'),
+          reason: 'ci.yml attaches fa-* assets — the gate must guard them',
+        );
+        // gh-2830 REG-14: build-macos.yml no longer attaches through the
+        // gate script directly — its DMG set rides
+        // release_attach_or_create.sh, which itself routes every upload
+        // through release_asset_gate.sh (asserted above).
+        expect(
+          read('.github/workflows/build-macos.yml'),
+          contains('release_attach_or_create.sh'),
+          reason: 'build-macos.yml attaches the DMG set through the '
+              'gate-routing wrapper (gh-2042 AC1 via gh-2830 REG-14)',
+        );
       },
     );
   });
