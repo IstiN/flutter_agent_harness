@@ -1506,25 +1506,25 @@ void main() {
             '.github/workflows/build-mobile.yml',
             {'build-android', 'submit-android'},
             {},
-            230,
+            240,
             360,
           ),
           'play': (
             '.github/workflows/build-mobile.yml',
             {'build-ios', 'submit-ios'},
             {},
-            95,
+            105,
             240,
           ),
           'cli': (
             '.github/workflows/build-macos.yml',
             {},
             {'build-macos': 2},
-            335,
+            345,
             360,
           ),
-          'website': ('.github/workflows/pages.yml', {}, {}, 60, 180),
-          'addin': ('.github/workflows/office-addin.yml', {}, {}, 45, 150),
+          'website': ('.github/workflows/pages.yml', {}, {}, 65, 180),
+          'addin': ('.github/workflows/office-addin.yml', {}, {}, 50, 150),
         };
 
     test(
@@ -1592,32 +1592,44 @@ void main() {
     );
 
     test(
-      'build-mobile concurrency group is per-dispatch — no cross-run cancellation (#351)',
+      'build-mobile concurrency group is sha-keyed single-flight — no cross-run cancellation (gh-2830 AC5)',
       () {
-        // Since #359 the play/testflight legs dispatch build-mobile.yml
-        // CONCURRENTLY by design; a ref-scoped cancel-in-progress group
-        // would let one sibling's dispatch cancel the other's in-flight
-        // run. The group is suffixed with run_id so every dispatch is
-        // independent (correlation rests on the distinct run-name (#343),
-        // not on serialization).
+        // gh-2830 AC5/R4: the group is keyed on github.sha — the SAME code
+        // (leg, content, sha) lands in ONE group no matter which producer
+        // dispatched it, so a duplicate submission QUEUES behind the holder
+        // instead of racing it in parallel (run_id keys made that dedupe
+        // structurally impossible — two TestFlight/Play submissions of the
+        // same leg+sha ran side by side). No dispatch may cancel another:
+        // cancel-in-progress stays false and the queued duplicate's
+        // publish-gate claim probe turns it into a green no-op. Correlation
+        // still rests on the distinct run-name (#343).
         final y =
             loadYaml(read('.github/workflows/build-mobile.yml')) as YamlMap;
         final concurrency = y['concurrency'] as YamlMap;
         expect(
           concurrency['group'].toString(),
-          contains('github.run_id'),
+          contains('github.sha'),
           reason:
-              'the build-mobile concurrency group must be scoped '
-              'per-dispatch (run_id suffix) so no dispatch can cancel '
-              'another (#351)',
+              'the build-mobile concurrency group must be keyed on '
+              'github.sha so the same code single-flights into ONE group '
+              'regardless of producer (gh-2830 AC5; REG-13 also forbids '
+              'run_id keys — see ci_2830_concurrency_guard_test.dart)',
+        );
+        expect(
+          concurrency['group'].toString(),
+          isNot(contains('github.run_id')),
+          reason:
+              'a run_id key gives every dispatch its own group — two '
+              'submissions of the same leg+sha would run in parallel '
+              '(gh-2830 R4/AC5; guarded by REG-13)',
         );
         expect(
           concurrency['cancel-in-progress'],
           isFalse,
           reason:
-              'with a per-dispatch group there is never anything to '
-              'cancel — cancel-in-progress: true would be dead config '
-              'implying the old cross-run vector still exists',
+              'a queued duplicate must ride to the claim probe\'s green '
+              'no-op — cancel-in-progress: true would cancel a holder '
+              'publication (gh-1903 law)',
         );
       },
     );

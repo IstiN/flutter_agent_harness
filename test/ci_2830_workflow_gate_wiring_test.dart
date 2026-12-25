@@ -317,28 +317,28 @@ jobs:
             // fa-${{ matrix.os }}-${{ matrix.arch }}): release-notes prose
             // ("Download tar.gz") is not a producer signal.
             final faExt = RegExp(
-              '[\'}]' +
-                  RegExp.escape(ext) +
-                  '|fa-[^"\\n]*' +
-                  RegExp.escape(ext),
+              '[\'}]${RegExp.escape(ext)}|fa-[^"\\n]*${RegExp.escape(ext)}',
             );
             // The token fallback must not match through a LONGER
             // near-name sharing the tokens (fa-app-windows-x64.zip shares
             // every token of fa-windows-x64.zip): a job that mentions such
             // a competitor attaches the competitor, not this asset.
-            final competitorBlocks = nameUniverse.any((n) =>
-                n != asset &&
-                jobRaw.contains(n) &&
-                n
-                    .replaceAll('.', '-')
-                    .split('-')
-                    .where((t) => t.isNotEmpty)
-                    .every(tokens.contains));
+            final competitorBlocks = nameUniverse.any(
+              (n) =>
+                  n != asset &&
+                  jobRaw.contains(n) &&
+                  n
+                      .replaceAll('.', '-')
+                      .split('-')
+                      .where((t) => t.isNotEmpty)
+                      .every(tokens.contains),
+            );
             // The fallback exists ONLY for matrix-templated producers
             // (ci.yml binaries): a non-matrix job attaches by literal
             // names, so a literal-named competitor in its raw yaml is the
             // asset it attaches — never this one.
-            final mentionsAsset = body.contains(asset) ||
+            final mentionsAsset =
+                body.contains(asset) ||
                 (jobRaw.contains('matrix.') &&
                     tokens.every(jobRaw.contains) &&
                     !competitorBlocks &&
