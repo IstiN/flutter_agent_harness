@@ -756,12 +756,24 @@ void main() {
         expect(r['stdout'], contains('sha-required'));
         // No verdict, no claim: nothing was judged.
         final log = File('${stub.stubDir}/gh.log');
+        final ghLog = log.existsSync() ? log.readAsStringSync() : '';
         expect(
-          log.existsSync() ? log.readAsStringSync() : '',
+          ghLog,
           isNot(contains('check-runs')),
           reason:
               'the sha-required skip fires BEFORE any verdict read — '
               'judging the checkout is exactly the bug under review',
+        );
+        // The fixture checkout's HEAD is `sha` and the verdict gate reads
+        // repos/<repo>/commits/<sha>/check-runs — the stub log must not
+        // mention that sha at all: no verdict was consulted for the head
+        // under judgment, so main's green tip can never proxy for it.
+        expect(
+          ghLog,
+          isNot(contains(sha)),
+          reason:
+              'no API read for the checkout head ($sha) — the unjudged '
+              'build sha must not fall back to the checkout verdict',
         );
       },
     );
