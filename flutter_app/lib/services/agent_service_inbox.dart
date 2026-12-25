@@ -470,13 +470,13 @@ extension AgentServiceInbox on AgentService {
     return data is Map ? data : null;
   }
 
-  List<({String role, String text})> _voiceTranscriptFromRaw(Object? rawTurns) {
+  List<VoiceCallTranscriptTurn> _voiceTranscriptFromRaw(Object? rawTurns) {
     if (rawTurns is! List) return const [];
     return _voiceTurnsFromList(rawTurns);
   }
 
-  List<({String role, String text})> _voiceTurnsFromList(List<dynamic> rawTurns) {
-    final transcript = <({String role, String text})>[];
+  List<VoiceCallTranscriptTurn> _voiceTurnsFromList(List<dynamic> rawTurns) {
+    final transcript = <VoiceCallTranscriptTurn>[];
     for (final raw in rawTurns) {
       final turn = _voiceTurnFromRaw(raw);
       if (turn != null) transcript.add(turn);
@@ -484,7 +484,7 @@ extension AgentServiceInbox on AgentService {
     return transcript;
   }
 
-  ({String role, String text})? _voiceTurnFromRaw(Object? raw) {
+  VoiceCallTranscriptTurn? _voiceTurnFromRaw(Object? raw) {
     if (raw is! Map) return null;
     return (
       role: (raw['role'] ?? 'user').toString(),

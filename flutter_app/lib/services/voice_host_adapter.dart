@@ -7,6 +7,8 @@
 library;
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/agent_service_subagents.dart'
+    show OpenedVoiceChildSession;
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/media_tools.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -42,7 +44,7 @@ final class VoiceHostAdapter {
     Future<bool> Function(ShellJobEntry job)? value,
   ) => service.shellJobOwnerSettleHandler = value;
 
-  Future<({Session session, bool recalled})?> openOrCreateVoiceChildSession({
+  Future<OpenedVoiceChildSession?> openOrCreateVoiceChildSession({
     required String modelId,
   }) => service.openOrCreateVoiceChildSession(modelId: modelId);
 
