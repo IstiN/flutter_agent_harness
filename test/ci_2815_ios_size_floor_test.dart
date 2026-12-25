@@ -46,6 +46,18 @@
 //      floor stays the exact `--reseed` output shape for the shipped
 //      artifact (no hand-massaged rows, no sort/format drift).
 //
+// gh-2826 reseed (the pin travels with the floor): the gh-2813
+// voice2voice merge deliberately reseed the floor again —
+// onnxruntime-c/-objc 1.23.0 static pods link into the Runner
+// executable (10178400 -> 28815088, +183.1%) and the silero_vad.onnx
+// VAD model asset ships in flutter_assets (+2327524, NEW row), so
+// scripts/size_budget/fa-ios.tsv is now the gh-2826 shape (run
+// 51731489696, TOTAL 149863062). The jsr 0.4.213 bundle rows are
+// byte-identical in that reseed (the overrides below stay as the
+// no-op guard), the fixture TOTAL travels to 149863062, and the
+// gh-2826 row-level ack (Runner/App/silero keep-set) is pinned by
+// IosFaVoiceOnxRatchetTest in scripts/test_size_manifest.py.
+//
 // Supersedes test/ci_2337_macos_size_floor_test.dart: that test pinned
 // the v1.0.756 (jsr 0.4.208) shape byte-exactly and reds once the floor
 // moves to this shape (the pin travels with the floor, per-ticket
@@ -74,9 +86,14 @@ const iosBaseline = 'scripts/size_budget/fa-ios.tsv';
 const jsr213WebBytes = 990622;
 const jsr213NativeBytes = 1029324;
 
-/// iOS artifact TOTAL after the bump: 126,912,728 (the committed floor)
-/// + 2 × 130,639 (both jsr_three_web.js copies) + 130,566 (native).
-const iosNewTotalBytes = 127304572;
+/// iOS artifact TOTAL of the shipped gh-2826 shape (run 51731489696):
+/// 127,304,572 (the gh-2815 jsr 0.4.213 TOTAL) + 18,636,688 (Runner —
+/// onnxruntime-c/-objc 1.23.0 static pods link into the executable,
+/// gh-2813) + 2,327,524 (silero_vad.onnx NEW row) + 1,568,640 (App
+/// voice code) + smaller rows = 149,863,062 — the committed floor's
+/// TOTAL row (the gh-2826 reseed; the pin travels with the floor, the
+/// gh-2817 macOS precedent).
+const iosNewTotalBytes = 149863062;
 
 /// Builds a directory artifact with the failing run's shape: the
 /// committed baseline rows, with every `js_widget_runtime/.../three/`
@@ -268,8 +285,9 @@ void main() {
       File(iosBaseline).readAsBytesSync(),
       reason:
           'the committed $iosBaseline must be the byte-exact '
-          '`--reseed` output for the shipped jsr 0.4.213 shape (rows '
-          'path-sorted, TOTAL 127,304,572) — any hand-edit drift '
+          '`--reseed` output for the shipped shape (rows '
+          'path-sorted, TOTAL 149,863,062 — the gh-2826 voice/ONX '
+          'reseed) — any hand-edit drift '
           'desyncs the floor from what the gate would have seeded',
     );
   });
