@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-25T17:27:33.624Z",
+  "ticketKey": "gh-2830",
+  "headSha": "31fc1892b9cf592a73ab122002b68b20e4a85887",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9e11d88c92fb1b0f",
+      "size": 105
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:dfa01ed240221b1e",
+      "size": 47361
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:1b58a5507ff9880e",
+      "size": 349897
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:29192df0f59a5fb8",
+      "size": 735
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:5fcc31116c736bb7",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a3482e02ee7aca9f",
+      "size": 17057
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:c7569ac3bbac78ca",
+      "size": 577
+    },
+    "request.md": {
+      "hash": "fnv1a64:c986a2c5c9eaf5fe",
+      "size": 29033
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:80e9f105c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:05876a40225ee567",
+      "size": 29355
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:c986a2c5c9eaf5fe",
+      "size": 29033
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:335760c2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: dispatch+correlation moved ABOVE the gh-1903 orphan traps — a ≤10-minute window where a queued child can never be orphan-cancelled**\n\nThe adopt-or-dispatch block (this line, scripts/dispatch_and_watch.sh:206-230) now runs before the `orphan_cleanup` traps and the detached backstop are installed (they moved down to :225-:337; the old order was traps → dispatch → correlate). Until `wait_for_run` correlates the child, SIGTERM/SIGINT take the default disposition: the watcher dies without running the orphan-cancel. The appear window is `DW_APPEAR_POLL_SECONDS`(10) × `DW_APPEAR_ATTEMPTS`(60) = **up to 600s**, plus the adopt probe — exactly when a leg timeout or a manual cancel is most likely (users cancel while a leg sits \"waiting for the child to appear\").\n\nConsequence: a just-dispatched, still-queued child is left with nobody watching and nothing cancelling it — the gh-172 zombie class this file's own contract exists to contain, and the daily-publish legs' stated guarantee breaks (daily-publish.yml:231: *\"on leg timeout the watcher's orphan-cancel kills only this leg's never-started child (gh-1903)\"*).\n\nThe move is also unnecessary for its stated goal: `orphan_cleanup` already special-cases adopted runs (it refuses to cancel them, gh-2830 AC7), and it only reads `adopted`/`run_id`/`watch_started` at handler time — long after dispatch/correlation completed. Installing the traps (+ spawning the backstop) **before** the adopt-or-dispatch block, with `adopted=0`/`run_id=0` initialized up front, restores the old containment for the non-adopted path while keeping the adopted path's never-cancel behaviour byte-identical.\n\nPlease also add the regression arm to `test/ci_2830_daily_gate_test.dart`: TERM during the appear window on a **non-adopted** dispatch ⇒ orphan-cancel still fires (today only the adopted-TERM arm is asserted)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:32bda241",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed — fail closed on an empty sha, exactly per the suggested `--sha-required` mode.\n\n**Code (commit `c7d40e3`)**\n- `scripts/publish_gate.sh` gains a stage **0 — SHA-REQUIRED (AC2/AC10)**: `--sha-required` + no `--sha` ⇒ `publish=skip`, `reason=sha-required`, a `::notice::` naming the requirement, exit 0 — and it fires **before any verdict read**, so the checkout's own (possibly green) verdict is never consulted as a proxy for the build's sha. `--force` cannot bypass it (E9 scopes force to the CLAIM probe; force cannot invent a sha either).\n- `.github/workflows/release-appstore.yml` now passes `--sha-required` unconditionally on the gate step; the input description and the step comment now state the implemented behavior (skip-green on empty sha), so comment and code agree.\n\n**Tests** (`test/ci_2830_publish_gate_test.dart`, the new `sha-required` group — the missing arms this thread called out):\n- empty sha + `--sha-required` ⇒ `publish=skip`, `reason=sha-required`, notice present, **and the gh log shows no `check-runs` call** — a GREEN checkout verdict is staged in the fixture and the gate must not consult it (that is precisely the reviewed failure mode, asserted negatively);\n- `--sha-required` WITH a sha ⇒ the normal freshness → verdict → claim path, `publish=proceed` on green;\n- plus a GITHUB_OUTPUT-leak arm (digest item): the child verdict gate no longer appends its own `verdict=`/`channel=` into the parent step summary.\n\n21/21 tests in the file pass."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:a2a037f7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed — the gh-1903 containment is installed before any dispatch again, per the suggested restoration.\n\n**Code (commit `c7d40e3`, `scripts/dispatch_and_watch.sh`)**\n- `adopted=0`, `run_id=0`, `watch_started`, `dispatch_done`, `dispatch_floor` are initialized up front, and the **orphan-cleanup traps + the detached backstop are installed BEFORE the adopt-or-dispatch block**. The old order (traps → dispatch → correlate) is restored; the adopted path's never-cancel behavior is byte-identical (the handler reads `adopted`/`run_id` at handler time, long after the block ran — AC7).\n- Beyond the restore, the handler now covers the window's real hazard: on TERM with `dispatch_done=1` but no correlated id, it makes **one bounded `find_run_id` call** (a single API read, no sleeps in a dying handler) to correlate the just-dispatched child and cancels it if it never started — a queued child is cancelled, never abandoned (gh-172 class).\n- The backstop spawns **pre-dispatch in wait-for-id mode**: it polls `$dw_state/run-id` until the correlation site writes it, and judges (handler-ran / child-started / run-status → cancel) only after the parent's death WITH an id in hand. A watcher that dies before correlating leaves it nothing to cancel (the id was never known) — that path is owned by the trap handler's own correlation. `run_id=0` is never passed as an id (an empty argv id is what selects wait-for-id mode).\n\n**Test** (`test/ci_2830_daily_gate_test.dart`, the requested regression arm):\n- `NON-adopted dispatch + leg TERM during the APPEAR window` — the fixture parks the watcher's first correlation call (`list-hold`), TERMs while parked, and releases: bash dispatches the pending signal at the parked gh child's exit, and the arm asserts the **handler ran** (`leg terminated by TERM` on stderr), the **cancel fired** for run 82, and the message names the correlated child. Verified to have teeth: the arm **fails** against the pre-rework script (commit `1148e9de`) — there the same TERM silently default-killed the shell (no handler, no cancel) — and passes on the fixed one. The existing adopted-TERM refusal arm and the trap-parse-loss backstop arms still pass (91/91 across the dispatch-watch trio)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:7e0d1546",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red on head `9db91947` — the rework's own test fails `dart analyze --fatal-infos`**\n\nThe `Static gates` job on this head is red: `dart analyze --fatal-infos --fatal-warnings` exits 2 with exactly one issue — **`test/ci_2830_publish_gate_test.dart:739:15 - The value of the local variable 'sha' isn't used.`** (evidence: `ci_failures_full.log` — `##[warning]warning - test/ci_2830_publish_gate_test.dart:739:15 - ... unused_local_variable` → `1 issue found.` → `##[error]Process completed with exit code 2.` at log line :4766).\n\nThe line is this rework's own new sha-required arm:\n\n```dart\nfinal sha = _fixtureRepo('pg-sr-repo');   // line 739 — `sha` never used\n```\n\n`_fixtureRepo` must still be called (it builds the fixture repo), but the unused binding is a fatal warning under the repo's analyzer settings, so the required `Static gates` context stays red — and per gh-2830's own gate, a red `Quality gate` context keeps every publication channel stopped. The rework cannot land while the gate it builds is itself failing on its own test.\n\nFix (one line, pick one):\n- drop the binding: `_fixtureRepo('pg-sr-repo');` (the setup effect is what matters), or\n- use the sha in the negative assertion this arm already makes — e.g. assert the gh stub log contains no `check-runs` read *for that sha*, which would also strengthen the \"the gate never consulted the checkout's green verdict\" guarantee the arm documents.\n\nFor clarity on the other three `Static gates` errors in `ci_failures.md`: the `size budget regression in /tmp*/art.zip` lines are the **expected negative-arm output** of `scripts/test_size_manifest.py` (fixtures construct a grown `art.zip` and assert `size_manifest` reports the regression; the script is untouched by this PR — 0 lines of diff vs `main`). They are correctly classified foreign/infra and are NOT what reddened the job — the analyzer exit 2 above is the only step failure. Mentioned here so the rework lap doesn't chase them."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:87edf1b8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread PRRT_kwDOTXdlLc7I7HCI — unused local `sha` ⇒ `dart analyze --fatal-infos` exit 2 (Static gates red)\n\nFixed on head `31fc189` — took the second suggested option: the arm now **uses** the fixture head sha, which also strengthens the guarantee the arm documents.\n\n## What changed\n\n`test/ci_2830_publish_gate_test.dart`, the `sha-required` group's empty-sha arm (the reviewed line 739):\n\n- `_fixtureRepo('pg-sr-repo')` still builds the fixture; its return value (the checkout's HEAD sha) is now consumed by a **new negative assertion**: the gh stub log must not mention that sha **at all**. The verdict gate's only verdict read is `gh api repos/<repo>/commits/<sha>/check-runs`, so \"the log never contains the sha\" proves no verdict was consulted for the head under judgment — not merely that no `check-runs` substring appears.\n- The pre-existing `isNot(contains('check-runs'))` assertion (the skip fires before any verdict read) is kept alongside it.\n\n## Verification\n\n- **RED** (reproduced locally on `9db91947`, identical to CI): `dart analyze --fatal-infos --fatal-warnings` → exit 2, exactly one issue — `test/ci_2830_publish_gate_test.dart:739:15 - The value of the local variable 'sha' isn't used.`\n- **GREEN** after the edit: same command → `No issues found!` (exit 0).\n- `dart test test/ci_2830_publish_gate_test.dart --timeout 300s` → **21/21 pass** (includes the sha-required skip arm, the with-sha proceed arm, and the GITHUB_OUTPUT-leak arm).\n- Full suite `dart test --exclude-tags integration --timeout 420s` — see the run summary on the PR comment.\n\n## Owned CI classification (`ci_classification.json`)\n\n- `Static gates` (owned) — **fixed** by `31fc189`. The three `size budget regression in /tmp*/art.zip` error lines in the same job are the expected negative-arm output of the untouched `scripts/test_size_manifest.py` (0 lines of diff vs main) — foreign, not chased, per the thread's own note.\n- `Build iOS (debug, unsigned)` (owned, `confirmedBy: \"base\"`) — disputed: CocoaPods spec/sandbox drift during a stalled ~116M artifact download; no file in this PR's diff participates, and the failure is confirmed red on the base branch. Detailed in `outputs/response.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:8a2e41d0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gate architecture is solid and the AC coverage is broad (verdict gate, sha-keyed single-flight, claim probes, red-twin dedupe, freshness asserts, REG guards — 337 tests pass locally), but two real defects need a fix: the App Store gate judges the wrong SHA when `sha` is empty (publishes on an unjudged head, contradicting AC2/AC10 and the workflow's own comment), and `dispatch_and_watch.sh` moved dispatch above the gh-1903 orphan traps, opening a ≤10-minute window where a queued child can never be orphan-cancelled.\n\n**Key Issues**:\n- 🚨 `release-appstore.yml:130` — empty `sha` ⇒ gate judges main's tip, submission proceeds; the comment at :137-139 promises a green skip that the code does not implement (ticket.md:154/:162).\n- ⚠️ `scripts/dispatch_and_watch.sh:206` — adopt/dispatch block runs before traps+backstop install; TERM during the 600s appear window leaves the never-started child uncancelled (gh-172 class, daily-publish.yml:231 contract).\n\n**Next Steps**:\n1. Fail closed on empty `sha` for the App Store channel (`--sha-required` in `publish_gate.sh`, or skip in the workflow) + add the test arm.\n2. Re-install traps/backstop before the adopt-or-dispatch block + add the TERM-during-appear-window test arm.\n3. Digest (non-blocking): `publish_claim_probe.sh:159`/`dispatch_and_watch.sh:172` interpolate `title`/`sha` into jq programs — pass via `--arg` before a title with `\"` silently degrades the gate to proceed-with-warning; `daily_plan.sh:44` discards the gate's stderr so a failed `[publish-gate]` issue filing is invisible in the plan log; `publish_gate.sh` inherits `GITHUB_OUTPUT` into `ci_verdict_gate.sh`, writing a duplicate `verdict=`/stray `channel=` key; `daily-publish.yml` cli-leg comment still counts \"extension 30\" after the build-extension producer was removed from `build-macos.yml`; 4 unrelated Dart scripts carry `dart format` churn (`gen_changelog.dart`, `check_extension_panel.dart`, `regen_site_store_block.dart`, `verify_builtin_skills.dart`) — style-only, no behavior change."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:6485068d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: App Store gate judges the wrong SHA when `sha` is empty — publishes on an unjudged head**\n\n`release-appstore.yml`'s publish-gate only feeds `--sha` to the probe when the input is non-empty (this line); the verdict gate inside `scripts/publish_gate.sh` is unconditional — it runs `ci_verdict_gate.sh` on `git rev-parse HEAD` of the checkout (main's tip at dispatch), **not** on the SHA of the build under `version`. So a dispatch without `sha` (the input's default) proceeds to a real App Store submission whenever *main's tip* happens to be green — the submitted build's own SHA is never judged.\n\nThis contradicts this PR's own documentation, written 8 lines below (release-appstore.yml:137-139): *\"Without a sha there is no verdict to gate on (AC10 keeps the gate un-bypassable — force cannot invent a sha): the gate above skipped green with a notice naming the requirement.\"* The code does not skip — nothing in `publish_gate.sh` special-cases an empty `--sha` (freshness is skipped, then the verdict step runs on `actual` regardless).\n\nTicket contract: AC2 (`ticket.md:154`) — no publishing job in `release-appstore.yml` reaches a submit step \"unless the verdict gate returned `green` for the SHA it publishes\"; AC10 (`ticket.md:162`) — the verdict gate is never bypassable. This is exactly the R7 class the card exists to kill (verdict SHA ≠ published SHA).\n\nFix: fail closed on empty sha for this channel — e.g. `publish_gate.sh` gains a `--sha-required` mode (skip green with the notice the comment already promises), or `release-appstore.yml` short-circuits the gate step when `SHA_INPUT` is empty (the comment's stated behavior). The comment or the code must also be brought in line — today they disagree.\n\nNote `test/ci_2830_publish_gate_test.dart` never exercises the empty-sha path, which is why this slipped through: please add the arm (empty sha ⇒ `publish=skip`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:501ff920",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (round 2)\n\n**Summary**: Both round-1 findings are verified fixed on head `9db91947` — the App Store gate now fails closed on an empty sha (`--sha-required` stage 0, wired in `release-appstore.yml`, with the negative no-verdict-read test arm), and the gh-1903 orphan containment is installed before dispatch again (traps + pre-dispatch backstop in wait-for-id mode + the handler's one-shot correlation, with the requested TERM-during-appear-window regression arm). One new 🚨 blocking: the rework's own test fails `dart analyze --fatal-infos` (unused local `sha` at `test/ci_2830_publish_gate_test.dart:739`), leaving the required `Static gates` context red on this head. The three `art.zip` size-budget errors are foreign/infra (expected negative-arm output of the untouched `scripts/test_size_manifest.py`) — do not chase.\n\n**Key Issues**:\n- 🚨 `test/ci_2830_publish_gate_test.dart:739` — unused local variable `sha` ⇒ `dart analyze --fatal-infos --fatal-warnings` exit 2 ⇒ `Static gates` red on `9db91947` (ci_failures_full.log:4766). One-line fix.\n\n**Next Steps**:\n1. Drop the unused binding (or use the sha in the arm's no-check-runs assertion) so `Static gates` goes green.\n2. After green: this converges — F1/F2 dispositions are `fixed` (cited hunks in `pr_review.json`), remaining census is empty."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:4afd1929",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (round 3, converged)\n\n**Summary**: The round-3 delta is exactly the F3 fix: the sha-required test arm now uses the fixture sha in a strictly stronger negative assertion (no API read for the checkout head may appear in the gh stub log), the `dart analyze --fatal-infos` fatal warning is gone, and this round's input carries no CI failures. All previously raised findings are verified fixed on head `31fc1892` — F1 (App Store gate fails closed on an empty sha via `--sha-required`), F2 (gh-1903 containment installed before dispatch, with the TERM-during-appear-window regression arm), F3 (analyzer red). The three `art.zip` size-budget lines previously seen in `Static gates` were verified foreign/infra (expected negative-arm output of the untouched `scripts/test_size_manifest.py`) and are absent from this round's CI state.\n\n**Key Issues**: none — census is empty; no new findings on the delta or its interaction neighborhood.\n\n**Next Steps**:\n1. Merge — the ticket contract (AC1–AC12) is implemented and guarded by the REG/IT tests that red any regression (sha-keyed single-flight, one-producer-per-artifact, verdict-gate wiring, no-cancel law).\n2. Keep an eye on the previously-disputed foreign/infra reds (`Build iOS (debug, unsigned)` CocoaPods drift from the prior round's CI state) — no action in this PR."
+    }
+  ]
+}
