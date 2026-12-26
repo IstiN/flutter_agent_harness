@@ -387,6 +387,27 @@ void main() {
     expect(service.state, VoiceTurnState.idle);
     service.dispose();
   });
+
+  test('overlapping start and toggle begin the voice session only once', () async {
+    final asr = _FakeAsr();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: _FakeChat(),
+    );
+    final first = service.start();
+    final second = service.start();
+    final third = service.toggle();
+    await Future.wait([first, second, third]);
+    expect(service.isActive, isTrue);
+    expect(asr.starts, 1);
+    await service.stop();
+    service.dispose();
+  });
+
+
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {

@@ -350,14 +350,34 @@ class VoiceLiveService extends ChangeNotifier {
   double get wavePhase => _wavePhase;
 
   /// Starts a live session (or stops it when already active).
-  Future<void> toggle() => _active ? stop() : start();
+  Future<void> toggle() {
+    // A second tap while start() is still awaiting model setup or the
+    // voice child session must not call start() again. _active is set only
+    // after that await, and the 27 Dec 2026 web log shows back-to-back
+    // "[voice] begin" lines from that window.
+    if (_starting) return Future<void>.value();
+    return _active ? stop() : start();
+  }
 
   /// Starts the session and opens the first recording turn.
   ///
   /// When the ASR or TTS media slot is not configured, the overlay opens in
   /// a setup state instead of recording: the voice models are chosen
   /// explicitly (never silently falling back to an unrelated provider).
+  /// True while [start] is between entry and [_active] becoming true.
+  var _starting = false;
+
   Future<void> start() async {
+    if (_active || _starting) return;
+    _starting = true;
+    try {
+      await _startBody();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _startBody() async {
     if (_active) return;
     _error = null;
     _transcript = '';
