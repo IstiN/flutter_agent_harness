@@ -158,6 +158,10 @@ const rootSpecs = <PromptSpec>[
     constName: 'projectContextReadFullPrompt',
   ),
   PromptSpec(
+    source: 'prompts/voice/agent_system.md',
+    constName: 'voiceChatSubagentSystemPrompt',
+  ),
+  PromptSpec(
     source: 'prompts/cli/messaging_section.md',
     constName: 'cliMessagingSectionPrompt',
     requiredToken: '{{mailbox}}',

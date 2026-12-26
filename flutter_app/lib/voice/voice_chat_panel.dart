@@ -570,42 +570,63 @@ class _VoiceSharedTranscript extends StatelessWidget {
   List<_VoiceSharedLine> _lines() {
     final lines = <_VoiceSharedLine>[];
     for (final entry in hub.agents) {
-      final service = entry.service;
-      for (final line in service.transcriptLines) {
-        lines.add(
-          _VoiceSharedLine(
-            sessionId: entry.sessionId,
-            speaker: line.role == 'user' ? 'You' : entry.title,
-            text: line.text,
-            isUser: line.role == 'user',
-            at: line.at,
-          ),
-        );
-      }
-      final liveTranscript = service.transcript.trim();
-      if (service.isRecording &&
-          liveTranscript.isNotEmpty &&
-          !lines.any(
-            (l) =>
-                l.sessionId == entry.sessionId &&
-                l.isUser &&
-                l.text.trim() == liveTranscript,
-          )) {
-        lines.add(
-          _VoiceSharedLine(
-            sessionId: entry.sessionId,
-            speaker: 'You → ${entry.title}',
-            text: liveTranscript,
-            isUser: true,
-            at: DateTime.now(),
-            live: true,
-          ),
-        );
-      }
+      _appendAgentLines(lines, entry);
     }
     lines.sort((a, b) => a.at.compareTo(b.at));
     return lines;
   }
+
+  void _appendAgentLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+    for (final line in entry.service.transcriptLines) {
+      lines.add(
+        _VoiceSharedLine(
+          sessionId: entry.sessionId,
+          speaker: line.role == 'user' ? 'You' : entry.title,
+          text: line.text,
+          isUser: line.role == 'user',
+          at: line.at,
+        ),
+      );
+    }
+    final live = _liveLineFor(entry, lines);
+    if (live != null) lines.add(live);
+  }
+
+  _VoiceSharedLine? _liveLineFor(
+    VoiceAgentEntry entry,
+    List<_VoiceSharedLine> lines,
+  ) {
+    final liveTranscript = entry.service.transcript.trim();
+    if (!_showLiveLine(entry, liveTranscript)) return null;
+    if (_hasLiveLine(lines, entry.sessionId, liveTranscript)) return null;
+    return _VoiceSharedLine(
+      sessionId: entry.sessionId,
+      speaker: 'You → ${entry.title}',
+      text: liveTranscript,
+      isUser: true,
+      at: DateTime.now(),
+      live: true,
+    );
+  }
+
+  bool _showLiveLine(VoiceAgentEntry entry, String live) =>
+      entry.service.isRecording && live.isNotEmpty;
+
+  bool _hasLiveLine(
+    List<_VoiceSharedLine> lines,
+    String sessionId,
+    String live,
+  ) {
+    for (final line in lines) {
+      if (_sameLiveLine(line, sessionId, live)) return true;
+    }
+    return false;
+  }
+
+  bool _sameLiveLine(_VoiceSharedLine line, String sessionId, String live) =>
+      line.sessionId == sessionId &&
+      line.isUser &&
+      line.text.trim() == live;
 
   @override
   Widget build(BuildContext context) {
@@ -746,34 +767,11 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
   }
 
   Future<void> _reload() async {
-    if (_loading || !mounted) return;
+    if (!_canReload()) return;
     _loading = true;
     try {
-      final all = <_VoiceRecentSession>[];
-      for (final agent in widget.hub.agents) {
-        final service = agent.agentService;
-        final rows = await service.recentVoiceCallSessions(limit: 4);
-        for (final row in rows) {
-          all.add(
-            _VoiceRecentSession(
-              agentTitle: agent.title,
-              title: row.title,
-              duration: row.duration,
-              sessionId: row.sessionId,
-              at: row.at,
-            ),
-          );
-        }
-      }
-      all.sort(
-        (a, b) => (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
-          a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
-        ),
-      );
-      if (!mounted) return;
-      setState(() {
-        _sessions = all.take(6).toList(growable: false);
-      });
+      final all = await _collectRecentSessions();
+      _applyRecentSessions(all);
     } on Object {
       // Recent sessions are best-effort chrome; a failure just hides them.
     } finally {
@@ -781,10 +779,54 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
     }
   }
 
+  bool _canReload() => !_loading && mounted;
+
+  Future<List<_VoiceRecentSession>> _collectRecentSessions() async {
+    final all = <_VoiceRecentSession>[];
+    for (final agent in widget.hub.agents) {
+      await _appendAgentRecent(agent, all);
+    }
+    all.sort(_recentSort);
+    return all;
+  }
+
+  Future<void> _appendAgentRecent(
+    VoiceAgentEntry agent,
+    List<_VoiceRecentSession> all,
+  ) async {
+    final rows = await agent.agentService.recentVoiceCallSessions(limit: 4);
+    for (final row in rows) {
+      all.add(
+        _VoiceRecentSession(
+          agentTitle: agent.title,
+          title: row.title,
+          duration: row.duration,
+          sessionId: row.sessionId,
+          at: row.at,
+        ),
+      );
+    }
+  }
+
+  int _recentSort(_VoiceRecentSession a, _VoiceRecentSession b) =>
+      (b.at ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+        a.at ?? DateTime.fromMillisecondsSinceEpoch(0),
+      );
+
+  void _applyRecentSessions(List<_VoiceRecentSession> all) {
+    if (!mounted) return;
+    setState(() {
+      _sessions = all.take(6).toList(growable: false);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_sessions.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
+    return _buildPanel(context, Theme.of(context));
+  }
+
+  Widget _buildPanel(BuildContext context, ThemeData theme) {
     final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
@@ -807,54 +849,59 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
               scrollDirection: Axis.horizontal,
               itemCount: _sessions.length,
               separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (context, index) {
-                final session = _sessions[index];
-                final minutes = session.duration.inMinutes;
-                final seconds = session.duration.inSeconds % 60;
-                return Material(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    side: BorderSide(color: scheme.outlineVariant),
-                  ),
-                  child: InkWell(
-                    key: ValueKey('voice-recent-session-$index'),
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () {
-                      final sid = session.sessionId;
-                      if (sid != null && widget.onOpenSession != null) {
-                        widget.onOpenSession!(sid);
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FaIcon(
-                            FaSemanticIcon.history,
-                            size: 14,
-                            color: scheme.primary,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            '${session.agentTitle}: ${session.title} '
-                            '($minutes:${seconds.toString().padLeft(2, '0')})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
+              itemBuilder: (context, index) =>
+                  _buildChip(context, theme, scheme, index),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildChip(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    int index,
+  ) {
+    final session = _sessions[index];
+    final minutes = session.duration.inMinutes;
+    final seconds = session.duration.inSeconds % 60;
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: InkWell(
+        key: ValueKey('voice-recent-session-$index'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openSession(session.sessionId),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FaIcon(FaSemanticIcon.history, size: 14, color: scheme.primary),
+              const SizedBox(width: 5),
+              Text(
+                '${session.agentTitle}: ${session.title} '
+                '($minutes:${seconds.toString().padLeft(2, '0')})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSession(String? sid) {
+    if (sid != null && widget.onOpenSession != null) {
+      widget.onOpenSession!(sid);
+    }
   }
 }
 
@@ -919,60 +966,48 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
   }
 
   void _syncPresets() {
-    final slot = _agent.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
-    if (slot == null || slot.useMainConnection || slot.unsupported) {
-      _presetsKey = null;
-      _presets = const [];
-      return;
-    }
-    final baseUrl = slot.baseUrl.isEmpty ? _agent.activeBaseUrl : slot.baseUrl;
-    final key = '$baseUrl|${slot.modelId}';
-    if (_presetsKey == key) return;
-    _presetsKey = key;
-    final local = faVoicePresetsFor(baseUrl: baseUrl, modelId: slot.modelId);
-    if (local.isNotEmpty) {
-      _presets = local;
-      return;
-    }
-    _presets = const [];
-    if (!isAiinSpeechModelId(slot.modelId)) return;
-    _pendingKey = key;
-    unawaited(
-      faFetchAiinVoicePresets(baseUrl: baseUrl, modelId: slot.modelId).then((
-        presets,
-      ) {
-        if (!mounted || _pendingKey != key) return;
-        _pendingKey = null;
-        setState(() => _presets = presets);
-      }),
+    final plan = voicePresetPlan(
+      slot: _agent.mediaModelsStore?.overrideFor(MediaSlot.audioTts),
+      activeBaseUrl: _agent.activeBaseUrl,
     );
+    if (plan == null) {
+      _clearPresets();
+      return;
+    }
+    _applyPresetPlan(plan);
+  }
+
+  void _clearPresets() {
+    _presetsKey = null;
+    _presets = const [];
+  }
+
+  void _applyPresetPlan(VoicePresetPlan plan) {
+    if (_presetsKey == plan.key) return;
+    _presetsKey = plan.key;
+    _presets = plan.local;
+    if (!plan.remote) return;
+    _pendingKey = plan.key;
+    unawaited(_loadRemotePresets(plan));
+  }
+
+  Future<void> _loadRemotePresets(VoicePresetPlan plan) async {
+    final presets = await fetchRemoteVoicePresets(plan.baseUrl, plan.modelId);
+    if (!mounted || _pendingKey != plan.key) return;
+    _pendingKey = null;
+    setState(() => _presets = presets);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     final service = widget.entry.service;
-    final store = _agent.mediaModelsStore;
     return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
-        final ttsSlot = store?.overrideFor(MediaSlot.audioTts);
+        final store = _agent.mediaModelsStore;
         final settings = store?.voiceSessionSettings(_sessionId);
-        final effectiveVoice =
-            (settings?.voice != null && settings!.voice!.isNotEmpty)
-            ? settings.voice
-            : ttsSlot?.voice;
-        final effectiveSpeed =
-            settings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
-        final sessionLanguage = settings?.voiceLanguage;
-        final globalLanguage = ttsSlot?.voiceLanguage;
-        final effectiveLanguage =
-            (sessionLanguage != null && sessionLanguage.isNotEmpty)
-            ? sessionLanguage
-            : (globalLanguage != null && globalLanguage.isNotEmpty)
-            ? globalLanguage
-            : 'auto';
+        final effective = resolveVoiceEffectiveSettings(store, _sessionId);
         final editable = store != null;
         return Stack(
           children: [
@@ -984,88 +1019,96 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                 ],
               ),
             ),
-            if (_showSettings) ...[
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _showSettings = false),
-                  child: ColoredBox(color: scheme.scrim.withValues(alpha: .12)),
-                ),
+            if (_showSettings)
+              ..._buildSettingsOverlay(
+                context,
+                scheme,
+                settings,
+                effective,
+                editable,
               ),
-              Positioned(
-                left: 8,
-                right: 8,
-                top: 8,
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: SingleChildScrollView(
-                      child: FaVoiceSettingsPopover(
-                        presets: _presets,
-                        voice: effectiveVoice,
-                        voiceSpeed: effectiveSpeed,
-                        voiceLanguage: effectiveLanguage,
-                        onVoiceChanged: editable
-                            ? (voice) {
-                                final current =
-                                    store.voiceSessionSettings(_sessionId) ??
-                                    const VoiceSessionSettings();
-                                unawaited(
-                                  store.setVoiceSessionSettings(
-                                    _sessionId,
-                                    current.copyWith(voice: voice),
-                                  ),
-                                );
-                              }
-                            : null,
-                        onVoiceSpeedChanged: editable
-                            ? (speed) {
-                                final current =
-                                    store.voiceSessionSettings(_sessionId) ??
-                                    const VoiceSessionSettings();
-                                unawaited(
-                                  store.setVoiceSessionSettings(
-                                    _sessionId,
-                                    current.copyWith(voiceSpeed: speed),
-                                  ),
-                                );
-                              }
-                            : null,
-                        onVoiceLanguageChanged: editable
-                            ? (language) {
-                                final current =
-                                    store.voiceSessionSettings(_sessionId) ??
-                                    const VoiceSessionSettings();
-                                unawaited(
-                                  store.setVoiceSessionSettings(
-                                    _sessionId,
-                                    current.copyWith(voiceLanguage: language),
-                                  ),
-                                );
-                              }
-                            : null,
-                        onReset: editable && settings != null
-                            ? () => unawaited(
-                                store.setVoiceSessionSettings(_sessionId, null),
-                              )
-                            : null,
-                        onOpenModels: widget.onOpenModelsSettings == null
-                            ? null
-                            : () {
-                                setState(() => _showSettings = false);
-                                unawaited(widget.onOpenModelsSettings!(_agent));
-                              },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ],
         );
       },
     );
+  }
+
+  List<Widget> _buildSettingsOverlay(
+    BuildContext context,
+    ColorScheme scheme,
+    VoiceSessionSettings? settings,
+    EffectiveVoiceSettings effective,
+    bool editable,
+  ) => [
+    Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _showSettings = false),
+        child: ColoredBox(color: scheme.scrim.withValues(alpha: .12)),
+      ),
+    ),
+    Positioned(
+      left: 8,
+      right: 8,
+      top: 8,
+      child: Align(
+        alignment: Alignment.topRight,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: FaVoiceSettingsPopover(
+              presets: _presets,
+              voice: effective.voice,
+              voiceSpeed: effective.speed,
+              voiceLanguage: effective.language,
+              onVoiceChanged: _editableCallback(editable, _setVoice),
+              onVoiceSpeedChanged: _editableCallback(editable, _setSpeed),
+              onVoiceLanguageChanged: _editableCallback(editable, _setLanguage),
+              onReset: _editableCallback(
+                editable && settings != null,
+                _resetSettings,
+              ),
+              onOpenModels: _editableCallback(
+                widget.onOpenModelsSettings != null,
+                _openModelsSettings,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ];
+
+  void _updateSessionSettings(
+    VoiceSessionSettings Function(VoiceSessionSettings current) change,
+  ) {
+    final store = _agent.mediaModelsStore;
+    if (store == null) return;
+    final current =
+        store.voiceSessionSettings(_sessionId) ??
+        const VoiceSessionSettings();
+    unawaited(store.setVoiceSessionSettings(_sessionId, change(current)));
+  }
+
+  void _setVoice(String? voice) =>
+      _updateSessionSettings((current) => current.copyWith(voice: voice));
+
+  void _setSpeed(double speed) =>
+      _updateSessionSettings((current) => current.copyWith(voiceSpeed: speed));
+
+  void _setLanguage(String language) => _updateSessionSettings(
+    (current) => current.copyWith(voiceLanguage: language),
+  );
+
+  void _resetSettings() {
+    final store = _agent.mediaModelsStore;
+    if (store == null) return;
+    unawaited(store.setVoiceSessionSettings(_sessionId, null));
+  }
+
+  void _openModelsSettings() {
+    setState(() => _showSettings = false);
+    unawaited(widget.onOpenModelsSettings!(_agent));
   }
 
   Widget _buildStage(BuildContext context, VoiceLiveService service) {
@@ -1463,20 +1506,24 @@ class _VoiceToolActivityList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final activity in activities.reversed.take(3))
-          Container(
+          _buildCard(theme, scheme, activity),
+      ],
+    );
+  }
+
+  Widget _buildCard(
+    ThemeData theme,
+    ColorScheme scheme,
+    VoiceToolActivity activity,
+  ) {
+    return Container(
             key: ValueKey('voice-chat-tool-$sessionId-${activity.id}'),
             margin: const EdgeInsets.only(bottom: 6),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: scheme.surface.withValues(alpha: 0.72),
               borderRadius: BorderRadius.circular(11),
-              border: Border.all(
-                color: activity.running
-                    ? scheme.primary.withValues(alpha: 0.7)
-                    : activity.isError
-                    ? scheme.error.withValues(alpha: 0.65)
-                    : scheme.outlineVariant,
-              ),
+              border: Border.all(color: _activityBorder(scheme, activity)),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1484,17 +1531,9 @@ class _VoiceToolActivityList extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
                   child: FaIcon(
-                    activity.running
-                        ? FaSemanticIcon.build
-                        : activity.isError
-                        ? FaSemanticIcon.errorOutline
-                        : FaSemanticIcon.checkCircleOutline,
+                    _activityIcon(activity),
                     size: 16,
-                    color: activity.running
-                        ? scheme.primary
-                        : activity.isError
-                        ? scheme.error
-                        : scheme.onSurfaceVariant,
+                    color: _activityColor(scheme, activity),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1505,15 +1544,9 @@ class _VoiceToolActivityList extends StatelessWidget {
                       Row(
                         children: [
                           Text(
-                            activity.running
-                                ? 'Running tool'
-                                : activity.isError
-                                ? 'Tool failed'
-                                : 'Tool',
+                            _activityLabel(activity),
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: activity.running
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
+                              color: _activityLabelColor(scheme, activity),
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -1552,9 +1585,7 @@ class _VoiceToolActivityList extends StatelessWidget {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: activity.isError
-                                  ? scheme.error
-                                  : scheme.onSurfaceVariant,
+                              color: _activityResultColor(scheme, activity),
                             ),
                           ),
                         ),
@@ -1563,11 +1594,43 @@ class _VoiceToolActivityList extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-      ],
-    );
+          );
   }
 }
+
+
+Color _activityBorder(ColorScheme scheme, VoiceToolActivity activity) {
+  if (activity.running) return scheme.primary.withValues(alpha: 0.7);
+  if (activity.isError) return scheme.error.withValues(alpha: 0.65);
+  return scheme.outlineVariant;
+}
+
+FaSemanticIcon _activityIcon(VoiceToolActivity activity) {
+  if (activity.running) return FaSemanticIcon.build;
+  if (activity.isError) return FaSemanticIcon.errorOutline;
+  return FaSemanticIcon.checkCircleOutline;
+}
+
+Color _activityColor(ColorScheme scheme, VoiceToolActivity activity) {
+  if (activity.running) return scheme.primary;
+  if (activity.isError) return scheme.error;
+  return scheme.onSurfaceVariant;
+}
+
+String _activityLabel(VoiceToolActivity activity) {
+  if (activity.running) return 'Running tool';
+  if (activity.isError) return 'Tool failed';
+  return 'Tool';
+}
+
+Color _activityLabelColor(ColorScheme scheme, VoiceToolActivity activity) =>
+    activity.running ? scheme.primary : scheme.onSurfaceVariant;
+
+Color _activityResultColor(ColorScheme scheme, VoiceToolActivity activity) =>
+    activity.isError ? scheme.error : scheme.onSurfaceVariant;
+
+T? _editableCallback<T>(bool editable, T callback) =>
+    editable ? callback : null;
 
 Future<void> _showVoiceSettingsDialog(
   BuildContext context,
@@ -1639,109 +1702,92 @@ class _VoiceSettingsDialogBodyState extends State<_VoiceSettingsDialogBody> {
   }
 
   void _syncPresets() {
-    final slot = _agent.mediaModelsStore?.overrideFor(MediaSlot.audioTts);
-    if (slot == null || slot.useMainConnection || slot.unsupported) {
-      _presetsKey = null;
-      _presets = const [];
-      return;
-    }
-    final baseUrl = slot.baseUrl.isEmpty ? _agent.activeBaseUrl : slot.baseUrl;
-    final key = '$baseUrl|${slot.modelId}';
-    if (_presetsKey == key) return;
-    _presetsKey = key;
-    final local = faVoicePresetsFor(baseUrl: baseUrl, modelId: slot.modelId);
-    if (local.isNotEmpty) {
-      _presets = local;
-      return;
-    }
-    _presets = const [];
-    if (!isAiinSpeechModelId(slot.modelId)) return;
-    _pendingKey = key;
-    unawaited(
-      faFetchAiinVoicePresets(baseUrl: baseUrl, modelId: slot.modelId).then((
-        presets,
-      ) {
-        if (!mounted || _pendingKey != key) return;
-        _pendingKey = null;
-        setState(() => _presets = presets);
-      }),
+    final plan = voicePresetPlan(
+      slot: _agent.mediaModelsStore?.overrideFor(MediaSlot.audioTts),
+      activeBaseUrl: _agent.activeBaseUrl,
     );
+    if (plan == null) {
+      _clearPresets();
+      return;
+    }
+    _applyPresetPlan(plan);
+  }
+
+  void _clearPresets() {
+    _presetsKey = null;
+    _presets = const [];
+  }
+
+  void _applyPresetPlan(VoicePresetPlan plan) {
+    if (_presetsKey == plan.key) return;
+    _presetsKey = plan.key;
+    _presets = plan.local;
+    if (!plan.remote) return;
+    _pendingKey = plan.key;
+    unawaited(_loadRemotePresets(plan));
+  }
+
+  Future<void> _loadRemotePresets(VoicePresetPlan plan) async {
+    final presets = await fetchRemoteVoicePresets(plan.baseUrl, plan.modelId);
+    if (!mounted || _pendingKey != plan.key) return;
+    _pendingKey = null;
+    setState(() => _presets = presets);
   }
 
   @override
   Widget build(BuildContext context) {
     final store = _agent.mediaModelsStore;
-    final ttsSlot = store?.overrideFor(MediaSlot.audioTts);
     final settings = store?.voiceSessionSettings(_sessionId);
-    final effectiveVoice =
-        (settings?.voice != null && settings!.voice!.isNotEmpty)
-        ? settings.voice
-        : ttsSlot?.voice;
-    final effectiveSpeed = settings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
-    final sessionLanguage = settings?.voiceLanguage;
-    final globalLanguage = ttsSlot?.voiceLanguage;
-    final effectiveLanguage =
-        (sessionLanguage != null && sessionLanguage.isNotEmpty)
-        ? sessionLanguage
-        : (globalLanguage != null && globalLanguage.isNotEmpty)
-        ? globalLanguage
-        : 'auto';
+    final effective = resolveVoiceEffectiveSettings(store, _sessionId);
     final editable = store != null;
     return FaVoiceSettingsPopover(
       presets: _presets,
-      voice: effectiveVoice,
-      voiceSpeed: effectiveSpeed,
-      voiceLanguage: effectiveLanguage,
-      onVoiceChanged: editable
-          ? (voice) {
-              final current =
-                  store.voiceSessionSettings(_sessionId) ??
-                  const VoiceSessionSettings();
-              unawaited(
-                store.setVoiceSessionSettings(
-                  _sessionId,
-                  current.copyWith(voice: voice),
-                ),
-              );
-            }
-          : null,
-      onVoiceSpeedChanged: editable
-          ? (speed) {
-              final current =
-                  store.voiceSessionSettings(_sessionId) ??
-                  const VoiceSessionSettings();
-              unawaited(
-                store.setVoiceSessionSettings(
-                  _sessionId,
-                  current.copyWith(voiceSpeed: speed),
-                ),
-              );
-            }
-          : null,
-      onVoiceLanguageChanged: editable
-          ? (language) {
-              final current =
-                  store.voiceSessionSettings(_sessionId) ??
-                  const VoiceSessionSettings();
-              unawaited(
-                store.setVoiceSessionSettings(
-                  _sessionId,
-                  current.copyWith(voiceLanguage: language),
-                ),
-              );
-            }
-          : null,
-      onReset: editable && settings != null
-          ? () => unawaited(store.setVoiceSessionSettings(_sessionId, null))
-          : null,
-      onOpenModels: widget.onOpenModelsSettings == null
-          ? null
-          : () {
-              widget.onClose();
-              unawaited(widget.onOpenModelsSettings!(_agent));
-            },
+      voice: effective.voice,
+      voiceSpeed: effective.speed,
+      voiceLanguage: effective.language,
+      onVoiceChanged: _editableCallback(editable, _setVoice),
+      onVoiceSpeedChanged: _editableCallback(editable, _setSpeed),
+      onVoiceLanguageChanged: _editableCallback(editable, _setLanguage),
+      onReset: _editableCallback(editable && settings != null, _resetSettings),
+      onOpenModels: _editableCallback(
+        widget.onOpenModelsSettings != null,
+        _openModelsSettings,
+      ),
     );
   }
+
+  void _updateSessionSettings(
+    VoiceSessionSettings Function(VoiceSessionSettings current) change,
+  ) {
+    final store = _agent.mediaModelsStore;
+    if (store == null) return;
+    final current =
+        store.voiceSessionSettings(_sessionId) ??
+        const VoiceSessionSettings();
+    unawaited(store.setVoiceSessionSettings(_sessionId, change(current)));
+  }
+
+  void _setVoice(String? voice) =>
+      _updateSessionSettings((current) => current.copyWith(voice: voice));
+
+  void _setSpeed(double speed) =>
+      _updateSessionSettings((current) => current.copyWith(voiceSpeed: speed));
+
+  void _setLanguage(String language) => _updateSessionSettings(
+    (current) => current.copyWith(voiceLanguage: language),
+  );
+
+  void _resetSettings() {
+    final store = _agent.mediaModelsStore;
+    if (store == null) return;
+    unawaited(store.setVoiceSessionSettings(_sessionId, null));
+  }
+
+  void _openModelsSettings() {
+    widget.onClose();
+    unawaited(widget.onOpenModelsSettings!(_agent));
+  }
+
 }
 
 class _CallControl extends StatelessWidget {
