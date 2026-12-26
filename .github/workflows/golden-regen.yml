@@ -58,9 +58,15 @@ jobs:
       artifact: ${{ steps.artifact.outputs.produced }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # gh-2829: the macOS goldens also read the committed Play listing
+      # assets (flutter_app/fastlane/metadata/android/** — the play store_*
+      # frames of store_screenshots_test.dart and the play_store_assets
+      # feature graphics). Those PNGs are LFS since 3f75c8e2c; without this
+      # pull the tests decode pointer text as PNG and die with "Invalid
+      # image data" (run 51768359658: 12 failures, 390 passed).
       - uses: ./.github/actions/materialize-goldens
         with:
-          include: flutter_app/test/goldens/**
+          include: flutter_app/test/goldens/**,flutter_app/fastlane/**
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: '3.50.4'
@@ -207,15 +213,63 @@ jobs:
           mkdir -p "$destination"
           cp -R "$source"/. "$destination"/
           git add -A -- "$destination"
+          # gh-2829 (run 51768359658): the capture also re-writes the App
+          # Store listing frames (flutter_app/test/goldens/store/) and the
+          # committed Play listing assets (flutter_app/fastlane/metadata/
+          # android/**) — the artifact carries them (the upload step lists
+          # the same trees), but installing only goldens/ dropped those
+          # re-captures on the floor at EVERY regen: dd28cb8040 committed
+          # 86 chat/layout baselines and zero store/fastlane files, so the
+          # 19.93% store drift stayed unhealable while each regen ran
+          # "green". Install every remaining tree with the same
+          # rooted-layout tolerance; a tree the artifact skipped (e.g. the
+          # optional ru tenInch set) leaves the repo copy untouched.
+          install_tree() {
+            rel="$1"
+            tree_src="$ARTIFACT_DIR/$rel"
+            if [ ! -e "$tree_src" ]; then
+              tree_src="$ARTIFACT_DIR/flutter_app/$rel"
+            fi
+            if [ ! -e "$tree_src" ]; then
+              echo "::notice::$rel absent from the re-capture artifact; skipping"
+              return 0
+            fi
+            tree_dest="flutter_app/$rel"
+            if [ -d "$tree_src" ]; then
+              rm -rf "$tree_dest"
+              mkdir -p "$tree_dest"
+              cp -R "$tree_src"/. "$tree_dest"/
+            else
+              # A FILE tree (featureGraphic.png): mkdir on the dest path
+              # itself would create a DIRECTORY named *.png and cp would
+              # nest the asset inside it — guarantee the parent dir only.
+              mkdir -p "$(dirname "$tree_dest")"
+              cp "$tree_src" "$tree_dest"
+            fi
+            git add -A -- "$tree_dest"
+          }
+          install_tree 'test/goldens/store'
+          install_tree 'fastlane/metadata/android/en-US/images/phoneScreenshots'
+          install_tree 'fastlane/metadata/android/en-US/images/tenInchScreenshots'
+          install_tree 'fastlane/metadata/android/ru-RU/images/phoneScreenshots'
+          install_tree 'fastlane/metadata/android/ru-RU/images/tenInchScreenshots'
+          install_tree 'fastlane/metadata/android/en-US/images/featureGraphic.png'
+          install_tree 'fastlane/metadata/android/ru-RU/images/featureGraphic.png'
           # The factory must never reintroduce raw PNG blobs. Check the staged
-          # blob (not the materialized working tree) for every changed golden.
+          # blob (not the materialized working tree) for every changed golden
+          # across ALL baseline trees (gh-2829: the listing assets stage
+          # through the same LFS clean filter and get the same check).
           while IFS= read -r -d '' path; do
             if ! git show ":$path" | git lfs pointer --check --strict --stdin; then
               echo "::error file=$path::staged golden is not a canonical Git LFS pointer"
               exit 1
             fi
-          done < <(git diff --cached --name-only --diff-filter=ACMR -z -- 'flutter_app/test/goldens/**/*.png')
-          if git diff --cached --quiet -- "$destination"; then
+          done < <(git diff --cached --name-only --diff-filter=ACMR -z -- 'flutter_app/test/goldens/**/*.png' 'flutter_app/fastlane/**/*.png')
+          # gh-2829: byte-identical detection spans every installed tree —
+          # a store/fastlane-only re-capture must still commit (diffing
+          # only goldens/ would report "byte-identical" and re-open the
+          # silent-green shape gh-2642 AC2 forbids).
+          if git diff --cached --quiet -- flutter_app/test/goldens flutter_app/fastlane; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             echo '::notice::re-capture is byte-identical; no baseline commit needed'
           else
