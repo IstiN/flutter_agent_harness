@@ -589,10 +589,19 @@ final class DriveSyncEngine {
           path: operation.path,
           bytes: operation.bytes,
           baseRevision: parsedBase,
+          operationId: operation.operationId,
           authGeneration: identity.authGeneration,
         ),
       );
+      // A provider that ignores operation_id (older platform) can COMMIT
+      // the suffix and lose the response — the retry then meets a stale
+      // base_revision 409. The committed revision is observed by size:
+      // the remote now holds the full local content.
       if (appended.isOk) return appended;
+      if (appended.error?.kind == DriveErrorKind.preconditionFailed &&
+          await _appendAlreadyCommitted(scope, operation)) {
+        return provider.get(scope, operation.path);
+      }
     }
     // Fallback: the full local content is still on disk (same sha) —
     // upload it whole so an append-less provider or a lost append still
@@ -682,9 +691,22 @@ final class DriveSyncEngine {
         path: operation.path,
         bytes: Uint8List.sublistView(operation.bytes, remoteSize),
         baseRevision: parsedBase!,
+        operationId: operation.operationId,
         authGeneration: identity.authGeneration,
       ),
     );
+  }
+
+  /// True when the remote file already holds the operation's whole local
+  /// content — a suffix append that committed but whose response was lost.
+  Future<bool> _appendAlreadyCommitted(
+    DriveMountScope scope,
+    DriveOperationRecord operation,
+  ) async {
+    final remote = await provider.get(scope, operation.path);
+    final item = remote.valueOrNull;
+    if (!remote.isOk || item == null) return false;
+    return item.size == (operation.appendOffset ?? 0) + operation.bytes.length;
   }
 
   Future<DriveWorkspaceSnapshot> _applyFlushSuccess({

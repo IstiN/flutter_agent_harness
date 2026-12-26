@@ -250,6 +250,7 @@ final class DriveAppendRequest {
     required this.path,
     required this.bytes,
     required this.baseRevision,
+    this.operationId,
     this.authGeneration = 1,
   }) : sha256 = cryptoSha256(bytes) {
     if (baseRevision < 0) {
@@ -257,6 +258,12 @@ final class DriveAppendRequest {
     }
     if (bytes.isEmpty) {
       throw ArgumentError.value(bytes.length, 'bytes');
+    }
+    final op = operationId;
+    if (op != null && !RegExp(r'^[A-Za-z0-9._:-]{8,128}$').hasMatch(op)) {
+      throw const FormatException(
+        'operationId must be a stable idempotency key',
+      );
     }
     scope.mountKey;
     scope._validateIds();
@@ -268,6 +275,11 @@ final class DriveAppendRequest {
   final int baseRevision;
   final int authGeneration;
   final String sha256;
+
+  /// Stable idempotency key for the append: a retry of the same outbox
+  /// operation after a lost response must replay the committed revision
+  /// instead of appending the suffix a second time.
+  final String? operationId;
 }
 
 /// Optional provider capability: append a suffix to an existing file without
