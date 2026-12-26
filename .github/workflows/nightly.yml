@@ -203,7 +203,11 @@ jobs:
       - uses: ./.github/actions/materialize-goldens
         if: matrix.target == 'macos'
         with:
-          include: flutter_app/test/goldens/**
+          # gh-2829: same widened pull as golden-regen.yml — the macOS
+          # golden row reads the LFS-backed Play listing assets too; a
+          # pointer-text fastlane PNG fails every play frame with
+          # "Invalid image data".
+          include: flutter_app/test/goldens/**,flutter_app/fastlane/**
 
       # Provision unzip on the windows matrix target BEFORE
       # flutter-action: the hosted windows-latest image (windows-2025,
