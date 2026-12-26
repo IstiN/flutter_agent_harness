@@ -1,5 +1,5 @@
 /// Project context files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GOAL.md`,
-/// `DESIGN.md`) auto-included in the system prompt (ported, reduced, from
+/// `DESIGN.md`, `VOICE.md`) auto-included in the system prompt (ported, reduced, from
 /// pi's `core/resource-loader.ts` and kimi-cli's `load_agents_md`).
 ///
 /// Discovery walks the working directory upward to the git root (a directory
@@ -39,7 +39,12 @@ const projectContextFileNames = [
   'GEMINI.md',
   'GOAL.md',
   'DESIGN.md',
+  'VOICE.md',
 ];
+
+/// The persistent voice-agent instruction file (auto-merged with the project
+/// context and loaded explicitly by the live voice mode).
+const voiceMdFileName = 'VOICE.md';
 
 /// The merged-content budget, allocated leaf-first so deeper (more
 /// specific) files are never truncated in favor of shallower ones
@@ -222,6 +227,41 @@ Future<LoadedProjectContext> loadProjectContextFiles(
   ExecutionEnv env, {
   String? userFile,
   int maxBytes = projectContextMaxBytes,
+}) => _loadContextFiles(
+  env,
+  fileNames: projectContextFileNames,
+  includeCopilot: true,
+  userFile: userFile,
+  maxBytes: maxBytes,
+);
+
+/// Loads only the persistent voice-agent instruction files (`VOICE.md`),
+/// walking the working directory upward and merging the user-level
+/// `~/.fah/VOICE.md` first. Returns the rendered project-context section
+/// (empty when no VOICE.md exists) for the live voice-mode prompt. The same
+/// files also ride the ordinary project-context section, so voice rules are
+/// always present in the prompt.
+Future<String> loadVoiceMdInstructions(
+  ExecutionEnv env, {
+  String? homeDir,
+  int maxBytes = projectContextMaxBytes,
+}) async {
+  final loaded = await _loadContextFiles(
+    env,
+    fileNames: const [voiceMdFileName],
+    includeCopilot: false,
+    userFile: homeDir == null ? null : '$homeDir/.fah/$voiceMdFileName',
+    maxBytes: maxBytes,
+  );
+  return formatProjectContext(loaded);
+}
+
+Future<LoadedProjectContext> _loadContextFiles(
+  ExecutionEnv env, {
+  required List<String> fileNames,
+  required bool includeCopilot,
+  String? userFile,
+  required int maxBytes,
 }) async {
   if (maxBytes <= 0) return LoadedProjectContext.empty;
   final found = <ProjectContextFile>[];
@@ -230,7 +270,12 @@ Future<LoadedProjectContext> loadProjectContextFiles(
   final byDir = <List<ProjectContextFile>>[];
   var dir = env.cwd;
   for (;;) {
-    final dirFiles = await _contextFilesInDir(env, dir);
+    final dirFiles = await _contextFilesInDir(
+      env,
+      dir,
+      fileNames,
+      includeCopilot,
+    );
     if (dirFiles.isNotEmpty) byDir.add(dirFiles);
     if ((await env.exists('$dir/.git')).valueOrNull ?? false) break;
     final parent = _parentOf(dir);
@@ -247,22 +292,25 @@ Future<LoadedProjectContext> loadProjectContextFiles(
   return _applyBudget(found, maxBytes);
 }
 
-/// Collects the present, non-empty [projectContextFileNames] files of one
-/// directory, followed by the GitHub Copilot files
+/// Collects the present, non-empty context files of one directory, followed
+/// by the GitHub Copilot files when [includeCopilot] is true
 /// (`.github/copilot-instructions.md`, then `.github/instructions/
 /// *.instructions.md` sorted by name).
 Future<List<ProjectContextFile>> _contextFilesInDir(
   ExecutionEnv env,
   String dir,
+  List<String> fileNames,
+  bool includeCopilot,
 ) async {
   final dirFiles = <ProjectContextFile>[];
-  for (final name in projectContextFileNames) {
+  for (final name in fileNames) {
     final path = '$dir/$name';
     final content = (await env.readTextFile(path)).valueOrNull;
     if (content != null && content.trim().isNotEmpty) {
       dirFiles.add(ProjectContextFile(path: path, content: content));
     }
   }
+  if (!includeCopilot) return dirFiles;
 
   final copilotPath = '$dir/.github/copilot-instructions.md';
   final copilot = (await env.readTextFile(copilotPath)).valueOrNull;

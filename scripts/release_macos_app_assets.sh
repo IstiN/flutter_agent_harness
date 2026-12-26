@@ -460,7 +460,8 @@ case "$sub" in
       --repo "$repo" --ref "$tag" \
       --title "$child_title" \
       -f version="$tag" \
-      -f create_release=true || rc=$?
+      -f create_release=true \
+      -f sha="${GITHUB_SHA:-}" || rc=$?
     if [ "$rc" -ne 0 ]; then
       echo "::error::$child_workflow (our macOS app producer for $tag) failed or never appeared (rc $rc) — the set cannot land inside this train's window" >&2
       outcome="missed"

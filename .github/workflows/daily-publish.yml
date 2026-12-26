@@ -48,6 +48,18 @@
 # (2h coalesce); the daily attaches mobile/desktop artifacts to the next
 # tag and verifies/republishes pub.dev. See docs/ci.md.
 #
+# ── gh-2830: the publication gate ────────────────────────────────────────
+# ZERO legs dispatch from a head whose CI verdict is not GREEN: the plan
+# job reads scripts/ci_verdict_gate.sh (the three SM-required contexts)
+# and exports changed=false + verdict + head_sha on red/pending/unknown —
+# the run stays green-neutral with a loud notice (run 51730746141's
+# shape: three legs dispatched from a head whose train had gone red 66
+# minutes earlier). Every leg passes the judged sha to its child
+# (-f sha=, asserted green-neutral in the child's publish-gate /
+# freshness job) and dispatches with --adopt-if-matching: an in-flight
+# producer for the same (workflow, title, sha) is ADOPT-WATCHED, never
+# dispatched twice, never cancelled (gh-1903 stays law).
+
 # Pause: gh workflow disable daily-publish.yml -R IstiN/flutter_agent_harness
 
 name: Daily auto-publish
@@ -109,8 +121,12 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read # the verdict gate reads commits/<sha>/check-runs
+      issues: write # the dedup'd [publish-gate] issue on unknown (AC10)
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
+      verdict: ${{ steps.plan.outputs.verdict }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       latest_tag: ${{ steps.plan.outputs.latest_tag }}
       pubspec_version: ${{ steps.plan.outputs.pubspec_version }}
@@ -130,6 +146,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          PUBLISH_GATE_ALARM: '1' # AC10: unknown verdict ⇒ dedup'd issue
         # gh-1192: the gate (baseline + the release-unresolved re-arm that
         # keeps AC1's «the next daily re-verifies» true on a quiet main)
         # lives in the extracted script — shell-harness tested by
@@ -173,19 +190,24 @@ jobs:
   # outlives a healthy slow child, which is now NEVER killed.
   #
   #   leg        child worst-case (serialized chain)          leg timeout
-  #   testflight version 20 → build-ios 90 → submit-ios 120   230m  ;  360m
-  #             (∥ release-mobile 15, covered by the max)
-  #   play       version 20 → build-android 45 →              95m   ;  240m
-  #             submit-android 30 (∥ release-mobile 15)
-  #   cli        version 20 → build-macos 150×2 (arm64 +      335m  ;  360m
-  #             x86_64 SERIALIZE on the single self-hosted
-  #             runner) → release-macos 15
+  #   testflight version 20 → publish-gate 10 → build-ios 90  240m  ;  360m
+  #             → submit-ios 120 (∥ release-mobile 135,
+  #             covered by the max)
+  #   play       version 20 → publish-gate 10 →               105m  ;  240m
+  #             build-android 45 → submit-android 30
+  #             (∥ release-mobile 90)
+  #   cli        version 20 → publish-gate 10 → build-macos   345m  ;  360m
+  #             150×2 (arm64 + x86_64 SERIALIZE on the
+  #             single self-hosted runner) → release-macos 15
   #             (∥ cli matrix 45, extension 30 — shorter paths)
   #   (gh-1477: the version/plan jobs' ceiling moved 10 → 20m — a
   #   full-history fetch outgrew the 10m bomb; the fetch is now blobless
   #   and 20m is the seatbelt. Worst-cases grew by exactly the +10m.)
-  #   website    pages build 45 → deploy 15                   60m   ;  180m
-  #   addin      office-addin-suite 45 (single job)           45m   ;  150m
+  #   (gh-2830: every publishing chain gained a publish-gate job (+10m,
+  #   +5m for the freshness probes in pages/office-addin); the worst-cases
+  #   above grew by exactly that job's ceiling. Margins still clear.)
+  #   website    freshness 5 → pages build 45 → deploy 15     65m   ;  180m
+  #   addin      freshness 5 → office-addin-suite 45          50m   ;  150m
   #
   # gh-172 (run 39374894901, 2026-10-20) history: the re-dispatched
   # testflight child sat queued FOREVER on the zombie self-hosted worker —
@@ -203,8 +225,8 @@ jobs:
     name: 'Leg: TestFlight'
     needs: plan
     runs-on: ubuntu-latest
-    # #351 arithmetic: child wc 230m (version 20 + build-ios 90 +
-    # submit-ios 120); 360m leg > worst-case + ~15m margin. The 360m cap
+    # #351 arithmetic: child wc 240m (version 20 + publish-gate 10 +
+    # build-ios 90 + submit-ios 120); 360m leg > worst-case + ~15m margin. The 360m cap
     # also bounds any gh-172 zombie wait — on leg timeout the watcher's
     # orphan-cancel kills only this leg's never-started child (gh-1903).
     timeout-minutes: 360
@@ -245,7 +267,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-mobile.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-mobile (none/all)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f android_content=none -f ios_content=all \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -279,7 +303,8 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     # #351 arithmetic (unchanged by #359 — only the leg's START moved):
-    # child wc 95m (version 20 + build-android 45 + submit-android 30);
+    # child wc 105m (version 20 + publish-gate 10 + build-android 45 +
+    # submit-android 30);
     # 240m leg > worst-case + ~15m margin. Waits are read-only (gh-1903) —
     # no cancel, no re-dispatch, bounded by the child's per-job timeouts
     # (#344) and this leg timeout.
@@ -355,7 +380,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-mobile.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-mobile (all/none)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f android_content=all -f android_track=beta -f ios_content=none \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -366,7 +393,8 @@ jobs:
     name: 'Leg: CLI + macOS desktop'
     needs: plan
     runs-on: ubuntu-latest
-    # #351 arithmetic: child wc 335m (version 20 + build-macos 150×2 — the
+    # #351 arithmetic: child wc 345m (version 20 + publish-gate 10 +
+    # build-macos 150×2 — the
     # arm64 AND x86_64 matrix legs SERIALIZE on the single self-hosted
     # macOS runner — + release-macos 15); 360m leg ≥ worst-case + margin
     # (both build-macos jobs carry 150m server-side timeouts, #344). A
@@ -412,7 +440,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-macos.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-macos (create_release=true)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f create_release=true \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -458,7 +488,9 @@ jobs:
           bash scripts/dispatch_and_watch.sh build-windows.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
             --title 'build-windows (create_release=true)' \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
             -f create_release=true \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -469,7 +501,8 @@ jobs:
     name: 'Leg: Website'
     needs: plan
     runs-on: ubuntu-latest
-    # #351 arithmetic: child wc 60m (pages build 45 + deploy 15); 180m leg
+    # #351 arithmetic: child wc 65m (freshness 5 + pages build 45 +
+    # deploy 15); 180m leg
     # ≫ worst-case + margin. (The old 45m leg pre-dated #351 and could not
     # even fit a healthy child + appear window — the 180m leg is the
     # #351 sizing.)
@@ -509,6 +542,8 @@ jobs:
           rc=0
           bash scripts/dispatch_and_watch.sh pages.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
@@ -519,7 +554,8 @@ jobs:
     name: 'Leg: Outlook add-in'
     needs: plan
     runs-on: ubuntu-latest
-    # #351 arithmetic: child wc 45m (single office-addin-suite job); 150m
+    # #351 arithmetic: child wc 50m (freshness 5 + office-addin-suite
+    # 45); 150m
     # leg ≫ worst-case + margin. (The old 45m leg pre-dated #351 and could
     # not even fit a healthy child + appear window — 150m is the #351
     # sizing.)
@@ -558,6 +594,8 @@ jobs:
           rc=0
           bash scripts/dispatch_and_watch.sh office-addin.yml \
             --repo "${GITHUB_REPOSITORY}" --ref main \
+            --adopt-if-matching --expect-sha "${{ needs.plan.outputs.head_sha }}" \
+            -f sha="${{ needs.plan.outputs.head_sha }}" \
             --out-run-id run_id.txt || rc=$?
           if [ -s run_id.txt ]; then
             echo "run_url=https://github.com/${GITHUB_REPOSITORY}/actions/runs/$(cat run_id.txt)" >> "$GITHUB_OUTPUT"

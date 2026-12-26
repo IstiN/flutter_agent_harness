@@ -1343,16 +1343,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void openVoiceChatForActiveSession() {
     final active = widget.manager.active;
     if (active == null) return;
+    _openVoiceChatFor(active);
+  }
+
+  void _openVoiceChatFor(FlutterManagedSession active) {
     final entry = chatController.localEntryFor(active.id);
-    if (entry?.isSubagent ?? false) {
-      final parentId = entry?.parentId;
-      final parent = parentId == null
-          ? null
-          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
-      if (parent != null) {
-        openVoiceChatPanelFor(parent.id);
-        return;
-      }
+    final parent = _voiceParentOf(entry);
+    if (parent != null) {
+      openVoiceChatPanelFor(parent.id);
+      return;
+    }
+    if (_isSubagentEntry(entry)) {
       // No loaded parent: keep the current roster; never register the
       // child as an agent.
       unawaited(_presentVoiceChatApp(active));
@@ -1366,18 +1367,26 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void startVoiceForActiveSession() {
     final active = widget.manager.active;
     if (active == null) return;
+    _startVoiceFor(active);
+  }
+
+  void _startVoiceFor(FlutterManagedSession active) {
     final entry = chatController.localEntryFor(active.id);
-    if (entry?.isSubagent ?? false) {
-      final parentId = entry?.parentId;
-      final parent = parentId == null
-          ? null
-          : widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
-      if (parent == null) return;
+    final parent = _voiceParentOf(entry);
+    if (parent != null) {
       startVoiceForActiveSessionFor(parent);
       return;
     }
-    startVoiceForActiveSessionFor(active);
+    if (!_isSubagentEntry(entry)) startVoiceForActiveSessionFor(active);
   }
+
+  FlutterManagedSession? _voiceParentOf(ChatListEntry? entry) {
+    final parentId = entry?.parentId;
+    if (parentId == null) return null;
+    return widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
+  }
+
+  bool _isSubagentEntry(ChatListEntry? entry) => entry?.isSubagent ?? false;
 
   void startVoiceForActiveSessionFor(FlutterManagedSession active) {
     final live = _voiceLiveFor(active);

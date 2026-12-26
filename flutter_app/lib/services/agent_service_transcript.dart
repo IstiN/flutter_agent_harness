@@ -59,66 +59,7 @@ FahChatMessage toChatMessage(Message message) {
           attachments: attachments,
         );
       }
-      final blocks = content as List<ContentBlock>;
-      final imageBytes = [
-        for (final block in blocks.whereType<ImageContent>())
-          base64Decode(block.data),
-      ];
-      // Issue #461: the bubble renders from the record's attachment
-      // parts. Every attachment rides an agent-facing path reference;
-      // hosted providers additionally inline the raster ones as image
-      // content, in the same order the references appear — so pair them
-      // positionally. A raster reference without bytes means the record
-      // lost the image (registry cap/drop, on-device path-only sends):
-      // the tile shows the `[image unavailable]` placeholder. Other
-      // references render as file chips; leftover image content (bytes
-      // sent without a reference — in-app screenshots) as thumbnails.
-      final audioAttachments = <FaChatAudioAttachment>[];
-      for (final block in blocks.whereType<AudioContent>()) {
-        try {
-          audioAttachments.add(
-            FaChatAudioAttachment(
-              bytes: base64Decode(block.data),
-              mimeType: block.mimeType,
-            ),
-          );
-        } on FormatException {
-          // A corrupted record degrades to its caption, never a crash.
-        }
-      }
-      final text = blocks
-          .whereType<TextContent>()
-          .map((b) => b.text)
-          .join('\n');
-      var consumed = 0;
-      final attachments = <FaChatAttachment>[
-        for (final match in _attachedFilePattern.allMatches(text))
-          if (isInlineImageMimeType(mimeTypeForUploadName(match.group(1)!)))
-            (
-              bytes: consumed < imageBytes.length
-                  ? imageBytes[consumed++]
-                  : null,
-              path: match.group(1),
-            )
-          else
-            (bytes: null, path: match.group(1)),
-        for (var i = consumed; i < imageBytes.length; i++)
-          (bytes: imageBytes[i], path: null),
-      ];
-      // Strip the agent-facing references from the visible text — the
-      // attachment row carries the content, the paths are for the agent.
-      var visible = _stripVoiceLiveControl(
-        text.replaceAll(_attachedFilePattern, ''),
-      );
-      if (audioAttachments.isNotEmpty && visible == '[voice message]') {
-        visible = '';
-      }
-      return FahChatMessage(
-        role: isFaSystemNoticeContent(visible) ? 'systemNotice' : 'user',
-        content: visible,
-        attachments: attachments,
-        audioAttachments: audioAttachments,
-      );
+      return _userBlocksMessage(content as List<ContentBlock>);
     case AssistantMessage(:final content):
       return FahChatMessage(
         role: 'assistant',
@@ -136,6 +77,60 @@ FahChatMessage toChatMessage(Message message) {
     default:
       return FahChatMessage(role: 'system', content: message.toString());
   }
+}
+
+FahChatMessage _userBlocksMessage(List<ContentBlock> blocks) {
+  final imageBytes = [
+    for (final block in blocks.whereType<ImageContent>())
+      base64Decode(block.data),
+  ];
+  final audioAttachments = _audioAttachments(blocks);
+  final text = blocks
+      .whereType<TextContent>()
+      .map((b) => b.text)
+      .join('\n');
+  var consumed = 0;
+  final attachments = <FaChatAttachment>[
+    for (final match in _attachedFilePattern.allMatches(text))
+      if (isInlineImageMimeType(mimeTypeForUploadName(match.group(1)!)))
+        (
+          bytes: consumed < imageBytes.length ? imageBytes[consumed++] : null,
+          path: match.group(1),
+        )
+      else
+        (bytes: null, path: match.group(1)),
+    for (var i = consumed; i < imageBytes.length; i++)
+      (bytes: imageBytes[i], path: null),
+  ];
+  var visible = _stripVoiceLiveControl(
+    text.replaceAll(_attachedFilePattern, ''),
+  );
+  if (audioAttachments.isNotEmpty && visible == '[voice message]') {
+    visible = '';
+  }
+  return FahChatMessage(
+    role: isFaSystemNoticeContent(visible) ? 'systemNotice' : 'user',
+    content: visible,
+    attachments: attachments,
+    audioAttachments: audioAttachments,
+  );
+}
+
+List<FaChatAudioAttachment> _audioAttachments(List<ContentBlock> blocks) {
+  final out = <FaChatAudioAttachment>[];
+  for (final block in blocks.whereType<AudioContent>()) {
+    try {
+      out.add(
+        FaChatAudioAttachment(
+          bytes: base64Decode(block.data),
+          mimeType: block.mimeType,
+        ),
+      );
+    } on FormatException {
+      // A corrupted record degrades to its caption, never a crash.
+    }
+  }
+  return out;
 }
 
 /// Resolves every auth-expired card in the live transcript (issue #623).

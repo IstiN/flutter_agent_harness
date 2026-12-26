@@ -1,3 +1,4 @@
-export 'microphone_recorder_types.dart';
-export 'microphone_recorder_stub.dart'
-    if (dart.library.html) 'microphone_recorder_web.dart';
+/// App shim: implementation lives in package:fa_voice_app.
+library;
+
+export 'package:fa_voice_app/web_media/microphone_recorder.dart';

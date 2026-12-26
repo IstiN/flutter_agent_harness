@@ -48,6 +48,10 @@ dependencies:
   fa_voice:
     path: ../packages/fa_voice
 
+  # Flutter host adapter for the voice2voice live stack (package:fa_voice_app).
+  fa_voice_app:
+    path: ../packages/fa_voice_app
+
   # Streaming PCM player for the live voice path (fah/stream_audio channel).
   fa_stream_audio:
     path: ../packages/fa_stream_audio

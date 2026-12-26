@@ -57,7 +57,7 @@ Full subsystem reference: `docs/agents/sdk-subsystems.md` (SDK) +
 - `lib/src/compaction/` — branch summarization + AutoCompactor → policy: `docs/compaction.md`.
 - `lib/src/lsp/`, `lib/src/mcp/` — `lsp` + MCP protocol tooling (lazy servers, pure-Dart transports).
 - `lib/src/model_roles/` — roles/fallbacks/keyring/watchdogs + provider catalog; `lib/src/ttsr/` — streaming-interrupt rules.
-- `lib/src/skills/`, `lib/src/prompts/` — skills discovery; AGENTS/CLAUDE/GOAL/DESIGN auto-merge into the system prompt.
+- `lib/src/skills/`, `lib/src/prompts/` — skills discovery; AGENTS/CLAUDE/GOAL/DESIGN/VOICE auto-merge into the system prompt (VOICE.md is the voice agent's persistent instruction file).
 - `lib/src/task/`, `lib/src/messaging/`, `lib/src/session/attach/` — subagents, inbox fabric, attached sessions → `docs/subagents/README.md`.
 - `lib/src/memory/` — long-term memory (hosted `flutter_agent_memory` package) → pitfalls: `docs/memory-churn.md`.
 - `lib/src/a2a/` — Agent2Agent client/server/manager (`fa serve --a2a`).
@@ -67,7 +67,7 @@ Full subsystem reference: `docs/agents/sdk-subsystems.md` (SDK) +
 
 **packages/ + app shells:**
 
-- `packages/fa_ui/` — reusable widgets (incl. trajectory) → `docs/agents/fa-ui.md`; `dap_hub`, `fa_llm`, `fa_llm_mock` → `docs/dap.md`.
+- `packages/fa_ui/` — reusable widgets (incl. trajectory) → `docs/agents/fa-ui.md`; `dap_hub`, `fa_llm`, `fa_llm_mock` → `docs/dap.md`; `fa_voice_app/` — Flutter voice live host adapter.
 - `flutter_app/` — the Flutter app (desktop/mobile/web) → `docs/agents/flutter-app.md`; services one-liner: `docs/agents/services.md`; JS apps: `docs/agents/js-apps.md`; HomeKit/Calendar/CodeMie: `docs/agents/system-integrations.md`.
 - `browser_ext/` + `lib/src/browser/` + `bin/serve_bridge.dart` — browser extension + WebSocket bridge → `docs/browser-extension.md`.
 - `office_addin/` + FA_HOST=office app host — Office add-in → `docs/outlook-addin.md`.

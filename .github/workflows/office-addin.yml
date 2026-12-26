@@ -16,23 +16,65 @@ name: Office add-in
 
 on:
   workflow_dispatch:
+    inputs:
+      # gh-2830 AC8 head-SHA freshness (second tier — the acceptance suite
+      # publishes nothing; the assert keeps the daily addin leg honest
+      # about which sha it validated). Empty = no assert.
+      sha:
+        description: 'Judged head SHA (freshness assert; empty = skip)'
+        required: false
+        default: ''
+        type: string
 
-# Cancel superseded runs of the same ref (issue #177) — but a
-# workflow_dispatch run (the daily-publish addin leg) gets its OWN group:
-# a push landing mid-daily used to cancel the leg's run, failing the leg
-# as "higher priority waiting request exists" and self-filing a false
-# release issue (issue #423).
+# gh-2830 AC5: single-flight per SHA — run_id in the key made every
+# dispatch its own group (R4: two acceptance runs of the same sha ran in
+# parallel). cancel-in-progress is FALSE (gh-1903/issue #423: a run is
+# never cancelled — a duplicate queues; the suite is idempotent).
 concurrency:
-  group: Office add-in-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
-  cancel-in-progress: true
+  group: Office add-in-${{ github.sha }}
+  cancel-in-progress: false
 
 # SEC-08 (#796): explicit minimal permissions (artifact uploads only).
 permissions:
   contents: read
 
 jobs:
+  # gh-2830 AC8: green-neutral freshness assert (a newer head is the next
+  # tick's job — never a stale-sha acceptance run).
+  freshness:
+    name: Head-SHA freshness (gh-2830 AC8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      fresh: ${{ steps.assert.outputs.fresh }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - id: assert
+        env:
+          SHA_INPUT: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SHA_INPUT" ]; then
+            echo "no judged sha passed — skipping the freshness assert"
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          actual="$(git rev-parse HEAD)"
+          if [ "$SHA_INPUT" != "$actual" ]; then
+            echo "::notice::skipped — head moved (judged ${SHA_INPUT:0:12}, checked out ${actual:0:12}); a newer head is the next tick's job (gh-2830 AC8)"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
+
   office-addin-suite:
     name: Office add-in suite
+    needs: freshness
+    if: needs.freshness.outputs.fresh != 'false'
     runs-on: ubuntu-latest
     # Ceiling for the daily addin watcher's budget arithmetic (#351):
     # dart + chrome-platform tests + add-in build + Playwright

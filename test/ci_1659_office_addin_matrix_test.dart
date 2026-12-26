@@ -90,20 +90,20 @@ void main() {
       );
     });
 
-    test('the #423 dispatch-group concurrency block stays intact', () {
+    test('the concurrency block is single-flight per SHA, never canceling '
+        '(gh-2830 AC5; #423 intent preserved)', () {
+      // gh-2830 AC5: run_id keyed every dispatch into its own group
+      // (R4: duplicate acceptance runs ran in parallel). The key is now
+      // the SHA. The #423 failure mode (a push landing mid-daily
+      // CANCELS the leg) is structurally gone: cancel-in-progress is
+      // false, so nothing ever cancels a queued or running suite — a
+      // duplicate queues behind the holder instead.
       final concurrency = loadYaml(addinBody)['concurrency'] as YamlMap;
       final group = concurrency['group'].toString();
-      expect(
-        group,
-        contains("github.event_name == 'workflow_dispatch'"),
-        reason:
-            'issue #423: a workflow_dispatch run (the daily-publish addin '
-            'leg) gets its OWN concurrency group so a push landing '
-            'mid-daily cannot cancel it — the special-case must survive '
-            'the trigger retirement',
-      );
-      expect(group, contains('dispatch-{0}'));
-      expect(concurrency['cancel-in-progress'], isTrue);
+      expect(group, contains('github.sha'), reason: 'AC5: per-SHA single flight');
+      expect(group, isNot(contains('github.run_id')), reason: 'REG-13');
+      expect(concurrency['cancel-in-progress'], isFalse,
+          reason: '#423/gh-1903: never cancel');
     });
 
     test('the daily leg still has a real job to dispatch and watch', () {
