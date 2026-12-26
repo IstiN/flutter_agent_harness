@@ -255,8 +255,9 @@ void main() {
       // recovery recipe (n_1036_5eff) + 1 gh-2786 ci-red recovery
       // recipe (n_1037_88f8) + 1 gh-2835 ci-red recovery recipe
       // (n_1038_53f3) = 800; the 2026-12-26 store-maintenance wave then
-      // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live).
-      expect(notes.length, 707, reason: '707 unique live ids');
+      // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live) + 1
+      // gh-2838 ci-red recovery recipe (n_1039_fffc) = 708 live.
+      expect(notes.length, 708, reason: '708 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
