@@ -621,6 +621,9 @@ final class DriveSyncWiring extends ChangeNotifier
             entry,
           );
           stats.record(outcome, entry.path);
+          if (stats.visited % 16 == 0) {
+            await Future<void>.delayed(Duration.zero);
+          }
         }
       }
     }
@@ -745,7 +748,7 @@ final class DriveSyncWiring extends ChangeNotifier
   Future<void> _pollOnce(DriveSyncController controller) async {
     final watch = Stopwatch()..start();
     try {
-      await controller.synchronize();
+      await controller.synchronizeBackground();
       _logPull('periodic', controller, watch);
     } on Object catch (error) {
       _log('periodic drive pull failed: $error', level: 90);
@@ -794,7 +797,7 @@ final class DriveSyncWiring extends ChangeNotifier
     try {
       final scope = _scopeFor(identity);
       await _engine?.refencePending(scope, identity);
-      await _engine?.flush(scope, identity);
+      await _engine?.flush(scope, identity, respectRetryAt: true);
       await controller.refresh();
       _log(
         'drive flush done: state=${controller.overallState} '

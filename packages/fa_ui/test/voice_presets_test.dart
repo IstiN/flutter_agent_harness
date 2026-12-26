@@ -318,7 +318,7 @@ void main() {
       expect(presets.map((preset) => preset.id), ['auto', 'maya', 'adam']);
     });
 
-    test('returns empty on non-AIIN model or HTTP failure', () async {
+    test('falls back to BlueV3 voices on AIIN HTTP failure', () async {
       final client = MockClient((_) async => http.Response('nope', 500));
       expect(
         await faFetchAiinVoicePresets(
@@ -326,8 +326,39 @@ void main() {
           modelId: 'ain/ain_tts',
           client: client,
         ),
-        isEmpty,
+        hasLength(kAiinTtsVoiceIds.length),
       );
+      final missingV1 = MockClient((request) async {
+        if (request.url.path == '/v1/audio/speech/models') {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'aiin/aiin_tts',
+                  'output_modalities': [
+                    {
+                      'supported_parameters': {
+                        'voice': {
+                          'type': 'enum',
+                          'values': ['auto', 'maya'],
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('missing', 404);
+      });
+      final recovered = await faFetchAiinVoicePresets(
+        baseUrl: 'https://api.aiin.by',
+        modelId: 'aiin/aiin_tts',
+        client: missingV1,
+      );
+      expect(recovered.map((preset) => preset.id), ['auto', 'maya']);
       expect(
         await faFetchAiinVoicePresets(
           baseUrl: 'https://api.openai.com/v1',

@@ -1153,6 +1153,34 @@ void main() {
     },
   );
 
+  test('lost append response does not loop or duplicate the suffix', () async {
+    final remote = FakeRemoteDriveProvider();
+    var ids = 0;
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: MemoryExecutionEnv(),
+      operationId: () => 'op-append-lost-${++ids}',
+    );
+    final session = DrivePath.parse('/drive/sessions/lost.jsonl');
+    await engine.enqueueUpload(scope, identity, session, _bytes('base\n'));
+    await engine.flush(scope, identity);
+    remote.loseNextAppendResponse = true;
+    await engine.enqueueUpload(
+      scope,
+      identity,
+      session,
+      _bytes('base\nextra\n'),
+    );
+    final snapshot = await engine.flush(scope, identity);
+    // The append committed once; the retry saw the committed content by size
+    // and must neither append again nor fall back to a duplicate full upload.
+    expect(remote.appendCalls, 1);
+    expect(remote.textAt(scope, session), 'base\nextra\n');
+    expect(snapshot.pending, isEmpty);
+    expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
+  });
+
   test('failed append falls back to full upload instead of looping', () async {
     final remote = FakeRemoteDriveProvider();
     var ids = 0;
@@ -1181,6 +1209,74 @@ void main() {
     expect(remote.textAt(scope, session), 'base\nextra\n');
     expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
   });
+
+  test('cryptoSha256Async matches cryptoSha256 across multiple chunks', () async {
+    final big = Uint8List.fromList(List<int>.generate(600 * 1024, (i) => i & 0xff));
+    expect(await cryptoSha256Async(big), cryptoSha256(big));
+  });
+
+  test(
+    'quotaExceeded and 409 upload_in_progress back off without whole-file fallback or starving other files',
+    () async {
+      var currentTime = DateTime.utc(2026, 12, 26, 16, 0);
+      final remote = FakeRemoteDriveProvider();
+      var ids = 0;
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: MemoryDriveSyncStore(),
+        env: MemoryExecutionEnv(),
+        now: () => currentTime,
+        operationId: () => 'op-backoff-${++ids}',
+      );
+      final session = DrivePath.parse('/drive/sessions/big.jsonl');
+      final note = DrivePath.parse('/drive/notes/other.txt');
+      await engine.enqueueUpload(scope, identity, session, _bytes('base\n'));
+      await engine.flush(scope, identity);
+
+      // 409 upload_in_progress on append must not fall back to full upload.
+      remote.appendError = const DriveProviderException(
+        DriveErrorKind.transient,
+        'upload_in_progress',
+        statusCode: 409,
+      );
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        session,
+        _bytes('base\nextra\n'),
+      );
+      await engine.enqueueUpload(scope, identity, note, _bytes('hello'));
+
+      final afterFirst = await engine.flush(
+        scope,
+        identity,
+        respectRetryAt: true,
+      );
+      expect(remote.appendCalls, 1);
+      // uploadCalls: 1 for session base + 1 for note (NO whole-file fallback for session!)
+      expect(remote.uploadCalls, 2);
+      expect(remote.textAt(scope, note), 'hello');
+      expect(afterFirst.files[note.absolute]!.status, DriveSyncStatus.synced);
+      expect(afterFirst.files[session.absolute]!.retryAt, isNotNull);
+
+      // Immediate background flush while retryAt is in the future is a no-op.
+      await engine.flush(scope, identity, respectRetryAt: true);
+      expect(remote.appendCalls, 1);
+      expect(remote.uploadCalls, 2);
+
+      // After retryAt passes and server clears, background flush recovers.
+      remote.appendError = null;
+      currentTime = currentTime.add(const Duration(minutes: 1));
+      final recovered = await engine.flush(
+        scope,
+        identity,
+        respectRetryAt: true,
+      );
+      expect(recovered.pending, isEmpty);
+      expect(recovered.files[session.absolute]!.status, DriveSyncStatus.synced);
+      expect(remote.textAt(scope, session), 'base\nextra\n');
+    },
+  );
 }
 
 DriveSyncEngine _engine(
@@ -1369,6 +1465,9 @@ final class FakeRemoteDriveProvider
   DriveProviderException? forcedError;
   bool failConflictBackups = false;
   DriveProviderException? appendError;
+  /// Commits the suffix but drops the response: the retry meets the stale
+  /// base_revision (preconditionFailed) after the content is already there.
+  bool loseNextAppendResponse = false;
 
   Map<String, _RemoteRecord> _files(DriveMountScope scope) =>
       accounts.putIfAbsent(scope.mountKey, () => {});
@@ -1466,6 +1565,15 @@ final class FakeRemoteDriveProvider
     final merged = Uint8List.fromList([...current!.bytes, ...request.bytes]);
     seed(request.scope, request.path, merged);
     appendOrder.add(utf8.decode(request.bytes));
+    if (loseNextAppendResponse) {
+      loseNextAppendResponse = false;
+      return const DriveResult.failure(
+        DriveProviderException(
+          DriveErrorKind.preconditionFailed,
+          'response lost after commit',
+        ),
+      );
+    }
     return DriveResult.ok(itemAt(request.scope, request.path));
   }
 

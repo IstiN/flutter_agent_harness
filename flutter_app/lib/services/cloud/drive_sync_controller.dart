@@ -195,6 +195,7 @@ final class DriveSyncController extends ChangeNotifier {
   Timer? _pullTimer;
   Future<void>? _drainInFlight;
   var _drainRequested = false;
+  var _disposed = false;
   var _retryAttempt = 0;
   String? _retryOperationId;
   final math.Random _random = math.Random();
@@ -295,7 +296,8 @@ final class DriveSyncController extends ChangeNotifier {
     await _pullQuiet();
   }
 
-  Future<void> _pullQuiet() => _drainSingleFlight(rethrowUnknown: false);
+  Future<void> _pullQuiet() =>
+      _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true);
 
   /// Pull trigger: window focus.
   Future<void> notifyFocus() {
@@ -314,7 +316,9 @@ final class DriveSyncController extends ChangeNotifier {
       _flushTimer = null;
       // Timer arm: swallow-and-record — the store failing here (web
       // IndexedDB quota) must not reject an unobserved future.
-      unawaited(_drainSingleFlight(rethrowUnknown: false));
+      unawaited(
+        _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true),
+      );
     });
   }
 
@@ -324,7 +328,7 @@ final class DriveSyncController extends ChangeNotifier {
     _retryTimer?.cancel();
     _retryTimer = null;
     final snapshot = _snapshot;
-    if (_drainInFlight != null || signedOut || snapshot == null) return;
+    if (_disposed || _drainInFlight != null || signedOut || snapshot == null) return;
     // Typed transient/rate-limit errors retry; programming/store failures stay
     // visible for diagnosis instead of spinning the same crashing operation.
     if (!_retryErrorRetryable) return;
@@ -340,7 +344,9 @@ final class DriveSyncController extends ChangeNotifier {
     final delay = _flushRetryDelay(state!);
     _retryTimer = Timer(delay, () {
       _retryTimer = null;
-      unawaited(_drainSingleFlight(rethrowUnknown: false));
+      unawaited(
+        _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true),
+      );
     });
     notifyListeners();
   }
@@ -389,6 +395,7 @@ final class DriveSyncController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _flushTimer?.cancel();
     _retryTimer?.cancel();
     _stopPullTimer();
@@ -722,20 +729,30 @@ final class DriveSyncController extends ChangeNotifier {
       lastError = error;
       if (rethrowUnknown) rethrow;
     } finally {
-      if (changed) {
-        notifyListeners();
-        debugPrint('[fah][drive] controller.$label: notifyListeners()');
+      if (!_disposed) {
+        if (changed) {
+          notifyListeners();
+          debugPrint('[fah][drive] controller.$label: notifyListeners()');
+        }
+        _scheduleFlushRetry();
       }
-      _scheduleFlushRetry();
     }
   }
 
   Future<void> synchronize() => _drainSingleFlight();
 
+  /// Background periodic sync: honors per-file retryAt backoff so quota or
+  /// transient 409 failures do not hammer the backend or freeze the UI.
+  Future<void> synchronizeBackground() =>
+      _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true);
+
   /// One scheduled pending path: FIFO flush (including central auto-resolution)
   /// followed by pull. Calls coalesce instead of building an unbounded chain
   /// behind the engine's serialization tail.
-  Future<void> _drainSingleFlight({bool rethrowUnknown = true}) {
+  Future<void> _drainSingleFlight({
+    bool rethrowUnknown = true,
+    bool respectRetryAt = false,
+  }) {
     if (signedOut) return Future<void>.value();
     final running = _drainInFlight;
     if (running != null) {
@@ -747,7 +764,11 @@ final class DriveSyncController extends ChangeNotifier {
       do {
         _drainRequested = false;
         await _guarded(
-          () => engine.flush(scope, _identity!),
+          () => engine.flush(
+            scope,
+            _identity!,
+            respectRetryAt: respectRetryAt,
+          ),
           rethrowUnknown: rethrowUnknown,
           label: 'synchronize.flush',
         );

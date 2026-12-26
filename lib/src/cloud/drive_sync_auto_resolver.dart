@@ -67,6 +67,32 @@ extension on DriveSyncEngine {
         resolved: true,
       );
     }
+    // An append-derived head is materialized from the local sandbox file,
+    // whose hash cannot equal the full remote content hash; only a
+    // provider whose get() echoes the posted sha passes the check above.
+    // Size identity is the only remaining proof that the remote revision
+    // already holds exactly this local content (a lost append response).
+    final suffix = snapshot.pending.first.appendOffset != null;
+    if (!operation.delete &&
+        suffix &&
+        item.size == (operation.appendOffset ?? 0) + operation.bytes.length) {
+      final localSha = cryptoSha256(operation.bytes);
+      return (
+        snapshot: await _autoCompleteWithoutRevision(
+          snapshot,
+          operation,
+          RemoteDriveItem(
+            path: item.path,
+            revision: item.revision,
+            sha256: localSha,
+            size: item.size,
+            modifiedAt: item.modifiedAt,
+          ),
+          resolution: 'identical content already on Drive',
+        ),
+        resolved: true,
+      );
+    }
     if (item.revision == operation.baseRevision) {
       return _retryUnchangedRemoteBase(snapshot, operation, current);
     }

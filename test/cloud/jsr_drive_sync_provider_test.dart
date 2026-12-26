@@ -376,6 +376,49 @@ void main() {
     },
   );
 
+  test('UT-APPEND-OP-1: append forwards the operation idempotency key', () async {
+    final calls = <Map<String, Object?>>[];
+    final provider = JsrDriveSyncProvider(
+      registration: JsrDriveProviderRegistration(
+        extensionId: 'ain-drive',
+        providerId: 'ain-drive',
+        capabilities: const DriveProviderCapabilities(
+          supportsChanges: true,
+          supportsVersions: true,
+        ),
+        methods: const {
+          'list',
+          'changes',
+          'meta',
+          'download',
+          'append',
+        },
+        invoke: (method, args) async {
+          if (method == 'list') {
+            return {
+              'items': [itemJson()],
+              'hasMore': false,
+            };
+          }
+          calls.add((args as Map).cast<String, Object?>());
+          return itemJson(revision: 'r2');
+        },
+      ),
+    );
+    final result = await provider.append(
+      DriveAppendRequest(
+        scope: scopeValue,
+        path: DrivePath.parse('/drive/sessions/a/report.md'),
+        bytes: utf8.encode('tail'),
+        baseRevision: 7,
+        operationId: 'op-append-1',
+      ),
+    );
+    expect(result.isOk, isTrue);
+    expect(calls.single['operationId'], 'op-append-1');
+    expect(calls.single['baseRevision'], 7);
+  });
+
   test('UT-ERR-1: extension errors map onto typed drive failures', () async {
     final provider = JsrDriveSyncProvider(
       registration: fakeReg((method, args) async {

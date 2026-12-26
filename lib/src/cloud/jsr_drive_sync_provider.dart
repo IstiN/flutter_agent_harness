@@ -210,6 +210,7 @@ final class JsrDriveSyncProvider
         id,
         baseRevision: request.baseRevision,
         base64: base64Encode(request.bytes),
+        operationId: request.operationId,
       );
       _cache(_absoluteOf(extensionPath), meta.id);
       return DriveResult.ok(_itemFromMeta(meta));

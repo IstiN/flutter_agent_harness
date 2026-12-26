@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-
 import 'aiin_voice_stream.dart';
 import 'asr_service.dart';
 import 'voice_chat_subagent.dart';
@@ -17,8 +16,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-export 'voice_live_support.dart'
-    show VoiceToolActivity, VoiceTranscriptEntry;
+export 'voice_live_support.dart' show VoiceToolActivity, VoiceTranscriptEntry;
 
 /// Process-wide microphone ownership: only one [VoiceLiveService] may drive
 /// the native recorder at a time. Waiters are resumed when the owner
@@ -237,6 +235,7 @@ class VoiceLiveService extends ChangeNotifier {
   String? _pendingAudioFilename;
   var _audioFallbackAttempted = false;
   AiinRealtimeStSession? _liveStt;
+  final BytesBuilder _livePcmCapture = BytesBuilder(copy: false);
   AsrLivePcmTap? _livePcmTap;
   var _turnGeneration = 0;
   var _micSuspended = false;
@@ -844,6 +843,41 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  /// Keeps the PCM16 16 kHz frames already streamed to live STT so an empty
+  /// web take (MediaRecorder stores webm, which batch STT cannot decode)
+  /// can be retried as WAV.
+  void _rememberLivePcm(Uint8List pcm) {
+    if (pcm.isEmpty) return;
+    const maxBytes = 16000 * 2 * 90;
+    if (_livePcmCapture.length >= maxBytes) return;
+    _livePcmCapture.add(pcm);
+  }
+
+  bool _livePcmHasSpeech(Uint8List pcm) {
+    if (pcm.length < 3200) return false;
+    return pcm16Rms(pcm) >= 0.008;
+  }
+
+  Future<String?> _retryLivePcmTranscript(VoiceLiveSession session) async {
+    final pcm = _livePcmCapture.takeBytes();
+    if (!_livePcmHasSpeech(pcm)) return null;
+    final wav = encodeWavPcm16(pcm);
+    try {
+      final text = await session.stt.transcribe(
+        wav,
+        language: session.config.language,
+        filename: 'utterance.wav',
+      );
+      debugPrint(
+        '[voice] live PCM retry bytes=${pcm.length} chars=${text.length}',
+      );
+      return text;
+    } on Object catch (error) {
+      debugPrint('[voice] live PCM retry failed ($error)');
+      return null;
+    }
+  }
+
   void _logMicPcm(Uint8List pcm) {
     final rms = pcm16Rms(pcm);
     if (rms > _micRmsPeak) _micRmsPeak = rms;
@@ -1017,8 +1051,10 @@ class VoiceLiveService extends ChangeNotifier {
         await realtime.cancel();
         return;
       }
+      _livePcmCapture.clear();
       final tap = await (asr as AsrLivePcmSource).startLivePcm((pcm) {
         realtime.addPcm(pcm);
+        _rememberLivePcm(pcm);
         _logMicPcm(pcm);
         _onVadPcm(pcm);
       });
@@ -1237,7 +1273,12 @@ class VoiceLiveService extends ChangeNotifier {
       } finally {
         _micLease.release(this);
       }
-      final rawBytes = await _asr.readRecording(recording.path);
+      var rawBytes = await _asr.readRecording(recording.path);
+      final capturedPcm = _livePcmCapture.toBytes();
+      if (recording.path.toLowerCase().endsWith('.webm') &&
+          capturedPcm.length >= 3200) {
+        rawBytes = encodeWavPcm16(Uint8List.fromList(capturedPcm));
+      }
       final archivedAudio = _archiveUserRecording(rawBytes);
       _pendingArchiveAudio = archivedAudio;
       final bytes = trimWavSilence(rawBytes);
@@ -1322,6 +1363,12 @@ class VoiceLiveService extends ChangeNotifier {
               !hadInterruption) {
             if (_looksLikeSelfEcho(text)) {
               text = '';
+            }
+          }
+          if (text.trim().isEmpty) {
+            final retried = await _retryLivePcmTranscript(session);
+            if (retried != null && retried.trim().isNotEmpty) {
+              text = sanitizeVoiceTranscript(retried);
             }
           }
           if (text.trim().isEmpty) {

@@ -198,10 +198,56 @@ List<String> _voicesOfSpeechModel(Map<Object?, Object?> item) {
   return const [];
 }
 
+/// BlueV3 speakers published by AIIN `GET /v1/audio/speech/models`.
+/// Used only when the catalog request fails or the base URL omitted `/v1`,
+/// so voice settings still list the speakers.
+const List<String> kAiinTtsVoiceIds = [
+  'auto',
+  'maya',
+  'noa',
+  'lily',
+  'tamar',
+  'shira',
+  'yael',
+  'emma',
+  'sara',
+  'adam',
+  'daniel',
+  'david',
+  'jonathan',
+  'ethan',
+  'michael',
+  'ariel',
+];
+
+List<FaVoicePreset> faAiinFallbackVoicePresets() => [
+  for (final voice in kAiinTtsVoiceIds)
+    FaVoicePreset(
+      id: voice,
+      label: voice.isEmpty
+          ? voice
+          : '${voice[0].toUpperCase()}${voice.substring(1)}',
+    ),
+];
+
+/// Catalog URLs to try for [baseUrl]. A host stored without `/v1`
+/// (`https://api.aiin.by`) 404s on `/audio/speech/models`; the API serves
+/// the catalog at `/v1/audio/speech/models`.
+List<Uri> aiinSpeechModelsUris(String baseUrl) {
+  final base = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  if (base.isEmpty) return const [];
+  final uris = <Uri>[Uri.parse('$base/audio/speech/models')];
+  final path = Uri.tryParse(base)?.path ?? '';
+  if (!path.split('/').contains('v1')) {
+    uris.add(Uri.parse('$base/v1/audio/speech/models'));
+  }
+  return uris;
+}
+
 /// Fetches the AIIN speech-model catalog (`GET {base}/audio/speech/models`)
-/// and parses [modelId]'s voice enum. Returns an empty list when the host is
-/// not an AIIN speech model, the request fails, or the catalog has no voice
-/// values — callers keep their free-text/fallback voice entry.
+/// and parses [modelId]'s voice enum. When the host is an AIIN speech model
+/// but the catalog cannot be read, returns the built-in BlueV3 speaker list
+/// so settings still show the voices.
 Future<List<FaVoicePreset>> faFetchAiinVoicePresets({
   required String? baseUrl,
   required String modelId,
@@ -210,22 +256,26 @@ Future<List<FaVoicePreset>> faFetchAiinVoicePresets({
 }) async {
   final base = (baseUrl ?? '').trim();
   final model = modelId.trim();
-  if (base.isEmpty || !isAiinSpeechModelId(model)) return const [];
+  if (!isAiinSpeechModelId(model)) return const [];
+  if (base.isEmpty) return faAiinFallbackVoicePresets();
   final httpClient = client ?? http.Client();
   try {
-    final uri = Uri.parse(
-      '${base.replaceAll(RegExp(r'/+$'), '')}/audio/speech/models',
-    );
-    final response = await httpClient
-        .get(uri, headers: {'accept': 'application/json'})
-        .timeout(timeout);
-    if (response.statusCode != 200) return const [];
-    return faVoicePresetsFromSpeechModelsJson(
-      jsonDecode(response.body),
-      modelId: model,
-    );
-  } on Object {
-    return const [];
+    for (final uri in aiinSpeechModelsUris(base)) {
+      try {
+        final response = await httpClient
+            .get(uri, headers: {'accept': 'application/json'})
+            .timeout(timeout);
+        if (response.statusCode != 200) continue;
+        final presets = faVoicePresetsFromSpeechModelsJson(
+          jsonDecode(response.body),
+          modelId: model,
+        );
+        if (presets.isNotEmpty) return presets;
+      } on Object {
+        // Try the next catalog URL, then the built-in speaker list.
+      }
+    }
+    return faAiinFallbackVoicePresets();
   } finally {
     if (client == null) httpClient.close();
   }

@@ -129,6 +129,7 @@ class VoiceChatSection extends StatelessWidget {
             animation: media,
             builder: (_, _) => _VoiceTuningPanel(
               store: media,
+              mainBaseUrl: mainBaseUrl,
               presetsFetcher: voicePresetsFetcher,
             ),
           ),
@@ -141,9 +142,14 @@ class VoiceChatSection extends StatelessWidget {
 /// two-column voice-card grid with preview play, and the language hint.
 /// Values persist on the `audioTts` slot override.
 class _VoiceTuningPanel extends StatefulWidget {
-  const _VoiceTuningPanel({required this.store, this.presetsFetcher});
+  const _VoiceTuningPanel({
+    required this.store,
+    this.mainBaseUrl = '',
+    this.presetsFetcher,
+  });
 
   final MediaModelsStore store;
+  final String mainBaseUrl;
   final VoicePresetsFetcher? presetsFetcher;
 
   @override
@@ -170,32 +176,52 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
     _scheduleRemotePresets();
   }
 
+  String _ttsBaseUrl(MediaSlotOverride? override) {
+    final base = override?.baseUrl.trim() ?? '';
+    if (base.isNotEmpty) return base;
+    return widget.mainBaseUrl.trim();
+  }
+
+  String _ttsModelId(MediaSlotOverride? override) {
+    final model = override?.modelId.trim() ?? '';
+    if (model.isNotEmpty && !(override?.useMainConnection ?? false)) {
+      return model;
+    }
+    final base = _ttsBaseUrl(override).toLowerCase();
+    if (base.contains('aiin.by') || base.contains('api.aiin')) {
+      return 'aiin/aiin_tts';
+    }
+    return model;
+  }
+
   void _scheduleRemotePresets() {
     final override = widget.store.overrideFor(MediaSlot.audioTts);
-    if (override == null) return;
-    if (faVoicePresetsFor(
-      baseUrl: override.baseUrl,
-      modelId: override.modelId,
-    ).isNotEmpty) {
+    if (override?.unsupported ?? false) return;
+    final baseUrl = _ttsBaseUrl(override);
+    final modelId = _ttsModelId(override);
+    if (faVoicePresetsFor(baseUrl: baseUrl, modelId: modelId).isNotEmpty) {
       return;
     }
-    if (!isAiinSpeechModelId(override.modelId)) return;
-    final key = '${override.baseUrl}|${override.modelId}';
+    if (!isAiinSpeechModelId(modelId)) return;
+    final key = '$baseUrl|$modelId';
     if (_remotePresetsKey == key) return;
     _remotePresetsKey = key;
     unawaited(_loadRemotePresets(override, key));
   }
 
   Future<void> _loadRemotePresets(
-    MediaSlotOverride override,
+    MediaSlotOverride? override,
     String key,
   ) async {
     final fetcher = widget.presetsFetcher;
     final presets = fetcher != null
-        ? await fetcher(baseUrl: override.baseUrl, modelId: override.modelId)
+        ? await fetcher(
+            baseUrl: _ttsBaseUrl(override),
+            modelId: _ttsModelId(override),
+          )
         : await faFetchAiinVoicePresets(
-            baseUrl: override.baseUrl,
-            modelId: override.modelId,
+            baseUrl: _ttsBaseUrl(override),
+            modelId: _ttsModelId(override),
           );
     if (!mounted || _remotePresetsKey != key) return;
     setState(() => _remotePresets = presets);
@@ -226,35 +252,47 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
     }
   }
 
-  Future<void> _save(MediaSlotOverride current, MediaSlotOverride next) =>
+  Future<void> _save(MediaSlotOverride? current, MediaSlotOverride next) =>
       widget.store.setOverride(MediaSlot.audioTts, next);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final override = widget.store.overrideFor(MediaSlot.audioTts);
-    if (override == null ||
-        override.useMainConnection ||
-        override.unsupported) {
+    if (override?.unsupported ?? false) {
       return const SizedBox.shrink();
     }
-    final localPresets = faVoicePresetsFor(
-      baseUrl: override.baseUrl,
-      modelId: override.modelId,
-    );
+    final baseUrl = _ttsBaseUrl(override);
+    final modelId = _ttsModelId(override);
+    if (override == null && !isAiinSpeechModelId(modelId)) {
+      return const SizedBox.shrink();
+    }
+    if ((override?.useMainConnection ?? false) &&
+        !isAiinSpeechModelId(modelId)) {
+      return const SizedBox.shrink();
+    }
+    final localPresets = faVoicePresetsFor(baseUrl: baseUrl, modelId: modelId);
     final presets = localPresets.isNotEmpty ? localPresets : _remotePresets;
     final cards = presets.isNotEmpty
         ? presets
         : <FaVoicePreset>[
             FaVoicePreset(
-              id: override.voice ?? 'default',
-              label: override.voice ?? 'Default',
+              id: override?.voice ?? 'default',
+              label: override?.voice ?? 'Default',
             ),
           ];
-    final selected = override.voice;
-    final speed = _draggingSpeed ?? override.voiceSpeed;
+    final slot =
+        override ??
+        MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: baseUrl,
+          modelId: modelId,
+          voice: 'auto',
+        );
+    final selected = slot.voice;
+    final speed = _draggingSpeed ?? override?.voiceSpeed ?? 1.0;
     final language =
-        (override.voiceLanguage == null || override.voiceLanguage!.isEmpty)
+        (override?.voiceLanguage == null || override!.voiceLanguage!.isEmpty)
         ? 'auto'
         : override.voiceLanguage!;
     return Padding(
@@ -282,10 +320,7 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
             onChangeEnd: (value) {
               setState(() => _draggingSpeed = null);
               unawaited(
-                _save(
-                  override,
-                  override.copyWithVoiceTuning(voiceSpeed: value),
-                ),
+                _save(slot, slot.copyWithVoiceTuning(voiceSpeed: value)),
               );
             },
           ),
@@ -306,8 +341,8 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
                         playing: _playing == preset.sampleUrl,
                         onSelect: () => unawaited(
                           _save(
-                            override,
-                            override.copyWithVoiceTuning(voice: preset.id),
+                            slot,
+                            slot.copyWithVoiceTuning(voice: preset.id),
                           ),
                         ),
                         onPreview: preset.sampleUrl == null
@@ -344,8 +379,8 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
                   if (value == null) return;
                   unawaited(
                     _save(
-                      override,
-                      override.copyWithVoiceTuning(
+                      slot,
+                      slot.copyWithVoiceTuning(
                         voiceLanguage: value == 'auto' ? '' : value,
                       ),
                     ),
