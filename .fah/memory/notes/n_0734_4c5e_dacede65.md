@@ -1,4 +1,5 @@
 ---
+rev: 258
 id: "n_0734_4c5e"
 type: "note"
 title: "isCookieAuthUrl CodeMie entries stream direct from the SW, bypassing the bridge relay, because the relay strips cookies and would 401."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.6
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "relay", "cookies", "gotcha"]
 ---
 

@@ -1,4 +1,5 @@
 ---
+rev: 439
 id: "n_0401"
 type: "note"
 title: "Proposed HomeKit device contract: device has opaque id, name, room, type (light/blind/thermostat/sensor/switch/lock), characteristics map, and reachable flag; widget-to-host events are {deviceId, characteristic, value}."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.75
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "homekit", "contract", "device"]
 ---
 

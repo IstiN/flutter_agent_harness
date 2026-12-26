@@ -117,8 +117,14 @@ void main() {
     faShots = Directory.systemTemp.createTempSync('fa_reg_shots_');
     // Same git-clean sandbox convention as the omp capture.
     cwdSandbox = Directory.systemTemp.createTempSync('fa_reg_cwd_');
+    // gh-2835: the boot home sits under a lengthening parent — the
+    // [bootFa] guard explains why (the pinned 13-row boot chrome counts a
+    // session-path line that must wrap at the grid width for EVERY
+    // timestamp width; a bare /tmp home straddles that boundary).
+    final parityRoot = Directory('${Directory.systemTemp.path}/fa_reg_parity')
+      ..createSync(recursive: true);
+    tempHome = parityRoot.createTempSync('home_');
     File('${cwdSandbox!.path}/note.md').writeAsStringSync(kRegNoteContent);
-    tempHome = Directory.systemTemp.createTempSync('fa_reg_home_');
     File('${tempHome!.path}/.fah/config.yaml')
       ..createSync(recursive: true)
       ..writeAsStringSync('''
@@ -147,6 +153,13 @@ tui:
     for (final dir in dirs) {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     }
+    // The parity parent is empty once both children are gone — best-effort
+    // rmdir; a concurrent run's children keep it (harmless temp leftover).
+    try {
+      Directory('${Directory.systemTemp.path}/fa_reg_parity').deleteSync();
+    } on FileSystemException {
+      // Not empty (concurrent run) — leave the parent in place.
+    }
   });
 
   Future<CliVisualHarness> bootFa(WidgetTester tester) async {
@@ -161,6 +174,40 @@ tui:
     ))!;
     harness.attach(tester);
     await harness.pumpTerminalView();
+    // gh-2835 guard: the pinned boot chrome (13 non-empty rows) counts the
+    // WRAP continuation of the banner's session-path line — that row is on
+    // the glass only while the line exceeds the terminal grid width. The
+    // on-disk session name embeds a `toIso8601String` timestamp whose
+    // width JITTERS (26/23/19 chars — Dart drops the fraction for whole
+    // milliseconds and whole seconds), so a home whose path straddles the
+    // width loses the wrap row on ~1/1000 boots (whole-ms birth) and the
+    // chrome count flips to 12: the v1.0.912 ci-red. The parity parent
+    // keeps the path beyond the width even for the SHORTEST timestamp
+    // form; this guard fails loudly instead of silently straddling the
+    // boundary again (e.g. if the grid ever renders wider on a new
+    // runner/font, the reason says exactly which knob to move).
+    final minSessionPathLen =
+        tempHome!.path.length + // sessionsRoot: <home>/.fah/sessions
+        '/.fah/sessions/'.length +
+        cwdSandbox!.path.length +
+        3 + // encoded cwd: --<bare>-- (bare = cwd minus its leading slash)
+        1 +
+        19 + // '_' + the shortest whole-second timestamp form
+        1 +
+        36 + // uuidv7 session id
+        6; // .jsonl
+    expect(
+      minSessionPathLen,
+      greaterThan(harness.terminal.viewWidth),
+      reason:
+          'gh-2835: the boot home no longer guarantees the wrapped '
+          'session-path row behind the pinned 13-row boot chrome — the '
+          'shortest timestamp form (whole-second, 19 chars) yields a '
+          '$minSessionPathLen-char line that fits the '
+          '${harness.terminal.viewWidth}-column grid, so the chrome count '
+          'jitters between 12 and 13 rows (v1.0.912 ci-red). Lengthen the '
+          'fa_reg_parity parent prefix.',
+    );
     await harness.waitForBoot();
     return harness;
   }

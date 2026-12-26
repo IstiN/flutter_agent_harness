@@ -1,4 +1,5 @@
 ---
+rev: 414
 id: "n_0501_c8ab"
 type: "note"
 title: "fa TUI approval gate is now a selector: 1/2/3 resolve approve-once/always/deny (layout-independent), arrows+Enter navigate, y/a/n/Esc/note still work, default highlight is Deny so a bare Enter denies."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.7
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "approval", "selector"]
 ---
 
