@@ -3935,4 +3935,11 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voicePanelUnmute => 'Включить микрофон';
+
+  @override
+  String get voiceChatAppName => 'Голосовой чат';
+
+  @override
+  String get voiceChatAppDescription =>
+      'Голосовые агенты для каждой основной сессии';
 }

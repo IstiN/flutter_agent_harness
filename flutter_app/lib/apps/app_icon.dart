@@ -347,37 +347,15 @@ abstract final class AppIconArtwork {
 
   static const _voiceChat =
       '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="vbg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop stop-color="#4A4EA6"/><stop offset="1" stop-color="#272B68"/></linearGradient>
-    <linearGradient id="vfig" x1="26" y1="15" x2="39" y2="34" gradientUnits="userSpaceOnUse"><stop stop-color="#E7A6D8"/><stop offset="1" stop-color="#EE8F86"/></linearGradient>
-    <linearGradient id="vside" x1="12" y1="18" x2="52" y2="46" gradientUnits="userSpaceOnUse"><stop stop-color="#86D8F7"/><stop offset="1" stop-color="#4A8EE8"/></linearGradient>
-  </defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#vbg)" stroke="#AAB2FF" stroke-opacity=".5"/>
-  <path d="M32 9c13 0 23 8 23 20 0 12-10 20-23 20-2.2 0-4.3-.2-6.3-.5L17 56l2.2-9.2C13 42.5 9 36.5 9 29 9 17 19 9 32 9Z" fill="#22265C" stroke="#F2F5FF" stroke-width="3" stroke-linejoin="round"/>
-  <g fill="url(#vside)">
-    <circle cx="20" cy="29" r="5"/>
-    <path d="M12 43c.7-4.3 3.7-6.6 8-6.6s7.3 2.3 8 6.6Z"/>
-    <circle cx="44" cy="29" r="5"/>
-    <path d="M36 43c.7-4.3 3.7-6.6 8-6.6s7.3 2.3 8 6.6Z"/>
+  <defs><linearGradient id="vcbg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse"><stop stop-color="#6C72E0"/><stop offset="1" stop-color="#3B3F9E"/></linearGradient></defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#vcbg)"/>
+  <g fill="#FFFFFF">
+    <rect x="12" y="27" width="4.5" height="10" rx="2.25" fill-opacity=".75"/>
+    <rect x="20" y="21" width="4.5" height="22" rx="2.25" fill-opacity=".9"/>
+    <rect x="28" y="14" width="4.5" height="36" rx="2.25"/>
+    <rect x="36" y="19" width="4.5" height="26" rx="2.25" fill-opacity=".9"/>
+    <rect x="44" y="25" width="4.5" height="14" rx="2.25" fill-opacity=".75"/>
   </g>
-  <g fill="none" stroke="#95E4FF" stroke-width="2.1" stroke-linecap="round">
-    <path d="M13.5 25.5a6.8 6.8 0 0 1 13 0"/><path d="M37.5 25.5a6.8 6.8 0 0 1 13 0"/>
-  </g>
-  <rect x="11.5" y="24.5" width="3" height="5.5" rx="1.5" fill="#95E4FF"/>
-  <rect x="49.5" y="24.5" width="3" height="5.5" rx="1.5" fill="#95E4FF"/>
-  <circle cx="32" cy="25" r="6.6" fill="url(#vfig)"/>
-  <path d="M24.2 21.2a8.8 8.8 0 0 1 15.6 0" fill="none" stroke="#F4B8DB" stroke-width="2.3" stroke-linecap="round"/>
-  <rect x="22.8" y="21" width="3" height="6.2" rx="1.5" fill="#F4B8DB"/>
-  <rect x="38.2" y="21" width="3" height="6.2" rx="1.5" fill="#F4B8DB"/>
-  <path d="M23.5 42c.8-5.7 4-9 8.5-9s7.7 3.3 8.5 9Z" fill="url(#vfig)"/>
-  <g fill="#EAF7FF">
-    <rect x="21" y="42" width="2.6" height="7" rx="1.3"/>
-    <rect x="25.4" y="39" width="2.6" height="13" rx="1.3"/>
-    <rect x="29.8" y="36" width="2.6" height="18" rx="1.3"/>
-    <rect x="34.2" y="39.8" width="2.6" height="12" rx="1.3"/>
-    <rect x="38.6" y="41.2" width="2.6" height="8.6" rx="1.3"/>
-  </g>
-  <path d="M17 41h29" stroke="#D9F0FF" stroke-width="2" stroke-linecap="round" stroke-opacity=".85"/>
 </svg>''';
 
   static const _voiceNotes =

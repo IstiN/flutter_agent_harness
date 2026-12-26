@@ -1844,5 +1844,7 @@
   "voicePanelMuteAll": "Выключить все микрофоны",
   "voicePanelUnmuteAll": "Включить все микрофоны",
   "voicePanelMute": "Выключить микрофон",
-  "voicePanelUnmute": "Включить микрофон"
+  "voicePanelUnmute": "Включить микрофон",
+  "voiceChatAppName": "Голосовой чат",
+  "voiceChatAppDescription": "Голосовые агенты для каждой основной сессии"
 }

@@ -3893,4 +3893,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voicePanelUnmute => 'Unmute';
+
+  @override
+  String get voiceChatAppName => 'Voice Chat';
+
+  @override
+  String get voiceChatAppDescription => 'Voice agents for every main session';
 }

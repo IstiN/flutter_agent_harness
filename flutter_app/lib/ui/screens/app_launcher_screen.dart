@@ -23,6 +23,7 @@ import 'package:fa/apps/app_icon.dart';
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/app_load_error.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/apps/catalog_auto_update.dart';
 import 'package:fa/apps/catalog_service.dart';
 import 'package:fa/apps/js_app_navigation.dart';
@@ -205,9 +206,13 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
 
   JsAppInfo get _voiceChatAppInfo => JsAppInfo(
     id: voiceChatPanelAppId,
-    name: 'Voice Chat',
-    description: 'Voice agents for every main session',
+    name: processL10n().voiceChatAppName,
+    description: processL10n().voiceChatAppDescription,
     icon: '🎙️',
+    nameText: LocalizedText.parse('Voice Chat', const {
+      'en': 'Voice Chat',
+      'ru': 'Голосовой чат',
+    }),
     declaredPermissions: AppPermissions.fromJson(const {}),
     bundled: true,
   );

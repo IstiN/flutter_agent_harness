@@ -2709,5 +2709,7 @@
   "voicePanelMuteAll": "Mute all",
   "voicePanelUnmuteAll": "Unmute all",
   "voicePanelMute": "Mute",
-  "voicePanelUnmute": "Unmute"
+  "voicePanelUnmute": "Unmute",
+  "voiceChatAppName": "Voice Chat",
+  "voiceChatAppDescription": "Voice agents for every main session"
 }

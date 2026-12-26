@@ -6,6 +6,8 @@ import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+
+import 'package:fa_ui/src/strings/fa_ui_strings.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show ModelsEndpointFetcher;
 
@@ -85,7 +87,7 @@ class VoiceChatSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
           child: Text(
-            'Voice chat', // l10n:ignore
+            FaUiStrings.of(context).voiceChatSectionTitle,
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w600,
             ),

@@ -6874,6 +6874,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unmute'**
   String get voicePanelUnmute;
+
+  /// No description provided for @voiceChatAppName.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice Chat'**
+  String get voiceChatAppName;
+
+  /// No description provided for @voiceChatAppDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice agents for every main session'**
+  String get voiceChatAppDescription;
 }
 
 class _AppLocalizationsDelegate
