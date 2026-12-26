@@ -26,6 +26,12 @@ class MicrophoneAudio {
   final String fileName;
 }
 
+/// Optional: a capture that can expose the live MediaStream for a PCM tap.
+abstract interface class MicrophoneCaptureStream {
+  /// Browser MediaStream, or null when the capture cannot be tapped.
+  Object? get captureStream;
+}
+
 /// One active capture. Both terminal operations release all MediaStream tracks.
 abstract interface class MicrophoneRecording {
   /// Terminal notification: null for an ordinary stop/cancel, or the recorder

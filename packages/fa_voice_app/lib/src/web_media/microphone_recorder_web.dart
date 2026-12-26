@@ -64,7 +64,8 @@ class BrowserMicrophoneRecorder implements MicrophoneRecorder {
   }
 }
 
-class BrowserMicrophoneRecording implements MicrophoneRecording {
+class BrowserMicrophoneRecording
+    implements MicrophoneRecording, MicrophoneCaptureStream {
   BrowserMicrophoneRecording(
     this._stream,
     this._recorder,
@@ -102,6 +103,9 @@ class BrowserMicrophoneRecording implements MicrophoneRecording {
   bool _tracksStopped = false;
 
   void start() => _recorder.start();
+
+  @override
+  Object? get captureStream => _stream;
 
   @override
   Future<MicrophoneException?> get done => _done.future;
