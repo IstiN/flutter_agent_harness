@@ -111,6 +111,9 @@ tool/fa-clip/fa-clip.dSYM/
 # whitelist per gh-1825 v3: the DAP channel store MAY be committed because
 # it holds ENCRYPTED (`dapkey1.`) keys only — never plaintext (AC14).
 .fah/*
+# gh-2833: the dmtools leg-runner session tool-output log is local-only
+# junk too — never commit it.
+.dmtools-session-output.log
 !.fah/config.yaml
 !.fah/rules.yaml
 !.fah/lsp.json
