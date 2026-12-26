@@ -1,4 +1,5 @@
 ---
+rev: 300
 id: "n_0690_fbdc"
 type: "note"
 title: "User delivery preference: finish with a green commit and a built browser extension so the user can test it manually, then stop."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.75
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "build", "extension"]
 ---
 

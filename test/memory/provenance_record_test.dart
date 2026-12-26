@@ -67,9 +67,12 @@ void main() {
       // (n_1033_5bfd) + 1 gh-2715 PR-rework addition (n_1034_350a) +
       // 1 gh-2753 rework addition (n_1035_ca4d) + 1 gh-2755 ci-red
       // recovery recipe (n_1036_5eff) + 1 gh-2786 ci-red recovery
-      // recipe (n_1037_88f8) — see PROVENANCE.md "Counts".
-      expect(_count(content, RegExp(r'(\d+) live notes')), 800);
-      expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
+      // recipe (n_1037_88f8) + 1 gh-2835 ci-red recovery recipe
+      // (n_1038_53f3) = 800; the 2026-12-26 store-maintenance wave then
+      // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live;
+      // 172 + 94 = 266 tombstones) — see PROVENANCE.md "Counts".
+      expect(_count(content, RegExp(r'(\d+) live notes')), 707);
+      expect(_count(content, RegExp(r'(\d+) tombstones')), 266);
     });
 
     test('record states the pushed-history vs local-only split', () {
@@ -80,13 +83,28 @@ void main() {
       );
       expect(pushed, isNotNull, reason: 'must state the pushed-history count');
       expect(localOnly, isNotNull, reason: 'must state the local-only count');
-      expect(pushed, 766, reason: 'pushed-traced restored keepers');
-      expect(localOnly, 24, reason: 'local-only restored keepers');
+      expect(
+        pushed,
+        690,
+        reason:
+            'pushed-traced restored keepers still kept (766 at the '
+            'revisit minus the 76 the 2026-12-26 maintenance wave '
+            'tombstoned)',
+      );
+      expect(
+        localOnly,
+        6,
+        reason:
+            'local-only restored keepers still kept (24 at the revisit '
+            'minus the 18 the 2026-12-26 maintenance wave tombstoned)',
+      );
       expect(
         pushed! + localOnly!,
-        790,
-        reason: 'the restored corpus contributes 790 keepers; the 791st is '
-            'a post-revisit re-add',
+        696,
+        reason:
+            'the kept restored keepers total 696; with the re-add '
+            '(n_0452_49a4), the 9 earlier post-revisit additions and '
+            'n_1038_53f3, notes/ holds 707',
       );
     });
 
@@ -94,15 +112,15 @@ void main() {
       expect(
         _count(content, RegExp(r'(\d+) permanent deletions')),
         164,
-        reason: 'the revisit deletion count must be recorded (166 tombstoned '
+        reason:
+            'the revisit deletion count must be recorded (166 tombstoned '
             'ids minus the 2 superseded by re-adds: n_0004 → n_0451_138e, '
             'n_0789 → n_0452_49a4)',
       );
       expect(
         content.contains('n_0451_138e'),
         isTrue,
-        reason:
-            'the delete-then-re-add of n_0004 must name its replacement id',
+        reason: 'the delete-then-re-add of n_0004 must name its replacement id',
       );
       expect(
         content.contains('n_0452_49a4'),
@@ -114,7 +132,8 @@ void main() {
       expect(
         content.contains('flutter_agent_memory#5'),
         isTrue,
-        reason: 'the disclosed 0.2.5 CLI/gc defects must link their upstream '
+        reason:
+            'the disclosed 0.2.5 CLI/gc defects must link their upstream '
             'issue',
       );
       expect(
@@ -126,83 +145,104 @@ void main() {
   });
 
   group('provenance record matches the corpus', () {
-    test('kept local-only id list matches the recorded count and the corpus',
-        () {
-      final section = RegExp(
-        r'### Local-only notes kept.*?(?=\n### )',
-        dotAll: true,
-      ).firstMatch(content);
-      expect(section, isNotNull, reason: 'kept local-only section must exist');
-      final ids = RegExp(
-        r'n_[0-9]{3,4}(?:_[0-9a-f]{4})?',
-      ).allMatches(section!.group(0)!).map((m) => m.group(0)!).toSet();
+    test(
+      'kept local-only id list matches the recorded count and the corpus',
+      () {
+        final section = RegExp(
+          r'### Local-only notes kept.*?(?=\n### )',
+          dotAll: true,
+        ).firstMatch(content);
+        expect(
+          section,
+          isNotNull,
+          reason: 'kept local-only section must exist',
+        );
+        final ids = RegExp(
+          r'n_[0-9]{3,4}(?:_[0-9a-f]{4})?',
+        ).allMatches(section!.group(0)!).map((m) => m.group(0)!).toSet();
 
-      final recordedLocal = _count(
-        content,
-        RegExp(r'(\d+) ids from (the )?local[- ]only'),
-      )!;
-      expect(
-        ids.length,
-        recordedLocal,
-        reason: 'every kept local-only id must be listed, no extras',
-      );
+        final recordedLocal = _count(
+          content,
+          RegExp(r'(\d+) ids from (the )?local[- ]only'),
+        )!;
+        expect(
+          ids.length,
+          recordedLocal,
+          reason: 'every kept local-only id must be listed, no extras',
+        );
 
-      final corpus = _idsIn('notes');
-      expect(
-        ids.every(corpus.contains),
-        isTrue,
-        reason: 'every listed local-only id must exist in notes/',
-      );
-    });
+        final corpus = _idsIn('notes');
+        expect(
+          ids.every(corpus.contains),
+          isTrue,
+          reason: 'every listed local-only id must exist in notes/',
+        );
+      },
+    );
 
-    test('tombstone section pins the six restored ids and the gh-2626 list',
-        () {
-      final section = RegExp(
-        r'### gh-2626 revisit — deleted ids with reasons.*?(?=\n## )',
-        dotAll: true,
-      ).firstMatch(content);
-      expect(section, isNotNull, reason: 'revisit deletion section must exist');
+    test(
+      'tombstone section pins the six restored ids and the gh-2626 list',
+      () {
+        final section = RegExp(
+          r'### gh-2626 revisit — deleted ids with reasons.*?(?=\n## )',
+          dotAll: true,
+        ).firstMatch(content);
+        expect(
+          section,
+          isNotNull,
+          reason: 'revisit deletion section must exist',
+        );
 
-      final deleted = _idsIn('deleted');
-      expect(deleted.length, 172, reason: '172 tombstones on disk');
+        final deleted = _idsIn('deleted');
+        expect(
+          deleted.length,
+          266,
+          reason:
+              '266 tombstones on disk '
+              '(172 gh-2626-era + 94 from the 2026-12-26 maintenance wave)',
+        );
 
-      const restoredSix = [
-        'n_0493_2cd3',
-        'n_0662_767e',
-        'n_0746_332c',
-        'n_0753_a4dc',
-        'n_0760_b3e5',
-        'n_0768_89ea',
-      ];
-      expect(
-        restoredSix.every(deleted.contains),
-        isTrue,
-        reason: 'the six gh-2607 restored tombstones must stay in deleted/',
-      );
+        const restoredSix = [
+          'n_0493_2cd3',
+          'n_0662_767e',
+          'n_0746_332c',
+          'n_0753_a4dc',
+          'n_0760_b3e5',
+          'n_0768_89ea',
+        ];
+        expect(
+          restoredSix.every(deleted.contains),
+          isTrue,
+          reason: 'the six gh-2607 restored tombstones must stay in deleted/',
+        );
 
-      final listed = RegExp(r'- (n_[0-9a-z_]+) —')
-          .allMatches(section!.group(0)!)
-          .map((m) => m.group(1)!)
-          .toSet();
-      expect(
-        listed.length,
-        165,
-        reason: 'the record must list 165 gh-2626 deletion ids',
-      );
-      final revisitDeleted = deleted
-          .difference(restoredSix.toSet())
-          .difference({'n_0004_428c0edd'});
-      expect(
-        listed.difference(revisitDeleted),
-        isEmpty,
-        reason: 'every listed id must be a gh-2626 tombstone on disk',
-      );
-      expect(
-        revisitDeleted.difference(listed),
-        isEmpty,
-        reason: 'every gh-2626 tombstone must be listed with a reason',
-      );
-    });
+        final listed = RegExp(
+          r'- (n_[0-9a-z_]+) —',
+        ).allMatches(section!.group(0)!).map((m) => m.group(1)!).toSet();
+        expect(
+          listed.length,
+          259,
+          reason:
+              'the record must list every post-restore deletion id with '
+              'a reason: 165 from the gh-2626 revisit + 94 from the '
+              '2026-12-26 store-maintenance wave (the regex spans both '
+              'contiguous deletion sections)',
+        );
+        final revisitDeleted = deleted
+            .difference(restoredSix.toSet())
+            .difference({'n_0004_428c0edd'});
+        expect(
+          listed.difference(revisitDeleted),
+          isEmpty,
+          reason: 'every listed id must be a gh-2626 tombstone on disk',
+        );
+        expect(
+          revisitDeleted.difference(listed),
+          isEmpty,
+          reason: 'every gh-2626 tombstone must be listed with a reason',
+        );
+      },
+    );
 
     test('corpus size equals the recorded totals', () {
       final notes = _idsIn('notes');
@@ -213,14 +253,16 @@ void main() {
       // (n_1033_5bfd) + 1 gh-2715 PR-rework addition (n_1034_350a) + 1
       // gh-2753 rework addition (n_1035_ca4d) + 1 gh-2755 ci-red
       // recovery recipe (n_1036_5eff) + 1 gh-2786 ci-red recovery
-      // recipe (n_1037_88f8).
-      expect(notes.length, 800, reason: '800 unique live ids');
+      // recipe (n_1037_88f8) + 1 gh-2835 ci-red recovery recipe
+      // (n_1038_53f3) = 800; the 2026-12-26 store-maintenance wave then
+      // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live).
+      expect(notes.length, 707, reason: '707 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
         reason: 'the rework re-add must exist in notes/',
       );
-      expect(deleted.length, 172, reason: '172 tombstones');
+      expect(deleted.length, 266, reason: '266 tombstones');
       expect(notes.intersection(deleted), isEmpty, reason: 'no collisions');
     });
 
