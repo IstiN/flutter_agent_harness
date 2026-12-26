@@ -2209,6 +2209,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "51972955553"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-26T17:54:16Z",
+      "prompt": 250975,
+      "completion": 12285,
+      "total": 263260,
+      "cacheRead": 2446848,
+      "requests": 23,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "51981530246"
     }
   ]
 }
