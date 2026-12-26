@@ -143,11 +143,13 @@ final class DriveSyncEngine {
       }
     }
     final appendOffset = _appendSuffixOffset(path, bytes, previous);
+    final fullSha = await cryptoSha256Async(bytes);
     final operation = appendOffset == null
         ? _newOperation(
             scope: scope,
             path: path,
             bytes: bytes,
+            sha256: fullSha,
             baseRevision: previous?.remoteRevision,
             localRevision: revision,
             authGeneration: identity.authGeneration,
@@ -159,6 +161,7 @@ final class DriveSyncEngine {
             scope: scope,
             path: path,
             fullBytes: bytes,
+            fullSha256: fullSha,
             suffixOffset: appendOffset,
             baseRevision: previous?.remoteRevision,
             localRevision: revision,
@@ -322,21 +325,68 @@ final class DriveSyncEngine {
   /// the same key and never creates a duplicate mutation.
   Future<DriveWorkspaceSnapshot> flush(
     DriveMountScope scope,
-    CloudIdentity identity,
-  ) => _serialize(() => _flush(scope, identity));
+    CloudIdentity identity, {
+    bool respectRetryAt = false,
+  }) => _serialize(
+    () => _flush(scope, identity, respectRetryAt: respectRetryAt),
+  );
+
+  static bool _isPausedForRetry(DriveFileState? file, DateTime currentTime) {
+    final retryAt = file?.retryAt;
+    return retryAt != null && retryAt.isAfter(currentTime);
+  }
+
+  /// Picks the next eligible pending operation. When [respectRetryAt] is true,
+  /// backed-off paths (e.g. 402 quotaExceeded or 409 upload_in_progress) are
+  /// skipped without starving unrelated paths, while preserving FIFO order
+  /// for operations on the same path.
+  int _nextFlushableIndex(
+    DriveWorkspaceSnapshot snapshot, {
+    required bool respectRetryAt,
+    required Set<String> attemptedPaths,
+  }) {
+    if (!respectRetryAt) return snapshot.pending.isEmpty ? -1 : 0;
+    final currentTime = now();
+    final blockedPaths = <String>{...attemptedPaths};
+    for (var i = 0; i < snapshot.pending.length; i++) {
+      final op = snapshot.pending[i];
+      final key = op.path.absolute;
+      if (blockedPaths.contains(key)) continue;
+      final file = snapshot.files[key];
+      if (_isPausedForRetry(file, currentTime)) {
+        blockedPaths.add(key);
+        continue;
+      }
+      if (file?.status == DriveSyncStatus.conflict && !autoResolve) {
+        blockedPaths.add(key);
+        continue;
+      }
+      return i;
+    }
+    return -1;
+  }
 
   Future<DriveWorkspaceSnapshot> _flush(
     DriveMountScope scope,
-    CloudIdentity identity,
-  ) async {
+    CloudIdentity identity, {
+    bool respectRetryAt = false,
+  }) async {
     _checkIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     // Production wiring flushes BEFORE the initial pull. Restore any stale
     // sandbox copy from the durable outbox before an upload can clear the
     // pending operation (and before the open session projects that copy).
     await _repairPendingUploads(snapshot);
+    final attemptedFailedPaths = <String>{};
+    var processed = 0;
     while (snapshot.pending.isNotEmpty) {
-      final operation = snapshot.pending.first;
+      final opIndex = _nextFlushableIndex(
+        snapshot,
+        respectRetryAt: respectRetryAt,
+        attemptedPaths: attemptedFailedPaths,
+      );
+      if (opIndex < 0) return snapshot;
+      final operation = snapshot.pending[opIndex];
       if (operation.authGeneration != identity.authGeneration) {
         throw const DriveProviderException(
           DriveErrorKind.providerReauthRequired,
@@ -344,15 +394,24 @@ final class DriveSyncEngine {
         );
       }
       final file = snapshot.files[operation.path.absolute];
-      final conflict = await _resolveFlushConflict(
-        scope,
-        identity,
-        snapshot,
-        file,
-      );
-      if (conflict != null) {
-        snapshot = conflict.snapshot;
-        if (!conflict.retry) return snapshot;
+      if (opIndex == 0) {
+        final conflict = await _resolveFlushConflict(
+          scope,
+          identity,
+          snapshot,
+          file,
+        );
+        if (conflict != null) {
+          snapshot = conflict.snapshot;
+          if (!conflict.retry) {
+            if (!respectRetryAt) return snapshot;
+            attemptedFailedPaths.add(operation.path.absolute);
+            continue;
+          }
+          continue;
+        }
+      } else if (file?.status == DriveSyncStatus.conflict) {
+        attemptedFailedPaths.add(operation.path.absolute);
         continue;
       }
       final identical = await _completeIdenticalFlush(
@@ -377,24 +436,35 @@ final class DriveSyncEngine {
       // in the FIFO outbox forever (observed on the owner's second device).
       result = _normalizeAbsentDeleteResult(result, operation, baseRevision);
       if (!result.isOk) {
-        final retry = await _retryPreconditionFlush(
-          scope,
-          identity,
-          snapshot,
-          result.error!,
-        );
-        if (retry != null) {
-          snapshot = retry.snapshot;
-          if (!retry.resolved) return snapshot;
-          continue;
+        if (opIndex == 0) {
+          final retry = await _retryPreconditionFlush(
+            scope,
+            identity,
+            snapshot,
+            result.error!,
+          );
+          if (retry != null) {
+            snapshot = retry.snapshot;
+            if (!retry.resolved) {
+              if (!respectRetryAt) return snapshot;
+              attemptedFailedPaths.add(operation.path.absolute);
+              continue;
+            }
+            continue;
+          }
         }
-        return _recordFlushFailure(
+        snapshot = await _recordFlushFailure(
           scope,
           snapshot,
           operation,
           baseRevision,
           result.error!,
         );
+        if (!respectRetryAt) return snapshot;
+        final updatedFile = snapshot.files[operation.path.absolute];
+        if (!_isPausedForRetry(updatedFile, now())) return snapshot;
+        attemptedFailedPaths.add(operation.path.absolute);
+        continue;
       }
 
       snapshot = await _applyFlushSuccess(
@@ -403,6 +473,9 @@ final class DriveSyncEngine {
         operation: operation,
         remote: result.value!,
       );
+      if (++processed % 16 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
     }
     return snapshot;
   }
@@ -561,10 +634,10 @@ final class DriveSyncEngine {
       parsedBase: parsedBase,
       appendProvider: appendProvider,
     );
-    // A failed append (older extension without the method, file moved,
-    // transient error) must never block the whole-file upload fallback —
-    // otherwise the outbox retries the same stale append forever.
-    if (appended != null && appended.isOk) return appended;
+    if (appended != null) {
+      if (appended.isOk) return appended;
+      if (!_shouldFallbackFromAppendFailure(appended.error)) return appended;
+    }
     return _uploadWholeOperation(
       scope: scope,
       identity: identity,
@@ -602,6 +675,12 @@ final class DriveSyncEngine {
           await _appendAlreadyCommitted(scope, operation)) {
         return provider.get(scope, operation.path);
       }
+      // Do not fall back to reading, hashing, and re-uploading a multi-MB
+      // file when the server rejected the append for quota/plan/auth/transient
+      // (402 quota_exceeded, 409 upload_in_progress, 429 rate_limited).
+      if (!_shouldFallbackFromAppendFailure(appended.error)) {
+        return appended;
+      }
     }
     // Fallback: the full local content is still on disk (same sha) —
     // upload it whole so an append-less provider or a lost append still
@@ -624,6 +703,21 @@ final class DriveSyncEngine {
     );
   }
 
+  static bool _shouldFallbackFromAppendFailure(DriveProviderException? error) {
+    if (error == null) return true;
+    if (error.kind == DriveErrorKind.transient && error.statusCode == 409) {
+      return false;
+    }
+    return switch (error.kind) {
+      DriveErrorKind.quotaExceeded ||
+      DriveErrorKind.inactivePlan ||
+      DriveErrorKind.providerReauthRequired ||
+      DriveErrorKind.tooLarge ||
+      DriveErrorKind.rateLimited => false,
+      _ => true,
+    };
+  }
+
   Future<DriveResult<RemoteDriveItem>> _uploadWholeOperation({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -635,6 +729,7 @@ final class DriveSyncEngine {
       scope: scope,
       path: operation.path,
       bytes: bytes,
+      sha256: operation.sha256,
       operationId: operation.operationId,
       baseRevision: baseRevision,
       authGeneration: identity.authGeneration,
@@ -652,7 +747,7 @@ final class DriveSyncEngine {
       return false;
     }
     return operation.bytes.length < remoteSize &&
-        cryptoSha256(operation.bytes) != remoteSha;
+        operation.sha256 != remoteSha;
   }
 
   static bool _canAppendTail(
@@ -715,7 +810,7 @@ final class DriveSyncEngine {
     required DriveOperationRecord operation,
     required RemoteDriveItem remote,
   }) async {
-    final pending = [...snapshot.pending]..removeAt(0);
+    final pending = _removePendingOperation(snapshot.pending, operation.operationId);
     final files = {...snapshot.files};
     final current =
         files[operation.path.absolute] ?? _emptyFile(operation.path);
@@ -788,7 +883,7 @@ final class DriveSyncEngine {
       return store.save(
         snapshot.copyWith(
           files: files,
-          pending: [...snapshot.pending]..removeAt(0),
+          pending: _removePendingOperation(snapshot.pending, operation.operationId),
         ),
         expectedStorageRevision: snapshot.storageRevision,
       );
@@ -800,11 +895,12 @@ final class DriveSyncEngine {
         baseRevision: baseRevision,
         operationId: operation.operationId,
       ).fromError(error, now: now());
+      final retryAt = syncState.retryAt ?? _defaultFailureRetryAt(error);
       current = (current ?? _emptyFile(operation.path)).copyWith(
         status: syncState.status,
         dirty: true,
         providerDetails: error.message,
-        retryAt: syncState.retryAt,
+        retryAt: retryAt,
       );
     }
     files[operation.path.absolute] = current;
@@ -902,10 +998,14 @@ final class DriveSyncEngine {
     List<DrivePullMutation> mutations,
   ) async {
     var changed = false;
+    var index = 0;
     for (final remote in page.items) {
       final update = await _pullRemoteItem(scope, snapshot, remote);
       if (update != null) changed = true;
       _mergePullUpdate(files, mutations, update);
+      if (++index % 16 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
     }
     // Thread PRRT_…6NPw: a no-`changes` fallback page is the FULL live
     // listing (the `list` seam has no deleted-rows channel) — synced rows
@@ -933,6 +1033,7 @@ final class DriveSyncEngine {
       for (final operation in snapshot.pending)
         if (!operation.delete) operation.path.absolute: operation.path,
     };
+    var index = 0;
     for (final entry in pendingPaths.entries) {
       if (mutations.any((mutation) => mutation.path.absolute == entry.key)) {
         continue;
@@ -942,6 +1043,9 @@ final class DriveSyncEngine {
         mutations.add(repair);
         changed = true;
       }
+      if (++index % 16 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
     }
     return changed;
   }
@@ -950,7 +1054,11 @@ final class DriveSyncEngine {
     DriveWorkspaceSnapshot before,
     List<DrivePullMutation> mutations,
   ) async {
+    var index = 0;
     for (final DrivePullMutation(:path, :bytes) in mutations) {
+      if (index++ > 0 && index % 16 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
       final old = before.files[path.absolute];
       final hasPending = before.pending.any(
         (op) => op.path.absolute == path.absolute,
@@ -1161,11 +1269,10 @@ final class DriveSyncEngine {
     final local = await env.readBinaryFile(path.absolute);
     final bytes = local.valueOrNull;
     if (bytes != null) {
-      if (cryptoSha256(bytes) == pending.sha256) return null;
       // A local append can land between the outbox snapshot and this read.
       // Only a missing file or a strict truncated PREFIX is provably stale;
-      // a longer/divergent file may be newer than the pending operation and
-      // must never be truncated by the repair itself.
+      // a same-length or longer file is never truncated, so avoid hashing
+      // multi-MB files synchronously on every pull/flush.
       if (!_isStrictPrefixOfPending(bytes, pending.bytes)) return null;
     }
     return (path: path, bytes: pending.bytes);
@@ -1638,10 +1745,36 @@ final class DriveSyncEngine {
 
   /// The suffix operation: `bytes` is ONLY the appended tail while `sha256`
   /// stays the FULL local content hash.
+  static List<DriveOperationRecord> _removePendingOperation(
+    List<DriveOperationRecord> pending,
+    String operationId,
+  ) {
+    final next = [...pending];
+    final idx = next.indexWhere((op) => op.operationId == operationId);
+    if (idx >= 0) next.removeAt(idx);
+    return next;
+  }
+
+  DateTime? _defaultFailureRetryAt(DriveProviderException error) {
+    if (error.kind == DriveErrorKind.transient && error.statusCode == 409) {
+      return now().add(const Duration(seconds: 30));
+    }
+    return switch (error.kind) {
+      DriveErrorKind.quotaExceeded ||
+      DriveErrorKind.inactivePlan ||
+      DriveErrorKind.providerReauthRequired =>
+        now().add(const Duration(minutes: 5)),
+      DriveErrorKind.rateLimited =>
+        now().add(const Duration(seconds: 30)),
+      _ => null,
+    };
+  }
+
   DriveOperationRecord _newAppendOperation({
     required DriveMountScope scope,
     required DrivePath path,
     required Uint8List fullBytes,
+    String? fullSha256,
     required int suffixOffset,
     required String? baseRevision,
     required int localRevision,
@@ -1653,6 +1786,7 @@ final class DriveSyncEngine {
       scope: scope,
       path: path,
       bytes: fullBytes,
+      sha256: fullSha256,
       operationId: id,
       baseRevision: baseRevision,
       authGeneration: authGeneration,
@@ -1678,7 +1812,9 @@ final class DriveSyncEngine {
   Future<Uint8List?> _localFullBytesFor(DriveOperationRecord operation) async {
     final local = await env.readBinaryFile(operation.path.absolute);
     final bytes = local.valueOrNull;
-    if (bytes == null || cryptoSha256(bytes) != operation.sha256) return null;
+    if (bytes == null || await cryptoSha256Async(bytes) != operation.sha256) {
+      return null;
+    }
     return bytes;
   }
 
@@ -1686,6 +1822,7 @@ final class DriveSyncEngine {
     required DriveMountScope scope,
     required DrivePath path,
     required Uint8List bytes,
+    String? sha256,
     required String? baseRevision,
     required int localRevision,
     required int authGeneration,
@@ -1697,6 +1834,7 @@ final class DriveSyncEngine {
       scope: scope,
       path: path,
       bytes: bytes,
+      sha256: sha256,
       operationId: id,
       baseRevision: baseRevision,
       authGeneration: authGeneration,

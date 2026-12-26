@@ -866,11 +866,12 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       // Resume the day's session (or an untouched empty one) instead of
       // stacking a fresh empty session on every cold launch.
       BootSteps.begin('restore:session');
-      // The wiring started in the background during BootStores.load. Await
-      // its shared initial-pull future before choosing/opening a session;
-      // otherwise a second device renders the stale local transcript first
-      // and visibly replaces it on the remote-content notification.
-      await widget.driveSync?.start();
+      // Drive sync must never block app boot (slow network, 402 quota, or
+      // 409 upload_in_progress must not hold an infinite boot spinner). The
+      // wiring runs in the background; FlutterSessionManager refreshes live
+      // via externalContentChanged / driveSettled when remote content arrives.
+      final driveSync = widget.driveSync;
+      if (driveSync != null) unawaited(driveSync.start());
       await manager.createOrResumeSession(
         config: config,
         createFactory: () => AgentService.create(
