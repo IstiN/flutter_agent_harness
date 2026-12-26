@@ -1476,11 +1476,40 @@ jobs:
       - name: Upload IPA Artifact
         # Uploaded before the symbol gate so a failed gate still leaves the
         # IPA available for debugging.
+        #
+        # gh-2833: this upload rode the stall roulette single-shot — run
+        # 51902545883 red'd the whole testflight leg with every earlier
+        # step green when the self-hosted box's blob-storage uplink
+        # degraded to ~27 KB/s, no 8 MB chunk completed inside the 5-min
+        # window upload-artifact's progress monitor allows
+        # ("Upload progress stalled."), and the same attempt then pushed
+        # the remaining ~59 MB through over the next 14 minutes. The
+        # gh-1412 one-shot retry valve, with the one property that makes
+        # it rescue the JOB (probe-verified: a failed primary without
+        # continue-on-error reds the job even when the retry succeeds):
+        # continue-on-error on the PRIMARY (a transient stall must not red
+        # the leg by itself — only a failed RETRY may), overwrite:true on
+        # both steps (gh-2200 rerun idempotency + a stall can leave the
+        # artifact record half-registered — without overwrite the retry
+        # dies on "already exists"). A red retry still reds the leg
+        # loudly. Guarded by test/ci_2833_ios_ipa_upload_retry_guard_test.dart.
+        id: upload_ios_ipa
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-ipa
           path: flutter_app/build/ios/ipa/*.ipa
           retention-days: 14
+          overwrite: true
+
+      - name: Retry IPA upload after stall (transient blob-storage uplink, gh-2833)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.upload_ios_ipa.outcome == 'failure'
+        with:
+          name: ios-ipa
+          path: flutter_app/build/ios/ipa/*.ipa
+          retention-days: 14
+          overwrite: true
 
       # #1331 ratchet: per-file uncompressed floor seeded from the last
       # release-shape CI artifact (run 37495702186 fa.ipa) with the diet
