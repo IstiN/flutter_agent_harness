@@ -108,103 +108,6 @@ both together.
   no credential-shaped values (only token-type prose like `github_pat_`
   prefixes and the public VS Code client id).
 
-### Store-maintenance deletions — 2026-12-26 wave (94)
-
-- n_0141 — operator workaround for a poisoned bash channel; the persistent-shell pitfalls now live in the agent instructions (docs), not memory
-- n_0338 — parallel-agent edit-race status snapshot from a finished lap; the harness bug it tracked is fixed (git history owns it)
-- n_0340 — finished-leg workflow snapshot; TDD/version-bump conventions are now in AGENTS.md
-- n_0341 — closed widget-catalog preview request snapshot
-- n_0372 — widget-root layout convention; encoded in fa_widgets docs and lint gates
-- n_0616_43e2 — fa binary rebuild note superseded by the AOT bundle flow (fa-local/bundle + prewarm step)
-- n_0617_0d53 — redaction afterToolCall over-masking; fixed by the current redaction pipeline (tests own the behavior)
-- n_0618_7837 — stale jsr agent session-layout note from a finished GOAL lap
-- n_0619_f576 — agent-discovery design principle; shipped as the agent_directory/messaging fabric (docs own it)
-- n_0620_7d11 — GOAL.md phase snapshot for a closed issue
-- n_0621_1cbc — parallel-commit clobber risk snapshot; superseded by the git-hygiene rules in AGENTS.md
-- n_0624_51c5 — agent unique-name decision; shipped and documented in the messaging fabric docs
-- n_0626_82f9 — phantom-mailbox watcher quirk; fixed since (git history owns it)
-- n_0627_4704 — redaction self-masking display quirk; superseded by the current redaction policy and tests
-- n_0629_a5fe — GitHub conflicting-PR workflow behavior; general GitHub documentation knowledge, not repo memory
-- n_0630_29c7 — duplicate of the jsr router instanceId gotcha (see n_0632_1ffe); belongs to the fa_js_widget_runtime repo
-- n_0631_9145 — three-repo layout note; documented in the repo README and docs/
-- n_0632_1ffe — jsr native-router instanceId gotcha; belongs to the fa_js_widget_runtime repo docs
-- n_0633_9460 — jsr state-sync protocol note; belongs to the fa_js_widget_runtime repo docs
-- n_0634_6301 — empty husk (no content); consolidated out by the store maintenance
-- n_0635_a145 — empty husk (no content); consolidated out by the store maintenance
-- n_0636_cead — 1x1 tile icon-only convention; belongs to the fa_js_widget_runtime repo docs
-- n_0637_3560 — empty husk (no content); consolidated out by the store maintenance
-- n_0638_2c4b — user-language preference; covered by the repo localization docs and tests
-- n_0639_4728 — release convention note; documented in docs/release and scripts/auto_release.sh
-- n_0640_96c8 — browser_ext fixture flakiness; encoded in the dart_test.yaml tag comments
-- n_0641_3e6b — pub.dev validator private-key scan; upstream pub documentation knowledge
-- n_0642_b2bb — fa update binary-replace note; superseded by the CLI docs and the n_1036_5eff-era recovery playbooks
-- n_0643_128f — provider retry backoff constants; documented in the provider code and config docs
-- n_0644_ffdc — mailbox id scheme; documented in AGENTS.md and the agent_directory docs
-- n_0645_0d68 — stale pointer to an external kanban tracker
-- n_0646_e960 — slash-autocomplete behavior; shipped and covered by CLI tests
-- n_0647_c884 — token-economy preference snapshot from a closed lap
-- n_0648_857e — multi-agent concurrency snapshot; superseded by the AGENTS.md git-hygiene rules
-- n_0649_d357 — cross-agent git hygiene snapshot; superseded by the AGENTS.md git-hygiene rules
-- n_0655_ab6f — model-cache stale-while-revalidate; shipped and covered by code and tests
-- n_0657_1162 — browser_ext panel bundle requirement; documented in the browser_ext README
-- n_0658_06d2 — MV3 CSP/wasm constraints; documented in the browser_ext README
-- n_0659_ebb4 — .env asset stub requirement; the CI workflow now creates the stub (repo bug fixed)
-- n_0660_7b27 — redaction over-masking; fixed by the current redaction pipeline (tests own the behavior)
-- n_0661_5699 — chromedriver self-verify recipe; documented in the browser_ext scripts/README
-- n_0663_2909 — extension panel CDP self-test; documented in scripts/check_extension_panel.dart
-- n_0978_4942 — operator-machine (Mac) flutter wedge recipe; machine-specific and stale
-- n_0979_9363 — fresh-worktree pub-get note; one-time setup trivia superseded by the CI bootstrap
-- n_0980_b7f7 — capability-matrix direction (issue #1079) landed; decisions live in the repo docs
-- n_0981_0d29 — capability-matrix surfacing rule (issue #1079) landed; decisions live in the repo docs
-- n_0982_5b28 — local CRAP-ratchet replication; documented in scripts/ci_fast_gate.sh
-- n_0982_eb81 — same-file edit-race harness bug; fixed since (git history owns it)
-- n_0983_3553 — post-compaction silence root cause (issue #1085); fixed and landed
-- n_0984_32a7 — bench-goal snapshot (2026-09-30); stale status
-- n_0985_626e — legacy-bench score snapshot (2026-09-30); stale status
-- n_0986_437f — fresh-worktree analyze gate note; one-time setup trivia superseded by the CI bootstrap
-- n_0987_db29 — crap4dart global-install note; superseded by the current path-activated tool setup
-- n_0988_b910 — auto_release rejection note; superseded by the current release-train automation
-- n_0989_dd8d — conveyor wedge snapshot; superseded by the current release-train automation
-- n_0990_be13 — OAuth workflow-scope push error; general GitHub documentation knowledge
-- n_0991_19c5 — SM state-factory internals; operator-local SM machine documentation, not repo memory
-- n_1003_b156 — SM merge-pipeline internals; operator-local SM machine documentation, not repo memory
-- n_1003_d081 — BSD seq portability trivia; solved in the scripts that needed it
-- n_1009_6484 — repo gate notes (2800-line cap etc.); encoded in AGENTS.md and crap4dart.yaml
-- n_1009_aa11 — iPhone-Duo simulator runtime; operator-machine-specific and stale
-- n_1010_828f — gh-1801 release-creator fix; landed (git history owns it)
-- n_1010_a55a — SM issue-driven rule; operator-local SM machine documentation, not repo memory
-- n_1011_6b73 — dart2js probe recipe; superseded by docs/live-llm-testing.md and the SDK docs
-- n_1012_24d4 — duplicate release-train recovery playbook (see n_1034_350a); consolidated
-- n_1012_96d1 — duplicate release-train recovery playbook (see n_1034_350a); consolidated
-- n_1012_9c1a — duplicate release-train recovery playbook (see n_1034_350a); consolidated
-- n_1013_1870 — shard wall-clock triage snapshot; superseded by the current ci-red-report leg
-- n_1014_11ef — third-party-agent session note; stale operator-local context
-- n_1014_68af — TUI test-driver recipe; encoded in the cli_visual harness docs and tests
-- n_1015_e0ec — uutils sleep runner-image trivia; runner images moved on
-- n_1016_ddca — gh-1947 root cause; landed (git history owns it)
-- n_1017_b105 — bash 5.3 signal quirk; stale runner-image trivia
-- n_1018_80a7 — golden baseline provenance; documented in the test/goldens README
-- n_1019_b34f — Fa2 UX redesign directive; the redesign landed on main (directive closed)
-- n_1019_c964 — workflow-lint gotcha; encoded in the lint tests themselves
-- n_1020_7144 — branded-Chrome e2e requirement; documented in the browser_ext e2e docs
-- n_1020_a06c — fa_network API ship note; git history owns it
-- n_1021_0a9e — gh-2059 CRAP red note; landed
-- n_1021_e4d3 — UI layout-invariance directive; encoded in the fa_ui tests
-- n_1022_f144 — macOS Impeller SIGSEGV snapshot; stale branch-era diagnosis
-- n_1023_6a50 — Impeller re-enable snapshot; stale branch-era state (redesign landed on main)
-- n_1024_50ff — fa_ui owner-pass conventions; branch-era snapshot (redesign landed on main)
-- n_1025_9851 — fa_ui build-verification snapshot; branch-era status (redesign landed on main)
-- n_1026_ec80 — sqlite3 hook-cache note; documented in the native-assets hook cache workflow step
-- n_1027_c35c — near-miss fixture forcedIds gotcha; encoded in the shell-job test comments
-- n_1028_1fbc — crap4dart tooling note; superseded by the current path-activated tool setup
-- n_1028_5113 — release-hygiene sweep pointer; the sweep leg owns it now
-- n_1028_6f4a — CRAP ratchet failure mode; encoded in scripts/ci_fast_gate.sh and the gate docs
-- n_1028_d34b — gh-2103 rework diagnostics; landed
-- n_1029_14e8 — PTY restore pre-existing-red note; stale (suite state moved on)
-- n_1029_a7de — pub global cache wipe note; operator-machine-specific trivia
-- n_1030_8dda — deep-link contract note; encoded in scripts/assert_release_assets.sh and its tests
-- n_1030_a0cf — ci-red recovery protocol; superseded by the automated ci-red-report leg
-
 ## gh-2607 restore reconciliation (historical, unchanged)
 
 `git log --all --reverse --date-order --name-status -- memory/note
@@ -224,8 +127,8 @@ memory/question memory/answer memory/deleted` over the pushed refs yields
 n_0973_7ab8 n_0974_c55a n_0975_1da2 n_0975_4b78 n_0976_22dd n_0977_37aa
 
 (The gh-2626-era kept list had 24 ids; the 2026-12-26 maintenance wave
-tombstoned 18 of them — n_0978_4942 n_0979_9363 n_0980_b7f7 n_0981_0d29 n_0982_eb81 n_0983_3553 n_0984_32a7 n_0985_626e n_0986_437f n_0987_db29 n_0988_b910 n_0989_dd8d n_0990_be13 n_0991_19c5 n_1003_b156 n_1003_d081 n_1009_aa11 n_1010_a55a — see the
-maintenance-deletion section below.)
+tombstoned 18 of them — every missing id is listed with a reason in the
+store-maintenance-deletion section below.)
 
 ### Tombstones (6 restored ids)
 
@@ -399,6 +302,103 @@ n_0768_89ea.
 - n_0974_eb3b_5f3e3071 — gh-957 executed status
 - n_0975_ebf8_d624b4f9 — CI-retrigger gotcha (third copy of bot-token-no-CI fact)
 - n_0976_f1a2_8bd55fd6 — gh-968 fix status
+
+### Store-maintenance deletions — 2026-12-26 wave (94)
+
+- n_0141 — operator workaround for a poisoned bash channel; the persistent-shell pitfalls now live in the agent instructions (docs), not memory
+- n_0338 — parallel-agent edit-race status snapshot from a finished lap; the harness bug it tracked is fixed (git history owns it)
+- n_0340 — finished-leg workflow snapshot; TDD/version-bump conventions are now in AGENTS.md
+- n_0341 — closed widget-catalog preview request snapshot
+- n_0372 — widget-root layout convention; encoded in fa_widgets docs and lint gates
+- n_0616_43e2 — fa binary rebuild note superseded by the AOT bundle flow (fa-local/bundle + prewarm step)
+- n_0617_0d53 — redaction afterToolCall over-masking; fixed by the current redaction pipeline (tests own the behavior)
+- n_0618_7837 — stale jsr agent session-layout note from a finished GOAL lap
+- n_0619_f576 — agent-discovery design principle; shipped as the agent_directory/messaging fabric (docs own it)
+- n_0620_7d11 — GOAL.md phase snapshot for a closed issue
+- n_0621_1cbc — parallel-commit clobber risk snapshot; superseded by the git-hygiene rules in AGENTS.md
+- n_0624_51c5 — agent unique-name decision; shipped and documented in the messaging fabric docs
+- n_0626_82f9 — phantom-mailbox watcher quirk; fixed since (git history owns it)
+- n_0627_4704 — redaction self-masking display quirk; superseded by the current redaction policy and tests
+- n_0629_a5fe — GitHub conflicting-PR workflow behavior; general GitHub documentation knowledge, not repo memory
+- n_0630_29c7 — duplicate of the jsr router instanceId gotcha (see n_0632_1ffe); belongs to the fa_js_widget_runtime repo
+- n_0631_9145 — three-repo layout note; documented in the repo README and docs/
+- n_0632_1ffe — jsr native-router instanceId gotcha; belongs to the fa_js_widget_runtime repo docs
+- n_0633_9460 — jsr state-sync protocol note; belongs to the fa_js_widget_runtime repo docs
+- n_0634_6301 — empty husk (no content); consolidated out by the store maintenance
+- n_0635_a145 — empty husk (no content); consolidated out by the store maintenance
+- n_0636_cead — 1x1 tile icon-only convention; belongs to the fa_js_widget_runtime repo docs
+- n_0637_3560 — empty husk (no content); consolidated out by the store maintenance
+- n_0638_2c4b — user-language preference; covered by the repo localization docs and tests
+- n_0639_4728 — release convention note; documented in docs/release and scripts/auto_release.sh
+- n_0640_96c8 — browser_ext fixture flakiness; encoded in the dart_test.yaml tag comments
+- n_0641_3e6b — pub.dev validator private-key scan; upstream pub documentation knowledge
+- n_0642_b2bb — fa update binary-replace note; superseded by the CLI docs and the n_1036_5eff-era recovery playbooks
+- n_0643_128f — provider retry backoff constants; documented in the provider code and config docs
+- n_0644_ffdc — mailbox id scheme; documented in AGENTS.md and the agent_directory docs
+- n_0645_0d68 — stale pointer to an external kanban tracker
+- n_0646_e960 — slash-autocomplete behavior; shipped and covered by CLI tests
+- n_0647_c884 — token-economy preference snapshot from a closed lap
+- n_0648_857e — multi-agent concurrency snapshot; superseded by the AGENTS.md git-hygiene rules
+- n_0649_d357 — cross-agent git hygiene snapshot; superseded by the AGENTS.md git-hygiene rules
+- n_0655_ab6f — model-cache stale-while-revalidate; shipped and covered by code and tests
+- n_0657_1162 — browser_ext panel bundle requirement; documented in the browser_ext README
+- n_0658_06d2 — MV3 CSP/wasm constraints; documented in the browser_ext README
+- n_0659_ebb4 — .env asset stub requirement; the CI workflow now creates the stub (repo bug fixed)
+- n_0660_7b27 — redaction over-masking; fixed by the current redaction pipeline (tests own the behavior)
+- n_0661_5699 — chromedriver self-verify recipe; documented in the browser_ext scripts/README
+- n_0663_2909 — extension panel CDP self-test; documented in scripts/check_extension_panel.dart
+- n_0978_4942 — operator-machine (Mac) flutter wedge recipe; machine-specific and stale
+- n_0979_9363 — fresh-worktree pub-get note; one-time setup trivia superseded by the CI bootstrap
+- n_0980_b7f7 — capability-matrix direction (issue #1079) landed; decisions live in the repo docs
+- n_0981_0d29 — capability-matrix surfacing rule (issue #1079) landed; decisions live in the repo docs
+- n_0982_5b28 — local CRAP-ratchet replication; documented in scripts/ci_fast_gate.sh
+- n_0982_eb81 — same-file edit-race harness bug; fixed since (git history owns it)
+- n_0983_3553 — post-compaction silence root cause (issue #1085); fixed and landed
+- n_0984_32a7 — bench-goal snapshot (2026-09-30); stale status
+- n_0985_626e — legacy-bench score snapshot (2026-09-30); stale status
+- n_0986_437f — fresh-worktree analyze gate note; one-time setup trivia superseded by the CI bootstrap
+- n_0987_db29 — crap4dart global-install note; superseded by the current path-activated tool setup
+- n_0988_b910 — auto_release rejection note; superseded by the current release-train automation
+- n_0989_dd8d — conveyor wedge snapshot; superseded by the current release-train automation
+- n_0990_be13 — OAuth workflow-scope push error; general GitHub documentation knowledge
+- n_0991_19c5 — SM state-factory internals; operator-local SM machine documentation, not repo memory
+- n_1003_b156 — SM merge-pipeline internals; operator-local SM machine documentation, not repo memory
+- n_1003_d081 — BSD seq portability trivia; solved in the scripts that needed it
+- n_1009_6484 — repo gate notes (2800-line cap etc.); encoded in AGENTS.md and crap4dart.yaml
+- n_1009_aa11 — iPhone-Duo simulator runtime; operator-machine-specific and stale
+- n_1010_828f — gh-1801 release-creator fix; landed (git history owns it)
+- n_1010_a55a — SM issue-driven rule; operator-local SM machine documentation, not repo memory
+- n_1011_6b73 — dart2js probe recipe; superseded by docs/live-llm-testing.md and the SDK docs
+- n_1012_24d4 — duplicate release-train recovery playbook (see n_1034_350a); consolidated
+- n_1012_96d1 — duplicate release-train recovery playbook (see n_1034_350a); consolidated
+- n_1012_9c1a — duplicate release-train recovery playbook (see n_1034_350a); consolidated
+- n_1013_1870 — shard wall-clock triage snapshot; superseded by the current ci-red-report leg
+- n_1014_11ef — third-party-agent session note; stale operator-local context
+- n_1014_68af — TUI test-driver recipe; encoded in the cli_visual harness docs and tests
+- n_1015_e0ec — uutils sleep runner-image trivia; runner images moved on
+- n_1016_ddca — gh-1947 root cause; landed (git history owns it)
+- n_1017_b105 — bash 5.3 signal quirk; stale runner-image trivia
+- n_1018_80a7 — golden baseline provenance; documented in the test/goldens README
+- n_1019_b34f — Fa2 UX redesign directive; the redesign landed on main (directive closed)
+- n_1019_c964 — workflow-lint gotcha; encoded in the lint tests themselves
+- n_1020_7144 — branded-Chrome e2e requirement; documented in the browser_ext e2e docs
+- n_1020_a06c — fa_network API ship note; git history owns it
+- n_1021_0a9e — gh-2059 CRAP red note; landed
+- n_1021_e4d3 — UI layout-invariance directive; encoded in the fa_ui tests
+- n_1022_f144 — macOS Impeller SIGSEGV snapshot; stale branch-era diagnosis
+- n_1023_6a50 — Impeller re-enable snapshot; stale branch-era state (redesign landed on main)
+- n_1024_50ff — fa_ui owner-pass conventions; branch-era snapshot (redesign landed on main)
+- n_1025_9851 — fa_ui build-verification snapshot; branch-era status (redesign landed on main)
+- n_1026_ec80 — sqlite3 hook-cache note; documented in the native-assets hook cache workflow step
+- n_1027_c35c — near-miss fixture forcedIds gotcha; encoded in the shell-job test comments
+- n_1028_1fbc — crap4dart tooling note; superseded by the current path-activated tool setup
+- n_1028_5113 — release-hygiene sweep pointer; the sweep leg owns it now
+- n_1028_6f4a — CRAP ratchet failure mode; encoded in scripts/ci_fast_gate.sh and the gate docs
+- n_1028_d34b — gh-2103 rework diagnostics; landed
+- n_1029_14e8 — PTY restore pre-existing-red note; stale (suite state moved on)
+- n_1029_a7de — pub global cache wipe note; operator-machine-specific trivia
+- n_1030_8dda — deep-link contract note; encoded in scripts/assert_release_assets.sh and its tests
+- n_1030_a0cf — ci-red recovery protocol; superseded by the automated ci-red-report leg
 
 ## Method (gh-2626 pass)
 
