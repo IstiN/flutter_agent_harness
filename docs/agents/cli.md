@@ -74,6 +74,16 @@ full `jsr.ext.*` API reference, and the security model:
 
 ## Voice2Voice live mode (`/voice`)
 
+`/voice` toggles live voice mode on the active agent (`/voice on` / `/voice off`,
+bare `/voice` switches it on when off and off when on, `/voice stop` is an
+alias for off; any active agent/session can enter voice mode through the
+shared SDK `VoiceAgentMode`). Voice mode injects the voice-agent system prompt
+(`prompts/voice/agent_system.md`) plus the project's `VOICE.md` instructions
+into `agent.state.systemPrompt` and restores the original prompt on stop;
+`VOICE.md` is re-read before every voice turn, so the voice agent can persist
+rules by writing to `VOICE.md` (project root or `~/.fah/VOICE.md`) and they
+reach the next prompt immediately.
+
 `/voice` starts a pure-Dart `fa_voice` live session over the active session:
 macOS captures PCM through `ffmpeg`/`ffplay` (`lib/io.dart` edge); transcripts
 steer the ONE active agent through `AgentCliSteering.steerResolved`, streamed

@@ -35,11 +35,12 @@ AgentCli _cli(
   FakeCliIO io,
   StreamFunction fn, {
   VoiceCliAudioEdgeFactory? voiceAudioFactory,
+  MemoryExecutionEnv? env,
 }) => AgentCli(
   config: AgentCliConfig(
     model: testModel,
-    apiKey: 'test-key',
-    env: MemoryExecutionEnv(cwd: '/work'),
+    apiKey: '[REDACTED:Sensitive-Value]',
+    env: env ?? MemoryExecutionEnv(cwd: '/work'),
     sessionRoot: '/sessions',
     voiceAudioFactory: voiceAudioFactory,
   ),
@@ -87,6 +88,57 @@ void main() {
     final run = _cli(io, fake.call).run();
     io.sendLine('/voice stop');
     await io.out.waitUntilContains('[voice] no active voice session');
+    io.sendLine('/exit');
+    await run;
+  });
+
+  test('/voice on/off and bare toggle switch the active agent', () async {
+    final fake = FakeStreamFunction([textTurn('ok')]);
+    final source = _FakeSource();
+    final sink = _FakeSink();
+    final env = MemoryExecutionEnv(cwd: '/work');
+    await env.writeFile('/work/VOICE.md', 'Always call me Captain.');
+    final cli = _cli(
+      io,
+      fake.call,
+      env: env,
+      voiceAudioFactory: () async =>
+          VoiceCliAudioEdge(source: source, sink: sink),
+    );
+    final run = cli.run();
+    io.sendLine('/voice on');
+    await io.out.waitUntilContains('[voice] live');
+    expect(cli.voiceLiveActive, isTrue);
+    expect(cli.agent.state.systemPrompt, contains('Always call me Captain.'));
+    expect(cli.agent.state.systemPrompt, contains('live voice agent'));
+
+    io.sendLine('/voice off');
+    await io.out.waitUntilContains('[voice] stopped');
+    expect(cli.voiceLiveActive, isFalse);
+    expect(
+      cli.agent.state.systemPrompt,
+      isNot(contains('live voice agent')),
+    );
+    expect(
+      cli.agent.state.systemPrompt,
+      contains('Always call me Captain.'),
+    );
+
+    io.sendLine('/voice');
+    await io.out.waitUntilContains('[voice] listening');
+    expect(cli.voiceLiveActive, isTrue);
+    io.sendLine('/voice');
+    await io.out.waitUntilContains('[voice] stopped');
+    expect(cli.voiceLiveActive, isFalse);
+
+    io.sendLine('/voice on');
+    await io.out.waitUntilContains('[voice] listening');
+    io.sendLine('/voice on');
+    await io.out.waitUntilContains('already active');
+    io.sendLine('/voice off');
+    await io.out.waitUntilContains('[voice] stopped');
+    io.sendLine('/voice bogus');
+    await io.out.waitUntilContains('[voice] usage');
     io.sendLine('/exit');
     await run;
   });

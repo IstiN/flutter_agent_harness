@@ -23,6 +23,10 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
   Future<void> openSessionById(String sessionId) async {
     await reloadPersistedSessions();
     if (!mounted) return;
+    await _openSessionRow(sessionId);
+  }
+
+  Future<void> _openSessionRow(String sessionId) async {
     final entry = chatController.localEntryFor(sessionId);
     if (entry != null) {
       await openLocalEntry(entry);
@@ -31,12 +35,14 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
     final persisted = persistedSessions
         .where((session) => session.id == sessionId)
         .firstOrNull;
-    if (persisted != null) {
-      if (isNarrow) {
-        await openNarrowPersistedSession(persisted);
-      } else {
-        await openPersistedSession(persisted);
-      }
+    if (persisted != null) await _openPersistedForLayout(persisted);
+  }
+
+  Future<void> _openPersistedForLayout(persisted) async {
+    if (isNarrow) {
+      await openNarrowPersistedSession(persisted);
+    } else {
+      await openPersistedSession(persisted);
     }
   }
 
