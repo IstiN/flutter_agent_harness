@@ -55,4 +55,19 @@ final class VoiceHostAdapter {
 
   Future<AsrTranscriber?> resolveAsrTranscriber() =>
       service.resolveAsrTranscriber();
+
+  /// Forwards the end-of-call history card. `recordVoiceCall` lives on an
+  /// extension, so `dynamic` dispatch from `fa_voice_app` cannot see it
+  /// unless the adapter exposes it as a real member.
+  Future<void> recordVoiceCall({
+    required String title,
+    required Duration duration,
+    required List<VoiceCallTranscriptTurn> transcript,
+    String? sessionId,
+  }) => service.recordVoiceCall(
+    title: title,
+    duration: duration,
+    transcript: transcript,
+    sessionId: sessionId,
+  );
 }

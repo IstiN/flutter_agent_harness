@@ -146,4 +146,80 @@ void main() {
     live.dispose();
     service.dispose();
   });
+
+  test(
+    'records the history card when a call ends through the host adapter',
+    () async {
+      final env = MemoryExecutionEnv();
+      final service = AgentService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'You are Fa.',
+          streamFunction: (model, context, {cancelToken}) {
+            final stream = AssistantMessageEventStream();
+            stream.push(
+              DoneEvent(
+                reason: StopReason.stop,
+                message: AssistantMessage(
+                  content: const [TextContent(text: 'ok')],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: Usage.zero,
+                  stopReason: StopReason.stop,
+                  timestamp: DateTime.now(),
+                ),
+              ),
+            );
+            stream.end();
+            return stream;
+          },
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+        config: AgentConfig(
+          providerKind: 'test',
+          modelId: 'test-model',
+          baseUrl: 'https://example.com',
+          apiKey: '',
+        ),
+      )..sessionId = 'sess-history';
+      service.session = await service.repo.create(
+        JsonlSessionCreateOptions(cwd: '/sessions'),
+      );
+      // No chat override: the app wrapper passes VoiceHostAdapter, and the
+      // owned voice subagent is what supplies the end-of-call transcript.
+      final live = VoiceLiveService(
+        service: service,
+        asr: _FakeAsr(),
+        stt: _FakeStt(),
+        tts: _FakeTts(),
+        sink: _FakeSink(),
+      );
+      await live.start();
+      await live.onMicTap();
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await live.stop();
+
+      final cards = service.messages.where(
+        (message) => message.role == 'voiceCall',
+      );
+      expect(
+        cards,
+        isNotEmpty,
+        reason:
+            'ending a call of at least 1s with a transcript must record the history card',
+      );
+      live.dispose();
+      service.dispose();
+    },
+  );
 }
