@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-25T14:17:16.203Z",
+  "ticketKey": "gh-2827",
+  "headSha": "e4346a623e9ae597e6b8fe61f7df28e7d3b0e21a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:fb2f9c92d98d2ec6",
+      "size": 910
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:fc21395ea9582c7e",
+      "size": 102
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:25f1adf2e505ad53",
+      "size": 3037
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:ee5ab9e9bf534588",
+      "size": 2451
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:d1c555beebbe0a4f",
+      "size": 813
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:8b12f87d9edf8fb0",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f3625a41dd18948c",
+      "size": 11939
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:9eff71a932c1aa5b",
+      "size": 438
+    },
+    "request.md": {
+      "hash": "fnv1a64:7449be82112eee34",
+      "size": 2878
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:0a0a2c2ac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:4e0a14e7dc2c806c",
+      "size": 2966
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7449be82112eee34",
+      "size": 2878
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:f301d77f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the guard does not actually pin the AC1c/AC2c diagnostics dump**\n\nThe `reason:` texts here claim to enforce the dump (\"final failure exits without dumping `hdiutil info`…\"), but `script.contains('hdiutil info')` and `script.contains('mount')` are already satisfied by the **cleanup function** (`hdiutil info -plist` / `mount \\`), so a future drift that deletes the entire `df -h . || true` / `mount || true` / `hdiutil info || true` dump block from the exit-1 branch keeps this test green — verified empirically: stripping those three lines from the workflow still passes both contains-checks.\n\nIf the dump is contract (the test's own history section says the gh-2827 RCA had to guess), pin it to the failure branch, e.g. assert on `df -h . || true` (unique to the dump) or anchor a regex on the `::error::… machine state dump` line followed by the three probes — the same step-shape discipline the other guards in this file already use."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:78ee91c6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: eyes-on-pixels confirmation still outstanding for the high-churn re-captured goldens**\n\nThis commit-back is the sanctioned `golden-regen` repair flow (86 baselines under `flutter_app/test/goldens/goldens/`), but docs/agents/golden-tests.md:88 requires a human PNG-diff inspection before merge. I ran a programmatic pixel diff of old-vs-new for **all 86** changed files (no vision model available in this session): dimensions identical everywhere, median churn 0.35% — consistent with font/rendering environment drift — but the tail is not uniform:\n\n- `narrow_layout_shell_apps_scrolled.png` — **37.2%** of pixels changed across 95%×81% of the frame (by far the largest);\n- `chat_generated_media.png` — 12.3%, `chat_conversation.png` — 10.0%, `dynamic_message_in_transcript.png` — 9.8%;\n- the image-bearing frames (`chat_bubble_*_image*`, `chat_generated_image*`) cluster at 7–12%.\n\nThis PR changes no `flutter_app/lib/` code, so the drift comes from the capture environment or previously-merged UI changes whose macOS baselines lagged. Either way, a 37%-of-frame change in one baseline deserves eyes on it before it becomes the new \"correct\" reference: please open `narrow_layout_shell_apps_scrolled.png` (and spot-check the frames above) old-vs-new and confirm the new rendering is intended. If a frame shows a real regression, this finding escalates to blocking; if the pixels are fine, nothing to do."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:9b21bc18",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `01b0f77527` — the cleanup now detaches **only provably-stale state**; the blanket `/Volumes/Fa …` mount sweep is gone (mitigation 1, taken further).\n\n**What changed** (both `hdiutil create` sites, `.github/workflows/build-macos.yml`):\n\n- One `hdiutil info -plist` scan replaces the `mount | sed …` sweep. Every DMG mount — and every `-nomount` attach, which `mount` never shows — is an attached disk image, so the single scan covers both classes.\n- An image is detached **only when its backing file no longer exists** (`not os.path.exists(image-path)`), via the dev entries the plist reports. Stale-by-construction: each step `rm -f`s its own `tmp-fa*.dmg` / `fa-macos-*.dmg` up front (the no-sandbox step gained that early `rm -f` — it had none), so this job's own leftovers always match, while a sibling run's **active** image keeps its backing file and is never touched.\n\n**Verified against command mocks** (`set -euo pipefail`): stale mounted volume → detached; stale `-nomount` attach → detached; sibling's live image → skipped; broken `hdiutil info` → survived, rc=0. Guard test pins the new contract (sweep must be absent, `os.path.exists` predicate must be present, cleanup must still run before the first create) — RED against the swept version, GREEN now.\n\n**Residual risk, stated honestly:** a stale mount whose backing file still exists is deliberately skipped (not provably stale). Within one runner registration that state self-heals — the next job on that workspace `rm -f`s the same paths, making the backing gone, and the next cleanup detaches it. Across registrations (different `_work` dirs) a same-version collision would survive the skipped detach, fail its retries, and then be **named by the final-failure dump** (`hdiutil info` / `mount` / `df` in the exit-1 branch) instead of dying unexplained — safety first, diagnosis as the backstop, exactly the trade the thread asked for."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:4b778cd2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `01b0f77527` — the dump is now pinned to the failure branch itself.\n\n- `expectHdiutilBusyHardening` asserts `df -h . || true` (unique to the dump — the cleanup function cannot satisfy it) is present **and ordered after** the `::error::hdiutil create failed after $attempt attempts … machine state dump` marker, so the dump must live on the exit-1 branch, not as loose prologue. Deleting the dump block now turns both AC1 and AC2 red.\n- Digest pickup, same file: the AC3 `contains('-ov')` assertion is anchored to the `hdiutil create` invocation (`-srcfolder … \\` → `-ov \\` → `-format UDRW \\`) for both sites, so an unrelated `-ov` occurrence can no longer keep it green.\n- The `_stripComments` first-`#` truncation digest line is left as is: it matches the helper every existing workflow guard in this repo copies (`test/ci_macos_keychain_serialization_guard_test.dart` et al.), and none of the gh-2827 assertions depend on quoted-`#` lines."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:04061b35",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "No vision model is available in this environment (same limitation the reviewer hit), so the eyes-on-pixels confirmation could not be performed here — but the programmatic evidence was deepened and it now points one way:\n\n**Added analysis** (old = `d5f8d572` blob, new = `dd28cb8`, via LFS smudge):\n\n- `narrow_layout_shell_apps_scrolled.png` (37.2% → measured 31.6% at δ>12): dimensions identical (390×844); change starts at y=33 and stops at a **hard boundary — the bottom ~105 px are byte-identical**; no vertical shift compensates (best offset 0px, residual 5.9); only **0.5% of the region has content-level deltas (>140)**, the rest is 41–80-magnitude spread in **both hue directions** — the re-rasterization signature of text/icons, not a layout break or a flat re-tint. Geometry (top chrome, bottom band) is untouched.\n- `chat_generated_media.png` / `chat_conversation.png`: 5.6% / 7.0% changed; alignment improves sharply at a **−4px vertical offset** (residual 0.50 / 1.07) — the classic glyph-baseline drift signature.\n- **History explains the tail**: the previous capture of `narrow_layout_shell_apps_scrolled` predates the voice2voice mega-PR #2813 (7532 files: chat-list redo, call-bar above input, voice buttons/overlay), and `git diff d5f8d572..dd28cb8 -- flutter_app/lib` is **empty** — the churn is accumulated *already-merged* UI change the stale baseline never saw, exactly the reviewer's own hypothesis. This PR changes no `flutter_app/lib/` code.\n\n**Conclusion**: the evidence is consistent with intended (previously-merged) rendering, not a regression introduced by this PR. What remains is literally the human look — flagged here so a reviewer with a screen confirms `narrow_layout_shell_apps_scrolled.png` old-vs-new before/at merge; if a frame shows a real regression, this finding escalates and the baseline gets reverted from `d5f8d572`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:f7ea5e99",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2827 fix is solid — stale-mount cleanup, the codesign-retry idiom applied to `hdiutil create`, machine-state dump on final failure — pinned by a green guard test (`dart analyze`/`format` clean, changelog guards green).\n\n**Key Issues**:\n- ⚠️ The cleanup force-detaches host-global `/Volumes/Fa …` mounts; a concurrent build-macos run on the shared fa-m5 pool (concurrency group is per-ref, `max-parallel: 1` is per-run only) can lose its **active** volume mid-create — see inline thread.\n- 💡 Guard test's `contains()` checks don't pin the AC1c/AC2c diagnostics dump (removing the dump keeps the test green).\n- 💡 `golden-regen` commit-back needs the eyes-on-pixels check (docs/agents/golden-tests.md:88) — `narrow_layout_shell_apps_scrolled.png` changed 37.2% of its frame.\n\n**Next Steps**:\n1. Scope `detach_stale_dmg_volumes` to provably-stale state (gone backing file / no live sibling create).\n2. Strengthen the guard test to pin the diagnostics dump on the failure branch.\n3. Visually confirm the high-churn re-captured goldens before merge.\n\nDigest (ranked, below-thread-threshold): `.github/workflows/build-macos.yml:993-1041`+`:1285-1333` — ~45-line cleanup+retry block duplicated across the two steps (a sourced `scripts/` helper would prevent drift) · `test/build_macos_dmg_resource_busy_guard_test.dart:166` — AC3 `contains('-ov')` matches any `-ov` occurrence · `test/build_macos_dmg_resource_busy_guard_test.dart:36-43` — `_stripComments` truncates at the first `#` even inside quoted strings."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-25:4a401ae1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `detach_stale_dmg_volumes` force-detaches *host-global* state — it can kill a concurrent build-macos run's active mount**\n\nThe cleanup detaches **every** `/Volumes/Fa …` mount on the host (`mount | sed -n 's/…\\/Volumes\\/Fa .*…'`), not just state owned by this job. On the fa-m5 pool (one Mac, three runner registrations) the concurrency gate is **per-ref** (`concurrency: group: Build macOS Release (Fa)-${{ github.ref }}`, line 28) and `max-parallel: 1` only serializes the matrix *within one run* (line 132). Two build-macos runs from different refs — daily dispatch on `main` (daily-publish.yml:412) overlapping a tag/release run, or a concurrent human dispatch (explicitly contemplated at daily-publish.yml:405) — can legally run at the same time on this host.\n\nIn that overlap, run A's `detach_stale_dmg_volumes` (initial call or between retries) force-detaches run B's **active** `Fa <version>` volume mid-create → B's create fails and burns retries; if B exhausts all 5, the leg dies red — i.e. the fix re-introduces a cross-run \"Resource busy\" class it was written to eliminate, on the exact shared-host topology the comment above documents. No data loss (the tmp backing file is recreated), so this is ⚠️ rather than 🚨 — but it is the one scenario where the new code itself manufactures the busy state.\n\nSuggested mitigations (pick one):\n\n1. Detach only **provably stale** images: resolve each `hdiutil info -plist` image entry to its `image-path` backing file and detach only when that file no longer exists (the sandboxed step already does `rm -f tmp-fa.dmg` at :857, so this job's stale state always matches), keeping the current broad sweep only for images whose backing file is gone;\n2. Skip the cleanup entirely while a live sibling create is running: `pgrep -f 'hdiutil create'` / an active `diskimages-helper` with a live parent → skip this round and let the retry loop handle it;\n3. At minimum, state the assumption in the comment (\"build-macos runs never overlap on this host\") — today the repo's own comments (gh-2013, daily-publish watcher) say they can."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-25:43ed0e42",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-25",
+      "updatedAt": "2026-12-25",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 01b0f7752775eca5598e0a1c676cac2b25bc18b7 — run 51767235055 still queued at 2026-12-25T10:09:40.762Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
