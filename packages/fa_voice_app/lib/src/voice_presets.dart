@@ -22,7 +22,10 @@ EffectiveVoiceSettings resolveVoiceEffectiveSettings(
       ? settings.voice
       : ttsSlot?.voice;
   final speed = settings?.voiceSpeed ?? ttsSlot?.voiceSpeed ?? 1.0;
-  final language = _effectiveLanguage(settings?.voiceLanguage, ttsSlot?.voiceLanguage);
+  final language = _effectiveLanguage(
+    settings?.voiceLanguage,
+    ttsSlot?.voiceLanguage,
+  );
   return (voice: voice, speed: speed, language: language);
 }
 
@@ -41,20 +44,36 @@ typedef VoicePresetPlan = ({
   bool remote,
 });
 
+bool _looksLikeAiinHost(String baseUrl) {
+  final url = baseUrl.toLowerCase();
+  return url.contains('aiin.by') || url.contains('api.aiin');
+}
+
 /// Builds the sync plan for [slot], or null when presets are not editable.
 VoicePresetPlan? voicePresetPlan({
   required MediaSlotOverride? slot,
   required String activeBaseUrl,
 }) {
-  if (slot == null || slot.useMainConnection || slot.unsupported) return null;
-  final baseUrl = slot.baseUrl.isEmpty ? activeBaseUrl : slot.baseUrl;
-  final local = faVoicePresetsFor(baseUrl: baseUrl, modelId: slot.modelId);
+  if (slot != null && slot.unsupported) return null;
+  // "Same as main connection" and a missing slot still speak through the
+  // active AIIN connection on aiin.by. Those rows have no model id, so the
+  // voice list used to stay empty.
+  final followsMain =
+      slot == null || slot.useMainConnection || slot.modelId.trim().isEmpty;
+  final baseUrl = (slot == null || slot.baseUrl.isEmpty)
+      ? activeBaseUrl
+      : slot.baseUrl;
+  final modelId = followsMain && _looksLikeAiinHost(baseUrl)
+      ? 'aiin/aiin_tts'
+      : (slot?.modelId ?? '');
+  if (modelId.trim().isEmpty) return null;
+  final local = faVoicePresetsFor(baseUrl: baseUrl, modelId: modelId);
   return (
-    key: '$baseUrl|${slot.modelId}',
+    key: '$baseUrl|$modelId',
     baseUrl: baseUrl,
-    modelId: slot.modelId,
+    modelId: modelId,
     local: local,
-    remote: local.isEmpty && isAiinSpeechModelId(slot.modelId),
+    remote: local.isEmpty && isAiinSpeechModelId(modelId),
   );
 }
 
