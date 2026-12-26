@@ -1456,18 +1456,51 @@ class ChatComposerState extends State<ChatComposer>
     FahColors palette,
     FaChatStrings strings,
   ) {
+    // While the primary button itself is the voice-mode entry (empty
+    // composer), the separate circular voice-chat button would duplicate
+    // it, so it only appears once the primary shows send/stop again.
+    final showSeparateVoice =
+        widget.onVoiceChat != null && !_primaryShowsVoiceMode;
     return [
       if (_slotShowsMic) _buildMicButton(context),
-      if (widget.onVoiceChat != null) ...[
-        if (_slotShowsMic) const SizedBox(width: 4),
-        _buildVoiceChatButton(context),
-      ],
+      AnimatedSize(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.centerRight,
+        child: showSeparateVoice
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_slotShowsMic) const SizedBox(width: 4),
+                  _buildVoiceChatButton(context),
+                ],
+              )
+            : const SizedBox.shrink(),
+      ),
       // One compact, explicit gap: no legacy trailing inset on the mic.
-      if ((_slotShowsMic || widget.onVoiceChat != null) && _slotShowsSendStop)
+      if ((_slotShowsMic || showSeparateVoice) && _slotShowsSendStop)
         const SizedBox(width: 4),
       if (_slotShowsSendStop) _buildSendStopButton(palette, strings),
     ];
   }
+
+  /// Text or staged attachments that a tap on Send would actually send.
+  bool get _hasSendableContent =>
+      _hasComposedText || _pendingAttachments.isNotEmpty;
+
+  /// Stop while streaming AND nothing typed; with text in the field the
+  /// button is a steer-send (interrupt the turn and run the message).
+  bool get _showStop => _isStreaming && !_hasComposedText;
+
+  /// The primary button doubles as the voice-mode entry: an empty composer
+  /// with nothing staged, idle (no Stop arm), live voice wired and not
+  /// already in a call. Otherwise the primary keeps its send/stop role.
+  bool get _primaryShowsVoiceMode =>
+      !widget.hideMicWhenNotEmpty &&
+      widget.onVoiceChat != null &&
+      !widget.voiceChatActive &&
+      !_showStop &&
+      !_hasSendableContent;
 
   Widget _buildOneActionSlot(FahColors palette, FaChatStrings strings) {
     return AnimatedSwitcher(
@@ -1501,16 +1534,42 @@ class ChatComposerState extends State<ChatComposer>
   /// border, with only a soft accent halo — and a disabled arm renders the
   /// same capsule dimmed.
   Widget _buildSendStopButton(FahColors palette, FaChatStrings strings) {
-    // Stop only while streaming AND nothing typed; with text in the
-    // field the button is a steer-send (interrupt the turn and run
-    // the message).
-    final showStop = _isStreaming && _textController.text.trim().isEmpty;
-    final VoidCallback onPressed = showStop
+    final showStop = _showStop;
+    final showVoice = _primaryShowsVoiceMode;
+    final VoidCallback? onPressed = showStop
         ? widget.service.abort
+        : showVoice
+        ? widget.onVoiceChat
         : () => _send(_textController.text);
     // The arms are always wired today (send/steer/abort never unset), so
     // the capsule renders enabled; the disabled contract is "the same
     // capsule, dimmed" — never a shape or glyph swap.
+    final Widget glyph;
+    if (showStop) {
+      // Same widget type and key as the send glyph: a send ↔ stop swap
+      // updates in place (instant, as before) instead of cross-fading,
+      // while the voice ↔ send/stop morph animates.
+      glyph = const Center(
+        key: ValueKey('faChatComposerSendGlyph'),
+        child: Icon(Icons.stop, key: ValueKey('stop'), size: 22.5),
+      );
+    } else if (showVoice) {
+      glyph = const Center(
+        key: ValueKey('voice'),
+        child: Icon(
+          Icons.graphic_eq_rounded,
+          key: ValueKey('voice-live-toggle'),
+          size: 22,
+        ),
+      );
+    } else {
+      glyph = const Center(
+        key: ValueKey('faChatComposerSendGlyph'),
+        // Material's unrotated plane is the horizontal mark.
+        // Center it exactly; no optical offset or extra tilt.
+        child: Icon(Icons.send_rounded, size: 24),
+      );
+    }
     return SizedBox(
       key: const ValueKey('faChatComposerSendButton'),
       width: 40,
@@ -1540,17 +1599,24 @@ class ChatComposerState extends State<ChatComposer>
                 padding: EdgeInsets.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              icon: showStop
-                  ? const Icon(Icons.stop, size: 22.5)
-                  : const Center(
-                      key: ValueKey('faChatComposerSendGlyph'),
-                      // Material's unrotated plane is the horizontal mark.
-                      // Center it exactly; no optical offset or extra tilt.
-                      child: Icon(Icons.send_rounded, size: 24),
-                    ),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.6, end: 1).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: glyph,
+              ),
               color: palette.onAccent,
               tooltip: showStop
                   ? strings.chatAbortTooltip
+                  : showVoice
+                  ? 'Start voice chat'
                   : (_isStreaming
                         ? strings.chatSteerTooltip
                         : strings.chatSendTooltip),
