@@ -569,11 +569,18 @@ final class DriveSyncController extends ChangeNotifier {
     final storageBefore = _snapshot == null
         ? null
         : _storageFingerprintOf(_snapshot!);
+    final uiBefore = _snapshot == null ? null : _fingerprintOf(_snapshot!);
+    final hadError = lastError != null;
+    final revBefore = _snapshot?.storageRevision;
     try {
       _setSnapshot(await engine.store.load(scope.mountKey));
       // The store may have changed outside this engine (another tab);
-      // metadata caches keyed on engine saves must reload.
-      engine.notifySnapshotChanged(scope.mountKey);
+      // metadata caches keyed on engine saves must reload. An unchanged
+      // revision means the cached metadata is still current — dropping it
+      // forced the next fileInfo/listDir to reload and decode the snapshot.
+      if (_snapshot?.storageRevision != revBefore) {
+        engine.notifySnapshotChanged(scope.mountKey);
+      }
       lastError = null;
       await _refreshQuotaIfStorageChanged(
         storageBefore,
@@ -582,7 +589,8 @@ final class DriveSyncController extends ChangeNotifier {
     } catch (error) {
       lastError = error;
     }
-    notifyListeners();
+    final uiAfter = _snapshot == null ? null : _fingerprintOf(_snapshot!);
+    if (hadError || uiBefore != uiAfter) notifyListeners();
   }
 
   /// Reads quota only for the first successful sync snapshot or an actual
@@ -693,7 +701,9 @@ final class DriveSyncController extends ChangeNotifier {
     final before = _snapshot;
     final revBefore = before?.storageRevision;
     final hadError = lastError != null;
+    final uiBefore = before == null ? null : _fingerprintOf(before);
     var changed = true;
+    var uiChanged = true;
     final sw = Stopwatch()..start();
     try {
       final next = await action();
@@ -706,6 +716,9 @@ final class DriveSyncController extends ChangeNotifier {
             : _storageFingerprintOf(before);
         final fp = Stopwatch()..start();
         _setSnapshot(next);
+        // Storage revision can advance for bookkeeping the UI does not
+        // show. Notifying then rebuilds the chat/transcript for nothing.
+        uiChanged = hadError || uiBefore != _fingerprintOf(next);
         final fingerprintMs = fp.elapsedMilliseconds;
         await _refreshQuotaIfStorageChanged(
           storageBefore,
@@ -718,6 +731,7 @@ final class DriveSyncController extends ChangeNotifier {
         );
       } else {
         changed = hadError;
+        uiChanged = hadError;
         debugPrint(
           '[fah][drive] controller.$label: action=${actionMs}ms '
           'rev=$revBefore unchanged — no snapshot/UI update',
@@ -725,16 +739,21 @@ final class DriveSyncController extends ChangeNotifier {
       }
     } on DriveStoreConcurrencyException {
       await refresh();
+      uiChanged = false; // refresh() notifies only when UI state changed
     } on DriveProviderException catch (error) {
+      final previous = lastError?.toString();
       await refresh();
       lastError = error;
+      uiChanged = previous != error.toString();
     } on Object catch (error) {
+      final previous = lastError?.toString();
       await refresh();
       lastError = error;
+      uiChanged = previous != error.toString();
       if (rethrowUnknown) rethrow;
     } finally {
       if (!_disposed) {
-        if (changed) {
+        if (changed && uiChanged) {
           notifyListeners();
           debugPrint('[fah][drive] controller.$label: notifyListeners()');
         }

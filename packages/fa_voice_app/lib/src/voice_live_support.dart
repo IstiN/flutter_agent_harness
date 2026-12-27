@@ -23,6 +23,7 @@ class VoiceToolActivity {
     this.running = true,
     this.isError = false,
     this.result = '',
+    this.at,
   });
 
   /// Tool-call id (the agent event's `toolCallId`).
@@ -43,11 +44,16 @@ class VoiceToolActivity {
   /// Short result preview (text content, capped).
   final String result;
 
+  /// When the tool call started. Used to place the card in the shared
+  /// transcript timeline. Null for legacy rows created before timestamps.
+  final DateTime? at;
+
   VoiceToolActivity copyWith({
     bool? running,
     bool? isError,
     String? result,
     String? summary,
+    DateTime? at,
   }) => VoiceToolActivity(
     id: id,
     name: name,
@@ -55,6 +61,7 @@ class VoiceToolActivity {
     running: running ?? this.running,
     isError: isError ?? this.isError,
     result: result ?? this.result,
+    at: at ?? this.at,
   );
 }
 

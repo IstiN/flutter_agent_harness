@@ -116,6 +116,11 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   static bool _isSessionPath(String path) => _sessionPathPattern.hasMatch(path);
 
+  static bool _isDiagnosticLogPath(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    return normalized.endsWith('/logs/app.log') || normalized == 'logs/app.log';
+  }
+
   /// True when a mutation at [path] touches session data: the session
   /// files themselves, the sessions root (a recursive wipe takes the
   /// sessions with it), or the fs root. Session-affecting mutations
@@ -140,6 +145,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   final WebCpuCodec _cpuCodec;
 
   Timer? _timer;
+  int _fullPersists = 0;
   bool _dirty = false;
 
   /// A non-session mutation, shell exec, recursive session mutation, or v1
@@ -398,9 +404,23 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     // One worker request for the whole exported tree, never one request per
     // tiny file. _exportTree owns these deep copies and no buffer is
     // transferred, so concurrent delegate mutations cannot detach/tear them.
+    final encodeWatch = Stopwatch()..start();
+    var snapshotBytes = 0;
+    for (final (_, bytes) in treeFiles) {
+      snapshotBytes += bytes.length;
+    }
     final encodedFiles = await _cpuCodec.encodeBase64Batch([
       for (final (_, bytes) in treeFiles) bytes,
     ]);
+    _fullPersists++;
+    if (encodeWatch.elapsedMilliseconds >= 100 || _fullPersists % 10 == 0) {
+      // ignore: avoid_print
+      print(
+        '[perf] sandbox persist full count=$_fullPersists '
+        'files=${treeFiles.length} bytes=$snapshotBytes '
+        'encodeMs=${encodeWatch.elapsedMilliseconds}',
+      );
+    }
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, _) = treeFiles[i];
       final encoded = encodedFiles[i];
@@ -484,6 +504,11 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// tree behind the wrapper and therefore always takes that fallback.
   @override
   void afterMutation(String path) {
+    // Diagnostic log appends happen on every debug line (voice mic peaks,
+    // STT sends, drive traces). A full-tree snapshot + IndexedDB rewrite
+    // for each burst hitched scrolling. The in-memory ring buffer is the
+    // copy the settings screen exports.
+    if (_isDiagnosticLogPath(path)) return;
     if (_isSessionPath(path) && !_envelopeIsV1) {
       _dirtySessionPaths.add(path);
       _schedulePersist(session: true, fullSnapshot: false);

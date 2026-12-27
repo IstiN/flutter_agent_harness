@@ -30,7 +30,10 @@ typedef RuntimeEventEmitter = void Function(RuntimeEvent event);
 
 Map<String, Object?> encodeDriveSnapshot(DriveWorkspaceSnapshot snapshot) => {
   'storageRevision': snapshot.storageRevision,
-  'payload': snapshot.payloadJson(),
+  // Pending operation bytes stay in the worker/IndexedDB. The host only
+  // needs paths, status and counts; shipping and re-hashing those payloads
+  // on every snapshot RPC was the idle main-thread SHA-256 loop.
+  'payload': snapshot.payloadJson(includePendingBytes: false),
 };
 
 DriveWorkspaceSnapshot decodeDriveSnapshot(Map<String, Object?> map) =>

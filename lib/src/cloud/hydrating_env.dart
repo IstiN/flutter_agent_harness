@@ -283,6 +283,10 @@ final class HydratingEnv extends ForwardingFs
     if (relative.isEmpty) return false;
     final segments = relative.split('/');
     if (segments.first == '.fah' || segments.first == '.fah-drive') return true;
+    // In-app diagnostic log (`logs/app.log`) is rewritten on every debug
+    // line. Syncing it uploaded the log and scheduled Drive flushes that
+    // hitched scrolling.
+    if (segments.first == 'logs') return true;
     final name = segments.last;
     if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
       return true;
@@ -438,6 +442,13 @@ final class HydratingEnv extends ForwardingFs
   Future<Result<void, FileError>> _hydrateBeforeRead(DrivePath path) async {
     final eng = engine!;
     final sc = scope!;
+    // Local bytes win, and checking them must not wait for the drive
+    // worker's snapshot. On web that snapshot is an RPC into the drive
+    // worker; while a flush/upload is in flight (15–70 s in the owner's
+    // logs) the RPC queues behind it and opening a session stalled for
+    // ~18 s even though the session file was already local.
+    final present = await delegate.exists(mapPath(_sandboxPath(path)));
+    if (present.isOk && present.valueOrNull == true) return const Ok(null);
     final state = await _stateFor(path);
     if (state == null || state.isDirectory) return const Ok(null);
     if (await _isPendingDelete(path)) return const Ok(null);
@@ -456,8 +467,6 @@ final class HydratingEnv extends ForwardingFs
     // racing it) — hydrating then serialized the read behind the engine's
     // queue (a multi-MB session flush ran 17s and opening a running child's
     // session waited 23s for nothing).
-    final present = await delegate.exists(mapPath(_sandboxPath(path)));
-    if (present.isOk && present.valueOrNull == true) return const Ok(null);
     if (state.contentLocal) {
       // A stale cache claim is not proof of bytes. Let the engine's own
       // self-heal re-download when the inner file disappeared; otherwise

@@ -100,6 +100,10 @@ Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
       final child = dir == '/' ? '/${entry.name}' : '$dir/${entry.name}';
       if (child == '/.fah' ||
           child == '/.fah-drive' ||
+          child == '/drive/.fah' ||
+          child == '/drive/.fah-drive' ||
+          child == '/logs' ||
+          child == '/drive/logs' ||
           child == '/sessions' ||
           child == '/drive/sessions' ||
           child == '/generated/voice' ||

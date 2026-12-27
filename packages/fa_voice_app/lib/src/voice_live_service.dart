@@ -343,6 +343,11 @@ class VoiceLiveService extends ChangeNotifier {
   /// Whether either voice model must be chosen before audio can flow.
   bool get needsModelSetup => _needsAsrModel || _needsTtsModel;
 
+  /// Microphone-meter ticks. Level polls update this instead of
+  /// [notifyListeners], so the shared transcript list is not rebuilt
+  /// ~12 times per second while the mic is open.
+  final ValueNotifier<int> meterTicks = ValueNotifier<int>(0);
+
   /// Latest normalized microphone level (0..1) for the waveform.
   double get meterLevel => _meterLevel;
 
@@ -584,6 +589,7 @@ class VoiceLiveService extends ChangeNotifier {
           id: event.toolCallId,
           name: event.toolName,
           summary: _voiceToolArgsSummary(event.args),
+          at: DateTime.now(),
         ),
       );
       return;
@@ -614,6 +620,7 @@ class VoiceLiveService extends ChangeNotifier {
                   id: event.toolCallId,
                   name: event.toolName,
                   summary: '',
+                  at: DateTime.now(),
                 ))
             .copyWith(
               running: false,
@@ -625,11 +632,26 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _upsertToolActivity(VoiceToolActivity activity) {
-    final next = [
-      activity,
-      ..._toolActivities.where((existing) => existing.id != activity.id),
-    ];
-    _toolActivities = List.unmodifiable(next.take(5));
+    // Keep chronological start order: an update must not jump the card to
+    // the front, or the shared transcript would reorder finished tools.
+    final index = _toolActivities.indexWhere(
+      (existing) => existing.id == activity.id,
+    );
+    final next = [..._toolActivities];
+    if (index >= 0) {
+      final previous = next[index];
+      next[index] = activity.at == null && previous.at != null
+          ? activity.copyWith(at: previous.at)
+          : activity;
+    } else {
+      next.add(
+        activity.at == null ? activity.copyWith(at: DateTime.now()) : activity,
+      );
+    }
+    if (next.length > 200) {
+      next.removeRange(0, next.length - 200);
+    }
+    _toolActivities = List.unmodifiable(next);
     notifyListeners();
   }
 
@@ -1609,7 +1631,7 @@ class VoiceLiveService extends ChangeNotifier {
         await _finishRecording();
         return;
       }
-      notifyListeners();
+      meterTicks.value++;
     } on Object {
       // Metering is best-effort; manual stop still works.
     } finally {
@@ -2568,7 +2590,6 @@ class VoiceLiveService extends ChangeNotifier {
         _assistantLineOpen = false;
         _assistantTurnCompleted = false;
         _error = null;
-        _toolActivities = const [];
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         notifyListeners();
@@ -2896,6 +2917,7 @@ class VoiceLiveService extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(stop());
+    meterTicks.dispose();
     super.dispose();
   }
 }

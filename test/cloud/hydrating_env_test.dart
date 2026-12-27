@@ -381,6 +381,11 @@ void main() {
       0,
       reason: 'local bytes are what the read returns — never wait on hydrate',
     );
+    expect(
+      env.debugSnapshotLoads,
+      0,
+      reason: 'a local session/file read must not RPC the drive snapshot',
+    );
   });
 
   test('readBinaryFile and readRange of a placeholder hydrate first', () async {

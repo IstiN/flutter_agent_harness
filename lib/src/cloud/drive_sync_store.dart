@@ -82,10 +82,14 @@ final class DriveOperationRecord {
     payloadSha256: payloadSha256,
   );
 
-  Map<String, Object?> toJson({bool base64EncodeBytes = true}) => {
+  Map<String, Object?> toJson({
+    bool base64EncodeBytes = true,
+    bool includeBytes = true,
+  }) => {
     'operationId': operationId,
     'path': path.absolute,
-    'bytes': base64EncodeBytes ? base64Encode(bytes) : bytes,
+    if (!includeBytes) 'bytesOmitted': true,
+    if (includeBytes) 'bytes': base64EncodeBytes ? base64Encode(bytes) : bytes,
     'sha256': sha256,
     'fingerprint': fingerprint,
     'baseRevision': baseRevision,
@@ -100,21 +104,31 @@ final class DriveOperationRecord {
   factory DriveOperationRecord.fromJson(Map<String, Object?> json) {
     final path = DrivePath.parse(json['path']! as String);
     final encodedBytes = json['bytes'];
-    if (encodedBytes is! String) {
+    final bytesOmitted = json['bytesOmitted'] == true;
+    if (!bytesOmitted && encodedBytes is! String) {
       throw FormatException(
         'pending drive operation bytes must be base64 text; '
         'fields=${json.map((key, value) => MapEntry(key, value.runtimeType))}',
       );
     }
-    final bytes = Uint8List.fromList(base64Decode(encodedBytes));
     final sha = json['sha256']! as String;
     final appendOffset = (json['appendOffset'] as num?)?.toInt();
     final payloadSha256 = json['payloadSha256'] as String?;
-    // A suffix operation's bytes are the tail, not the full content — the
-    // integrity check covers the payload it actually stores.
-    final expected = appendOffset == null ? sha : (payloadSha256 ?? sha);
-    if (cryptoSha256(bytes) != expected) {
-      throw const FormatException('pending drive operation hash mismatch');
+    final Uint8List bytes;
+    if (bytesOmitted) {
+      // Host metadata snapshots omit pending payloads. The worker already
+      // verified them when the record was stored; re-decoding and hashing
+      // multi-megabyte tails on every drive.snapshot RPC burned the UI
+      // isolate while the app was idle.
+      bytes = Uint8List(0);
+    } else {
+      bytes = Uint8List.fromList(base64Decode(encodedBytes! as String));
+      // A suffix operation's bytes are the tail, not the full content — the
+      // integrity check covers the payload it actually stores.
+      final expected = appendOffset == null ? sha : (payloadSha256 ?? sha);
+      if (cryptoSha256(bytes) != expected) {
+        throw const FormatException('pending drive operation hash mismatch');
+      }
     }
     return DriveOperationRecord(
       operationId: json['operationId']! as String,
@@ -358,7 +372,10 @@ final class DriveWorkspaceSnapshot {
     cursor: cursor ?? this.cursor,
   );
 
-  Map<String, Object?> payloadJson({bool base64EncodeBytes = true}) => {
+  Map<String, Object?> payloadJson({
+    bool base64EncodeBytes = true,
+    bool includePendingBytes = true,
+  }) => {
     'schemaVersion': schemaVersion,
     'scopeKey': scopeKey,
     'nextLocalRevision': nextLocalRevision,
@@ -367,7 +384,10 @@ final class DriveWorkspaceSnapshot {
     },
     'pending': pending
         .map(
-          (operation) => operation.toJson(base64EncodeBytes: base64EncodeBytes),
+          (operation) => operation.toJson(
+            base64EncodeBytes: base64EncodeBytes,
+            includeBytes: includePendingBytes,
+          ),
         )
         .toList(),
     'cursor': cursor,
