@@ -81,15 +81,28 @@ final class DriveSyncEngine {
   /// DriveStoreConcurrencyException and aborts the owning chat turn.
   Future<void> _operationTail = Future<void>.value();
 
+  /// Operations queued or running on [_operationTail]. A sandbox write uses
+  /// this to avoid waiting behind a long flush/pull just to record its
+  /// upload in the outbox.
+  int _queuedOperations = 0;
+
+  /// Whether a serialized drive operation is running or waiting.
+  bool get hasSerializedBacklog => _queuedOperations > 0;
+
   Future<T> _serialize<T>(Future<T> Function() action) {
+    _queuedOperations++;
     final completer = Completer<T>();
-    _operationTail = _operationTail.then((_) async {
-      try {
-        completer.complete(await action());
-      } on Object catch (error, stack) {
-        completer.completeError(error, stack);
-      }
-    });
+    _operationTail = _operationTail
+        .then((_) async {
+          try {
+            completer.complete(await action());
+          } on Object catch (error, stack) {
+            completer.completeError(error, stack);
+          }
+        })
+        .whenComplete(() {
+          _queuedOperations--;
+        });
     return completer.future;
   }
 

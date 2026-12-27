@@ -632,6 +632,26 @@ final class HydratingEnv extends ForwardingFs
   ) async {
     final result = await write();
     if (!result.isOk) return result;
+    // Drive flush/pull/hydrate share one serial queue and can hold it for
+    // tens of seconds (large session uploads). Awaiting capture here made
+    // small local writes — including agent_message inbox files — hang until
+    // that queue drained, which also kept steering messages queued behind
+    // the tool. The bytes are already local; record the upload on the tail
+    // without blocking the caller when the engine is busy.
+    final eng = engine;
+    if (_driveWired && eng != null && eng.hasSerializedBacklog) {
+      unawaited(
+        _captureAfterWrite(path).then((capture) {
+          if (capture == null) return;
+          // ignore: avoid_print
+          print(
+            '[fah][drive] background capture failed for $path: '
+            '${capture.message}',
+          );
+        }),
+      );
+      return result;
+    }
     final capture = await _captureAfterWrite(path);
     if (capture != null) return Err(capture);
     return result;
@@ -768,28 +788,44 @@ final class HydratingEnv extends ForwardingFs
     if (!_driveWired || eng == null || sc == null || drivePath == null) {
       return result;
     }
-    try {
-      if (!result.isOk) {
-        // A cloud-only placeholder has no local bytes to remove. It still
-        // needs a durable Drive tombstone; a genuinely unknown/stale path
-        // retains the delegate's original notFound result.
-        if (result.errorOrNull?.code != FileErrorCode.notFound) return result;
-        final state = await _stateFor(drivePath);
-        if (state == null || await _isPendingDelete(drivePath)) return result;
+    Future<Result<void, FileError>> captureDelete() async {
+      try {
+        if (!result.isOk) {
+          // A cloud-only placeholder has no local bytes to remove. It still
+          // needs a durable Drive tombstone; a genuinely unknown/stale path
+          // retains the delegate's original notFound result.
+          if (result.errorOrNull?.code != FileErrorCode.notFound) return result;
+          final state = await _stateFor(drivePath);
+          if (state == null || await _isPendingDelete(drivePath)) return result;
+        }
+        await eng.enqueueDelete(sc, identity!, drivePath, removeLocal: false);
+        _notifyCaptured();
+        return const Ok(null);
+      } on DriveProviderException catch (error) {
+        return Err(
+          FileError(
+            FileErrorCode.unknown,
+            'drive delete capture failed: ${error.kind.name} — ${error.message}',
+            path: path,
+            cause: error,
+          ),
+        );
       }
-      await eng.enqueueDelete(sc, identity!, drivePath, removeLocal: false);
-      _notifyCaptured();
-      return const Ok(null);
-    } on DriveProviderException catch (error) {
-      return Err(
-        FileError(
-          FileErrorCode.unknown,
-          'drive delete capture failed: ${error.kind.name} — ${error.message}',
-          path: path,
-          cause: error,
-        ),
-      );
     }
+
+    if (eng.hasSerializedBacklog) {
+      unawaited(captureDelete());
+      // Same result the awaited capture reports for a cloud-only
+      // placeholder: the tombstone is recorded, so the remove succeeded.
+      if (!result.isOk && result.errorOrNull?.code == FileErrorCode.notFound) {
+        final state = await _stateFor(drivePath);
+        if (state != null && !await _isPendingDelete(drivePath)) {
+          return const Ok(null);
+        }
+      }
+      return result;
+    }
+    return captureDelete();
   }
 
   /// Captured as upload(new) + delete(old) — the platform provider declares
@@ -803,6 +839,13 @@ final class HydratingEnv extends ForwardingFs
     _deferredCaptureSince.remove(to);
     final result = await _delegateRename(from, to);
     if (!result.isOk) return result;
+    final renameEngine = engine;
+    if (_driveWired &&
+        renameEngine != null &&
+        renameEngine.hasSerializedBacklog) {
+      unawaited(_captureRename(from, to));
+      return result;
+    }
     final failure = await _captureRename(from, to);
     if (failure != null) return Err(failure);
     return result;

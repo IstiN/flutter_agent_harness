@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -54,6 +55,19 @@ class _FailingHydrationWriteEnv extends ForwardingFs {
       path: path,
     ),
   );
+}
+
+/// Holds provider uploads until [release] so a flush keeps the engine queue.
+class _GatedUploadProvider extends LazyFakeProvider {
+  final gate = Completer<void>();
+  final started = Completer<void>();
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> upload(DriveUploadRequest r) async {
+    if (!started.isCompleted) started.complete();
+    await gate.future;
+    return super.upload(r);
+  }
 }
 
 void main() {
@@ -452,6 +466,48 @@ void main() {
       );
     },
   );
+
+  test('writeFile does not wait for a busy drive queue to capture', () async {
+    final provider = _GatedUploadProvider();
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = envFor(inner, engine);
+
+    await env.writeFile('/sessions/first.md', 'one');
+    final flush = engine.flush(scope, identity);
+    await provider.started.future;
+    expect(engine.hasSerializedBacklog, isTrue);
+
+    final sw = Stopwatch()..start();
+    final written = await env
+        .writeFile('/sessions/messages/voice/inbox/note.json', '{"text":"hi"}')
+        .timeout(const Duration(seconds: 2));
+    sw.stop();
+    expect(written.isOk, isTrue);
+    expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(
+      (await env.readTextFile(
+        '/sessions/messages/voice/inbox/note.json',
+      )).getOrThrow(),
+      '{"text":"hi"}',
+    );
+
+    provider.gate.complete();
+    await flush;
+    // The background capture lands once the flush releases the queue.
+    for (var i = 0; i < 50; i++) {
+      final pending = (await store.load(scope.mountKey)).pending;
+      if (pending.any((op) => op.path.absolute.contains('note.json'))) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final snapshot = await store.load(scope.mountKey);
+    expect(
+      snapshot.pending.any((op) => op.path.absolute.contains('note.json')) ||
+          snapshot.files.keys.any((k) => k.contains('note.json')),
+      isTrue,
+    );
+  });
 
   test('writeFile inside the mount captures a pending upload (T4)', () async {
     final (engine, store, inner) = await wired();
