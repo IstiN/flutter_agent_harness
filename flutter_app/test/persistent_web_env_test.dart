@@ -898,6 +898,43 @@ void main() {
         },
       );
     });
+
+    test(
+      'a later full-tree persist reuses base64 for unchanged files',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeBinaryFile(
+          '/drive/media.bin',
+          Uint8List.fromList(List<int>.generate(4096, (i) => i % 251)),
+        )).getOrThrow();
+        (await env.writeFile('/drive/note.txt', 'one')).getOrThrow();
+        await env.flush();
+        final encodedAfterFirst = env.debugEncodedFiles;
+        expect(encodedAfterFirst, greaterThan(0));
+
+        (await env.writeFile('/drive/note.txt', 'two')).getOrThrow();
+        await env.flush();
+        expect(env.debugReusedEncodings, greaterThan(0));
+        expect(
+          env.debugEncodedFiles - encodedAfterFirst,
+          lessThan(encodedAfterFirst),
+          reason: 'unchanged media must not be base64-encoded again',
+        );
+
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readBinaryFile('/drive/media.bin')).getOrThrow(),
+          List<int>.generate(4096, (i) => i % 251),
+        );
+        expect(
+          (await restored.readTextFile('/drive/note.txt')).getOrThrow(),
+          'two',
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
   });
 }
 

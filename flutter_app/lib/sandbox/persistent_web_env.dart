@@ -64,7 +64,7 @@ typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 base class PersistentWebExecutionEnv extends ForwardingFs
     with ForwardingBackgroundShell, ForwardingRangedReadFs {
   PersistentWebExecutionEnv._(super.delegate, this._store, this._persistDelay)
-    : _cpuCodec = WebCpuCodec();
+    : _cpuCodec = WebCpuCodec(workerIdleTimeout: Duration.zero);
 
   /// Shared with mobile's mount/persistence composition (gh-2052).
   @protected
@@ -72,7 +72,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     super.delegate,
     this._store,
     this._persistDelay,
-  ) : _cpuCodec = WebCpuCodec();
+  ) : _cpuCodec = WebCpuCodec(workerIdleTimeout: Duration.zero);
 
   /// Restores a subtype before exposing it to boot.
   @protected
@@ -146,6 +146,18 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   Timer? _timer;
   int _fullPersists = 0;
+
+  /// Last base64 payload per path, keyed by content hash. A full-tree
+  /// persist during scrolling otherwise re-encodes every unchanged file,
+  /// including multi-megabyte media, and the CPU worker plus the encoded
+  /// copies pushed the tab toward gigabytes.
+  final Map<String, ({String sha, String encoded})> _encodedCache = {};
+
+  /// Files actually base64-encoded by full-tree saves (test observability).
+  int debugEncodedFiles = 0;
+
+  /// Files reused from [_encodedCache] (test observability).
+  int debugReusedEncodings = 0;
   bool _dirty = false;
 
   /// A non-session mutation, shell exec, recursive session mutation, or v1
@@ -409,9 +421,31 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     for (final (_, bytes) in treeFiles) {
       snapshotBytes += bytes.length;
     }
-    final encodedFiles = await _cpuCodec.encodeBase64Batch([
-      for (final (_, bytes) in treeFiles) bytes,
-    ]);
+    final encodedFiles = List<String?>.filled(treeFiles.length, null);
+    final pendingIndexes = <int>[];
+    final pendingBytes = <Uint8List>[];
+    final shas = List<String>.filled(treeFiles.length, '');
+    for (var i = 0; i < treeFiles.length; i++) {
+      final (path, bytes) = treeFiles[i];
+      final sha = cryptoSha256(bytes);
+      shas[i] = sha;
+      final cached = _encodedCache[path];
+      if (cached != null && cached.sha == sha) {
+        encodedFiles[i] = cached.encoded;
+        debugReusedEncodings++;
+      } else {
+        pendingIndexes.add(i);
+        pendingBytes.add(bytes);
+      }
+    }
+    if (pendingBytes.isNotEmpty) {
+      final fresh = await _cpuCodec.encodeBase64Batch(pendingBytes);
+      for (var j = 0; j < pendingIndexes.length; j++) {
+        final i = pendingIndexes[j];
+        encodedFiles[i] = fresh[j];
+        debugEncodedFiles++;
+      }
+    }
     _fullPersists++;
     if (encodeWatch.elapsedMilliseconds >= 100 || _fullPersists % 10 == 0) {
       // ignore: avoid_print
@@ -423,13 +457,16 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, _) = treeFiles[i];
-      final encoded = encodedFiles[i];
+      final encoded = encodedFiles[i]!;
+      _encodedCache[treeFiles[i].$1] = (sha: shas[i], encoded: encoded);
       if (_isSessionPath(path)) {
         sessionRecords['$sessionKeyPrefix$path'] = encoded;
       } else {
         envelopeFiles.add({'path': path, 'data': encoded});
       }
     }
+    final livePaths = {for (final (path, _) in treeFiles) path};
+    _encodedCache.removeWhere((path, _) => !livePaths.contains(path));
     var failed = false;
     // Evict ONLY records whose session file is gone from the tree (user
     // delete / session reset); live session data is never dropped (issue
