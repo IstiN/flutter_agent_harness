@@ -71,4 +71,5 @@ export 'src/voice/voice_audio_io.dart';
 
 export 'src/runtime/file_drive_sync_store.dart';
 export 'src/runtime/native_worker_transport.dart';
+export 'src/runtime/native_agent_worker_transport.dart';
 export 'src/runtime/drive_container_env.dart';
