@@ -36,7 +36,9 @@ final class AgentRuntimeClient {
   }
 
   /// Runs [runtime] in the caller's isolate (tests and fallback).
-  factory AgentRuntimeClient.inline(AgentWorkerRuntime Function(InlineTransport transport) build) {
+  factory AgentRuntimeClient.inline(
+    AgentWorkerRuntime Function(InlineTransport transport) build,
+  ) {
     late final AgentWorkerRuntime runtime;
     final transport = InlineTransport(
       onRequest: (request) => runtime.handle(request),
@@ -106,6 +108,12 @@ final class AgentRuntimeClient {
 
   Future<Map<String, Object?>> ping() => _request(runtimePingMethod);
 
+  /// Lists registered tools in the runtime.
+  Future<List<String>> tools() async {
+    final result = await _request(agentToolsMethod);
+    return [for (final name in (result['tools'] as List?) ?? const []) '$name'];
+  }
+
   /// Sends a prompt and completes when the run settles.
   Future<Map<String, Object?>> prompt(String text, {String? sessionId}) =>
       _request(agentPromptMethod, {
@@ -136,15 +144,49 @@ final class AgentRuntimeClient {
     await _request(agentSwitchSessionMethod, {'sessionId': sessionId});
   }
 
-  Future<void> approve(String id, {required bool approved}) async {
-    await _request(agentApproveMethod, {'id': id, 'approved': approved});
+  Future<Map<String, Object?>> listSessions() =>
+      _request(agentListSessionsMethod);
+
+  Future<Map<String, Object?>> deleteSession(String sessionId) =>
+      _request(agentDeleteSessionMethod, {'sessionId': sessionId});
+
+  Future<Map<String, Object?>> compact({
+    String? sessionId,
+    String? customInstructions,
+    int? keepRecentTokens,
+  }) => _request(agentCompactMethod, {
+    'sessionId': ?sessionId,
+    'customInstructions': ?customInstructions,
+    'keepRecentTokens': ?keepRecentTokens,
+  });
+
+  Future<void> approve(
+    String id, {
+    required bool approved,
+    String? decision,
+  }) async {
+    await _request(agentApproveMethod, {
+      'id': id,
+      'approved': approved,
+      'decision': ?decision,
+    });
   }
 
-  Future<void> answerAsk(String id, Object? answer) async {
-    await _request(agentAskResponseMethod, {'id': id, 'answer': answer});
+  Future<void> answerAsk(
+    String id,
+    Object? answer, {
+    List<Map<String, Object?>>? answers,
+    bool cancelled = false,
+  }) async {
+    await _request(agentAskResponseMethod, {
+      'id': id,
+      'answer': ?answer,
+      'answers': ?answers,
+      if (cancelled) 'cancelled': true,
+    });
   }
 
-  /// Updates provider and model used by the runtime agents.
+  /// Updates provider, model, approval mode and tools used by runtime agents.
   Future<void> configure(Map<String, Object?> config) async {
     await _request(agentConfigureMethod, config);
   }
@@ -170,6 +212,27 @@ final class AgentRuntimeClient {
 
   Future<Map<String, Object?>> shell(String command) =>
       _request(agentShellMethod, {'command': command});
+
+  Future<String> fsRead(String path) async {
+    final result = await _request(agentFsReadMethod, {'path': path});
+    return '${result['content'] ?? ''}';
+  }
+
+  Future<void> fsWrite(String path, String content) async {
+    await _request(agentFsWriteMethod, {'path': path, 'content': content});
+  }
+
+  Future<void> fsDelete(String path) async {
+    await _request(agentFsDeleteMethod, {'path': path});
+  }
+
+  Future<List<Map<String, Object?>>> fsList([String path = '.']) async {
+    final result = await _request(agentFsListMethod, {'path': path});
+    return [
+      for (final e in (result['entries'] as List?) ?? const [])
+        (e as Map).cast<String, Object?>(),
+    ];
+  }
 
   /// Raw Drive request forwarded to the unified runtime.
   Future<Map<String, Object?>> drive(

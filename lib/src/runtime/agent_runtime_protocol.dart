@@ -27,10 +27,26 @@ const String agentNewSessionMethod = 'agent.newSession';
 /// Host -> runtime: switch the visible session. Params: `{sessionId}`.
 const String agentSwitchSessionMethod = 'agent.switchSession';
 
-/// Host -> runtime: answer an approval. Params: `{id, approved}`.
+/// Host -> runtime: list in-memory and persisted sessions.
+/// Result: `{activeSessionId, sessions: [...]}`.
+const String agentListSessionsMethod = 'agent.listSessions';
+
+/// Host -> runtime: delete a session. Params: `{sessionId}`.
+const String agentDeleteSessionMethod = 'agent.deleteSession';
+
+/// Host -> runtime: compact a session's context.
+/// Params: `{sessionId?, customInstructions?, keepRecentTokens?}`.
+const String agentCompactMethod = 'agent.compact';
+
+/// Host -> runtime: list registered tool names in the runtime.
+const String agentToolsMethod = 'agent.tools';
+
+/// Host -> runtime: answer an approval.
+/// Params: `{id, approved, decision?: 'approveOnce'|'approveAlways'|'deny'}`.
 const String agentApproveMethod = 'agent.approve';
 
-/// Host -> runtime: answer an ask prompt. Params: `{id, answer}`.
+/// Host -> runtime: answer an ask prompt.
+/// Params: `{id, answer?, answers?, cancelled?}`.
 const String agentAskResponseMethod = 'agent.askResponse';
 
 /// Host -> runtime: current prepared view. Result: `{view: {...}}`.
@@ -44,6 +60,13 @@ const String agentDriveStatusMethod = 'agent.driveStatus';
 /// Params: `{command}`. Result: `{exitCode, stdout, stderr}`.
 const String agentShellMethod = 'agent.shell';
 
+/// Host -> runtime: lightweight sandbox file operations for the UI file
+/// browser when the worker owns the sandbox.
+const String agentFsReadMethod = 'agent.fsRead';
+const String agentFsWriteMethod = 'agent.fsWrite';
+const String agentFsDeleteMethod = 'agent.fsDelete';
+const String agentFsListMethod = 'agent.fsList';
+
 /// Runtime -> host event carrying a prepared view snapshot or delta.
 /// Data: `{type: 'snapshot', view: {...}}` or an [AgentViewDelta] map.
 const String agentViewTopic = 'view.projection';
@@ -55,6 +78,9 @@ const String hostAskMethod = 'ask';
 /// Host call method on [RuntimeHostService.pluginTool].
 const String hostPluginToolMethod = 'execute';
 
+/// Host call method on [RuntimeHostService.auth].
+const String hostAuthGetTokenMethod = 'getToken';
+
 /// Host call methods for JS extensions and voice, carried on
 /// [RuntimeHostService.pluginTool] with a `kind` discriminator so the
 /// protocol revision stays compatible with Phase 2 hosts.
@@ -65,6 +91,6 @@ const String hostVoiceKind = 'voice';
 const String hostVoiceSpeakMethod = 'speak';
 const String hostVoiceStopMethod = 'stop';
 
-/// Host -> runtime: update provider/model for later sessions and idle agents.
-/// Params: `{providerKind?, apiKey?, model?: {...}}`.
+/// Host -> runtime: update provider/model/tools/approvalMode for sessions.
+/// Params: `{providerKind?, apiKey?, model?: {...}, approvalMode?, systemPrompt?}`.
 const String agentConfigureMethod = 'agent.configure';

@@ -1,6 +1,7 @@
-/// Background runtime hosting [Agent]s, sessions, pure-Dart tools and the
-/// sandbox shell, and projecting every agent event into ready-to-render
-/// [AgentViewModel] snapshots (Phase 3).
+/// Background runtime hosting [Agent]s, sessions, pure-Dart tools,
+/// persistence, compaction, approvals/ask and the sandbox shell, and
+/// projecting every agent event into ready-to-render [AgentViewModel]
+/// snapshots (Phase 3).
 ///
 /// The same runtime runs inline (tests, fallback), in an `Isolate.spawn`
 /// worker on Android, iOS, macOS, Windows and Linux, and in the compiled
@@ -14,14 +15,28 @@ import 'dart:async';
 
 import '../agent/agent.dart';
 import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../agent/tool_registry.dart';
+import '../approval/approval.dart';
+import '../approval/approval_hook.dart';
 import '../cancel_token.dart';
+import '../compaction/compaction.dart';
+import '../compaction/token_estimation.dart';
 import '../context.dart';
 import '../env/execution_env.dart';
+import '../env/memory_execution_env.dart';
 import '../event_stream.dart';
+import '../hashline/hashline.dart';
 import '../model.dart';
-import '../model_roles/provider_catalog.dart'
-    show providerStreamFunction;
+import '../model_roles/provider_catalog.dart' show providerStreamFunction;
+import '../session/session_repo.dart';
+import '../session/session_storage.dart';
+import '../session/session_tree.dart';
+import '../tools/ask_tool.dart';
+import '../tools/builtin_tools.dart';
+import '../tools/shell_jobs.dart';
 import '../types.dart';
+import '../web_search/web_search.dart';
 import 'agent_runtime_protocol.dart';
 import 'agent_view_model.dart';
 import 'drive_worker_runtime.dart' show DriveWorkerRuntime;
@@ -114,70 +129,68 @@ final class ScriptedRuntimeProvider {
         ..push(StartEvent(partial: _message(const [])))
         ..push(ToolCallStartEvent(contentIndex: 0, partial: _message(const [])))
         ..push(ToolCallEndEvent(contentIndex: 0, toolCall: call, partial: partial))
-        ..push(DoneEvent(reason: StopReason.toolUse, message: partial));
-      stream.end();
+        ..push(DoneEvent(reason: StopReason.toolUse, message: partial))
+        ..end(partial);
       return;
     }
-    String text;
-    if (turn != null && turn['text'] is String) {
-      text = turn['text']! as String;
-    } else {
-      var last = '';
-      for (final message in context.messages.reversed) {
-        if (message is UserMessage) {
-          last = message.content is String
-              ? message.content as String
-              : '${message.content}';
-          break;
-        }
-      }
-      text = 'echo: $last';
-    }
+
     final chunks = turn?['chunks'] is List
-        ? [for (final chunk in turn!['chunks']! as List) '$chunk']
-        : _split(text);
-    final delay = (turn?['delayMs'] as num?)?.toInt() ?? _chunkDelayMs;
-    stream.push(StartEvent(partial: _message(const [])));
-    stream.push(TextStartEvent(contentIndex: 0, partial: _message(const [])));
-    final buffer = StringBuffer();
+        ? [for (final c in turn!['chunks']! as List) '$c']
+        : <String>[
+            if (turn?['text'] != null)
+              '${turn!['text']}'
+            else
+              'echo: ${_lastUserText(context)}',
+          ];
+    final delayMs = (turn?['delayMs'] as num?)?.toInt() ?? _chunkDelayMs;
+
+    final partialText = StringBuffer();
+    stream
+      ..push(StartEvent(partial: _message(const [])))
+      ..push(TextStartEvent(contentIndex: 0, partial: _message(const [])));
+
     for (final chunk in chunks) {
-      if (delay > 0) await Future<void>.delayed(Duration(milliseconds: delay));
-      if (cancelToken?.isCancelled ?? false) {
-        final partial = _message([
-          TextContent(text: buffer.toString()),
-        ], stopReason: StopReason.aborted);
-        stream.push(DoneEvent(reason: StopReason.aborted, message: partial));
-        stream.end();
+      if (cancelToken?.isCancelled == true) {
+        final aborted = _message(
+          [TextContent(text: partialText.toString())],
+          stopReason: StopReason.aborted,
+        );
+        stream
+          ..push(ErrorEvent(reason: StopReason.aborted, error: aborted))
+          ..end(aborted);
         return;
       }
-      buffer.write(chunk);
+      partialText.write(chunk);
       stream.push(
         TextDeltaEvent(
           contentIndex: 0,
           delta: chunk,
-          partial: _message([TextContent(text: buffer.toString())]),
+          partial: _message([TextContent(text: partialText.toString())]),
         ),
       );
+      if (delayMs > 0) {
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
+      }
     }
-    stream.push(
-      DoneEvent(
-        reason: StopReason.stop,
-        message: _message([TextContent(text: buffer.toString())]),
-      ),
-    );
-    stream.end();
+
+    final finalText = partialText.toString();
+    final done = _message([TextContent(text: finalText)]);
+    stream
+      ..push(TextEndEvent(contentIndex: 0, content: finalText, partial: done))
+      ..push(DoneEvent(reason: StopReason.stop, message: done))
+      ..end(done);
   }
 
-  static List<String> _split(String text) {
-    if (text.isEmpty) return const [''];
-    final chunks = <String>[];
-    for (var i = 0; i < text.length; i += 4) {
-      chunks.add(text.substring(i, i + 4 > text.length ? text.length : i + 4));
+  static String _lastUserText(Context context) {
+    for (var i = context.messages.length - 1; i >= 0; i--) {
+      final msg = context.messages[i];
+      if (msg is UserMessage) {
+        return userMessageText(msg.content);
+      }
     }
-    return chunks;
+    return '';
   }
 }
-
 
 /// Builds a [Model] from runtime config `model` map, or null.
 Model? modelFromRuntimeConfig(Map<String, Object?> config) {
@@ -209,13 +222,28 @@ StreamFunction runtimeStreamFunctionFor(Map<String, Object?> config) {
 StreamFunction scriptedRuntimeStreamFunction(Map<String, Object?> config) =>
     ScriptedRuntimeProvider(config).call;
 
+ApprovalMode _approvalModeFromName(Object? raw) =>
+    ApprovalMode.values.firstWhere(
+      (mode) => mode.name == raw,
+      orElse: () => ApprovalMode.yolo,
+    );
+
 final class _RuntimeSession {
-  _RuntimeSession(this.id, this.agent)
+  _RuntimeSession(this.id, this.agent, this.approval, {this.store})
     : projector = AgentViewProjector(sessionId: id);
 
   final String id;
   final Agent agent;
+  final ApprovalManager approval;
   final AgentViewProjector projector;
+  Session? store;
+  Future<void> _persistTail = Future<void>.value();
+
+  Future<void> enqueuePersist(Future<void> Function() task) {
+    final next = _persistTail.then((_) => task());
+    _persistTail = next.catchError((Object _) {});
+    return next;
+  }
 }
 
 final class _PendingInteraction {
@@ -225,7 +253,8 @@ final class _PendingInteraction {
   final Completer<Map<String, Object?>> completer;
 }
 
-/// Hosts agents and projects prepared view models.
+/// Hosts agents, full pure-Dart tool registry, JSONL session persistence,
+/// context compaction, approvals/ask RPC, and projects prepared view models.
 final class AgentWorkerRuntime {
   AgentWorkerRuntime({
     required this._emit,
@@ -237,26 +266,26 @@ final class AgentWorkerRuntime {
     this._drive,
     ToolExecutor? toolExecutor,
     List<Tool> tools = const [],
-  }) : _config = config,
+  }) : _config = Map<String, Object?>.of(config),
        _extraExecutor = toolExecutor,
-       _extraTools = tools,
-       _streamFunction =
-           streamFunction ?? runtimeStreamFunctionFor(config),
+       _extraTools = List<Tool>.of(tools),
+       _streamFunction = streamFunction ?? runtimeStreamFunctionFor(config),
+       _approvalMode = _approvalModeFromName(config['approvalMode']),
        _approvalTools = {
          for (final name in (config['approvalTools'] as List?) ?? const [])
            '$name',
        },
-       _pluginTools = {
-         for (final name in (config['pluginTools'] as List?) ?? const [])
-           '$name',
-       } {
+       _autoCompact = config['autoCompact'] == true,
+       _includeEcho = config['includeEcho'] != false {
     _model = modelFromRuntimeConfig(_config) ?? defaultRuntimeModel;
-    final coalesceMs = (config['coalesceMs'] as num?)?.toInt() ?? 32;
+    final coalesceMs = (_config['coalesceMs'] as num?)?.toInt() ?? 32;
     _coalescer = AgentViewCoalescer(
       build: () => _current.projector.build(),
       emit: _emitView,
       window: Duration(milliseconds: coalesceMs.clamp(0, 1000)),
     );
+    _initSessionRepo();
+    _rebuildToolRegistry();
     _sessions['main'] = _createSession('main');
     _currentId = 'main';
   }
@@ -268,8 +297,10 @@ final class AgentWorkerRuntime {
   Model _model = defaultRuntimeModel;
   final ToolExecutor? _extraExecutor;
   final List<Tool> _extraTools;
+  ApprovalMode _approvalMode;
   final Set<String> _approvalTools;
-  final Set<String> _pluginTools;
+  final bool _autoCompact;
+  final bool _includeEcho;
 
   /// Sandbox owned by the runtime (web `MemoryExecutionEnv`, native disk).
   final ExecutionEnv? env;
@@ -279,6 +310,11 @@ final class AgentWorkerRuntime {
 
   /// Optional Drive runtime sharing this worker (unified worker, Phase 3b).
   final DriveWorkerRuntime? _drive;
+
+  final _hashlines = HashlineSnapshotStore();
+  ShellJobRegistry? _shellJobs;
+  late ToolRegistry _registry;
+  JsonlSessionRepo? _sessionRepo;
 
   late final AgentViewCoalescer _coalescer;
   final _sessions = <String, _RuntimeSession>{};
@@ -294,36 +330,305 @@ final class AgentWorkerRuntime {
   /// Number of coalesced view emissions (diagnostics / tests).
   int get viewEmissions => _coalescer.emissions;
 
-  _RuntimeSession _createSession(String id) {
+  /// Names of tools currently registered in the runtime.
+  List<String> get registeredToolNames => [
+    ..._registry.names,
+    for (final tool in _extraTools)
+      if (!_registry.contains(tool.name)) tool.name,
+  ];
+
+  void _initSessionRepo() {
+    final sandbox = env;
+    if (sandbox == null) return;
+    final configuredRoot = _config['sessionsRoot'];
+    final persist = _config['persistSessions'] == true;
+    if (configuredRoot is String && configuredRoot.isNotEmpty) {
+      _sessionRepo = JsonlSessionRepo(
+        fs: sandbox,
+        sessionsRoot: configuredRoot,
+      );
+    } else if (persist) {
+      _sessionRepo = JsonlSessionRepo(
+        fs: sandbox,
+        sessionsRoot: '/.fah/sessions',
+      );
+    }
+  }
+
+  WebSearchConfig? _webSearchConfigFrom(Map<String, Object?> config) {
+    final raw = config['webSearch'];
+    if (raw is! Map) return null;
+    final m = raw.cast<String, Object?>();
+    final hostSearchUrl = m['hostSearchUrl'] as String?;
+    final hostFetchUrl = m['hostFetchUrl'] as String?;
+    final hostBearerToken = m['hostBearerToken'] as String?;
+    if (hostSearchUrl == null &&
+        hostFetchUrl == null &&
+        m['enabled'] != true) {
+      return null;
+    }
+    return WebSearchConfig(
+      hostSearchUrl: hostSearchUrl == null ? null : Uri.tryParse(hostSearchUrl),
+      hostFetchUrl: hostFetchUrl == null ? null : Uri.tryParse(hostFetchUrl),
+      hostBearerToken: hostBearerToken == null ? null : () => hostBearerToken,
+    );
+  }
+
+  void _rebuildToolRegistry() {
+    final registry = ToolRegistry();
+    final sandbox = env;
+
+    if (sandbox != null) {
+      _shellJobs ??= ShellJobRegistry(env: sandbox);
+      registry.registerAll(
+        builtinTools(
+          sandbox,
+          snapshots: _hashlines,
+          shellJobs: _shellJobs,
+          webSearch: _webSearchConfigFrom(_config),
+          model: () => _model,
+        ),
+      );
+    } else if (shell != null) {
+      registry.register(
+        AgentTool(
+          name: 'bash',
+          description: 'Runs a shell command in the sandbox.',
+          parameters: const {
+            'type': 'object',
+            'properties': {'command': {'type': 'string'}},
+            'required': ['command'],
+          },
+          tier: ApprovalTier.exec,
+          execute: (args, cancelToken, onUpdate) async {
+            final result = await shell!.exec(
+              '${args['command'] ?? ''}',
+              options: ShellExecOptions(cancelToken: cancelToken),
+            );
+            return switch (result) {
+              Ok(:final value) => ToolExecutionResult.text(
+                '${value.stdout}${value.stderr}',
+              ),
+              Err(:final error) => ToolExecutionResult.text('$error'),
+            };
+          },
+        ),
+      );
+    }
+
+    // Structured ask tool over host-RPC.
+    registry.register(
+      askTool(callback: (questions, {cancelToken}) => _runAskViaHost(questions)),
+    );
+
+    // Optional echo tool (kept for tests / smoke checks).
+    if (_includeEcho) {
+      registry.register(
+        AgentTool(
+          name: 'echo',
+          description: 'Returns its text argument.',
+          parameters: const {'type': 'object'},
+          tier: ApprovalTier.read,
+          execute: (args, cancelToken, onUpdate) async =>
+              ToolExecutionResult.text('${args['text'] ?? ''}'),
+        ),
+      );
+    }
+
+    // Host plugin tools (Flutter plugins: calendar, contacts, health, etc.).
+    _registerHostTools(
+      registry,
+      _config['pluginTools'],
+      kind: null,
+      defaultDescriptionSuffix: '(host plugin)',
+    );
+
+    // Host JS extension tools (flutter_js / custom tools).
+    _registerHostTools(
+      registry,
+      _config['jsExtensionTools'],
+      kind: hostJsExtensionKind,
+      defaultDescriptionSuffix: '(host JS extension)',
+    );
+
+    _registry = registry;
+  }
+
+  void _registerHostTools(
+    ToolRegistry registry,
+    Object? rawList, {
+    required String? kind,
+    required String defaultDescriptionSuffix,
+  }) {
+    if (rawList is! List) return;
+    for (final entry in rawList) {
+      String name;
+      String description;
+      Map<String, dynamic> parameters;
+      if (entry is String && entry.isNotEmpty) {
+        name = entry;
+        description = '$name $defaultDescriptionSuffix';
+        parameters = const {'type': 'object'};
+      } else if (entry is Map) {
+        final m = entry.cast<String, Object?>();
+        name = '${m['name'] ?? ''}';
+        if (name.isEmpty) continue;
+        description =
+            '${m['description'] ?? '$name $defaultDescriptionSuffix'}';
+        parameters = m['parameters'] is Map
+            ? (m['parameters']! as Map).cast<String, dynamic>()
+            : const {'type': 'object'};
+      } else {
+        continue;
+      }
+      registry.register(
+        AgentTool(
+          name: name,
+          description: description,
+          parameters: parameters,
+          tier: ApprovalTier.exec,
+          execute: (args, cancelToken, onUpdate) async {
+            final result = await _host(
+              RuntimeHostService.pluginTool,
+              hostPluginToolMethod,
+              {
+                'tool': name,
+                'args': args,
+                'kind': ?kind,
+              },
+            );
+            if (!result.isOk) {
+              throw StateError(result.error?.message ?? 'host tool failed');
+            }
+            return ToolExecutionResult.text('${result.result['text'] ?? ''}');
+          },
+        ),
+      );
+    }
+  }
+
+  List<Tool> _allTools() => [
+    ..._registry.tools,
+    for (final tool in _extraTools)
+      if (!_registry.contains(tool.name)) tool,
+  ];
+
+  ApprovalManager _buildApprovalManager() {
+    final overrides = <String, ApprovalPolicy>{
+      for (final name in _approvalTools) name: ApprovalPolicy.prompt,
+    };
+    return ApprovalManager(
+      mode: _approvalMode,
+      overrides: overrides,
+      prompt: (request) async {
+        final decision = await requestInteraction(
+          kind: 'approval',
+          title: 'Allow ${request.toolName}?',
+          body: formatAgentToolSummary(
+            request.toolName,
+            request.arguments.cast<String, Object?>(),
+          ),
+          extra: {
+            'toolName': request.toolName,
+            'tier': request.tier.name,
+            'arguments': request.arguments,
+            'reason': request.reason,
+          },
+        );
+        final decisionName = decision['decision'];
+        if (decisionName == 'approveAlways') {
+          return ApprovalDecision.approveAlways;
+        }
+        if (decisionName == 'approveOnce') {
+          return ApprovalDecision.approveOnce;
+        }
+        if (decisionName == 'deny') {
+          return ApprovalDecision.deny;
+        }
+        return decision['approved'] == true
+            ? ApprovalDecision.approveOnce
+            : ApprovalDecision.deny;
+      },
+    );
+  }
+
+  Future<List<AskAnswer>?> _runAskViaHost(List<AskQuestion> questions) async {
+    final encodedQuestions = [
+      for (final q in questions)
+        {
+          'question': q.question,
+          'multiSelect': q.multiSelect,
+          if (q.recommended != null) 'recommended': q.recommended,
+          'options': [
+            for (final o in q.options)
+              {
+                'label': o.label,
+                if (o.description != null) 'description': o.description,
+              },
+          ],
+        },
+    ];
+    final firstQuestion = questions.isNotEmpty ? questions.first.question : 'Question';
+    final response = await requestInteraction(
+      kind: 'ask',
+      title: firstQuestion,
+      body: questions.map((q) => q.question).join('\n'),
+      extra: {'questions': encodedQuestions},
+    );
+    if (response['cancelled'] == true) return null;
+    final rawAnswers = response['answers'];
+    if (rawAnswers is List) {
+      return [
+        for (final entry in rawAnswers)
+          if (entry is Map)
+            AskAnswer(
+              selected: [
+                for (final s in (entry['selected'] as List?) ?? const []) '$s',
+              ],
+              freeText: entry['freeText'] as String?,
+            )
+          else
+            AskAnswer.text('$entry'),
+      ];
+    }
+    final single = response['answer'];
+    if (single == null) return null;
+    return [AskAnswer.text('$single')];
+  }
+
+  /// Requests a fresh auth token from the host (e.g. `ensureFreshJwt()`).
+  Future<String?> requestAuthToken({String? provider}) async {
+    final result = await _host(
+      RuntimeHostService.token,
+      hostAuthGetTokenMethod,
+      {'provider': ?provider},
+    );
+    if (!result.isOk) return null;
+    final token = result.result['token'];
+    return token is String && token.isNotEmpty ? token : null;
+  }
+
+  _RuntimeSession _createSession(String id, {Session? store}) {
+    final approval = _buildApprovalManager();
     final agent = Agent(
       model: _model,
       systemPrompt: _config['systemPrompt'] as String? ?? '',
       streamFunction: _streamFunction,
-      tools: [
-        const Tool(
-          name: 'echo',
-          description: 'Returns its text argument.',
-          parameters: {'type': 'object'},
-        ),
-        if (shell != null || env != null)
-          const Tool(
-            name: 'bash',
-            description: 'Runs a shell command in the sandbox.',
-            parameters: {'type': 'object'},
-          ),
-        for (final name in _pluginTools)
-          Tool(
-            name: name,
-            description: '$name (host plugin)',
-            parameters: const {'type': 'object'},
-          ),
-        ..._extraTools,
-      ],
+      tools: _allTools(),
       toolExecutor: _executeTool,
     );
-    final session = _RuntimeSession(id, agent);
+    attachApproval(agent, approval);
+    final session = _RuntimeSession(id, agent, approval, store: store);
     agent.subscribe((event, _) {
       session.projector.applyEvent(event);
+      if (event is MessageEndEvent && session.store != null) {
+        final msg = event.message;
+        unawaited(
+          session.enqueuePersist(() async {
+            await session.store?.appendMessage(msg);
+          }),
+        );
+      }
       if (identical(session, _sessions[_currentId])) {
         if (event is AgentSettledEvent) {
           _coalescer.schedule();
@@ -336,50 +641,25 @@ final class AgentWorkerRuntime {
     return session;
   }
 
+  Future<Session?> _ensurePersistedStore(_RuntimeSession session) async {
+    final existing = session.store;
+    if (existing != null) return existing;
+    final repo = _sessionRepo;
+    if (repo == null) return null;
+    final created = await repo.create(
+      JsonlSessionCreateOptions(cwd: env?.cwd ?? '/', id: session.id),
+    );
+    session.store = created;
+    return created;
+  }
+
   Future<ToolExecutionResult> _executeTool(
     ToolCall call,
     CancelToken? cancelToken,
     ToolUpdateCallback? onUpdate,
   ) async {
-    if (_approvalTools.contains(call.name)) {
-      final decision = await requestInteraction(
-        kind: 'approval',
-        title: 'Allow ${call.name}?',
-        body: formatAgentToolSummary(
-          call.name,
-          call.arguments.cast<String, Object?>(),
-        ),
-      );
-      if (decision['approved'] != true) {
-        return ToolExecutionResult.text('Denied by the user');
-      }
-    }
-    switch (call.name) {
-      case 'echo':
-        return ToolExecutionResult.text('${call.arguments['text'] ?? ''}');
-      case 'bash':
-        final runner = shell ?? env;
-        if (runner == null) {
-          return ToolExecutionResult.text('No shell in this runtime');
-        }
-        final result = await runner.exec('${call.arguments['command'] ?? ''}');
-        return switch (result) {
-          Ok(:final value) => ToolExecutionResult.text(
-            '${value.stdout}${value.stderr}',
-          ),
-          Err(:final error) => ToolExecutionResult.text('$error'),
-        };
-    }
-    if (_pluginTools.contains(call.name)) {
-      final result = await _host(
-        RuntimeHostService.pluginTool,
-        hostPluginToolMethod,
-        {'tool': call.name, 'args': call.arguments},
-      );
-      if (!result.isOk) {
-        throw StateError(result.error?.message ?? 'plugin tool failed');
-      }
-      return ToolExecutionResult.text('${result.result['text'] ?? ''}');
+    if (_registry.contains(call.name)) {
+      return _registry.executor(call, cancelToken, onUpdate);
     }
     final extra = _extraExecutor;
     if (extra != null) return extra(call, cancelToken, onUpdate);
@@ -417,6 +697,7 @@ final class AgentWorkerRuntime {
     required String kind,
     required String title,
     required String body,
+    Map<String, Object?> extra = const {},
   }) async {
     final id = 'interaction-${++_interactionSeq}';
     final pending = _PendingInteraction(
@@ -428,13 +709,13 @@ final class AgentWorkerRuntime {
       final result = await _host(
         RuntimeHostService.interaction,
         kind == 'ask' ? hostAskMethod : hostApprovalMethod,
-        {'id': id, 'kind': kind, 'title': title, 'body': body},
+        {'id': id, 'kind': kind, 'title': title, 'body': body, ...extra},
       );
       if (pending.completer.isCompleted) return;
       if (result.isOk && result.result['deferred'] != true) {
         pending.completer.complete(result.result);
       } else if (!result.isOk && result.error?.code == 'unsupported') {
-        // No host UI: keep waiting for an explicit agent.approve.
+        // No host UI: keep waiting for an explicit agent.approve / askResponse.
       }
     }());
     try {
@@ -537,9 +818,13 @@ final class AgentWorkerRuntime {
           'protocol': runtimeProtocolVersion,
           'sessions': _sessions.keys.toList(),
           'ownsSandbox': env != null,
-          'ownsShell': shell != null,
+          'ownsShell': shell != null || env != null,
           'ownsDrive': _drive != null,
+          'persistsSessions': _sessionRepo != null,
+          'toolCount': registeredToolNames.length,
         };
+      case agentToolsMethod:
+        return {'tools': registeredToolNames};
       case agentPromptMethod:
         final session = _sessionFor(params);
         final text = '${params['text'] ?? ''}';
@@ -547,8 +832,13 @@ final class AgentWorkerRuntime {
           session.agent.steer(UserMessage.text(text));
           return {'accepted': 'steer', 'sessionId': session.id};
         }
+        await _ensurePersistedStore(session);
         await session.agent.prompt(text);
         await session.agent.waitForIdle();
+        await session._persistTail;
+        if (_autoCompact) {
+          await _maybeAutoCompact(session);
+        }
         if (identical(session, _current)) _coalescer.flush();
         return {
           'accepted': 'prompt',
@@ -557,60 +847,99 @@ final class AgentWorkerRuntime {
         };
       case agentSteerMethod:
         final session = _sessionFor(params);
-        final text = '${params['text'] ?? ''}';
-        if (session.agent.state.isStreaming) {
-          session.agent.steer(UserMessage.text(text));
-          return {'accepted': 'steer'};
-        }
-        unawaited(session.agent.prompt(text));
-        return {'accepted': 'prompt'};
+        session.agent.steer(UserMessage.text('${params['text'] ?? ''}'));
+        return {'accepted': 'steer', 'sessionId': session.id};
       case agentCancelMethod:
         final session = _sessionFor(params);
         session.agent.abort();
-        for (final pending in _pending.values.toList()) {
+        for (final pending in List.of(_pending.values)) {
           if (!pending.completer.isCompleted) {
-            pending.completer.complete({'approved': false, 'cancelled': true});
+            pending.completer.complete({
+              'approved': false,
+              'decision': 'deny',
+              'cancelled': true,
+            });
           }
         }
-        return {'cancelled': true};
+        return {'cancelled': true, 'sessionId': session.id};
       case agentNewSessionMethod:
-        final id = params['sessionId'] is String
-            ? params['sessionId']! as String
+        final requested = params['sessionId'];
+        final id = requested is String && requested.isNotEmpty
+            ? requested
             : 'session-${++_sessionSeq}';
-        _sessions.putIfAbsent(id, () => _createSession(id));
+        if (!_sessions.containsKey(id)) {
+          Session? store;
+          final repo = _sessionRepo;
+          if (repo != null) {
+            store = await repo.create(
+              JsonlSessionCreateOptions(cwd: env?.cwd ?? '/', id: id),
+            );
+          }
+          _sessions[id] = _createSession(id, store: store);
+        }
         _currentId = id;
         _refreshSessions();
-        _coalescer.schedule();
         _coalescer.flush();
-        return {'sessionId': id, 'view': currentView().toMap()};
+        return {'sessionId': id, 'view': _viewOf(_current).toMap()};
       case agentSwitchSessionMethod:
         final id = params['sessionId'];
-        if (id is! String || !_sessions.containsKey(id)) {
-          throw _RuntimeRequestError('notFound', 'unknown session: $id');
+        if (id is! String || id.isEmpty) {
+          throw _RuntimeRequestError('invalid', 'sessionId is required');
+        }
+        if (!_sessions.containsKey(id)) {
+          final loaded = await _tryLoadPersistedSession(id);
+          if (!loaded) {
+            throw _RuntimeRequestError('not_found', 'unknown session: $id');
+          }
         }
         _currentId = id;
         _refreshSessions();
-        _coalescer.schedule();
         _coalescer.flush();
-        return {'sessionId': id, 'view': currentView().toMap()};
+        return {'sessionId': id, 'view': _viewOf(_current).toMap()};
+      case agentListSessionsMethod:
+        return await _listSessions();
+      case agentDeleteSessionMethod:
+        final id = params['sessionId'];
+        if (id is! String || id.isEmpty) {
+          throw _RuntimeRequestError('invalid', 'sessionId is required');
+        }
+        return await _deleteSession(id);
+      case agentCompactMethod:
+        final session = _sessionFor(params);
+        return await _compactSession(
+          session,
+          customInstructions: params['customInstructions'] as String?,
+          keepRecentTokens: (params['keepRecentTokens'] as num?)?.toInt(),
+        );
       case agentApproveMethod:
-      case agentAskResponseMethod:
-        final id = params['id'];
-        final pending = id is String ? _pending[id] : null;
+        final id = '${params['id'] ?? ''}';
+        final pending = _pending[id];
         if (pending == null) {
-          throw _RuntimeRequestError('notFound', 'no pending interaction $id');
+          throw _RuntimeRequestError('not_found', 'no pending approval: $id');
         }
         if (!pending.completer.isCompleted) {
-          pending.completer.complete(
-            method == agentApproveMethod
-                ? {'approved': params['approved'] == true}
-                : {'answer': params['answer']},
-          );
+          pending.completer.complete({
+            'approved': params['approved'] == true,
+            if (params['decision'] != null) 'decision': params['decision'],
+          });
         }
-        return {'resolved': true};
+        return {'resolved': true, 'id': id};
+      case agentAskResponseMethod:
+        final id = '${params['id'] ?? ''}';
+        final pending = _pending[id];
+        if (pending == null) {
+          throw _RuntimeRequestError('not_found', 'no pending ask: $id');
+        }
+        if (!pending.completer.isCompleted) {
+          pending.completer.complete({
+            if (params.containsKey('answer')) 'answer': params['answer'],
+            if (params.containsKey('answers')) 'answers': params['answers'],
+            if (params['cancelled'] == true) 'cancelled': true,
+          });
+        }
+        return {'resolved': true, 'id': id};
       case agentSnapshotMethod:
-        _coalescer.flush();
-        return {'view': currentView().toMap()};
+        return {'view': _viewOf(_current).toMap()};
       case agentConfigureMethod:
         final kind = params['providerKind'];
         if (kind is String && kind.isNotEmpty) {
@@ -626,7 +955,44 @@ final class AgentWorkerRuntime {
             session.agent.state.model = model;
           }
         }
-        return {'configured': true, 'model': _model.id};
+        if (params['systemPrompt'] is String) {
+          final prompt = params['systemPrompt']! as String;
+          _config['systemPrompt'] = prompt;
+          for (final session in _sessions.values) {
+            session.agent.state.systemPrompt = prompt;
+          }
+        }
+        if (params['approvalMode'] is String) {
+          _approvalMode = _approvalModeFromName(params['approvalMode']);
+          for (final session in _sessions.values) {
+            session.approval.mode = _approvalMode;
+          }
+        }
+        var toolsChanged = false;
+        if (params.containsKey('pluginTools')) {
+          _config['pluginTools'] = params['pluginTools'];
+          toolsChanged = true;
+        }
+        if (params.containsKey('jsExtensionTools')) {
+          _config['jsExtensionTools'] = params['jsExtensionTools'];
+          toolsChanged = true;
+        }
+        if (params.containsKey('webSearch')) {
+          _config['webSearch'] = params['webSearch'];
+          toolsChanged = true;
+        }
+        if (toolsChanged) {
+          _rebuildToolRegistry();
+          final all = _allTools();
+          for (final session in _sessions.values) {
+            session.agent.state.tools = all;
+          }
+        }
+        return {
+          'configured': true,
+          'model': _model.id,
+          'tools': registeredToolNames,
+        };
       case agentDriveStatusMethod:
         _driveStatus = AgentDriveStatusView.fromMap(params);
         _refreshSessions();
@@ -650,8 +1016,216 @@ final class AgentWorkerRuntime {
             'stderr': '$error',
           },
         };
+      case agentFsReadMethod:
+        final sandbox = env;
+        if (sandbox == null) {
+          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+        }
+        final path = '${params['path'] ?? ''}';
+        final result = await sandbox.readTextFile(path);
+        return switch (result) {
+          Ok(:final value) => {'path': path, 'content': value},
+          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+        };
+      case agentFsWriteMethod:
+        final sandbox = env;
+        if (sandbox == null) {
+          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+        }
+        final path = '${params['path'] ?? ''}';
+        final content = '${params['content'] ?? ''}';
+        final result = await sandbox.writeFile(path, content);
+        return switch (result) {
+          Ok() => {'path': path, 'ok': true},
+          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+        };
+      case agentFsDeleteMethod:
+        final sandbox = env;
+        if (sandbox == null) {
+          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+        }
+        final path = '${params['path'] ?? ''}';
+        final result = await sandbox.remove(path);
+        return switch (result) {
+          Ok() => {'path': path, 'ok': true},
+          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+        };
+      case agentFsListMethod:
+        final sandbox = env;
+        if (sandbox == null) {
+          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+        }
+        final path = '${params['path'] ?? '.'}';
+        final result = await sandbox.listDir(path);
+        return switch (result) {
+          Ok(:final value) => {
+            'path': path,
+            'entries': [
+              for (final e in value)
+                {
+                  'name': e.name,
+                  'path': e.path,
+                  'isDirectory': e.kind == FileKind.directory,
+                  'isFile': e.kind == FileKind.file,
+                },
+            ],
+          },
+          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+        };
     }
     throw _RuntimeRequestError('unsupported', 'unknown method: $method');
+  }
+
+  Future<bool> _tryLoadPersistedSession(String id) async {
+    final repo = _sessionRepo;
+    if (repo == null) return false;
+    final list = await repo.list();
+    SessionMetadata? match;
+    for (final meta in list) {
+      if (meta.id == id) {
+        match = meta;
+        break;
+      }
+    }
+    if (match == null) return false;
+    final store = await repo.open(match);
+    final messages = await store.buildContextMessages();
+    final session = _createSession(id, store: store);
+    session.agent.state.messages = messages;
+    session.projector.loadMessages(messages);
+    _sessions[id] = session;
+    return true;
+  }
+
+  Future<Map<String, Object?>> _listSessions() async {
+    final seen = <String, Map<String, Object?>>{};
+    final repo = _sessionRepo;
+    if (repo != null) {
+      final persisted = await repo.list();
+      for (final meta in persisted) {
+        seen[meta.id] = {
+          'id': meta.id,
+          'cwd': meta.cwd,
+          'path': meta.path,
+          'createdAtMs': meta.createdAt.millisecondsSinceEpoch,
+          if (meta.lastUpdatedAt != null)
+            'lastUpdatedAtMs': meta.lastUpdatedAt!.millisecondsSinceEpoch,
+          'persisted': true,
+          'active': meta.id == _currentId,
+        };
+      }
+    }
+    for (final id in _sessions.keys) {
+      seen.putIfAbsent(
+        id,
+        () => {
+          'id': id,
+          'cwd': env?.cwd ?? '/',
+          'persisted': _sessions[id]?.store != null,
+          'active': id == _currentId,
+        },
+      );
+    }
+    return {
+      'activeSessionId': _currentId,
+      'sessions': seen.values.toList(),
+    };
+  }
+
+  Future<Map<String, Object?>> _deleteSession(String id) async {
+    final existing = _sessions.remove(id);
+    existing?.agent.abort();
+    final repo = _sessionRepo;
+    if (repo != null) {
+      final list = await repo.list();
+      for (final meta in list) {
+        if (meta.id == id) {
+          await repo.delete(meta, actor: 'agent-worker-runtime');
+          break;
+        }
+      }
+    }
+    if (_sessions.isEmpty) {
+      _sessions['main'] = _createSession('main');
+    }
+    if (_currentId == id) {
+      _currentId = _sessions.keys.first;
+    }
+    _refreshSessions();
+    _coalescer.flush();
+    return {
+      'deleted': true,
+      'sessionId': id,
+      'activeSessionId': _currentId,
+      'view': _viewOf(_current).toMap(),
+    };
+  }
+
+  Future<Map<String, Object?>> _compactSession(
+    _RuntimeSession session, {
+    String? customInstructions,
+    int? keepRecentTokens,
+  }) async {
+    await session._persistTail;
+    var store = session.store;
+    if (store == null) {
+      final tempRepo = JsonlSessionRepo(
+        fs: MemoryExecutionEnv(cwd: '/'),
+        sessionsRoot: '/.tmp-compact',
+      );
+      store = await tempRepo.create(
+        JsonlSessionCreateOptions(cwd: '/', id: session.id),
+      );
+      for (final msg in session.agent.state.messages) {
+        await store.appendMessage(msg);
+      }
+    }
+    final settings = keepRecentTokens != null
+        ? CompactionSettings(
+            enabled: true,
+            reserveTokens: defaultCompactionSettings.reserveTokens,
+            keepRecentTokens: keepRecentTokens,
+          )
+        : defaultCompactionSettings;
+    final manager = CompactionManager(
+      summarize: streamFunctionSummarizer(_streamFunction, _model),
+      settings: settings,
+    );
+    final record = await manager.compactSession(
+      store,
+      customInstructions: customInstructions,
+    );
+    if (record == null) {
+      return {'compacted': false, 'reason': 'nothing_to_compact'};
+    }
+    final messages = await store.buildContextMessages();
+    session.agent.state.messages = messages;
+    session.projector.loadMessages(messages);
+    _refreshSessions();
+    if (identical(session, _current)) _coalescer.flush();
+    return {
+      'compacted': true,
+      'tokensBefore': record.tokensBefore,
+      'summary': record.summary,
+      'messageCount': messages.length,
+      'view': _viewOf(session).toMap(),
+    };
+  }
+
+  Future<void> _maybeAutoCompact(_RuntimeSession session) async {
+    final estimate = estimateContextTokens(session.agent.state.messages);
+    if (!shouldCompact(
+      estimate.tokens,
+      _model.contextWindow,
+      defaultCompactionSettings,
+    )) {
+      return;
+    }
+    try {
+      await _compactSession(session);
+    } on Object {
+      // Auto-compaction is best-effort and must never break a settled prompt.
+    }
   }
 
   AgentViewModel _viewOf(_RuntimeSession session) {
@@ -666,7 +1240,11 @@ final class AgentWorkerRuntime {
     }
     for (final pending in _pending.values) {
       if (!pending.completer.isCompleted) {
-        pending.completer.complete({'approved': false, 'cancelled': true});
+        pending.completer.complete({
+          'approved': false,
+          'decision': 'deny',
+          'cancelled': true,
+        });
       }
     }
   }

@@ -1,7 +1,8 @@
 /// Native background transport for the agent runtime: one `Isolate.spawn`
 /// worker on Android, iOS, macOS, Windows and Linux that hosts
-/// [AgentWorkerRuntime] (agents, sessions, pure-Dart tools) and prepares
-/// ready-to-render [AgentViewModel] snapshots off the UI isolate.
+/// [AgentWorkerRuntime] (agents, sessions, pure-Dart tools, and optional
+/// direct disk sandbox via [LocalExecutionEnv]) and prepares ready-to-render
+/// [AgentViewModel] snapshots off the UI isolate.
 ///
 /// Not web-safe: import through `package:flutter_agent_harness/io.dart`.
 library;
@@ -9,6 +10,8 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
+import '../env/execution_env.dart';
+import '../env/io_execution_env.dart';
 import 'agent_runtime_client.dart';
 import 'agent_worker_runtime.dart';
 import 'inline_transport.dart';
@@ -130,7 +133,7 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
         completer.complete(
           RuntimeResponse.failure(
             id: 0,
-            error: RuntimeError(code: 'workerCrashed', message: message),
+            error: RuntimeError(code: 'closed', message: message),
           ),
         );
       }
@@ -145,7 +148,7 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
         RuntimeResponse.failure(
           id: request.id,
           error: const RuntimeError(
-            code: 'workerCrashed',
+            code: 'closed',
             message: 'native agent runtime transport is closed',
           ),
         ),
@@ -166,6 +169,54 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
     _inbox.close();
     _failPending('native agent runtime transport closed');
     await _events.close();
+  }
+}
+
+/// Shell adapter that routes `exec()` to the host over RPC (for mobile
+/// WASM / plugin shells that cannot run directly inside a background isolate),
+/// while all file I/O remains direct on disk via [LocalExecutionEnv].
+final class _RpcHostShell implements Shell {
+  _RpcHostShell(this._callHost);
+
+  final AgentHostCallSender _callHost;
+
+  @override
+  Future<Result<ShellExecResult, ExecutionError>> exec(
+    String command, {
+    ShellExecOptions? options,
+  }) async {
+    final response = await _callHost(
+      RuntimeHostCall(
+        id: 0,
+        service: RuntimeHostService.fileEnv,
+        method: 'exec',
+        args: {
+          'command': command,
+          if (options?.cwd != null) 'workingDirectory': options!.cwd,
+          if (options?.timeout != null)
+            'timeoutMs': options!.timeout!.inMilliseconds,
+        },
+      ),
+    );
+    if (!response.isOk) {
+      return Err(
+        ExecutionError(
+          ExecutionErrorCode.unknown,
+          response.error?.message ?? 'host shell failed',
+        ),
+      );
+    }
+    final stdout = '${response.result['stdout'] ?? ''}';
+    final stderr = '${response.result['stderr'] ?? ''}';
+    if (stdout.isNotEmpty) options?.onStdout?.call(stdout);
+    if (stderr.isNotEmpty) options?.onStderr?.call(stderr);
+    return Ok(
+      ShellExecResult(
+        exitCode: (response.result['exitCode'] as num?)?.toInt() ?? 0,
+        stdout: stdout,
+        stderr: stderr,
+      ),
+    );
   }
 }
 
@@ -204,10 +255,21 @@ Future<void> nativeAgentWorkerMain(List<Object?> message) async {
     return completer.future;
   }
 
+  ExecutionEnv? sandbox;
+  final sandboxRoot = config['sandboxRoot'];
+  if (sandboxRoot is String && sandboxRoot.isNotEmpty) {
+    final shellViaHost = config['shellViaHost'] == true;
+    sandbox = LocalExecutionEnv(
+      cwd: sandboxRoot,
+      shell: shellViaHost ? _RpcHostShell(callHost) : null,
+    );
+  }
+
   final runtime = AgentWorkerRuntime(
     emit: (event) => host.send(event.toMap()),
     callHost: callHost,
     config: config,
+    env: sandbox,
   );
 
   await for (final raw in incoming.stream) {

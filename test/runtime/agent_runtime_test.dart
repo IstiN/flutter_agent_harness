@@ -298,7 +298,7 @@ void main() {
           view.items.any((item) => item.text == 'after denial'),
     );
     final tool = view.items.firstWhere((item) => item.role == AgentViewRole.tool);
-    expect(tool.detail, 'Denied by the user');
+    expect(tool.detail, contains('denied'));
   });
 
   test('plugin tools are executed by the host over RPC', () async {
