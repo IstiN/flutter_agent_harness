@@ -95,6 +95,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
                 : item.text,
             toolName: item.toolName,
             isError: item.status == AgentViewStatus.error,
+            preparedMarkdown: item.markdown,
           ),
       ]);
     isStreaming = view.running;

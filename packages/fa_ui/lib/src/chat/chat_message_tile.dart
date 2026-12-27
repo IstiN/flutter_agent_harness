@@ -21,6 +21,7 @@ import 'compaction_card.dart';
 import 'fa_chat_service.dart';
 import 'fa_glyphs.dart';
 import 'markdown_style.dart';
+import 'prepared_markdown_view.dart';
 import 'media_player.dart';
 import 'media_tool_names.dart';
 import 'system_notice_tile.dart';
@@ -366,18 +367,28 @@ class ChatMessageTile extends StatelessWidget {
               // `selectable: true` creates an independent region per block, so a
               // drag stopped at every paragraph boundary. The SelectionArea
               // handles selection; the body renders non-selectable Markdown.
-              child: MarkdownBody(
-                data: message.content,
-                styleSheet: styleSheet,
-                // Sandbox paths (`![alt](generated/x.png)`) load through the
-                // session env; taps open the fullscreen preview.
-                sizedImageBuilder: images.sizedImageBuilder(
-                  onImageTap: (bytes) => showFahImagePreview(context, [bytes]),
-                ),
-                // Audio/video sandbox links open a small inline-player dialog.
-                onTapLink: (text, href, title) =>
-                    _onMarkdownLink(context, text, href, title),
-              ),
+              child:
+                  message.preparedMarkdown != null &&
+                      !message.preparedMarkdown!.hasImages
+                  ? PreparedMarkdownView(
+                      document: message.preparedMarkdown!,
+                      styleSheet: styleSheet,
+                      onTapLink: (text, href, title) =>
+                          _onMarkdownLink(context, text, href, title),
+                    )
+                  : MarkdownBody(
+                      data: message.content,
+                      styleSheet: styleSheet,
+                      // Sandbox paths (`![alt](generated/x.png)`) load through the
+                      // session env; taps open the fullscreen preview.
+                      sizedImageBuilder: images.sizedImageBuilder(
+                        onImageTap: (bytes) =>
+                            showFahImagePreview(context, [bytes]),
+                      ),
+                      // Audio/video sandbox links open a small inline-player dialog.
+                      onTapLink: (text, href, title) =>
+                          _onMarkdownLink(context, text, href, title),
+                    ),
             ),
             if (isUser && message.deliveryStatus != null)
               Align(

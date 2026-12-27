@@ -434,6 +434,7 @@ export 'src/runtime/drive_worker_runtime.dart';
 export 'src/runtime/drive_engine_client.dart';
 export 'src/runtime/inline_transport.dart';
 export 'src/runtime/drive_container_env.dart';
+export 'src/runtime/prepared_markdown.dart';
 export 'src/runtime/agent_view_model.dart';
 export 'src/runtime/agent_runtime_protocol.dart';
 export 'src/runtime/agent_worker_runtime.dart';

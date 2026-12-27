@@ -21,6 +21,7 @@ import 'dart:convert';
 import '../agent/agent_loop_events.dart';
 import '../context.dart';
 import '../types.dart';
+import 'prepared_markdown.dart';
 
 /// Transcript row kind.
 enum AgentViewRole { user, assistant, thinking, tool, system }
@@ -91,6 +92,7 @@ final class AgentTranscriptItem {
     this.toolName,
     this.toolSummary,
     this.detail,
+    this.markdown,
   });
 
   final String id;
@@ -114,10 +116,15 @@ final class AgentTranscriptItem {
   /// Optional secondary text (tool output preview).
   final String? detail;
 
+  /// Pre-parsed Markdown AST prepared in the background runtime so the UI
+  /// thread renders directly without running a Markdown parser.
+  final PreparedMarkdownDocument? markdown;
+
   AgentTranscriptItem copyWith({
     String? text,
     AgentViewStatus? status,
     String? detail,
+    PreparedMarkdownDocument? markdown,
   }) {
     final nextStatus = status ?? this.status;
     return AgentTranscriptItem(
@@ -131,6 +138,7 @@ final class AgentTranscriptItem {
       toolName: toolName,
       toolSummary: toolSummary,
       detail: detail ?? this.detail,
+      markdown: markdown ?? this.markdown,
     );
   }
 
@@ -145,6 +153,7 @@ final class AgentTranscriptItem {
     if (toolName != null) 'toolName': toolName,
     if (toolSummary != null) 'toolSummary': toolSummary,
     if (detail != null) 'detail': detail,
+    if (markdown != null) 'markdown': markdown!.toMap(),
   };
 
   factory AgentTranscriptItem.fromMap(Map<String, Object?> map) {
@@ -160,6 +169,11 @@ final class AgentTranscriptItem {
       toolName: map['toolName'] as String?,
       toolSummary: map['toolSummary'] as String?,
       detail: map['detail'] as String?,
+      markdown: map['markdown'] is Map
+          ? PreparedMarkdownDocument.fromMap(
+              (map['markdown']! as Map).cast<String, Object?>(),
+            )
+          : null,
     );
   }
 
@@ -493,6 +507,7 @@ final class AgentViewProjector {
   /// Row id of the assistant message currently streaming.
   String? _openAssistant;
   final _toolRows = <String, int>{};
+  final _mdParsers = <String, IncrementalMarkdownParser>{};
   int _seq = 0;
   int _revision = 0;
   bool running = false;
@@ -513,6 +528,7 @@ final class AgentViewProjector {
     _assistantRows.clear();
     _openAssistant = null;
     _toolRows.clear();
+    _mdParsers.clear();
     _activeTools.clear();
     _activeTool = null;
     for (final message in messages) {
@@ -781,15 +797,24 @@ final class AgentViewProjector {
     required String text,
     required AgentViewStatus status,
     required DateTime time,
-  }) => AgentTranscriptItem(
-    id: id,
-    role: role,
-    text: text,
-    status: status,
-    statusBadge: agentViewStatusBadge(status),
-    timestampMs: time.millisecondsSinceEpoch,
-    timestampLabel: formatAgentViewTime(time),
-  );
+  }) {
+    PreparedMarkdownDocument? markdown;
+    if ((role == AgentViewRole.assistant || role == AgentViewRole.user) &&
+        text.isNotEmpty) {
+      final parser = _mdParsers.putIfAbsent(id, IncrementalMarkdownParser.new);
+      markdown = parser.parse(text);
+    }
+    return AgentTranscriptItem(
+      id: id,
+      role: role,
+      text: text,
+      status: status,
+      statusBadge: agentViewStatusBadge(status),
+      timestampMs: time.millisecondsSinceEpoch,
+      timestampLabel: formatAgentViewTime(time),
+      markdown: markdown,
+    );
+  }
 
   String _statusLabel() {
     if (pendingInteractions.isNotEmpty) {

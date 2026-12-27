@@ -266,3 +266,27 @@ Transport: Isolate.spawn  |  Web Worker     (native: disk; web: memory + IDB)
   compaction or approvals UI. Keep the flag off in production until that
   parity lands. Voice subagent shares `AgentService`, so it follows the
   same switch.
+
+
+## Background Markdown pre-parsing (`android_xcore` UI projection)
+
+Following the `android_xcore` principle, chat Markdown parsing also runs inside
+the background Dart runtime rather than on the Flutter UI thread:
+
+- `lib/src/runtime/prepared_markdown.dart` defines a pure-Dart,
+  structured-cloneable AST (`PreparedMarkdownDocument`,
+  `PreparedMarkdownBlock`, `PreparedMarkdownInline`) covering paragraphs,
+  headings, fenced code blocks (with language), bullet/ordered lists,
+  blockquotes, tables, thematic breaks, and inline bold/italic/boldItalic/code/
+  strikethrough/links.
+- `IncrementalMarkdownParser` caches completed leading blocks across
+  streaming chunks so only the active trailing block is re-parsed on each
+  delta.
+- `AgentViewProjector` attaches `markdown` to each user and assistant
+  `AgentTranscriptItem` inside the worker before snapshots/deltas cross the
+  transport.
+- `packages/fa_ui/lib/src/chat/prepared_markdown_view.dart` renders
+  `PreparedMarkdownDocument` directly with the active `MarkdownStyleSheet`
+  and link handler when `FaChatMessage.preparedMarkdown` is present (and has
+  no inline sandbox image syntax, falling back to `MarkdownBody` when
+  image widgets are required).
