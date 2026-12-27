@@ -2,10 +2,10 @@
 // The database is separate from the sandbox FS records: drive metadata must
 // never be replayed as sandbox files. Stock Fa never opens this store unless
 // a host explicitly constructs the cloud engine.
-window.__fahDriveOpen = function() {
-  if (!window.__fahDriveDbPromise) {
-    window.__fahDriveDbPromise = new Promise(function(resolve, reject) {
-      var req = indexedDB.open(window.__fahFsDatabaseName() + ':drive', 1);
+globalThis.__fahDriveOpen = function() {
+  if (!globalThis.__fahDriveDbPromise) {
+    globalThis.__fahDriveDbPromise = new Promise(function(resolve, reject) {
+      var req = indexedDB.open(globalThis.__fahFsDatabaseName() + ':drive', 1);
       req.onupgradeneeded = function() {
         var db = req.result;
         if (!db.objectStoreNames.contains('snapshots')) {
@@ -14,15 +14,15 @@ window.__fahDriveOpen = function() {
       };
       req.onsuccess = function() { resolve(req.result); };
       req.onerror = function() {
-        window.__fahDriveDbPromise = null;
+        globalThis.__fahDriveDbPromise = null;
         reject(req.error);
       };
     });
   }
-  return window.__fahDriveDbPromise;
+  return globalThis.__fahDriveDbPromise;
 };
-window.__fahDriveLoad = function(scopeKey) {
-  return window.__fahDriveOpen().then(function(db) {
+globalThis.__fahDriveLoad = function(scopeKey) {
+  return globalThis.__fahDriveOpen().then(function(db) {
     return new Promise(function(resolve, reject) {
       var txn = db.transaction('snapshots', 'readonly');
       var req = txn.objectStore('snapshots').get(scopeKey);
@@ -32,8 +32,8 @@ window.__fahDriveLoad = function(scopeKey) {
     });
   });
 };
-window.__fahDriveSave = function(scopeKey, expectedRevision, payloadJson) {
-  return window.__fahDriveOpen().then(function(db) {
+globalThis.__fahDriveSave = function(scopeKey, expectedRevision, payloadJson) {
+  return globalThis.__fahDriveOpen().then(function(db) {
     return new Promise(function(resolve, reject) {
       var txn = db.transaction('snapshots', 'readwrite');
       var store = txn.objectStore('snapshots');

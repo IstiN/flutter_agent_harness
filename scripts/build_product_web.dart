@@ -1049,7 +1049,7 @@ String _html(String value) => value
 /// Compiles the Drive sync Web Worker and places it next to drive_store.js.
 Future<void> compileDriveWorker(String outputPath) async {
   final output = Directory(outputPath).absolute;
-  final source = File('flutter_app/web/fah_drive_worker.dart');
+  final source = File('flutter_app/lib/workers/fah_runtime_worker.dart');
   if (!source.existsSync()) {
     throw const FormatException('Drive worker entrypoint missing');
   }

@@ -526,11 +526,12 @@ final class AgentViewProjector {
         running = true;
         errorText = null;
       case MessageStartEvent(:final message):
-        if (message is AssistantMessage) {
-          _openAssistant = null;
-          streaming = true;
-        }
-        _applyMessage(message, finished: message is! AssistantMessage);
+        // User prompts and tool results are emitted as start + end pairs;
+        // project them once, on end.
+        if (message is! AssistantMessage) break;
+        _openAssistant = null;
+        streaming = true;
+        _applyMessage(message, finished: false);
       case MessageUpdateEvent(:final message):
         _applyMessage(message, finished: false);
         streaming = true;

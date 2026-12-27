@@ -1,4 +1,10 @@
-/// Dart Web Worker entrypoint for Drive sync (Phase 2c).
+/// Dart Web Worker entrypoint for the shared background runtime.
+///
+/// Phase 2c: Drive sync. Phase 3b: the same worker can also own the live
+/// sandbox (`MemoryExecutionEnv` + `MemoryShell` + IndexedDB persistence)
+/// and the [AgentWorkerRuntime], which prepares ready-to-render view
+/// models. Unified ownership is selected by the `unified` start flag; the
+/// default keeps the Phase 2 Drive behavior (files via host RPC).
 ///
 /// Compiled by `scripts/build_product_web.dart` with `dart compile js -O2`
 /// into `fah_drive_worker.js`, next to `drive_store.js`. The build prepends
@@ -14,6 +20,9 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:fa/sandbox/fs_persistence_web.dart';
+import 'package:fa/sandbox/memory_shell.dart';
+import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 @JS('self')
@@ -186,18 +195,46 @@ Future<void> main() async {
     return completer.future;
   }
 
+  final unified = config['unified'] == true;
+  ExecutionEnv? sandbox;
+  MemoryShell? sandboxShell;
+  if (unified) {
+    sandboxShell = MemoryShell(browserWebShell: true);
+    final memory = MemoryExecutionEnv(cwd: '/', shell: sandboxShell);
+    sandboxShell.attach(memory);
+    try {
+      sandbox = await PersistentWebExecutionEnv.restore(
+        memory,
+        IdbFsSnapshotStore(),
+      );
+    } on Object {
+      sandbox = memory;
+    }
+  }
+
   final provider = await RpcDriveSyncProvider.connect(callHost);
   final engine = DriveSyncEngine(
     provider: provider,
     store: WorkerIdbDriveSyncStore(),
-    env: RpcExecutionEnv(callHost),
+    env: sandbox ?? RpcExecutionEnv(callHost),
     mode: DriveSyncMode.values.firstWhere(
       (mode) => mode.name == config['mode'],
       orElse: () => DriveSyncMode.lazy,
     ),
     autoResolve: config['autoResolve'] == true,
   );
-  final runtime = DriveWorkerRuntime(engine: engine, emit: (event) => _post(event.toMap()));
+  final driveRuntime = DriveWorkerRuntime(
+    engine: engine,
+    emit: (event) => _post(event.toMap()),
+  );
+  final agentRuntime = AgentWorkerRuntime(
+    emit: (event) => _post(event.toMap()),
+    callHost: callHost,
+    config: config,
+    env: sandbox,
+    shell: sandboxShell,
+    drive: driveRuntime,
+  );
 
   await for (final raw in incoming.stream) {
     if (raw is! Map) continue;
@@ -211,7 +248,7 @@ Future<void> main() async {
     }
     if (decoded case final RuntimeRequest request) {
       unawaited(() async {
-        final response = await runtime.handle(request);
+        final response = await agentRuntime.handle(request);
         _post(response.toMap());
       }());
     }

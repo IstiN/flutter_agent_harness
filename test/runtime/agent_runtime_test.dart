@@ -48,6 +48,10 @@ void _sharedSuite(String label, Future<AgentRuntimeClient> Function(Map<String, 
         (item) => item.role == AgentViewRole.user,
       );
       expect(user.text, 'hi');
+      expect(
+        view.items.where((item) => item.role == AgentViewRole.user),
+        hasLength(1),
+      );
       expect(user.timestampLabel, matches(RegExp(r'^\d\d:\d\d$')));
       final assistant = view.items.firstWhere(
         (item) => item.role == AgentViewRole.assistant,
