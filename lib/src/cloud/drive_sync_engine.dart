@@ -1,3 +1,4 @@
+import '../runtime/drive_engine_client.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -45,7 +46,7 @@ typedef DrivePullDownloadOutcome = ({DriveFileState state, Uint8List bytes});
 /// Conditional-revision drive synchronizer. It deliberately knows nothing
 /// about a specific cloud provider or product and is never constructed for
 /// stock Fa unless a host explicitly registers a provider.
-final class DriveSyncEngine {
+final class DriveSyncEngine implements DriveEngineApi {
   DriveSyncEngine({
     required this.provider,
     required this.store,
@@ -57,7 +58,9 @@ final class DriveSyncEngine {
   }) : now = now ?? (() => DateTime.now().toUtc()),
        operationId = operationId ?? _defaultOperationId;
 
+  @override
   final DriveSyncProvider provider;
+  @override
   final DriveSyncStore store;
   final ExecutionEnv env;
 
@@ -68,6 +71,7 @@ final class DriveSyncEngine {
 
   /// Product opt-in. False retains durable manual conflicts and the explicit
   /// keep-local/accept-remote APIs; true resolves them inside the FIFO flush.
+  @override
   final bool autoResolve;
 
   /// Single-flight guards for [hydrate] keyed by mount + collision key (E7).
@@ -98,17 +102,19 @@ final class DriveSyncEngine {
   /// this engine (metadata caches invalidate on it).
   final _snapshotListeners = <void Function(String scopeKey)>{};
 
+  @override
   void addSnapshotListener(void Function(String scopeKey) listener) =>
       _snapshotListeners.add(listener);
 
+  @override
   void removeSnapshotListener(void Function(String scopeKey) listener) =>
       _snapshotListeners.remove(listener);
 
   /// Drops metadata caches after the snapshot store was written or observed
   /// outside this engine's own saves (a host refresh that reloaded the
   /// store, another tab's IndexedDB write seen by a pull).
-  void notifySnapshotChanged(String scopeKey) =>
-      _notifySnapshotSaved(scopeKey);
+  @override
+  void notifySnapshotChanged(String scopeKey) => _notifySnapshotSaved(scopeKey);
 
   void _notifySnapshotSaved(String scopeKey) {
     for (final listener in [..._snapshotListeners]) {
@@ -124,6 +130,7 @@ final class DriveSyncEngine {
 
   /// Records that the local sandbox bytes of [path] (drive namespace) just
   /// changed on this device.
+  @override
   void noteLocalMutation(DrivePath path) {
     final key = path.absolute;
     _localMutationGeneration[key] = (_localMutationGeneration[key] ?? 0) + 1;
@@ -315,6 +322,7 @@ final class DriveSyncEngine {
     );
   }
 
+  @override
   Future<DriveWorkspaceSnapshot> enqueueUpload(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -423,6 +431,7 @@ final class DriveSyncEngine {
     return snapshot;
   }
 
+  @override
   Future<DriveWorkspaceSnapshot> enqueueDelete(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -479,6 +488,7 @@ final class DriveSyncEngine {
   /// `tooLargeForDrive` — local content, never uploaded, never deleted (AC6).
   /// The visible badge state survives flush/pull because the entry is not
   /// dirty and not pending.
+  @override
   Future<DriveWorkspaceSnapshot> markTooLarge(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -520,6 +530,7 @@ final class DriveSyncEngine {
   /// reachable for the same tenant+subject namespace (the store is
   /// namespaced by them), so a different account never sees another
   /// account's queue.
+  @override
   Future<DriveWorkspaceSnapshot> refencePending(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -545,6 +556,7 @@ final class DriveSyncEngine {
   /// Flushes pending operations FIFO. Every remote attempt uses the durable
   /// operation id; a crash after remote success but before local CAS replays
   /// the same key and never creates a duplicate mutation.
+  @override
   Future<DriveWorkspaceSnapshot> flush(
     DriveMountScope scope,
     CloudIdentity identity, {
@@ -1184,6 +1196,7 @@ final class DriveSyncEngine {
   /// feed with metadata only — [DriveSyncProvider.download] is called solely
   /// for entries that already hold local (hydrated) content, so opened files
   /// stay current while unread files never cost bytes (I2).
+  @override
   Future<DriveWorkspaceSnapshot> pull(
     DriveMountScope scope,
     CloudIdentity identity, {
@@ -1745,6 +1758,7 @@ final class DriveSyncEngine {
   /// read as empty content and a failed hydration never leaves an empty file
   /// (I1/AC3). Concurrent calls for the same path single-flight into one
   /// download (E7); a call for already-local content never downloads.
+  @override
   Future<DriveWorkspaceSnapshot> hydrate(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -1904,6 +1918,7 @@ final class DriveSyncEngine {
   /// entries are never evicted. Eviction removes the local bytes from the
   /// sandbox env but keeps the cloud metadata — the file remains visible and
   /// re-hydratable.
+  @override
   Future<DriveWorkspaceSnapshot> evictToBudget(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -1975,6 +1990,7 @@ final class DriveSyncEngine {
     }
   }
 
+  @override
   Future<DriveWorkspaceSnapshot> resolveConflictKeepLocal(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -2007,6 +2023,7 @@ final class DriveSyncEngine {
     );
   }
 
+  @override
   Future<DriveWorkspaceSnapshot> resolveConflictAcceptRemote(
     DriveMountScope scope,
     CloudIdentity identity,

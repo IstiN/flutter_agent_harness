@@ -32,7 +32,7 @@ final class DriveSyncController extends ChangeNotifier {
     if (autoLoad) unawaited(refresh());
   }
 
-  final DriveSyncEngine engine;
+  final DriveEngineApi engine;
   final DriveMountScope scope;
 
   /// Product provider's live quota endpoint. Null preserves the stock,
@@ -328,7 +328,8 @@ final class DriveSyncController extends ChangeNotifier {
     _retryTimer?.cancel();
     _retryTimer = null;
     final snapshot = _snapshot;
-    if (_disposed || _drainInFlight != null || signedOut || snapshot == null) return;
+    if (_disposed || _drainInFlight != null || signedOut || snapshot == null)
+      return;
     // Typed transient/rate-limit errors retry; programming/store failures stay
     // visible for diagnosis instead of spinning the same crashing operation.
     if (!_retryErrorRetryable) return;
@@ -767,11 +768,7 @@ final class DriveSyncController extends ChangeNotifier {
       do {
         _drainRequested = false;
         await _guarded(
-          () => engine.flush(
-            scope,
-            _identity!,
-            respectRetryAt: respectRetryAt,
-          ),
+          () => engine.flush(scope, _identity!, respectRetryAt: respectRetryAt),
           rethrowUnknown: rethrowUnknown,
           label: 'synchronize.flush',
         );

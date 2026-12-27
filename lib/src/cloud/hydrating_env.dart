@@ -1,3 +1,4 @@
+import '../runtime/drive_engine_client.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -47,7 +48,7 @@ final class HydratingEnv extends ForwardingFs
   /// extension registration and the account identity exist) and wires it
   /// once both land, so captures/hydration start only against the real
   /// stack.
-  DriveSyncEngine? engine;
+  DriveEngineApi? engine;
 
   /// The mount scope of the wired identity; null until [wire]. Must change
   /// together with [engine] and [identity] (account switch re-scopes the
@@ -64,7 +65,7 @@ final class HydratingEnv extends ForwardingFs
   /// updated later via [updateIdentity] (sign-out passes null, which makes
   /// the decorator a pure passthrough again).
   void wire({
-    required DriveSyncEngine engine,
+    required DriveEngineApi engine,
     required DriveMountScope scope,
     CloudIdentity? identity,
   }) {
@@ -296,7 +297,7 @@ final class HydratingEnv extends ForwardingFs
     _listenedEngine = null;
   }
 
-  DriveSyncEngine? _listenedEngine;
+  DriveEngineApi? _listenedEngine;
 
   Future<DriveWorkspaceSnapshot?> _snapshot() async {
     final eng = engine;
@@ -775,7 +776,7 @@ final class HydratingEnv extends ForwardingFs
   }
 
   Future<FileError?> _captureUploadBytes(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     String sandboxPath,
     DrivePath drivePath,
@@ -920,7 +921,7 @@ final class HydratingEnv extends ForwardingFs
 
   /// At least one side is inside the mount: capture what applies.
   Future<FileError?> _captureRenameArms(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     String from,
     String to,
@@ -945,7 +946,7 @@ final class HydratingEnv extends ForwardingFs
   }
 
   Future<void> _enqueueOrMark(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     DrivePath path,
     Uint8List bytes,
