@@ -195,7 +195,7 @@ Future<void> main() async {
     return completer.future;
   }
 
-  final unified = config['unified'] == true;
+  final unified = config['unified'] != false;
   ExecutionEnv? sandbox;
   MemoryShell? sandboxShell;
   if (unified) {
@@ -212,25 +212,35 @@ Future<void> main() async {
     }
   }
 
-  final provider = await RpcDriveSyncProvider.connect(callHost);
-  final engine = DriveSyncEngine(
-    provider: provider,
-    store: WorkerIdbDriveSyncStore(),
-    env: sandbox ?? RpcExecutionEnv(callHost),
-    mode: DriveSyncMode.values.firstWhere(
-      (mode) => mode.name == config['mode'],
-      orElse: () => DriveSyncMode.lazy,
-    ),
-    autoResolve: config['autoResolve'] == true,
-  );
-  final driveRuntime = DriveWorkerRuntime(
-    engine: engine,
-    emit: (event) => _post(event.toMap()),
-  );
+  DriveWorkerRuntime? driveRuntime;
+  try {
+    final provider = await RpcDriveSyncProvider.connect(callHost);
+    final engine = DriveSyncEngine(
+      provider: provider,
+      store: WorkerIdbDriveSyncStore(),
+      env: sandbox ?? RpcExecutionEnv(callHost),
+      mode: DriveSyncMode.values.firstWhere(
+        (mode) => mode.name == config['mode'],
+        orElse: () => DriveSyncMode.lazy,
+      ),
+      autoResolve: config['autoResolve'] == true,
+    );
+    driveRuntime = DriveWorkerRuntime(
+      engine: engine,
+      emit: (event) => _post(event.toMap()),
+    );
+  } on Object {
+    driveRuntime = null;
+  }
+
+  final effectiveConfig = <String, Object?>{
+    if (unified) 'persistSessions': true,
+    ...config,
+  };
   final agentRuntime = AgentWorkerRuntime(
     emit: (event) => _post(event.toMap()),
     callHost: callHost,
-    config: config,
+    config: effectiveConfig,
     env: sandbox,
     shell: sandboxShell,
     drive: driveRuntime,

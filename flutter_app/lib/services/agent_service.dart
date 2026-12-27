@@ -564,8 +564,12 @@ class AgentService extends ChangeNotifier
       configHomeDir: configHomeDir,
       capabilityOverridesOverride: capabilityOverrides,
     );
-    // Phase 3: opt-in background agent runtime; inline fallback on failure.
-    await service.startBackgroundAgentRuntimeIfEnabled();
+    // Phase 3 unified cutover (no feature flag): start background agent
+    // runtime by default when no in-isolate test streamFunction closure is
+    // injected; graceful inline fallback only if spawning fails.
+    if (streamFunction == null) {
+      await service.startBackgroundRuntime();
+    }
     return service;
   }
 
@@ -712,6 +716,7 @@ class AgentService extends ChangeNotifier
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
+    unawaited(syncBackgroundRuntimeConfig());
     this.redactor = redactor;
     // CodeMie can be slow to start (long first-token latency); give it
     // more room than the standard 90s. On-device gets 10 min for shader
@@ -2660,6 +2665,7 @@ class AgentService extends ChangeNotifier
   bool persistDirty = false;
   @override
   void dispose() {
+    unawaited(disposeBackgroundRuntime());
     unawaited(disposeCustomTools());
     disposeService();
     disposeDeltas();

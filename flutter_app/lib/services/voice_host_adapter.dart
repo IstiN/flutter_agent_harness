@@ -7,6 +7,7 @@
 library;
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/agent_service_background_runtime.dart';
 import 'package:fa/services/agent_service_subagents.dart'
     show OpenedVoiceChildSession;
 import 'package:fa/services/asr_service.dart';
@@ -23,6 +24,10 @@ final class VoiceHostAdapter {
   final AgentService service;
 
   Agent get agent => service.agent;
+  AgentRuntimeClient? get backgroundAgentRuntime =>
+      service.backgroundAgentRuntime;
+  Future<String?> runVoiceTurnInBackgroundRuntime(String text) =>
+      service.runVoiceTurnInBackgroundRuntime(text);
   ApprovalManager get approval => service.approval;
   SecretRedactor? get redactor => service.redactor;
   RedactionPipeline? get redactionPipeline => service.redactionPipeline;

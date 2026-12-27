@@ -258,7 +258,7 @@ Transport: Isolate.spawn  |  Web Worker     (native: disk; web: memory + IDB)
   so `flutter build web` does not ship the `.dart` source. `unified: true`
   makes the worker own `MemoryExecutionEnv` + `MemoryShell` + IndexedDB,
   `DriveSyncEngine` and `AgentWorkerRuntime`.
-- `AgentService.backgroundAgentRuntimeEnabled` (default off) starts the
+- `AgentService.backgroundAgentRuntime (no opt-in flag; active by default)` (default off) starts the
   background runtime and copies prepared rows into the existing chat
   message list. Worker start failure leaves the inline agent in place.
 - Follow-up: the background agent currently exposes `echo`, `bash` and
@@ -290,3 +290,8 @@ the background Dart runtime rather than on the Flutter UI thread:
   and link handler when `FaChatMessage.preparedMarkdown` is present (and has
   no inline sandbox image syntax, falling back to `MarkdownBody` when
   image widgets are required).
+
+
+## Cutover status
+
+Phase 1, Phase 2 (Drive sync in compiled Dart Web Worker + native `Isolate.spawn` + file-backed CAS store), and Phase 3 (full-parity `AgentWorkerRuntime` with `builtinTools`, JSONL session persistence, `CompactionManager`, `ApprovalManager` & `ask` over host-RPC, native disk sandbox, incremental background Markdown pre-parsing, and unified Web Worker) are complete and enabled by default with **no opt-in feature flag**. Graceful inline fallback applies only when a host/browser cannot spawn a Worker/Isolate or when an on-device browser GPU engine (`webllm`/`transformers_js`) is selected.
