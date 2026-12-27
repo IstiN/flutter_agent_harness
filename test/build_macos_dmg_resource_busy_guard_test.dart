@@ -392,8 +392,8 @@ void main() {
     );
   });
 
-  test('AC3 — packaging contract untouched (volnames, -ov UDRW, staging, '
-      'convert)', () {
+  test('AC3 — packaging contract (volnames, APFS blank image + ditto '
+      'staging, UDZO convert)', () {
     final dmg = stepScript('build-macos', 'Package as DMG');
     expect(
       dmg.contains('-volname "Fa \$VERSION"'),
@@ -402,31 +402,40 @@ void main() {
           'sandboxed DMG volname drifted — release assets and '
           'mount naming are contract',
     );
-    // Anchored to the create invocation itself — a bare contains('-ov')
-    // matches any occurrence anywhere in the step (digest pickup on
-    // PRRT_kwDOTXdlLc7I3CAf's file).
+    // gh-2843: the create invocation is no longer `-srcfolder` — it is
+    // the blank-image path (`-size`, APFS, -quiet). Pin the invocation
+    // itself, not a loose substring.
     expect(
-      RegExp(r'-srcfolder "\$DMG_STAGING" \\\s*\n\s*-ov \\\s*\n\s*-format UDRW')
-          .hasMatch(dmg),
+      RegExp(
+        r'hdiutil create -size "\$\{image_mb\}m" -fs APFS \\\s*\n\s*-volname "Fa \$VERSION" -quiet "\$TMP_DMG"',
+      ).hasMatch(dmg),
       isTrue,
       reason:
-          'sandboxed create lost -ov overwrite (or UDRW staging) '
-          'inside the hdiutil create invocation',
+          'sandboxed create lost the gh-2843 blank-image invocation '
+          '(`hdiutil create -size … -fs APFS -volname … -quiet)',
     );
     expect(
-      dmg.contains('-format UDRW'),
+      dmg.contains('-srcfolder'),
+      isFalse,
+      reason:
+          'sandboxed create re-introduced -srcfolder — that is the '
+          'gh-2843 wedged path (its internal detach stalls on '
+          'CoreSimulator for ~54 s then EBUSY)',
+    );
+    expect(
+      dmg.contains('ditto "\$DMG_STAGING/" "\$DMG_MOUNT/"'),
       isTrue,
-      reason: 'sandboxed create no longer stages UDRW',
+      reason: 'sandboxed staging ditto into the mounted image drifted',
+    );
+    expect(
+      dmg.contains('hdiutil convert "\$TMP_DMG" -format UDZO -o "\$DMG_NAME"'),
+      isTrue,
+      reason: 'sandboxed UDZO convert drifted',
     );
     expect(
       dmg.contains('cp -R "\$APP_PATH"'),
       isTrue,
       reason: 'sandboxed staging copy drifted',
-    );
-    expect(
-      dmg.contains('hdiutil convert "\$TMP_DMG" -format UDZO'),
-      isTrue,
-      reason: 'sandboxed UDZO convert drifted',
     );
 
     final nosb = stepScript(
@@ -445,12 +454,20 @@ void main() {
     );
     expect(
       RegExp(
-        r'-srcfolder dmg-staging-nosandbox \\\s*\n\s*-ov \\\s*\n\s*-format UDRW',
+        r'hdiutil create -size "\$\{image_mb\}m" -fs APFS \\\s*\n\s*-volname "Fa \$VERSION \(no sandbox\)" -quiet "\$NO_DMGTMP"',
       ).hasMatch(nosb),
       isTrue,
-      reason:
-          'no-sandbox create lost -ov overwrite (or UDRW staging) '
-          'inside the hdiutil create invocation',
+      reason: 'no-sandbox create lost the gh-2843 blank-image invocation',
+    );
+    expect(
+      nosb.contains('-srcfolder'),
+      isFalse,
+      reason: 'no-sandbox create re-introduced -srcfolder (gh-2843)',
+    );
+    expect(
+      nosb.contains('ditto dmg-staging-nosandbox/ "\$NO_DMG_MOUNT/"'),
+      isTrue,
+      reason: 'no-sandbox staging ditto into the mounted image drifted',
     );
     expect(
       nosb.contains('cp -R "\$APP_PATH"'),
@@ -458,9 +475,56 @@ void main() {
       reason: 'no-sandbox staging copy drifted',
     );
     expect(
-      nosb.contains('hdiutil convert "\$NO_DMGTMP" -format UDZO'),
+      nosb.contains('hdiutil convert "\$NO_DMGTMP" -format UDZO -o "\$NO_DMG"'),
       isTrue,
       reason: 'no-sandbox UDZO convert drifted',
     );
+  });
+
+  test('AC6 — gh-2843: both create sites avoid -srcfolder and mount the '
+      'blank image at a workspace mountpoint', () {
+    for (final site in [
+      'Package as DMG',
+      'Build and package no-sandbox release',
+    ]) {
+      final script = stepScript('build-macos', site);
+      expect(
+        script.contains('-srcfolder'),
+        isFalse,
+        reason: '$site: still uses -srcfolder (gh-2843 wedge)',
+      );
+      expect(
+        script.contains('hdiutil attach -noverify -noautoopen -nobrowse'),
+        isTrue,
+        reason:
+            '$site: blank image is not attached at a mountpoint '
+            '(gh-2843 blank-image path)',
+      );
+      // The detach path must be bounded and self-healing: kill only a
+      // helper that holds THIS image (path-scoped), force-unmount as
+      // the last resort — never a blanket helper kill.
+      final helperKill = RegExp(
+        r'lsof 2>/dev/null \| awk -v p="\$(?:TMP_DMG|NO_DMGTMP)"',
+      );
+      expect(
+        helperKill.hasMatch(script),
+        isTrue,
+        reason:
+            '$site: detach retry does not locate the helper holding '
+            'this image by path (gh-2843)',
+      );
+      expect(
+        script.contains('diskutil unmount force'),
+        isTrue,
+        reason:
+            '$site: no force-unmount fallback after the detach retry '
+            '(gh-2843)',
+      );
+      expect(
+        script.contains('hdiutil convert'),
+        isTrue,
+        reason: '$site: convert moved out of the create helper (gh-2843)',
+      );
+    }
   });
 }
