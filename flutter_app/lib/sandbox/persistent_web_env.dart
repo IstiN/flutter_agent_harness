@@ -166,6 +166,17 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   /// Files reused from [_encodedCache] (test observability).
   int debugReusedEncodings = 0;
+
+  /// Files hashed with SHA-256 by full-tree saves (test observability).
+  int debugHashedFiles = 0;
+
+  /// Files whose SHA-256 was reused because the delegate reported the same
+  /// content revision as the previous full-tree save (test observability).
+  int debugReusedHashes = 0;
+
+  /// Content revision each [_contentSha] entry was computed at, when the
+  /// delegate exports revisions ([MemoryFsSnapshot.revisions]).
+  final Map<String, int> _contentRevision = {};
   bool _dirty = false;
 
   /// A non-session mutation, shell exec, recursive session mutation, or v1
@@ -249,12 +260,14 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// delegates go through [FsSnapshotExporter.exportSnapshot] — a
   /// synchronous deep copy with no yield points (#201); anything else
   /// keeps the historical async walk.
-  Future<ListListPair> _exportTree() async {
+  Future<(List<String>, List<(String, Uint8List)>, Map<String, int>)>
+  _exportTree() async {
     if (delegate case final FsSnapshotExporter exporter) {
       final snapshot = exporter.exportSnapshot();
       return (
         snapshot.dirs,
         [for (final file in snapshot.files.entries) (file.key, file.value)],
+        snapshot.revisions,
       );
     }
     final dirs = <String>[];
@@ -274,7 +287,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
 
     await walk(delegate.cwd);
-    return (dirs, files);
+    return (dirs, files, const <String, int>{});
   }
 
   void _schedulePersist({bool session = false, bool fullSnapshot = true}) {
@@ -418,7 +431,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     // atomic export are covered. Mutations during the save re-add their
     // paths and remain for the serialized loop's next pass.
     _dirtySessionPaths.clear();
-    final (dirs, treeFiles) = await _exportTree();
+    final (dirs, treeFiles, revisions) = await _exportTree();
     final envelopeFiles = <Map<String, String>>[];
     final sessionRecords = <String, String>{};
     // One worker request for the whole exported tree, never one request per
@@ -433,8 +446,28 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     final envelopeParts = <String>[for (final dir in dirs) 'd:$dir'];
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, bytes) = treeFiles[i];
-      final sha = cryptoSha256(bytes);
+      // Hashing the whole tree (every session file included) on the main
+      // thread froze session switches for ~1.7 s. A file whose delegate
+      // revision is unchanged since its cached hash was computed cannot
+      // have different bytes, so reuse that hash instead of re-reading it.
+      final revision = revisions[path];
+      final cachedSha = _contentSha[path];
+      final String sha;
+      if (revision != null &&
+          cachedSha != null &&
+          _contentRevision[path] == revision) {
+        sha = cachedSha;
+        debugReusedHashes++;
+      } else {
+        sha = cryptoSha256(bytes);
+        debugHashedFiles++;
+      }
       shas[i] = sha;
+      if (revision != null) {
+        _contentRevision[path] = revision;
+      } else {
+        _contentRevision.remove(path);
+      }
       if (!_isSessionPath(path)) envelopeParts.add('f:$path:$sha');
     }
     envelopeParts.sort();
@@ -498,6 +531,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
     final livePaths = {for (final (path, _) in treeFiles) path};
     _contentSha.removeWhere((path, _) => !livePaths.contains(path));
+    _contentRevision.removeWhere((path, _) => !livePaths.contains(path));
     var failed = false;
     // Evict ONLY records whose session file is gone from the tree (user
     // delete / session reset); live session data is never dropped (issue

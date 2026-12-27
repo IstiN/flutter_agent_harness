@@ -939,6 +939,74 @@ void main() {
         restored.dispose();
       },
     );
+
+    test(
+      'a full-tree persist re-hashes only files whose content revision changed',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile(
+          '/sessions/--w--/long.jsonl',
+          '{"m":1}\n' * 2000,
+        )).getOrThrow();
+        (await env.writeFile('/drive/note.txt', 'one')).getOrThrow();
+        (await env.writeFile('/drive/other.txt', 'keep')).getOrThrow();
+        await env.flush();
+        final hashedAfterFirst = env.debugHashedFiles;
+        expect(hashedAfterFirst, greaterThanOrEqualTo(3));
+
+        // An exec forces the full-tree fallback without changing anything.
+        await env.exec('true');
+        await env.flush();
+        expect(
+          env.debugHashedFiles,
+          hashedAfterFirst,
+          reason: 'unchanged files must not be SHA-256 hashed again',
+        );
+        expect(env.debugReusedHashes, greaterThanOrEqualTo(3));
+
+        // Appending to one session re-hashes that file only.
+        (await env.appendFile(
+          '/sessions/--w--/long.jsonl',
+          '{"m":2}\n',
+        )).getOrThrow();
+        await env.exec('true');
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 1);
+
+        // Overwriting a non-session file re-hashes that file only, and the
+        // new content (not the cached hash) reaches storage.
+        (await env.writeFile('/drive/note.txt', 'two')).getOrThrow();
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 2);
+
+        // A rename moves bytes to a new path: hashed there, and the old
+        // path disappears from the envelope.
+        final mv = await env.exec('mv /drive/other.txt /drive/moved.txt');
+        expect(mv.getOrThrow().exitCode, 0);
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 3);
+
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile(
+            '/sessions/--w--/long.jsonl',
+          )).getOrThrow(),
+          '{"m":1}\n' * 2000 + '{"m":2}\n',
+        );
+        expect(
+          (await restored.readTextFile('/drive/note.txt')).getOrThrow(),
+          'two',
+        );
+        expect(
+          (await restored.readTextFile('/drive/moved.txt')).getOrThrow(),
+          'keep',
+        );
+        expect((await restored.readTextFile('/drive/other.txt')).isErr, isTrue);
+        env.dispose();
+        restored.dispose();
+      },
+    );
   });
 }
 
