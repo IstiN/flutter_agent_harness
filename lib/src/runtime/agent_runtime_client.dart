@@ -144,6 +144,11 @@ final class AgentRuntimeClient {
     await _request(agentAskResponseMethod, {'id': id, 'answer': answer});
   }
 
+  /// Updates provider and model used by the runtime agents.
+  Future<void> configure(Map<String, Object?> config) async {
+    await _request(agentConfigureMethod, config);
+  }
+
   /// Fetches the current prepared view and adopts it.
   Future<AgentViewModel> snapshot() async {
     final result = await _request(agentSnapshotMethod);

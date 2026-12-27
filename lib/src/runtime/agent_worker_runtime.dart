@@ -19,6 +19,8 @@ import '../context.dart';
 import '../env/execution_env.dart';
 import '../event_stream.dart';
 import '../model.dart';
+import '../model_roles/provider_catalog.dart'
+    show providerStreamFunction;
 import '../types.dart';
 import 'agent_runtime_protocol.dart';
 import 'agent_view_model.dart';
@@ -176,6 +178,34 @@ final class ScriptedRuntimeProvider {
   }
 }
 
+
+/// Builds a [Model] from runtime config `model` map, or null.
+Model? modelFromRuntimeConfig(Map<String, Object?> config) {
+  final raw = config['model'];
+  if (raw is! Map) return null;
+  final m = raw.cast<String, Object?>();
+  return Model(
+    id: '${m['id'] ?? 'runtime-model'}',
+    api: '${m['api'] ?? 'openai-completions'}',
+    provider: '${m['provider'] ?? 'runtime'}',
+    baseUrl: '${m['baseUrl'] ?? 'https://runtime.invalid'}',
+    contextWindow: (m['contextWindow'] as num?)?.toInt() ?? 128000,
+    maxTokens: (m['maxTokens'] as num?)?.toInt() ?? 4096,
+  );
+}
+
+/// Provider stream for a runtime config. `providerKind` + `apiKey` select a
+/// real HTTP provider adapter (pure Dart, runs inside the worker); otherwise
+/// the scripted/echo provider is used (tests, smoke checks).
+StreamFunction runtimeStreamFunctionFor(Map<String, Object?> config) {
+  final kind = config['providerKind'];
+  if (kind is String && kind.isNotEmpty && kind != 'scripted') {
+    final key = config['apiKey'];
+    return providerStreamFunction(kind, key is String ? key : '');
+  }
+  return scriptedRuntimeStreamFunction(config);
+}
+
 StreamFunction scriptedRuntimeStreamFunction(Map<String, Object?> config) =>
     ScriptedRuntimeProvider(config).call;
 
@@ -211,7 +241,7 @@ final class AgentWorkerRuntime {
        _extraExecutor = toolExecutor,
        _extraTools = tools,
        _streamFunction =
-           streamFunction ?? scriptedRuntimeStreamFunction(config),
+           streamFunction ?? runtimeStreamFunctionFor(config),
        _approvalTools = {
          for (final name in (config['approvalTools'] as List?) ?? const [])
            '$name',
@@ -220,6 +250,7 @@ final class AgentWorkerRuntime {
          for (final name in (config['pluginTools'] as List?) ?? const [])
            '$name',
        } {
+    _model = modelFromRuntimeConfig(_config) ?? defaultRuntimeModel;
     final coalesceMs = (config['coalesceMs'] as num?)?.toInt() ?? 32;
     _coalescer = AgentViewCoalescer(
       build: () => _current.projector.build(),
@@ -233,7 +264,8 @@ final class AgentWorkerRuntime {
   final AgentRuntimeEventEmitter _emit;
   final AgentHostCallSender? _callHost;
   final Map<String, Object?> _config;
-  final StreamFunction _streamFunction;
+  StreamFunction _streamFunction;
+  Model _model = defaultRuntimeModel;
   final ToolExecutor? _extraExecutor;
   final List<Tool> _extraTools;
   final Set<String> _approvalTools;
@@ -264,7 +296,7 @@ final class AgentWorkerRuntime {
 
   _RuntimeSession _createSession(String id) {
     final agent = Agent(
-      model: defaultRuntimeModel,
+      model: _model,
       systemPrompt: _config['systemPrompt'] as String? ?? '',
       streamFunction: _streamFunction,
       tools: [
@@ -579,6 +611,22 @@ final class AgentWorkerRuntime {
       case agentSnapshotMethod:
         _coalescer.flush();
         return {'view': currentView().toMap()};
+      case agentConfigureMethod:
+        final kind = params['providerKind'];
+        if (kind is String && kind.isNotEmpty) {
+          _streamFunction = runtimeStreamFunctionFor(params);
+          for (final session in _sessions.values) {
+            session.agent.streamFunction = _streamFunction;
+          }
+        }
+        final model = modelFromRuntimeConfig(params);
+        if (model != null) {
+          _model = model;
+          for (final session in _sessions.values) {
+            session.agent.state.model = model;
+          }
+        }
+        return {'configured': true, 'model': _model.id};
       case agentDriveStatusMethod:
         _driveStatus = AgentDriveStatusView.fromMap(params);
         _refreshSessions();

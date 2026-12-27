@@ -39,6 +39,7 @@ import 'agent_service_custom_tools.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
 import 'agent_service_deltas.dart';
+import 'agent_service_background_runtime.dart';
 import 'agent_service_prompt.dart';
 import 'agent_service_runs.dart';
 import 'agent_service_subagents.dart';
@@ -510,7 +511,7 @@ class AgentService extends ChangeNotifier
       ..registerSecretNames({...secrets.keys, ...knownKeyNames});
     final resolvedSessionsRoot =
         sessionsRoot ?? defaultSessionsRootForEnv(resolvedEnv);
-    return AgentService.withEnv(
+    final service = AgentService.withEnv(
       env: secretsEnv,
       secretsEnv: secretsEnv,
       sessionKeys: sessionKeys,
@@ -563,6 +564,9 @@ class AgentService extends ChangeNotifier
       configHomeDir: configHomeDir,
       capabilityOverridesOverride: capabilityOverrides,
     );
+    // Phase 3: opt-in background agent runtime; inline fallback on failure.
+    await service.startBackgroundAgentRuntimeIfEnabled();
+    return service;
   }
 
   /// Merges the named secrets the agent runs with: [dotenv] (the `.env`
@@ -1808,6 +1812,19 @@ class AgentService extends ChangeNotifier
   @override
   final List<FahChatMessage> messages = [];
 
+  /// Background agent runtime client (Phase 3). Null while the agent runs
+  /// inline on the UI isolate (default, and fallback when a worker cannot
+  /// start).
+  AgentRuntimeClient? backgroundAgentRuntime;
+
+  /// Latest ready-to-render view prepared by the background runtime.
+  AgentViewModel? preparedAgentView;
+
+  /// Rollout switch for the background agent runtime. Off unless the host
+  /// enables it; the inline path stays the default so chat behavior is
+  /// unchanged until the runtime hosts the full tool set.
+  static bool backgroundAgentRuntimeEnabled = false;
+
   /// Internal transcript-delivery state, kept outside this God library.
   final deltaController = AgentServiceDeltaController();
   @override
@@ -2375,6 +2392,11 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final background = backgroundAgentRuntime;
+    if (background != null) {
+      await sendThroughBackgroundRuntime(background, trimmed);
+      return;
+    }
     final ownership = _ownershipAllowsSend();
     if (ownership is bool ? !ownership : !await ownership) {
       final ownerInput = runningAgentInput;
@@ -2616,7 +2638,14 @@ class AgentService extends ChangeNotifier
 
   /// Aborts the current run, if any.
   @override
-  void abort() => agent.abort();
+  void abort() {
+    final background = backgroundAgentRuntime;
+    if (background != null) {
+      unawaited(background.cancel());
+      return;
+    }
+    agent.abort();
+  }
 
   /// The in-flight `persist` drain, or `null` when idle. While one pass
   /// sweeps the transcript, late triggers mark `persistDirty` and await

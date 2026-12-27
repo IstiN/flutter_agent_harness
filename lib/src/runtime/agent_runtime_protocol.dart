@@ -64,3 +64,7 @@ const String hostVoiceKind = 'voice';
 /// Voice hook methods (TTS / audio) executed by the host.
 const String hostVoiceSpeakMethod = 'speak';
 const String hostVoiceStopMethod = 'stop';
+
+/// Host -> runtime: update provider/model for later sessions and idle agents.
+/// Params: `{providerKind?, apiKey?, model?: {...}}`.
+const String agentConfigureMethod = 'agent.configure';

@@ -1,6 +1,6 @@
 # Background Dart runtime for Drive sync and agents (all platforms)
 
-**Status: [PLAN] design — Phase 1 in progress on `fix/drive-append-operation-id` (PR #2837).**
+**Status: Phases 1 and 2 landed; Phase 3a and the unified web worker (3b) landed on `fix/drive-append-operation-id` (PR #2837).**
 
 Goal: keep the Flutter UI thread to rendering and input only. Drive sync
 (`DriveSyncEngine`, hashing, snapshot serialization, flush/pull/hydrate) and,
@@ -241,3 +241,28 @@ Transport: Isolate.spawn  |  Web Worker     (native: disk; web: memory + IDB)
 - Each phase lands separately; Phase 2/3 runtime paths are flag-gated and fall
   back to the inline transport.
 - `aiin` web is rebuilt/deployed only when asked.
+
+
+## 8. Phase 3 implementation notes
+
+- `lib/src/runtime/agent_view_model.dart`: prepared `AgentViewModel` rows
+  (formatted text, tool summary, status badge, timestamp label), snapshot /
+  delta codec, and `AgentViewCoalescer` (default 32 ms).
+- `lib/src/runtime/agent_worker_runtime.dart`: hosts `Agent` sessions,
+  pure-Dart tools (`echo`, `bash` on the runtime-owned shell), approval
+  gates and plugin-tool host RPC, and projects coalesced views.
+- `lib/src/runtime/agent_runtime_client.dart`: thin client over inline,
+  native isolate and Web Worker transports.
+- `lib/src/runtime/native_agent_worker_transport.dart`: `Isolate.spawn`.
+- Web worker entrypoint moved to `flutter_app/lib/workers/fah_runtime_worker.dart`
+  so `flutter build web` does not ship the `.dart` source. `unified: true`
+  makes the worker own `MemoryExecutionEnv` + `MemoryShell` + IndexedDB,
+  `DriveSyncEngine` and `AgentWorkerRuntime`.
+- `AgentService.backgroundAgentRuntimeEnabled` (default off) starts the
+  background runtime and copies prepared rows into the existing chat
+  message list. Worker start failure leaves the inline agent in place.
+- Follow-up: the background agent currently exposes `echo`, `bash` and
+  host plugin tools, not the full app tool registry, session persistence,
+  compaction or approvals UI. Keep the flag off in production until that
+  parity lands. Voice subagent shares `AgentService`, so it follows the
+  same switch.
