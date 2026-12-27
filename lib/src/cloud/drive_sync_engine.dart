@@ -142,7 +142,7 @@ final class DriveSyncEngine {
         break;
       }
     }
-    final appendOffset = _appendSuffixOffset(path, bytes, previous);
+    final appendOffset = await _appendSuffixOffset(path, bytes, previous);
     final fullSha = await cryptoSha256Async(bytes);
     final operation = appendOffset == null
         ? _newOperation(
@@ -327,9 +327,8 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity, {
     bool respectRetryAt = false,
-  }) => _serialize(
-    () => _flush(scope, identity, respectRetryAt: respectRetryAt),
-  );
+  }) =>
+      _serialize(() => _flush(scope, identity, respectRetryAt: respectRetryAt));
 
   static bool _isPausedForRetry(DriveFileState? file, DateTime currentTime) {
     final retryAt = file?.retryAt;
@@ -746,8 +745,7 @@ final class DriveSyncEngine {
     if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
       return false;
     }
-    return operation.bytes.length < remoteSize &&
-        operation.sha256 != remoteSha;
+    return operation.bytes.length < remoteSize && operation.sha256 != remoteSha;
   }
 
   static bool _canAppendTail(
@@ -776,7 +774,11 @@ final class DriveSyncEngine {
       return null;
     }
     if (operation.bytes.length <= remoteSize!) return null;
-    if (cryptoSha256(Uint8List.sublistView(operation.bytes, 0, remoteSize)) !=
+    // Prefix of a multi-MB session log: hash it in yielding chunks so the
+    // web main thread (shared with voice capture) is not blocked.
+    if (await cryptoSha256Async(
+          Uint8List.sublistView(operation.bytes, 0, remoteSize),
+        ) !=
         remoteSha) {
       return null;
     }
@@ -810,7 +812,10 @@ final class DriveSyncEngine {
     required DriveOperationRecord operation,
     required RemoteDriveItem remote,
   }) async {
-    final pending = _removePendingOperation(snapshot.pending, operation.operationId);
+    final pending = _removePendingOperation(
+      snapshot.pending,
+      operation.operationId,
+    );
     final files = {...snapshot.files};
     final current =
         files[operation.path.absolute] ?? _emptyFile(operation.path);
@@ -883,7 +888,10 @@ final class DriveSyncEngine {
       return store.save(
         snapshot.copyWith(
           files: files,
-          pending: _removePendingOperation(snapshot.pending, operation.operationId),
+          pending: _removePendingOperation(
+            snapshot.pending,
+            operation.operationId,
+          ),
         ),
         expectedStorageRevision: snapshot.storageRevision,
       );
@@ -1722,11 +1730,11 @@ final class DriveSyncEngine {
   /// append over the known remote revision: an append-only session log
   /// whose prefix hashes to the remote sha. Null = a full-content
   /// operation (the legacy shape).
-  int? _appendSuffixOffset(
+  Future<int?> _appendSuffixOffset(
     DrivePath path,
     Uint8List bytes,
     DriveFileState? previous,
-  ) {
+  ) async {
     if (provider is! DriveAppendProvider) return null;
     if (!_isSessionLog(path) || previous == null) return null;
     final remoteSize = previous.remoteSize;
@@ -1736,7 +1744,10 @@ final class DriveSyncEngine {
     }
     if (bytes.length <= remoteSize) return null;
     if (_driveRevisionNumber(previous.remoteRevision) == null) return null;
-    if (cryptoSha256(Uint8List.sublistView(bytes, 0, remoteSize)) !=
+    // The prefix is the whole remote session log (17 MB on the owner's
+    // main session). A synchronous SHA-256 here froze the Flutter web main
+    // thread on every capture of that file, stalling voice mic delivery.
+    if (await cryptoSha256Async(Uint8List.sublistView(bytes, 0, remoteSize)) !=
         remoteSha) {
       return null;
     }
@@ -1762,10 +1773,10 @@ final class DriveSyncEngine {
     return switch (error.kind) {
       DriveErrorKind.quotaExceeded ||
       DriveErrorKind.inactivePlan ||
-      DriveErrorKind.providerReauthRequired =>
-        now().add(const Duration(minutes: 5)),
-      DriveErrorKind.rateLimited =>
-        now().add(const Duration(seconds: 30)),
+      DriveErrorKind.providerReauthRequired => now().add(
+        const Duration(minutes: 5),
+      ),
+      DriveErrorKind.rateLimited => now().add(const Duration(seconds: 30)),
       _ => null,
     };
   }

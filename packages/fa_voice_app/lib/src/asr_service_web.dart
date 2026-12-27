@@ -42,6 +42,19 @@ final class BrowserAsrApi implements AsrApi, AsrLevelSource, AsrLivePcmSource {
   MicrophonePcmMonitor? _pcm;
   final Stopwatch _elapsed = Stopwatch();
 
+  /// PCM captured after the monitor starts but before live STT attaches.
+  /// The realtime socket connects only after recording starts, and the
+  /// AudioWorklet keeps posting during that gap. Without this buffer those
+  /// frames were dropped, which clipped the start of a take (worse when
+  /// Continuity Camera makes capture start slowly).
+  final List<Uint8List> _preTapPcm = [];
+  int _preTapBytes = 0;
+  bool _liveTapAttached = false;
+  void Function(Uint8List pcm)? _preTapListener;
+
+  /// About 8 s of PCM16 16 kHz mono.
+  static const _preTapMaxBytes = 16000 * 2 * 8;
+
   @override
   Future<bool> get isAvailable async => _recorder.isSupported;
 
@@ -90,11 +103,35 @@ final class BrowserAsrApi implements AsrApi, AsrLevelSource, AsrLivePcmSource {
     } on Object {
       _pcm = null;
     }
+    final pcm = _pcm;
+    if (pcm == null) return;
+    _preTapPcm.clear();
+    _preTapBytes = 0;
+    _liveTapAttached = false;
+    void onEarlyPcm(Uint8List chunk) {
+      if (_liveTapAttached || chunk.isEmpty) return;
+      _preTapPcm.add(chunk);
+      _preTapBytes += chunk.length;
+      while (_preTapBytes > _preTapMaxBytes && _preTapPcm.isNotEmpty) {
+        _preTapBytes -= _preTapPcm.removeAt(0).length;
+      }
+    }
+
+    _preTapListener = onEarlyPcm;
+    pcm.addListener(onEarlyPcm);
   }
 
   Future<void> _stopPcmMonitor() async {
     final pcm = _pcm;
     _pcm = null;
+    final early = _preTapListener;
+    _preTapListener = null;
+    _preTapPcm.clear();
+    _preTapBytes = 0;
+    _liveTapAttached = false;
+    if (pcm != null && early != null) {
+      pcm.removeListener(early);
+    }
     if (pcm == null) return;
     try {
       await pcm.stop();
@@ -115,7 +152,19 @@ final class BrowserAsrApi implements AsrApi, AsrLevelSource, AsrLivePcmSource {
   ) async {
     final pcm = _pcm;
     if (_active == null || pcm == null) return null;
+    _liveTapAttached = true;
+    final early = _preTapListener;
+    if (early != null) {
+      pcm.removeListener(early);
+      _preTapListener = null;
+    }
+    final buffered = List<Uint8List>.of(_preTapPcm);
+    _preTapPcm.clear();
+    _preTapBytes = 0;
     pcm.addListener(onPcm);
+    for (final chunk in buffered) {
+      onPcm(chunk);
+    }
     return _BrowserLivePcmTap(pcm, onPcm);
   }
 
