@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-27T09:13:59.638Z",
+  "ticketKey": "gh-2842",
+  "headSha": "d9c539ca5b7002b9d616d0f61c78bf1378d6dc3d",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:1d58493fe43e0d6c",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:1b72f4985590b0bb",
+      "size": 11968
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:a678afc46db5d256",
+      "size": 5693
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:a611ba52dc31bb5d",
+      "size": 443
+    },
+    "request.md": {
+      "hash": "fnv1a64:67926206a9ce0d6e",
+      "size": 1686
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:b18c3fce94fad70f",
+      "size": 906
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:abcf2c1cc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:18cdaa372b949c07",
+      "size": 1757
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:67926206a9ce0d6e",
+      "size": 1686
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7JRctF",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/release_tag_mint.sh:113",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the recovery rerun inherits `GH_TOKEN` = `RELEASE_PAT` — its grant is only ever documented as `actions: read`; if it lacks Actions:write, the recovery never fires and the gh-2842 deadlock persists**\n\n`gh run rerun` here (and `gh run view` in the watch) authenticate with the ambient `GH_TOKEN`, which the mint call sites set to `secrets.RELEASE_PAT` (`.github/workflows/build-mobile.yml:1875`, same pattern in build-macos.yml). The repo's own documentation only ever requires the PAT to carry **`actions: read`** for the mint probes (`docs/ci.md:221`: \"the PAT itself needs `actions: read`\"). The one working rerun precedent this change mirrors — the daily pubdev leg (`scripts/verify_pubdev_release.sh:394`) — reruns with a *different* credential: the orchestrator's `github.token` under a job-level `permissions: actions: write` (`.github/workflows/daily-publish.yml:635`, `:631-636`), not with the PAT.\n\nSo whether this recovery can ever succeed depends on an unverifiable-from-repo property of the `RELEASE_PAT` secret (fine-grained PATs need the explicit Actions read/write permission; classic PATs need `repo` scope). If the grant is read-only, every daily tick arms → rejected → falls to the unchanged RED refusal — fail-closed and gracefully logged (good), but `gh-2842` re-fails daily exactly as before and the PR's \"closes the quiet-main deadlock\" claim doesn't hold.\n\n**Ask before merge (cheap to confirm):** verify `RELEASE_PAT` carries Actions:write (one `gh run rerun --dry-run`-class API check with the PAT, or check the PAT's configured permissions). If it cannot be granted, either (a) fall back to the job's own token on rejection — the mint steps already carry `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}` and `build-mobile.yml:63` grants the workflow `actions: write`; an API rerun with the job token fires the run just like the pubdev precedent does (the GITHUB_TOKEN push suppression of gh-1172 does not apply to API reruns) — or (b) make the rejection warning name the missing grant explicitly (`RELEASE_PAT lacks Actions:write — recovery cannot fire`) so the next incident is a one-look diagnosis instead of a silent deadlock."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7JRcuL",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/release_tag_mint.sh:130",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the recovery re-probe merges stderr into the JSON on the success path — a gh exit-0 stderr warning silently zeroes both guard counts and passes the mint (fail-open on the one-train-per-sha guard)**\n\nLine 130-131 captures `train_json=\"$(gh run list ... 2>&1)\"`. If `gh` exits 0 but writes anything to stderr (deprecation/upgrade notice, config warning — the exact hazard this file documents at `scripts/release_tag_mint.sh:241-250`), `train_json` becomes `warning-line + JSON`, both `jq` recomputes fail, and the `|| echo 0` fallbacks set `mint_in_flight=0` **and** `mint_red=0` — both refusal conditions dissolve and the mint proceeds on a possibly still-red or in-flight train. That re-opens the duplicate-tag-train class gh-2830/AC4/E5 exist to prevent, silently.\n\nThe safe capture pattern already exists 110 lines below in this same file (Guard 2, lines ~241-256): `probe_err=\"$(mktemp)\"`, stderr → the temp file, surface it only on the failure path. The same shape is in the first probe (line 79-80, pre-existing but touched by this diff for the `databaseId` field) — both call sites should use the probe_err pattern.\n\nNote the failure direction asymmetry: in Guard 2 the same corruption reads as \"no train\" → rollback + red leg (conservative); here it reads as \"guard passes\" → duplicate train. Cheap fix, high-value guard — worth doing while the lines are fresh."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7JRcvA",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_2842_mint_train_recovery_test.dart:234",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the watch-expiry branch — the one the daily pipeline will hit most — is untested**\n\nAll four fixture tests drive `run view` to a terminal conclusion immediately (`setRerunView('completed', …)`), so every test exercises \"rerun concludes within the bounded watch\". With the defaults (`RELEASE_TRAIN_RECOVERY_TRIES=12 × SLEEP=20` = 4 min) against a real mobile/macOS train (reruns typically run longer than 4 min), the common production path is actually: rerun armed → watch expires inconclusive (`recovery_outcome=\"rerun armed; still inconclusive within the bounded watch\"`) → re-probe shows `in_progress` → IN FLIGHT refusal naming the outcome → next daily tick mints. That branch never runs in the suite.\n\nAdd one fixture case: `setRerunView('in_progress', null)` (the stub's `run view` always returns `view.json`, so the watch just times out) + the second queued run-list answer showing `in_progress` → expect non-zero exit, `IN FLIGHT`, the outcome string in the refusal, no tag, no push. While there, the `gh run view` probe-failure → `break` path (line ~118) is also uncovered. Both are cheap `ci_2830`-style stub tweaks and would pin the full state machine this PR introduces."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-27:650bd869",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-27",
+      "updatedAt": "2026-12-27",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the recovery rerun inherits `GH_TOKEN` = `RELEASE_PAT` — its grant is only ever documented as `actions: read`; if it lacks Actions:write, the recovery never fires and the gh-2842 deadlock persists**\n\n`gh run rerun` here (and `gh run view` in the watch) authenticate with the ambient `GH_TOKEN`, which the mint call sites set to `secrets.RELEASE_PAT` (`.github/workflows/build-mobile.yml:1875`, same pattern in build-macos.yml). The repo's own documentation only ever requires the PAT to carry **`actions: read`** for the mint probes (`docs/ci.md:221`: \"the PAT itself needs `actions: read`\"). The one working rerun precedent this change mirrors — the daily pubdev leg (`scripts/verify_pubdev_release.sh:394`) — reruns with a *different* credential: the orchestrator's `github.token` under a job-level `permissions: actions: write` (`.github/workflows/daily-publish.yml:635`, `:631-636`), not with the PAT.\n\nSo whether this recovery can ever succeed depends on an unverifiable-from-repo property of the `RELEASE_PAT` secret (fine-grained PATs need the explicit Actions read/write permission; classic PATs need `repo` scope). If the grant is read-only, every daily tick arms → rejected → falls to the unchanged RED refusal — fail-closed and gracefully logged (good), but `gh-2842` re-fails daily exactly as before and the PR's \"closes the quiet-main deadlock\" claim doesn't hold.\n\n**Ask before merge (cheap to confirm):** verify `RELEASE_PAT` carries Actions:write (one `gh run rerun --dry-run`-class API check with the PAT, or check the PAT's configured permissions). If it cannot be granted, either (a) fall back to the job's own token on rejection — the mint steps already carry `GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}` and `build-mobile.yml:63` grants the workflow `actions: write`; an API rerun with the job token fires the run just like the pubdev precedent does (the GITHUB_TOKEN push suppression of gh-1172 does not apply to API reruns) — or (b) make the rejection warning name the missing grant explicitly (`RELEASE_PAT lacks Actions:write — recovery cannot fire`) so the next incident is a one-look diagnosis instead of a silent deadlock."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-27:18d9500f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-27",
+      "updatedAt": "2026-12-27",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the recovery re-probe merges stderr into the JSON on the success path — a gh exit-0 stderr warning silently zeroes both guard counts and passes the mint (fail-open on the one-train-per-sha guard)**\n\nLine 130-131 captures `train_json=\"$(gh run list ... 2>&1)\"`. If `gh` exits 0 but writes anything to stderr (deprecation/upgrade notice, config warning — the exact hazard this file documents at `scripts/release_tag_mint.sh:241-250`), `train_json` becomes `warning-line + JSON`, both `jq` recomputes fail, and the `|| echo 0` fallbacks set `mint_in_flight=0` **and** `mint_red=0` — both refusal conditions dissolve and the mint proceeds on a possibly still-red or in-flight train. That re-opens the duplicate-tag-train class gh-2830/AC4/E5 exist to prevent, silently.\n\nThe safe capture pattern already exists 110 lines below in this same file (Guard 2, lines ~241-256): `probe_err=\"$(mktemp)\"`, stderr → the temp file, surface it only on the failure path. The same shape is in the first probe (line 79-80, pre-existing but touched by this diff for the `databaseId` field) — both call sites should use the probe_err pattern.\n\nNote the failure direction asymmetry: in Guard 2 the same corruption reads as \"no train\" → rollback + red leg (conservative); here it reads as \"guard passes\" → duplicate train. Cheap fix, high-value guard — worth doing while the lines are fresh."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-27:41b8b7eb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-27",
+      "updatedAt": "2026-12-27",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the watch-expiry branch — the one the daily pipeline will hit most — is untested**\n\nAll four fixture tests drive `run view` to a terminal conclusion immediately (`setRerunView('completed', …)`), so every test exercises \"rerun concludes within the bounded watch\". With the defaults (`RELEASE_TRAIN_RECOVERY_TRIES=12 × SLEEP=20` = 4 min) against a real mobile/macOS train (reruns typically run longer than 4 min), the common production path is actually: rerun armed → watch expires inconclusive (`recovery_outcome=\"rerun armed; still inconclusive within the bounded watch\"`) → re-probe shows `in_progress` → IN FLIGHT refusal naming the outcome → next daily tick mints. That branch never runs in the suite.\n\nAdd one fixture case: `setRerunView('in_progress', null)` (the stub's `run view` always returns `view.json`, so the watch just times out) + the second queued run-list answer showing `in_progress` → expect non-zero exit, `IN FLIGHT`, the outcome string in the refusal, no tag, no push. While there, the `gh run view` probe-failure → `break` path (line ~118) is also uncovered. Both are cheap `ci_2830`-style stub tweaks and would pin the full state machine this PR introduces."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-27:2d356aab",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-27",
+      "updatedAt": "2026-12-27",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2842 fix is well-built (refusal now executes its own rerun prescription, fail-closed in every branch, 15/15 tests pass) but two items gate approval: the recovery reruns as `RELEASE_PAT` — documented `actions: read` only — and the post-recovery re-probe can silently fail-open the one-train-per-sha guard on a gh stderr warning.\n\n**Key Issues**:\n1. ⚠️ `scripts/release_tag_mint.sh:113` — rerun/watch authenticate with `GH_TOKEN=RELEASE_PAT`; `docs/ci.md:221` requires the PAT to have `actions: read` only, and the repo's one rerun precedent (daily pubdev leg) uses the job token with `actions: write`. Confirm the grant or add a rejection fallback/naming — if the PAT can't rerun, this PR does not close gh-2842.\n2. ⚠️ `scripts/release_tag_mint.sh:130` — `2>&1` on the success path corrupts `train_json` on a gh exit-0 stderr warning → `jq` fails → `|| echo 0` → both guard counts zero → mint proceeds on a red/in-flight train. Use the `probe_err` mktemp pattern of Guard 2 in the same file (also line 79).\n3. 💡 `test/ci_2842_mint_train_recovery_test.dart:234` — the watch-expiry → IN-FLIGHT branch (the common production path) is untested.\n\nDigest: `release_tag_mint.sh:118` watch stderr fully suppressed (silent 4-min budget burn); test fixture `_root` never cleaned up; daily re-arm cost (rerun + ≤4 min watch per red tick) is an accepted, documented trade.\n\n**Next Steps**:\n1. Confirm `RELEASE_PAT` has Actions:write (or job-token fallback / grant-naming warning).\n2. Switch both `train_json` probes (lines 79, 130) to the Guard-2 `probe_err` capture.\n3. Add the watch-expiry fixture test."
+    }
+  ]
+}
