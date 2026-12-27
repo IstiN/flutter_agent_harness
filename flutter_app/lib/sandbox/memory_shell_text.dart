@@ -172,4 +172,173 @@ extension _MemoryShellText on MemoryShell {
     }
     return _text(out.toString());
   }
+
+  Future<_StageResult> _cut(_Context ctx) async {
+    var delimiter = '\t';
+    var mode = '';
+    String? spec;
+    final paths = <String>[];
+    final args = ctx.args;
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      if (arg == '--') {
+        paths.addAll(args.sublist(i + 1));
+        break;
+      }
+      if (arg == '-d' || arg == '-f' || arg == '-c' || arg == '-b') {
+        if (i + 1 >= args.length) {
+          return _error(
+            'cut: option requires an argument -- ${arg[1]}\n',
+            exitCode: 1,
+          );
+        }
+        final value = args[++i];
+        if (arg == '-d') {
+          delimiter = value.isEmpty ? '\t' : value;
+        } else {
+          mode = arg.substring(1);
+          spec = value;
+        }
+        continue;
+      }
+      if (arg.startsWith('-d') && arg.length > 2) {
+        delimiter = arg.substring(2);
+        continue;
+      }
+      if ((arg.startsWith('-f') ||
+              arg.startsWith('-c') ||
+              arg.startsWith('-b')) &&
+          arg.length > 2) {
+        mode = arg[1];
+        spec = arg.substring(2);
+        continue;
+      }
+      if (arg.startsWith('-') && arg != '-') {
+        return _error('cut: unrecognized option $arg\n', exitCode: 1);
+      }
+      paths.add(arg);
+    }
+    if (spec == null || mode.isEmpty) {
+      return _error(
+        'cut: you must specify a list of bytes, characters, or fields\n',
+        exitCode: 1,
+      );
+    }
+    final ranges = _cutRanges(spec);
+    if (ranges == null) {
+      return _error(
+        'cut: invalid byte, character or field list\n',
+        exitCode: 1,
+      );
+    }
+    String? errorPath;
+    final input = await readCommandInput(
+      _fs,
+      ctx.cwd,
+      paths,
+      ctx.stdin,
+      (path) => errorPath = path,
+    );
+    if (input == null) {
+      return _error('cut: $errorPath: No such file or directory\n');
+    }
+    final lines = input.split('\n');
+    final trailing = lines.isNotEmpty && lines.last.isEmpty;
+    if (trailing) lines.removeLast();
+    final out = StringBuffer();
+    for (final line in lines) {
+      if (mode == 'f') {
+        final fields = line.split(delimiter);
+        final picked = <String>[];
+        for (var n = 1; n <= fields.length; n++) {
+          if (_cutSelected(ranges, n)) picked.add(fields[n - 1]);
+        }
+        out.writeln(picked.join(delimiter));
+      } else {
+        final chars = line.runes.toList();
+        final picked = StringBuffer();
+        for (var n = 1; n <= chars.length; n++) {
+          if (_cutSelected(ranges, n)) {
+            picked.writeCharCode(chars[n - 1]);
+          }
+        }
+        out.writeln(picked);
+      }
+    }
+    return _text(out.toString());
+  }
+
+  List<(int, int?)>? _cutRanges(String spec) {
+    final ranges = <(int, int?)>[];
+    for (final part in spec.split(',')) {
+      if (part.isEmpty) return null;
+      if (part.contains('-')) {
+        final bits = part.split('-');
+        if (bits.length != 2) return null;
+        final start = bits[0].isEmpty ? 1 : int.tryParse(bits[0]);
+        final end = bits[1].isEmpty ? null : int.tryParse(bits[1]);
+        if (start == null || start < 1) return null;
+        if (bits[1].isNotEmpty && (end == null || end < start)) return null;
+        ranges.add((start, end));
+      } else {
+        final n = int.tryParse(part);
+        if (n == null || n < 1) return null;
+        ranges.add((n, n));
+      }
+    }
+    return ranges;
+  }
+
+  bool _cutSelected(List<(int, int?)> ranges, int n) {
+    for (final (start, end) in ranges) {
+      if (n >= start && (end == null || n <= end)) return true;
+    }
+    return false;
+  }
+
+  Future<_StageResult> _uniq(_Context ctx) async {
+    var count = false;
+    final paths = <String>[];
+    for (final arg in ctx.args) {
+      if (arg == '-c' || arg == '--count') {
+        count = true;
+        continue;
+      }
+      if (arg.startsWith('-') && arg != '-') {
+        return _error('uniq: unrecognized option $arg\n', exitCode: 1);
+      }
+      paths.add(arg);
+    }
+    if (paths.length > 1) {
+      return _error('uniq: extra operand ${paths[1]}\n');
+    }
+    String? errorPath;
+    final input = await readCommandInput(
+      _fs,
+      ctx.cwd,
+      paths,
+      ctx.stdin,
+      (path) => errorPath = path,
+    );
+    if (input == null) {
+      return _error('uniq: $errorPath: No such file or directory\n');
+    }
+    final lines = input.split('\n');
+    if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+    final out = StringBuffer();
+    var i = 0;
+    while (i < lines.length) {
+      var j = i + 1;
+      while (j < lines.length && lines[j] == lines[i]) {
+        j++;
+      }
+      if (count) {
+        out.writeln('${(j - i).toString().padLeft(7)} ${lines[i]}');
+      } else {
+        out.writeln(lines[i]);
+      }
+      i = j;
+    }
+    return _text(out.toString());
+  }
 }

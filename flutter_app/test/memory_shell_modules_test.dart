@@ -302,66 +302,66 @@ void main() {
     final plain = <String>{};
     final query = compileGrepQuery(plain, 'an').query!;
 
-    test('basic match filters lines', () {
+    test('basic match filters lines', () async {
       final acc = GrepAccumulator();
-      grepText('banana\ncherry\n', null, query, acc);
+      await grepText('banana\ncherry\n', null, query, acc);
       expect(acc.buffer.toString(), 'banana\n');
       expect(acc.anyMatch, isTrue);
     });
 
-    test('-v inverts the match', () {
+    test('-v inverts the match', () async {
       final q = compileGrepQuery({'v'}, 'an').query!;
       final acc = GrepAccumulator();
-      grepText('banana\ncherry\n', null, q, acc);
+      await grepText('banana\ncherry\n', null, q, acc);
       expect(acc.buffer.toString(), 'cherry\n');
     });
 
-    test('-c counts instead of printing', () {
+    test('-c counts instead of printing', () async {
       final q = compileGrepQuery({'c'}, 'a').query!;
       final acc = GrepAccumulator();
-      grepText('aa\nba\nca\n', null, q, acc);
+      await grepText('aa\nba\nca\n', null, q, acc);
       expect(acc.buffer.toString(), '3\n');
     });
 
-    test('-n prefixes line numbers', () {
+    test('-n prefixes line numbers', () async {
       final q = compileGrepQuery({'n'}, 'b').query!;
       final acc = GrepAccumulator();
-      grepText('a\nb\nc\n', null, q, acc);
+      await grepText('a\nb\nc\n', null, q, acc);
       expect(acc.buffer.toString(), '2:b\n');
     });
 
-    test('-i matches case-insensitively', () {
+    test('-i matches case-insensitively', () async {
       final q = compileGrepQuery({'i'}, 'BANANA').query!;
       final acc = GrepAccumulator();
-      grepText('BaNaNa\nx\n', null, q, acc);
+      await grepText('BaNaNa\nx\n', null, q, acc);
       expect(acc.buffer.toString(), 'BaNaNa\n');
     });
 
-    test('-E enables extended regex alternation', () {
+    test('-E enables extended regex alternation', () async {
       final q = compileGrepQuery({'E'}, 'cat|dog').query!;
       final acc = GrepAccumulator();
-      grepText('cat\ncow\ndog\n', null, q, acc);
+      await grepText('cat\ncow\ndog\n', null, q, acc);
       expect(acc.buffer.toString(), 'cat\ndog\n');
     });
 
-    test('-F treats the pattern as a literal string', () {
+    test('-F treats the pattern as a literal string', () async {
       final q = compileGrepQuery({'F'}, 'a.c').query!;
       final acc = GrepAccumulator();
-      grepText('a.c\nabc\n', null, q, acc);
+      await grepText('a.c\nabc\n', null, q, acc);
       expect(acc.buffer.toString(), 'a.c\n');
     });
 
-    test('-l prints the file label once on match', () {
+    test('-l prints the file label once on match', () async {
       final q = compileGrepQuery({'l'}, 'an').query!;
       final acc = GrepAccumulator();
-      grepText('banana\nbandana\n', 'f.txt', q, acc);
+      await grepText('banana\nbandana\n', 'f.txt', q, acc);
       expect(acc.buffer.toString(), 'f.txt\n');
     });
 
-    test('multiple files get per-file labels', () {
+    test('multiple files get per-file labels', () async {
       final acc = GrepAccumulator();
-      grepText('an\n', 'one.txt', query, acc);
-      grepText('no\n', 'two.txt', query, acc);
+      await grepText('an\n', 'one.txt', query, acc);
+      await grepText('no\n', 'two.txt', query, acc);
       expect(acc.buffer.toString(), 'one.txt:an\n');
     });
 
@@ -379,67 +379,55 @@ void main() {
       expect(compileGrepQuery(const <String>{}, '([)').error, isNotNull);
     });
 
-    test('-m stops after N matching lines (gh-1393 rework)', () {
+    test('-m stops after N matching lines (gh-1393 rework)', () async {
       final q = compileGrepQuery(const <String>{}, 'a', maxCount: 2).query!;
       final acc = GrepAccumulator();
-      grepText('aa\nba\nca\nda\n', null, q, acc);
+      await grepText('aa\nba\nca\nda\n', null, q, acc);
       expect(acc.buffer.toString(), 'aa\nba\n');
       expect(acc.anyMatch, isTrue);
     });
 
-    test('-m counts SELECTED lines, and with -v the inverted ones', () {
-      final q = compileGrepQuery(
-        const {'v'},
-        'a',
-        maxCount: 1,
-      ).query!;
+    test('-m counts SELECTED lines, and with -v the inverted ones', () async {
+      final q = compileGrepQuery(const {'v'}, 'a', maxCount: 1).query!;
       final acc = GrepAccumulator();
-      grepText('aa\nbx\ncx\ndx\n', null, q, acc);
+      await grepText('aa\nbx\ncx\ndx\n', null, q, acc);
       expect(acc.buffer.toString(), 'bx\n');
     });
 
-    test('-m does not count against -c beyond the max', () {
-      final q = compileGrepQuery(
-        const {'c'},
-        'a',
-        maxCount: 2,
-      ).query!;
+    test('-m does not count against -c beyond the max', () async {
+      final q = compileGrepQuery(const {'c'}, 'a', maxCount: 2).query!;
       final acc = GrepAccumulator();
-      grepText('aa\nba\nca\n', null, q, acc);
+      await grepText('aa\nba\nca\n', null, q, acc);
       expect(acc.buffer.toString(), '2\n');
     });
 
-    test('-o prints each match on its own line (gh-1393 rework)', () {
+    test('-o prints each match on its own line (gh-1393 rework)', () async {
       final q = compileGrepQuery(const {'o'}, 'an').query!;
       expect(q.onlyMatching, isTrue);
       final acc = GrepAccumulator();
-      grepText('banana\nbandana\n', null, q, acc);
+      await grepText('banana\nbandana\n', null, q, acc);
       expect(acc.buffer.toString(), 'an\nan\nan\nan\n');
       expect(acc.anyMatch, isTrue);
     });
 
-    test('-o rides with -n and labels like GNU grep', () {
+    test('-o rides with -n and labels like GNU grep', () async {
       final q = compileGrepQuery(const {'n', 'o'}, 'an').query!;
       final acc = GrepAccumulator();
-      grepText('banana\n', 'f.txt', q, acc);
+      await grepText('banana\n', 'f.txt', q, acc);
       expect(acc.buffer.toString(), 'f.txt:1:an\nf.txt:1:an\n');
     });
 
-    test('-o never emits empty matches', () {
+    test('-o never emits empty matches', () async {
       final q = compileGrepQuery(const {'o'}, 'a*').query!;
       final acc = GrepAccumulator();
-      grepText('bbb\n', null, q, acc);
+      await grepText('bbb\n', null, q, acc);
       expect(acc.buffer.toString(), isEmpty);
     });
 
-    test('-m bounds -o matches too', () {
-      final q = compileGrepQuery(
-        const {'o'},
-        'a',
-        maxCount: 3,
-      ).query!;
+    test('-m bounds -o matches too', () async {
+      final q = compileGrepQuery(const {'o'}, 'a', maxCount: 3).query!;
       final acc = GrepAccumulator();
-      grepText('aaaa\n', null, q, acc);
+      await grepText('aaaa\n', null, q, acc);
       expect(acc.buffer.toString(), 'a\na\na\n');
     });
   });

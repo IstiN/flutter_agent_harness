@@ -12,6 +12,7 @@ final class _TrArgsState {
 /// count and operand paths.
 final class _HeadTailArgsState {
   var count = 10;
+  var bytes = false;
   final paths = <String>[];
 }
 

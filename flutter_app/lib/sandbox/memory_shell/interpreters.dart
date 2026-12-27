@@ -207,19 +207,34 @@ InterpreterOutcome snippetOutcome(String name, InterpreterResult r) {
 Future<InterpreterOutcome> runPythonCommand(
   MemoryFileSystem fs,
   String cwd,
-  List<String> args,
-) async {
+  List<String> args, {
+  String? stdin,
+}) async {
   if (args.contains('--version') || args.contains('-V')) {
     final version = await WebInterpreters.pythonVersion();
     return _versionBanner('python3', version, 'Python $version\n');
   }
-  final code = await interpreterCode(fs, cwd, args, flag: '-c');
+  var code = await interpreterCode(fs, cwd, args, flag: '-c');
+  var programStdin = stdin;
+  // `python3 <<'EOF'` and bare `python3` read the program from stdin.
+  if (code == null && args.isEmpty && stdin != null && stdin.isNotEmpty) {
+    code = stdin;
+    programStdin = null;
+  }
   if (code == null) {
     return _usage(
       'usage: python3 [--version] [-c code] [script.py] [args...]\n',
     );
   }
-  return snippetOutcome('python3', await WebInterpreters.runPython(code));
+  return snippetOutcome(
+    'python3',
+    await WebInterpreters.runPython(
+      code,
+      cwd: cwd,
+      stdin: programStdin,
+      fs: fs,
+    ),
+  );
 }
 
 /// Runs `qjs`/`js`: `--version`/`-v`, inline `-e`, or a script file.

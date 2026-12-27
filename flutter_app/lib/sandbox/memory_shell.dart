@@ -616,6 +616,8 @@ final class MemoryShell implements Shell, BackgroundShell {
       'tail': (shell, ctx) async => shell._headTail(ctx, head: false),
       'wc': (shell, ctx) async => shell._wc(ctx),
       'sort': (shell, ctx) async => shell._sort(ctx),
+      'cut': (shell, ctx) async => shell._cut(ctx),
+      'uniq': (shell, ctx) async => shell._uniq(ctx),
       'tr': (shell, ctx) async => shell._tr(ctx),
       'which': (shell, ctx) async => shell._which(ctx.args),
       'command': (shell, ctx) async => shell._command(ctx.args),
@@ -1520,6 +1522,10 @@ final class MemoryShell implements Shell, BackgroundShell {
     var hadError = false;
     for (final arg in parsed.files) {
       final resolved = resolveSandboxPath(arg, ctx.cwd);
+      if (isNullDevicePath(resolved)) {
+        inputs.add((arg, resolved));
+        continue;
+      }
       final info = await _fs.fileInfo(resolved);
       final isDir = info.valueOrNull?.kind == FileKind.directory;
       if (isDir && !parsed.recursive) {
@@ -1551,18 +1557,27 @@ final class MemoryShell implements Shell, BackgroundShell {
   ) async {
     var hadError = false;
     if (inputs.isEmpty && parsed.files.isEmpty) {
-      grepText(ctx.stdin ?? '', null, q, acc);
+      await grepText(ctx.stdin ?? '', null, q, acc);
     } else {
       final labelPrefix =
           !flags.contains('I') && (inputs.length > 1 || parsed.recursive);
       for (final (display, resolved) in inputs) {
+        if (isNullDevicePath(resolved)) {
+          await grepText('', labelPrefix ? display : null, q, acc);
+          continue;
+        }
         final content = await _fs.readTextFile(resolved);
         if (content.isErr) {
           hadError = true;
           err.write('grep: $display: No such file or directory\n');
           continue;
         }
-        grepText(content.valueOrNull!, labelPrefix ? display : null, q, acc);
+        await grepText(
+          content.valueOrNull!,
+          labelPrefix ? display : null,
+          q,
+          acc,
+        );
       }
     }
     return hadError;
@@ -1655,6 +1670,29 @@ final class MemoryShell implements Shell, BackgroundShell {
     return true;
   }
 
+  /// `-c N`, `-cN`, or `--bytes=N`: count bytes instead of lines.
+  int? _headTailByteCount(_HeadTailArgsState args, List<String> argv, int i) {
+    final arg = argv[i];
+    String? raw;
+    var consumed = i;
+    if (arg == '-c' || arg == '--bytes') {
+      if (i + 1 >= argv.length) return -1;
+      raw = argv[i + 1];
+      consumed = i + 1;
+    } else if (arg.startsWith('-c') && arg.length > 2) {
+      raw = arg.substring(2);
+    } else if (arg.startsWith('--bytes=')) {
+      raw = arg.substring('--bytes='.length);
+    } else {
+      return null;
+    }
+    final parsed = int.tryParse(raw);
+    if (parsed == null || parsed < 0) return -1;
+    args.bytes = true;
+    args.count = parsed;
+    return consumed;
+  }
+
   /// Consumes one head/tail argv word at [i] into [args]; returns the
   /// index of the last token consumed, or -1 on the unrecognized-option
   /// error.
@@ -1663,6 +1701,8 @@ final class MemoryShell implements Shell, BackgroundShell {
     if (nUsed != null) return nUsed;
     if (_headTailApplyDigits(args, argv[i])) return i;
     final arg = argv[i];
+    final byteCount = _headTailByteCount(args, argv, i);
+    if (byteCount != null) return byteCount;
     if (arg.startsWith('-') && arg != '-') {
       return -1;
     }
@@ -1714,6 +1754,14 @@ final class MemoryShell implements Shell, BackgroundShell {
       return _error(
         '$name: cannot open $errorPath for reading: No such file or directory\n',
       );
+    }
+    if (args.bytes) {
+      final data = utf8.encode(input);
+      final count = args.count;
+      final slice = head
+          ? data.sublist(0, count < data.length ? count : data.length)
+          : data.sublist(data.length > count ? data.length - count : 0);
+      return _StageResult(stdout: slice, stderr: const [], exitCode: 0);
     }
     final lines = input.split('\n');
     _dropTrailingEmpty(lines);

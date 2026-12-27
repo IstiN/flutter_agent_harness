@@ -5,7 +5,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
+import 'dart:js_interop';
 import 'dart:typed_data';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/sandbox/sandbox_pip.dart';
 import 'package:fa/sandbox/web_interpreters_urls.dart'
@@ -31,6 +34,67 @@ typedef PipInterpreterResult = ({
   String stderr,
   int exitCode,
 });
+
+/// Structured-clone a worker message, keeping [Uint8List] as Uint8Array.
+JSAny? _pythonJsValue(Object? value) {
+  if (value is Uint8List) return value.toJS;
+  if (value is Map) {
+    return {
+      for (final entry in value.entries) entry.key: _pythonJsValue(entry.value),
+    }.jsify();
+  }
+  if (value is Iterable) {
+    return [for (final item in value) _pythonJsValue(item)].jsify();
+  }
+  return value.jsify();
+}
+
+Future<void> _applyPythonWrites(MemoryFileSystem fs, Object? files) async {
+  if (files is! Map) return;
+  for (final entry in files.entries) {
+    final path = entry.key;
+    final encoded = entry.value;
+    if (path is! String || encoded is! String) continue;
+    await fs.writeBinaryFile(path, Uint8List.fromList(base64Decode(encoded)));
+  }
+}
+
+final class _PythonFsSnapshot {
+  const _PythonFsSnapshot(this.dirs, this.files);
+  final List<String> dirs;
+  final Map<String, Uint8List> files;
+}
+
+/// Copies the sandbox tree for pyodide, yielding so mic/UI events can run.
+Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
+  final dirs = <String>[];
+  final files = <String, Uint8List>{};
+  var visited = 0;
+  Future<void> walk(String dir) async {
+    final listing = await fs.listDir(dir);
+    if (listing.isErr) return;
+    final entries = listing.valueOrNull!.toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    for (final entry in entries) {
+      final child = dir == '/' ? '/${entry.name}' : '$dir/${entry.name}';
+      visited++;
+      if (visited % 32 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      if (entry.kind == FileKind.directory) {
+        dirs.add(child);
+        await walk(child);
+      } else {
+        final read = await fs.readBinaryFile(child);
+        final bytes = read.valueOrNull;
+        if (bytes != null) files[child] = bytes;
+      }
+    }
+  }
+
+  await walk('/');
+  return _PythonFsSnapshot(dirs, files);
+}
 
 /// Browser-hosted Python (pyodide) and JavaScript (quickjs-emscripten)
 /// interpreters for the web sandbox — executed inside a dedicated Web
@@ -132,7 +196,7 @@ class WebInterpreters {
     final id = _nextId++;
     final completer = Completer<Map<String, dynamic>>();
     _pending[id] = completer;
-    worker.postMessage(jsonEncode({...message, 'id': id}));
+    worker.postMessage(_pythonJsValue({...message, 'id': id}));
     return completer.future;
   }
 
@@ -152,9 +216,23 @@ class WebInterpreters {
   }
 
   /// Runs Python [code] (print/tracebacks captured).
-  static Future<InterpreterResult> runPython(String code) async {
+  static Future<InterpreterResult> runPython(
+    String code, {
+    String? cwd,
+    String? stdin,
+    MemoryFileSystem? fs,
+  }) async {
     try {
-      final result = await _call({'kind': 'py', 'code': code});
+      final message = <String, Object?>{'kind': 'py', 'code': code};
+      if (cwd != null) message['cwd'] = cwd;
+      if (stdin != null) message['stdin'] = stdin;
+      if (fs != null) {
+        final snap = await _snapshotForPython(fs);
+        message['dirs'] = snap.dirs;
+        message['files'] = snap.files;
+      }
+      final result = await _call(message);
+      if (fs != null) await _applyPythonWrites(fs, result['files']);
       final error = result['error'] as String?;
       final stderr = (result['stderr'] as String?) ?? '';
       return (
@@ -294,16 +372,110 @@ function __runQjs(code) {
   });
 }
 var __pyPromise = null;
-function __runPy(code) {
+function __b64(bytes) {
+  var bin = '';
+  var chunk = 0x8000;
+  for (var i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+var __fahMounted = [];
+function __isPySystemPath(path) {
+  return path === '/lib' || path.indexOf('/lib/') === 0 ||
+    path === '/usr' || path.indexOf('/usr/') === 0 ||
+    path === '/proc' || path.indexOf('/proc/') === 0 ||
+    path === '/dev' || path.indexOf('/dev/') === 0 ||
+    path === '/tmp' || path.indexOf('/tmp/') === 0 ||
+    path === '/home' || path.indexOf('/home/') === 0;
+}
+function __ensureDir(FS, dir) {
+  if (!dir || dir === '/') return;
+  try { FS.mkdirTree(dir); } catch (e) {}
+}
+function __syncSandbox(py, dirs, files) {
+  var FS = py.FS;
+  for (var i = 0; i < __fahMounted.length; i++) {
+    try { FS.unlink(__fahMounted[i]); } catch (e) {}
+  }
+  __fahMounted = [];
+  dirs = dirs || [];
+  for (var d = 0; d < dirs.length; d++) __ensureDir(FS, dirs[d]);
+  if (!files) return;
+  var paths = Object.keys(files);
+  for (var p = 0; p < paths.length; p++) {
+    var path = paths[p];
+    var slash = path.lastIndexOf('/');
+    __ensureDir(FS, slash <= 0 ? '/' : path.substring(0, slash));
+    var data = files[path];
+    if (data && data.buffer && !(data instanceof Uint8Array)) data = new Uint8Array(data);
+    try {
+      FS.writeFile(path, data);
+      __fahMounted.push(path);
+    } catch (e) {}
+  }
+}
+function __collectSandbox(py) {
+  var FS = py.FS;
+  var files = {};
+  function walk(dir) {
+    var names;
+    try { names = FS.readdir(dir); } catch (e) { return; }
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      if (name === '.' || name === '..') continue;
+      var path = dir === '/' ? '/' + name : dir + '/' + name;
+      if (__isPySystemPath(path)) continue;
+      var st;
+      try { st = FS.stat(path); } catch (e) { continue; }
+      if (FS.isDir(st.mode)) walk(path);
+      else if (FS.isFile(st.mode)) {
+        try { files[path] = FS.readFile(path); } catch (e) {}
+      }
+    }
+  }
+  walk('/');
+  return files;
+}
+function __runPy(message) {
+  var code = message.code;
   return __load('pyodide', '__PYODIDE_SCRIPT__').then(function() {
     if (!__pyPromise) __pyPromise = loadPyodide({ indexURL: '__PYODIDE_INDEX_URL__' });
     return __pyPromise;
   }).then(function(py) {
+    if (message.files || message.dirs) __syncSandbox(py, message.dirs, message.files);
+    var cwd = message.cwd || '/';
+    try { py.FS.chdir(cwd); } catch (e) {
+      try { py.FS.mkdirTree(cwd); py.FS.chdir(cwd); } catch (e2) {}
+    }
+    if (typeof message.stdin === 'string') {
+      var encoded = JSON.stringify(message.stdin);
+      code = 'import sys, io\nsys.stdin = io.StringIO(' + encoded + ')\n' + code;
+    }
     var out = [], err = [], error = null;
     py.setStdout({ batched: function(s) { out.push(s); } });
     py.setStderr({ batched: function(s) { err.push(s); } });
     try { py.runPython(code); } catch (e) { error = String((e && e.message) || e); }
-    return JSON.stringify({ stdout: out.join('\n'), stderr: err.join('\n'), error: error });
+    var payload = { stdout: out.join('\n'), stderr: err.join('\n'), error: error };
+    if (message.files || message.dirs) {
+      var after = __collectSandbox(py);
+      var before = message.files || {};
+      var changed = {};
+      var names = Object.keys(after);
+      for (var n = 0; n < names.length; n++) {
+        var path = names[n];
+        var now = after[path];
+        var prev = before[path];
+        var same = false;
+        if (prev && prev.length === now.length) {
+          same = true;
+          for (var b = 0; b < now.length; b++) { if (prev[b] !== now[b]) { same = false; break; } }
+        }
+        if (!same) changed[path] = __b64(now);
+      }
+      payload.files = changed;
+    }
+    return JSON.stringify(payload);
   });
 }
 
@@ -348,14 +520,16 @@ function __runSql(payloadJson) {
   });
 }
 self.onmessage = function(ev) {
-  var m = JSON.parse(ev.data);
+  var m = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
   var task;
   if (m.kind === 'qjs') task = __runQjs(m.code);
-  else if (m.kind === 'py') task = __runPy(m.code);
+  else if (m.kind === 'py') task = __runPy(m);
   else if (m.kind === 'pip') task = __runPip(m.code);
   else if (m.kind === 'sql') task = __runSql(m.payload);
   else task = Promise.reject(new Error('unknown kind ' + m.kind));
-  task.then(function(result) { self.postMessage(JSON.stringify({ id: m.id, ok: true, result: result })); },
+  task.then(function(result) {
+    self.postMessage(JSON.stringify({ id: m.id, ok: true, result: result }));
+  },
     function(e) { self.postMessage(JSON.stringify({ id: m.id, ok: false, error: String((e && e.message) || e) })); });
 };
 ''';
