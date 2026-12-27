@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:fa/boot/host_session_bridge.dart';
 import 'package:fa/network/key_wallet.dart';
 import 'package:fa/network/network_session_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -247,17 +248,25 @@ void main() {
     });
 
     test(
-      'an expired adopted token rotates through /api/auth/refresh',
+      'gh-2719: an expired adopted token pulls the host bridge — zero '
+      'refresh POSTs, wallet keeps access + expiry only',
       () async {
         final wallet = await KeyWallet.load(MemoryWalletBackend());
-        final httpClient = FakeHttpClient()
-          ..respond(
-            200,
-            body:
-                '{"access_token":"jwt-new","refresh_token":"jwt-r-new",'
-                '"expires_in":360}',
-          );
-        final manager = _manager(wallet: wallet, httpClient: httpClient);
+        final httpClient = FakeHttpClient();
+        var bridgeCalls = 0;
+        final manager = NetworkSessionManager(
+          baseUrl: testBase,
+          wallet: wallet,
+          httpClient: httpClient,
+          wsConnector: FakeWsConnector(),
+          freshHostToken: () async {
+            bridgeCalls++;
+            return HostAccessToken(
+              access: 'jwt-new',
+              expiresAt: DateTime.utc(2099, 1, 1),
+            );
+          },
+        );
         await manager.adoptAccount(
           _account(access: 'jwt-stale', expiresAt: DateTime.utc(2020, 1, 1)),
         );
@@ -265,13 +274,39 @@ void main() {
         final jwt = await manager.ensureFreshJwt();
 
         expect(jwt, 'jwt-new');
-        expect(wallet.account!.accessToken, 'jwt-new');
-        expect(wallet.account!.refreshToken, 'jwt-r-new');
+        expect(bridgeCalls, 1);
         expect(
           httpClient.requests
-              .where((r) => r.url.path.endsWith('/api/auth/refresh'))
-              .length,
-          1,
+              .where((r) => r.url.path.endsWith('/api/auth/refresh')),
+          isEmpty,
+          reason: 'I1: the harness never rotates an adopted credential',
+        );
+        expect(wallet.account!.accessToken, 'jwt-new');
+        expect(wallet.account!.refreshToken, isEmpty);
+      },
+    );
+
+    test(
+      'gh-2719: no bridge wired → the expired adopted account lands in '
+      'sessionExpired + bridgeMissing, transient, zero refresh POSTs',
+      () async {
+        final wallet = await KeyWallet.load(MemoryWalletBackend());
+        final httpClient = FakeHttpClient();
+        final manager = _manager(wallet: wallet, httpClient: httpClient);
+        await manager.adoptAccount(
+          _account(access: 'jwt-stale', expiresAt: DateTime.utc(2020, 1, 1)),
+        );
+
+        final jwt = await manager.ensureFreshJwt();
+
+        expect(jwt, isNull);
+        expect(manager.sessionExpired, isTrue);
+        expect(manager.authFailureReason, AuthFailureReason.bridgeMissing);
+        expect(manager.sessionTerminallyRejected, isFalse);
+        expect(
+          httpClient.requests
+              .where((r) => r.url.path.endsWith('/api/auth/refresh')),
+          isEmpty,
         );
       },
     );

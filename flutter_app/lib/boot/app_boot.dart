@@ -433,6 +433,11 @@ Future<BootStores> loadBootStores(
       );
     }
     networkMode = NetworkModeController(await NetworkModeStore.load(env));
+    // gh-2719 A1 seam: on a `sessionAdopt` product the manager pulls fresh
+    // adopted access tokens from the host bridge — the host stays the
+    // single refresh-token owner. Null on every stock profile.
+    final sessionAdopt = productConfig.hostConnection?.sessionAdopt;
+    final bridge = hostSessionBridge ?? platformHostSessionBridge;
     networkSessions = NetworkSessionManager(
       baseUrl: productConfig.apiEndpoint ?? Uri.parse(faNetworkBaseUrl),
       authBaseUrl: productConfig.authEndpoint ?? Uri.parse(faAuthBaseUrl),
@@ -442,6 +447,9 @@ Future<BootStores> loadBootStores(
       // `channels: host-only` means no relay plane: never ask for
       // `/api/networks/mine` (it 404s on every start otherwise).
       accountNetworkSync: !productConfig.hostOnlyChannels,
+      freshHostToken: sessionAdopt == null
+          ? null
+          : () => bridge.freshAccessToken(sessionAdopt.accessKey),
     );
     // A mobile browser handoff can relaunch the process after the dialog and
     // its in-flight Future are gone. Resume that callback BEFORE the ordinary
@@ -503,33 +511,20 @@ Future<void> _restoreNetworkAccountAtBoot(
   required FaProductConfig productConfig,
   HostSessionBridge? hostSessionBridge,
 }) async {
-  final adopt = productConfig.hostConnection?.sessionAdopt;
-  final storage = hostSessionBridge ?? platformHostSessionBridge;
-  final hostWriter = adopt == null
-      ? null
-      : (String access, String refresh) => storage.write(
-          accessKey: adopt.accessKey,
-          refreshKey: adopt.refreshKey,
-          access: access,
-          refresh: refresh,
-        );
   await _resumeNetworkAccountAtBoot(
     networkSessions,
     productConfig: productConfig,
     hostSessionBridge: hostSessionBridge,
-    hostWriter: hostWriter,
   );
   await _adoptHostNetworkAccountAtBoot(
     networkSessions,
     productConfig: productConfig,
     hostSessionBridge: hostSessionBridge,
-    hostWriter: hostWriter,
   );
   await _repairHostNetworkAccountAtBoot(
     networkSessions,
     productConfig: productConfig,
     hostSessionBridge: hostSessionBridge,
-    hostWriter: hostWriter,
   );
 }
 
@@ -537,24 +532,13 @@ Future<void> _resumeNetworkAccountAtBoot(
   NetworkSessionManager networkSessions, {
   required FaProductConfig productConfig,
   required HostSessionBridge? hostSessionBridge,
-  required void Function(String access, String refresh)? hostWriter,
 }) async {
   final resumed = await networkSessions.resumeOAuthSignInFromInitialLink();
   if (resumed) return;
-  // A previously adopted account keeps its rotation write-back across
-  // restarts; install the sink BEFORE restoreAccount() can rotate it.
-  if (hostWriter != null) {
-    try {
-      reattachAdoptedHostSessionWriter(
-        productConfig: productConfig,
-        sessions: networkSessions,
-        onRotated: hostWriter,
-        bridge: hostSessionBridge,
-      );
-    } on Object catch (e) {
-      AppLog.i('fa_network', 'host-session writer reattach skipped: $e');
-    }
-  }
+  // gh-2719: a persisted adopted account restores with access + expiry
+  // only; its first post-resume expiry pulls through the bridge (the
+  // `freshHostToken` seam the manager was built with) — no write-back to
+  // reinstall.
   await networkSessions.restoreAccount();
 }
 
@@ -562,7 +546,6 @@ Future<void> _adoptHostNetworkAccountAtBoot(
   NetworkSessionManager networkSessions, {
   required FaProductConfig productConfig,
   required HostSessionBridge? hostSessionBridge,
-  required void Function(String access, String refresh)? hostWriter,
 }) async {
   try {
     final adopted = await maybeAdoptHostNetworkSession(
@@ -576,7 +559,7 @@ Future<void> _adoptHostNetworkAccountAtBoot(
       'adopted the host app session as the network account '
           '(${adopted.login})',
     );
-    await networkSessions.adoptAccount(adopted, onRotated: hostWriter);
+    await networkSessions.adoptAccount(adopted);
     await networkSessions.restoreAccount();
   } on Object catch (e) {
     AppLog.i('fa_network', 'host-session adoption skipped: $e');
@@ -587,7 +570,6 @@ Future<void> _repairHostNetworkAccountAtBoot(
   NetworkSessionManager networkSessions, {
   required FaProductConfig productConfig,
   required HostSessionBridge? hostSessionBridge,
-  required void Function(String access, String refresh)? hostWriter,
 }) async {
   // A terminally rejected wallet pair must not mask a live host session.
   try {
@@ -603,7 +585,7 @@ Future<void> _repairHostNetworkAccountAtBoot(
           '(${repaired.login})',
     );
     await networkSessions.dropRejectedAccount();
-    await networkSessions.adoptAccount(repaired, onRotated: hostWriter);
+    await networkSessions.adoptAccount(repaired);
     await networkSessions.restoreAccount();
   } on Object catch (e) {
     AppLog.i('fa_network', 'host-session repair skipped: $e');

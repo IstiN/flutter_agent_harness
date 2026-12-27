@@ -514,4 +514,75 @@ void main() {
       expect(updated.provider, 'google');
     });
   });
+
+  group('wallet hygiene for adopted accounts (gh-2719 UT-wallet-hygiene)', () {
+    WalletAccount adopted() => WalletAccount(
+      provider: 'host',
+      login: 'u@example.com',
+      displayName: '',
+      accessToken: 'host-at',
+      accessExpiresAt: DateTime.utc(2026, 2, 1, 13),
+      source: WalletAccountSource.adopted,
+    );
+
+    test('the serialized payload never carries a refresh token for an '
+        'adopted account (byte-scan, memory backend)', () async {
+      final backend = MemoryWalletBackend();
+      final wallet = await KeyWallet.load(backend);
+      await wallet.saveAccount(adopted());
+
+      final payload = wallet.serialize();
+      // Byte-scan: no JWT-shaped refresh token value in the payload.
+      // The refresh key is omitted entirely — an adopted payload carries
+      // the access token + expiry only.
+      expect(payload.contains('refreshToken'), isFalse);
+      expect(payload.contains('source'), isTrue);
+
+      final roundtrip = KeyWallet.fromJsonString(payload);
+      final restored = roundtrip.account!;
+      expect(restored.accessToken, 'host-at');
+      expect(restored.refreshToken, isEmpty);
+      expect(restored.source, WalletAccountSource.adopted);
+      expect(restored.isAdopted, isTrue);
+    });
+
+    test('a legacy (pre-gh-2719) wallet account with provider host is '
+        'adopted too, and its copied refresh token is tolerated on parse',
+        () {
+      final legacy = KeyWallet.fromJsonString(
+        '{"v":1,"channels":{},"networks":{},"account":{"provider":"host",'
+        '"login":"u@example.com","displayName":"","accessToken":"legacy-at",'
+        '"refreshToken":"legacy-rt",'
+        '"accessExpiresAt":"2026-02-01T13:00:00.000Z"}}',
+      );
+      final account = legacy.account!;
+      expect(account.isAdopted, isTrue, reason: 'provider host = adopted');
+      expect(account.refreshToken, 'legacy-rt');
+      expect(account.source, WalletAccountSource.oauth);
+      // Re-saving through the manager path (withAccess) drops the copy.
+      final scrubbed = account.withAccess(
+        'new-at',
+        expiresAt: DateTime.utc(2026, 2, 1, 14),
+      );
+      expect(scrubbed.refreshToken, isEmpty);
+      expect(scrubbed.isAdopted, isTrue, reason: 'provider host still wins');
+    });
+
+    test('a stock (OAuth) payload stays byte-identical to the pre-gh-2719 '
+        'format (I5)', () {
+      final stock = WalletAccount(
+        provider: 'google',
+        login: 'a@b.dev',
+        displayName: 'Alice',
+        accessToken: 'at-1',
+        refreshToken: 'rt-1',
+        accessExpiresAt: DateTime.utc(2026, 2, 1, 13),
+        refreshExpiresAt: DateTime.utc(2026, 3, 1),
+      );
+      expect(jsonEncode(stock.toJson()), '{"provider":"google",'
+          '"login":"a@b.dev","displayName":"Alice","accessToken":"at-1",'
+          '"refreshToken":"rt-1","accessExpiresAt":"2026-02-01T13:00:00.000Z",'
+          '"refreshExpiresAt":"2026-03-01T00:00:00.000Z"}');
+    });
+  });
 }

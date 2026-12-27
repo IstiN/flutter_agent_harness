@@ -2,8 +2,6 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-import 'dart:convert';
-
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart'
     show jwtClaims;
@@ -32,40 +30,31 @@ import '../network/network_session_manager.dart';
 ///   its past `accessExpiresAt` and the ordinary refresh cycle owns it
 ///   from there). The refresh token must decode AND be unexpired —
 ///   garbage or expired pairs adopt nothing.
-/// - Every adopted-account refresh writes the rotated pair back to the
-///   host session keys (`HostSessionBridge.write`), so the host and the
-///   agent never split-brain on refresh-token rotation. The sink is
-///   re-attached at boot for an already-persisted adopted account (see
-///   [reattachAdoptedHostSessionWriter]) — a restart alone must never
-///   silently drop the host-side persistence.
-/// - The refresh cycle itself works unchanged (`POST
-///   {authEndpoint}/api/auth/refresh` returns the same `TokenBundle`
-///   shape the OAuth sign-in persists).
+/// - gh-2719 (single-refresher contract): the harness NEVER touches the
+///   refresh token — it is not validated, not stored, not rotated. The
+///   host app is the only refresh-token owner; the harness pulls a fresh
+///   access token from the host bridge
+///   (`HostSessionBridge.freshAccessToken`) whenever its copy expires or
+///   is rejected, and issues zero `POST /api/auth/refresh` calls for an
+///   adopted account. `HostSessionBridge` stays read-only in the storage
+///   sense (the gh-2683 write-back is removed).
 ///
 /// Parses the adopted host session into a [WalletAccount]. Null unless
-/// BOTH tokens decode as JWTs, the access token carries a drive-usable
-/// `sub` and a numeric `exp` claim (fresh or expired — gh-2683) and the
-/// refresh token is still unexpired. Tolerates the JSON quoting
-/// shared_preferences applies on web (`"eyJ…"` stored raw).
+/// the access token decodes as a JWT carrying a drive-usable `sub` and a
+/// numeric `exp` claim (fresh or expired — gh-2683). The refresh token is
+/// the host's credential and is neither validated nor stored (gh-2719).
+/// Tolerates the JSON quoting shared_preferences applies on web
+/// (`"eyJ…"` stored raw).
 WalletAccount? adoptedHostAccount({
   required String? access,
-  required String? refresh,
   DateTime Function()? clock,
 }) {
-  final accessToken = _storedValue(access);
-  final refreshToken = _storedValue(refresh);
-  if (accessToken == null || refreshToken == null) return null;
+  final accessToken = storedHostValue(access);
+  if (accessToken == null) return null;
   final claims = jwtClaims(accessToken);
   if (claims == null) return null;
   if (!_adoptableAccessClaims(claims)) return null;
-  // The refresh token must decode AND still be unexpired: an expired or
-  // corrupt refresh would die terminally at the first rotation (the
-  // dead-end unauthenticated banner), so the pair adopts nothing.
-  final refreshClaims = jwtClaims(refreshToken);
-  if (refreshClaims == null || !_unexpired(refreshClaims, clock)) {
-    return null;
-  }
-  return _accountFromClaims(claims, accessToken, refreshToken);
+  return _accountFromClaims(claims, accessToken);
 }
 
 /// The access token's claims must carry a drive-usable `sub` and a
@@ -92,24 +81,11 @@ bool _driveUsableSubject(Map<String, Object?> claims) {
       !RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject);
 }
 
-/// The `exp` claim must be a numeric epoch-seconds stamp still in the
-/// future.
-bool _unexpired(Map<String, Object?> claims, DateTime Function()? clock) {
-  final exp = claims['exp'];
-  if (exp is! num) return false;
-  final expiresAt = DateTime.fromMillisecondsSinceEpoch(
-    (exp * 1000).round(),
-    isUtc: true,
-  );
-  return expiresAt.isAfter((clock ?? DateTime.now)().toUtc());
-}
-
 /// Builds the wallet account from already-validated claims: login prefers
 /// the email claim, display name the name claim.
 WalletAccount _accountFromClaims(
   Map<String, Object?> claims,
   String accessToken,
-  String refreshToken,
 ) {
   final login = switch (claims['email']) {
     final String email when email.isNotEmpty => email,
@@ -124,7 +100,9 @@ WalletAccount _accountFromClaims(
     login: login,
     displayName: displayName,
     accessToken: accessToken,
-    refreshToken: refreshToken,
+    // gh-2719: the host owns the refresh token — the harness stores none.
+    refreshToken: '',
+    source: WalletAccountSource.adopted,
     accessExpiresAt: _expiresAtOf(claims),
   );
 }
@@ -157,7 +135,6 @@ Future<WalletAccount?> maybeAdoptHostNetworkSession({
   final storage = bridge ?? platformHostSessionBridge;
   final account = adoptedHostAccount(
     access: storage.read(adopt.accessKey),
-    refresh: storage.read(adopt.refreshKey),
     clock: clock,
   );
   if (account == null) return null;
@@ -194,57 +171,13 @@ Future<WalletAccount?> maybeRepairHostNetworkSession({
   if (current == null) return null;
   if (!sessions.sessionTerminallyRejected) return null;
   final storage = bridge ?? platformHostSessionBridge;
-  final storedAccess = _storedValue(storage.read(adopt.accessKey));
-  final storedRefresh = _storedValue(storage.read(adopt.refreshKey));
+  final storedAccess = storedHostValue(storage.read(adopt.accessKey));
+  final storedRefresh = storedHostValue(storage.read(adopt.refreshKey));
   if (storedAccess == current.accessToken &&
       storedRefresh == current.refreshToken) {
     return null;
   }
-  return adoptedHostAccount(
-    access: storedAccess,
-    refresh: storedRefresh,
-    clock: clock,
-  );
-}
-
-/// gh-2683 rework: re-attaches the rotation write-back sink for an adopted
-/// account that a PREVIOUS run persisted to the wallet. Adoption runs only
-/// when the manager has no identity, so every restart after the first
-/// successful adoption hits the "existing account wins" gate and skips
-/// `adoptAccount` — without this, `_adoptedSessionWriter` stays unset and
-/// the first post-restart refresh rotates the wallet only, leaving the
-/// host's persisted pair stale (the exact split-brain the write-back
-/// exists to prevent).
-///
-/// The sink is re-attached ONLY when the stored bridge pair IS the
-/// persisted account (both tokens match exactly, JSON-quoted forms
-/// tolerated) — a mismatched pair means the bridge holds a stale or
-/// foreign session, and overwriting it from the wallet would clobber a
-/// session the host still owns. No-op for stock products, non-host-only
-/// channels, a missing `sessionAdopt` section, or no persisted account.
-///
-/// Call BEFORE the boot wallet restore: `restoreAccount()` may rotate a
-/// persisted expired pair, and that rotation must already write back.
-void reattachAdoptedHostSessionWriter({
-  required FaProductConfig productConfig,
-  required NetworkSessionManager sessions,
-  required void Function(String access, String refresh) onRotated,
-  HostSessionBridge? bridge,
-}) {
-  if (productConfig.isStock) return;
-  if (!productConfig.hostOnlyChannels) return;
-  if (!productConfig.featureFlags.contains('faNetwork')) return;
-  final adopt = productConfig.hostConnection?.sessionAdopt;
-  if (adopt == null) return;
-  final account = sessions.wallet.account;
-  if (account == null) return;
-  final storage = bridge ?? platformHostSessionBridge;
-  final storedAccess = _storedValue(storage.read(adopt.accessKey));
-  final storedRefresh = _storedValue(storage.read(adopt.refreshKey));
-  if (storedAccess == account.accessToken &&
-      storedRefresh == account.refreshToken) {
-    sessions.attachAdoptedSessionWriter(onRotated);
-  }
+  return adoptedHostAccount(access: storedAccess, clock: clock);
 }
 
 /// The adopted access token exposed to product-bundled JSR apps through
@@ -256,7 +189,7 @@ String? adoptedHostAccessSecret({
 }) {
   final adopt = productConfig.hostConnection?.sessionAdopt;
   if (adopt == null) return null;
-  return _storedValue(
+  return storedHostValue(
     (bridge ?? platformHostSessionBridge).read(adopt.accessKey),
   );
 }
@@ -294,23 +227,3 @@ Map<String, String> withAdoptedHostSessionAuth({
   return {...headers, 'Authorization': 'Bearer $token'};
 }
 
-/// Decodes a stored value: shared_preferences on web persists each key
-/// as `jsonEncode(value)`, so a string token arrives quoted. Accepts the
-/// quoted form and the raw form; null/empty/garbage → null.
-String? _storedValue(String? raw) {
-  if (raw == null) return null;
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
-  if (trimmed.startsWith('"')) {
-    try {
-      final decoded = jsonDecode(trimmed);
-      if (decoded is String) {
-        final value = decoded.trim();
-        return value.isEmpty ? null : value;
-      }
-    } on FormatException {
-      // Fall through: a token cannot start with a quote legitimately.
-    }
-  }
-  return trimmed;
-}
