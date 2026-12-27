@@ -109,6 +109,21 @@ class MintFixture {
   }
 
   void rejectRerun() => File('$stubDir/rerun-reject').writeAsStringSync('1');
+
+  /// Reject `run rerun` ONLY for the ambient token (no "jobtoken" in
+  /// GH_TOKEN) — the RELEASE_PAT-without-Actions:write shape of thread
+  /// PRRT_kwDOTXdlLc7JRctF: the job token is accepted, the PAT is not.
+  void rejectAmbientRerun() =>
+      File('$stubDir/rerun-reject-ambient').writeAsStringSync('1');
+
+  /// `gh run view` fails (probe failure inside the bounded watch).
+  void failRerunView() => File('$stubDir/view-fail').writeAsStringSync('1');
+
+  /// Make the n-th queued `run list` answer for [branch] emit one stderr
+  /// line before its JSON (a gh exit-0 warning — the corruption vector of
+  /// thread PRRT_kwDOTXdlLc7JRcuL).
+  void warnRunList(String branch, int n, String warning) =>
+      File('$stubDir/list/$branch-$n.warn').writeAsStringSync('$warning\n');
 }
 
 MintFixture _fixture(String name) {
@@ -159,18 +174,28 @@ case "$1 $2" in
     [ -f "$f" ] || f="$GH_STUB_DIR/list/${branch:-default}-1.json"
     if [ -f "$f" ]; then
       echo "$next" > "$GH_STUB_DIR/list/.n-${branch:-default}"
+      [ -f "$GH_STUB_DIR/list/${branch:-default}-$next.warn" ] && cat "$GH_STUB_DIR/list/${branch:-default}-$next.warn" >&2
       jq -r "${jq_expr:-.}" < "$f" 2>/dev/null
     else
       echo '[]'
     fi
     exit 0 ;;
   "run rerun"*)
+    printf 'rerun-token:%s\n' "${GH_TOKEN:-}" >> "$GH_STUB_DIR/gh.log"
     if [ -f "$GH_STUB_DIR/rerun-reject" ]; then
       echo "gh: rerun rejected (fixture)" >&2
       exit 1
     fi
+    if [ -f "$GH_STUB_DIR/rerun-reject-ambient" ] && ! printf '%s' "${GH_TOKEN:-}" | grep -q jobtoken; then
+      echo "gh: rerun rejected for the ambient token (fixture)" >&2
+      exit 1
+    fi
     exit 0 ;;
   "run view"*)
+    if [ -f "$GH_STUB_DIR/view-fail" ]; then
+      echo "gh: view probe failed (fixture)" >&2
+      exit 1
+    fi
     [ -f "$GH_STUB_DIR/view.json" ] && cat "$GH_STUB_DIR/view.json"
     exit 0 ;;
   "api "*) echo '[]'; exit 0 ;;
@@ -194,7 +219,7 @@ exit 1
   return MintFixture(dir.path, job, dir.path);
 }
 
-MintFixture _runMint(MintFixture f) {
+MintFixture _runMint(MintFixture f, {Map<String, String> extraEnv = const {}}) {
   final r = Process.runSync(
     'bash',
     ['${Directory.current.path}/scripts/release_tag_mint.sh', 'v1.0.909'],
@@ -212,6 +237,7 @@ MintFixture _runMint(MintFixture f) {
       'RELEASE_TRAIN_VERIFY_SLEEP': '0.1',
       'RELEASE_TRAIN_RECOVERY_TRIES': '2',
       'RELEASE_TRAIN_RECOVERY_SLEEP': '0.1',
+      ...extraEnv,
     },
   );
   f.exitCode = '${r.exitCode}';
@@ -313,6 +339,170 @@ void main() {
         reason: 'an in-flight train is never raced or cancelled (gh-1903)',
       );
       expect(f.tagExists('v1.0.909'), isFalse);
+    },
+  );
+
+  // Thread PRRT_kwDOTXdlLc7JRctF — the rerun credential. The mint call
+  // sites set GH_TOKEN=RELEASE_PAT, documented for Actions:READ only
+  // (docs/ci.md); a rerun needs Actions:WRITE. The mint steps DO carry
+  // GITHUB_TOKEN (actions:write, build-mobile.yml:63) — a rejected ambient
+  // rerun must fall back to it (an API rerun is not a push, so the
+  // gh-1172 suppression does not apply), and a rejection with NO fallback
+  // must name the missing grant so the next incident is a one-look
+  // diagnosis.
+  test(
+    'gh-2842 rerun credential: the ambient token is rejected ⇒ the retry rides GITHUB_TOKEN (actions:write) and the mint proceeds',
+    () {
+      final f = _fixture('rerun-token-fallback');
+      f.queueRunLists('v1.0.908', [
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+        '[{"status":"completed","conclusion":"success","event":"push","databaseId":424242}]',
+      ]);
+      f.setRerunView('completed', 'success');
+      f.rejectAmbientRerun();
+      f.queueRunLists('v1.0.909', [
+        '[{"status":"completed","conclusion":"success","event":"push","databaseId":500}]',
+      ]);
+      _runMint(f, extraEnv: {'GITHUB_TOKEN': 'stub-jobtoken'});
+      expect(
+        f.exitCode,
+        '0',
+        reason:
+            'the job-token fallback armed the recovery — mint proceeds: ${f.output}',
+      );
+      final rerunTokens = f.ghLog
+          .where((l) => l.startsWith('rerun-token:'))
+          .toList();
+      expect(rerunTokens, contains('rerun-token:stub-token'));
+      expect(rerunTokens, contains('rerun-token:stub-jobtoken'));
+      expect(f.output, contains('gh-2842'));
+      expect(f.tagExists('v1.0.909'), isTrue);
+    },
+  );
+
+  test(
+    'gh-2842 rerun credential: rejected with NO fallback token ⇒ the refusal names the missing Actions:write grant',
+    () {
+      final f = _fixture('rerun-rejected-no-fallback');
+      f.queueRunLists('v1.0.908', [
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+      ]);
+      f.rejectRerun();
+      _runMint(f); // no GITHUB_TOKEN in the environment
+      expect(f.exitCode, isNot('0'), reason: f.output);
+      expect(f.output, contains('refusing to mint'));
+      expect(
+        f.output,
+        contains('Actions:write'),
+        reason:
+            'the rejection must name the grant gap — not a shrug (the #1472 class)',
+      );
+      expect(
+        f.ghLog.where((l) => l.startsWith('rerun-token:')).length,
+        1,
+        reason: 'no pointless second attempt without a fallback token',
+      );
+      expect(f.tagExists('v1.0.909'), isFalse);
+      expect(f.pushes, isEmpty);
+    },
+  );
+
+  // Thread PRRT_kwDOTXdlLc7JRcuL — a gh exit-0 stderr warning must not
+  // corrupt the guard counts. With the stderr merged into the captured
+  // JSON, both jq recomputes fail into the `|| echo 0` fallbacks and the
+  // mint passes on a possibly still-red or in-flight train — silently
+  // re-opening the duplicate-train class (AC4/E5).
+  test(
+    'gh-2842 probe hygiene: a gh exit-0 stderr warning on the FIRST probe ⇒ the RED refusal still fires',
+    () {
+      final f = _fixture('warn-first-probe');
+      f.queueRunLists('v1.0.908', [
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+      ]);
+      f.warnRunList('v1.0.908', 1, 'warning: gh upgrade 2.63.0 is available');
+      _runMint(f);
+      expect(f.exitCode, isNot('0'), reason: f.output);
+      expect(f.output, contains('refusing to mint'));
+      expect(f.output, contains('gh-2830'));
+      expect(f.tagExists('v1.0.909'), isFalse);
+      expect(f.pushes, isEmpty);
+    },
+  );
+
+  test(
+    'gh-2842 probe hygiene: a gh exit-0 stderr warning on the RE-PROBE ⇒ the guard verdict still fires (no silent fail-open)',
+    () {
+      final f = _fixture('warn-reprobe');
+      f.queueRunLists('v1.0.908', [
+        // First probe: clean RED.
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+        // Re-probe after a green-concluded rerun: the train re-armed and
+        // is IN FLIGHT — but the answer carries a gh stderr warning.
+        '[{"status":"in_progress","conclusion":null,"event":"push","databaseId":424242}]',
+      ]);
+      f.setRerunView('completed', 'success');
+      f.warnRunList(
+        'v1.0.908',
+        2,
+        'warning: gh config check failed, using defaults',
+      );
+      _runMint(f);
+      expect(f.exitCode, isNot('0'), reason: f.output);
+      expect(f.output, contains('IN FLIGHT'));
+      expect(f.output, contains('rerun concluded success'));
+      expect(f.tagExists('v1.0.909'), isFalse);
+      expect(f.pushes, isEmpty);
+    },
+  );
+
+  // Thread PRRT_kwDOTXdlLc7JRcvA — the watch-expiry branch is the path a
+  // REAL train hits most (reruns routinely outlive the bounded watch):
+  // armed → inconclusive → re-probe shows in_progress → the IN FLIGHT
+  // refusal naming the outcome → the next tick mints. Coverage-only (it
+  // passed on arrival — it pins the state machine).
+  test(
+    'gh-2842 watch expiry: an inconclusive rerun + a re-armed train ⇒ the IN FLIGHT refusal names the outcome',
+    () {
+      final f = _fixture('watch-expires-inflight');
+      f.queueRunLists('v1.0.908', [
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+        '[{"status":"in_progress","conclusion":null,"event":"push","databaseId":424242}]',
+      ]);
+      f.setRerunView('in_progress', '');
+      _runMint(
+        f,
+        extraEnv: {
+          'RELEASE_TRAIN_RECOVERY_TRIES': '2',
+          'RELEASE_TRAIN_RECOVERY_SLEEP': '0.05',
+        },
+      );
+      expect(f.exitCode, isNot('0'), reason: f.output);
+      expect(f.output, contains('IN FLIGHT'));
+      expect(f.output, contains('still inconclusive'));
+      expect(f.output, contains('The next tick re-arms'));
+      expect(f.tagExists('v1.0.909'), isFalse);
+      expect(f.pushes, isEmpty);
+    },
+  );
+
+  // The `gh run view` probe-failure break (same thread): the watch must
+  // record WHY it gave up, not burn the budget silently (digest item).
+  test(
+    'gh-2842 watch probe failure: a failing run view names the probe in the recovery outcome',
+    () {
+      final f = _fixture('watch-view-fails');
+      f.queueRunLists('v1.0.908', [
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+        '[{"status":"completed","conclusion":"failure","event":"push","databaseId":424242}]',
+      ]);
+      f.failRerunView();
+      _runMint(f);
+      expect(f.exitCode, isNot('0'), reason: f.output);
+      expect(f.output, contains('refusing to mint'));
+      expect(f.output, contains('rerun watch probe failed'));
+      expect(f.tagExists('v1.0.909'), isFalse);
+      expect(f.pushes, isEmpty);
     },
   );
 }

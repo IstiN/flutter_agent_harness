@@ -222,7 +222,16 @@ the tag-scoped `publish`/`binaries` jobs. The daily:
   tokens carry the grant too (uniformly on every mint-reachable job) as
   defense-in-depth in case the probe is ever switched to the job token,
   and a failing probe is reported as its own error — never read as "no
-  train". The mint tolerates the raced-mint push (a sibling leg landing
+  train". The gh-2842 RED-train recovery reruns the failed push run with
+  the ambient PAT first; a rerun needs `actions: write`, so a rejection
+  falls back to the call site's `GITHUB_TOKEN` where that token can
+  actually rerun — build-mobile's release step (workflow-level
+  `actions: write`, build-mobile.yml `permissions:`); an API rerun is
+  not a push, so the gh-1172 suppression does not apply. The
+  build-windows/build-macos mint steps run under `contents: read`
+  workflows, so their job token cannot rerun: there a PAT without
+  Actions:write degrades to the unchanged refusal that NAMES the missing
+  grant — a read-only PAT never produces a second tag. The mint tolerates the raced-mint push (a sibling leg landing
   the same tag first — the 2-arch `build-macos-cli` matrix plus
   `build-extension` race the same fresh tag) by re-probing the ref, and
   rolls an untrained tag back before failing so the prescribed re-run
