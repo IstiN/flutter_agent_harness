@@ -622,10 +622,12 @@ final class AiinRealtimeStSession {
         'sample_rate': voicePcmSampleRate,
       }),
     );
-    debugPrint(
-      '[voice] AIIN STT live send #$_chunksSent bytes=${bytes.length} '
-      'commit=$commit at_ms=${_watch.elapsedMilliseconds}',
-    );
+    if (_chunksSent == 1 || commit || _chunksSent % 100 == 0) {
+      debugPrint(
+        '[voice] AIIN STT live send #$_chunksSent bytes=${bytes.length} '
+        'commit=$commit at_ms=${_watch.elapsedMilliseconds}',
+      );
+    }
   }
 
   /// Wire chunk size: 1024 bytes = 512 PCM16 samples = 32 ms at 16 kHz.
@@ -712,7 +714,7 @@ final class AiinTtsSession {
     required this.modelId,
     this.connector,
     this.timeout = const Duration(seconds: 45),
-    this.idleReconnectAfter = const Duration(seconds: 20),
+    this.idleReconnectAfter = const Duration(seconds: 55),
   });
 
   /// AIIN gateway base URL (`https://api.aiin.by/v1`).

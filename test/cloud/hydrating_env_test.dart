@@ -767,6 +767,40 @@ void main() {
     expect(snapshot.pending.single.delete, isFalse);
     expect(captures, 1);
   });
+
+  test(
+    'notFound hydrate is negative-cached so ghost inbox placeholders do not loop',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(
+          DrivePath.parse('/drive/messages/voice/inbox/ghost.json'),
+          bytesOf('{"text":"gone"}'),
+        );
+      final (engine, _, inner) = await wired(provider: provider);
+      final env = envFor(inner, engine);
+      await engine.pull(scope, identity);
+
+      provider.downloadError = const DriveProviderException(
+        DriveErrorKind.notFound,
+        'no drive item for path',
+      );
+
+      final first = await env.readTextFile('/sessions/messages/voice/inbox/ghost.json');
+      expect(first.isErr, isTrue);
+      expect(provider.downloadCalls, 1);
+
+      // Subsequent reads and listings must NOT hit the provider again.
+      final second = await env.readTextFile('/sessions/messages/voice/inbox/ghost.json');
+      expect(second.isErr, isTrue);
+      expect(provider.downloadCalls, 1);
+
+      final listed = await env.listDir('/sessions/messages/voice/inbox');
+      final names = listed.isOk
+          ? listed.valueOrNull!.map((e) => e.name).toList()
+          : <String>[];
+      expect(names, isNot(contains('ghost.json')));
+    },
+  );
 }
 
 /// Memory inner + the exclusive-create capability the real sandbox envs

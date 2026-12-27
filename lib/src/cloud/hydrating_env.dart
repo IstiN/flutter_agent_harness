@@ -74,6 +74,7 @@ final class HydratingEnv extends ForwardingFs
     this.engine = engine;
     this.scope = scope;
     this.identity = identity;
+    _missingCloudPaths.clear();
     _dropSnapshotCache();
   }
 
@@ -93,6 +94,7 @@ final class HydratingEnv extends ForwardingFs
   /// decorator degrades to a pure passthrough until the next [wire].
   void unwireIdentity() {
     identity = null;
+    _missingCloudPaths.clear();
     _dropSnapshotCache();
   }
 
@@ -129,6 +131,12 @@ final class HydratingEnv extends ForwardingFs
   final Map<String, Timer> _deferredCaptureTimers = {};
   final Map<String, DateTime> _lastDeferredCaptureAt = {};
   final Map<String, DateTime> _deferredCaptureSince = {};
+
+  /// Cloud paths whose remote object already returned 404 notFound on hydrate.
+  /// Negative-caching prevents repeated 404 hydrate loops (e.g. consumed
+  /// ephemeral inbox files) from blocking agent_message / inbox polling behind
+  /// the Drive queue. Cleared on local write or re-wire.
+  final Set<String> _missingCloudPaths = {};
 
   bool get _driveWired => engine != null && scope != null && identity != null;
 
@@ -411,6 +419,7 @@ final class HydratingEnv extends ForwardingFs
 
   /// True when the path is a placeholder: known to the drive, bytes absent.
   Future<bool> _isPlaceholder(DrivePath path) async {
+    if (_missingCloudPaths.contains(path.absolute)) return false;
     if (await _isPendingDelete(path)) return false;
     final state = await _stateFor(path);
     if (state == null) return false;
@@ -432,6 +441,15 @@ final class HydratingEnv extends ForwardingFs
     final state = await _stateFor(path);
     if (state == null || state.isDirectory) return const Ok(null);
     if (await _isPendingDelete(path)) return const Ok(null);
+    if (_missingCloudPaths.contains(path.absolute)) {
+      return Err(
+        FileError(
+          FileErrorCode.notFound,
+          'drive hydration skipped: cached notFound',
+          path: _sandboxPath(path),
+        ),
+      );
+    }
     // Local bytes win: a file this device already holds is what the read
     // below returns anyway. A snapshot row may still call it a placeholder
     // (a local capture that has not landed in the snapshot yet, or a pull
@@ -462,14 +480,26 @@ final class HydratingEnv extends ForwardingFs
         ),
       );
     } on DriveProviderException catch (error) {
-      // The exact reason a session cannot be read — without this a chat
-      // silently drops out of the list («session_list_skip») and the other
-      // device shows one chat fewer.
-      // ignore: avoid_print
-      print(
-        '[fah][drive] hydrate failed for ${_sandboxPath(path)}: '
-        '${error.kind.name} — ${error.message}',
-      );
+      // Ephemeral agent inbox files are consumed and deleted locally before
+      // cloud replication settles; avoid spamming console on expected 404s.
+      final sandboxPath = _sandboxPath(path);
+      if (error.kind.name == 'notFound') {
+        _missingCloudPaths.add(path.absolute);
+      }
+      final isEphemeralInboxNotFound =
+          error.kind.name == 'notFound' &&
+          sandboxPath.contains('/messages/') &&
+          sandboxPath.contains('/inbox/');
+      if (!isEphemeralInboxNotFound) {
+        // The exact reason a session cannot be read — without this a chat
+        // silently drops out of the list («session_list_skip») and the other
+        // device shows one chat fewer.
+        // ignore: avoid_print
+        print(
+          '[fah][drive] hydrate failed for $sandboxPath: '
+          '${error.kind.name} — ${error.message}',
+        );
+      }
       return Err(
         FileError(
           FileErrorCode.unknown,
@@ -567,7 +597,9 @@ final class HydratingEnv extends ForwardingFs
     // for every cloud-only session folder and rendered an empty list.
     var cloudOnly = false;
     for (final entry in snapshot.files.entries) {
-      if (!entry.key.startsWith(prefix) || pendingDeletes.contains(entry.key)) {
+      if (!entry.key.startsWith(prefix) ||
+          pendingDeletes.contains(entry.key) ||
+          _missingCloudPaths.contains(entry.key)) {
         continue;
       }
       cloudOnly = true;
@@ -744,6 +776,8 @@ final class HydratingEnv extends ForwardingFs
   ) async {
     final result = await write();
     if (!result.isOk) return result;
+    final dp = _drivePath(path);
+    if (dp != null) _missingCloudPaths.remove(dp.absolute);
     _noteLocalMutation(path);
     // Enqueueing takes only the engine's short store mutex — never the
     // network — so awaiting capture keeps the outbox durable before the
@@ -760,12 +794,14 @@ final class HydratingEnv extends ForwardingFs
   Future<FileError?> _captureAfterWrite(String path) async {
     if (!_driveWired) return null;
     if (_drivePath(path) == null) return null;
-    // Session JSONL logs are append-heavy and live on the critical path of
-    // voice/agent turns: always coalesce them through deferred capture so a
-    // long Drive flush never blocks session IO into a 30s timeout.
+    // Session JSONL logs, inter-agent messaging/subagent metadata, and
+    // voice WAV archives live on the critical path of voice/agent turns:
+    // coalesce them through deferred capture so a long Drive flush never
+    // blocks agent_message (39s) or session IO (30s timeout).
     final isSessionJsonl =
         path.endsWith('.jsonl') && path.contains('/sessions/');
-    if (isSessionJsonl) {
+    final isVoiceArchive = path.contains('/generated/voice/');
+    if (isSessionJsonl || isVoiceArchive) {
       _scheduleDeferredCapture(path);
       return null;
     }

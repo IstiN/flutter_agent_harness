@@ -65,12 +65,31 @@ final class _PythonFsSnapshot {
   final Map<String, Uint8List> files;
 }
 
+const _kMaxPythonSnapshotFileBytes = 8 * 1024 * 1024;
+const _kPythonSnapshotMediaExts = <String>{
+  '.wav',
+  '.webm',
+  '.mp3',
+  '.ogg',
+  '.m4a',
+  '.mp4',
+  '.mov',
+};
+
+bool _isSkippedPythonMedia(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  return _kPythonSnapshotMediaExts.contains(name.substring(dot).toLowerCase());
+}
+
 /// Copies the sandbox tree for pyodide, yielding so mic/UI events can run.
 Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
   final sw = Stopwatch()..start();
   final dirs = <String>[];
   final files = <String, Uint8List>{};
+  final bytesByTopDir = <String, int>{};
   var totalBytes = 0;
+  var skippedFiles = 0;
   var visited = 0;
   Future<void> walk(String dir) async {
     final listing = await fs.listDir(dir);
@@ -83,7 +102,9 @@ Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
           child == '/.fah-drive' ||
           child == '/sessions' ||
           child == '/drive/sessions' ||
-          child == '/generated/voice') {
+          child == '/generated/voice' ||
+          child == '/drive/generated/voice' ||
+          child.endsWith('/generated/voice')) {
         continue;
       }
       visited++;
@@ -94,21 +115,39 @@ Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
         dirs.add(child);
         await walk(child);
       } else {
+        if (_isSkippedPythonMedia(entry.name) ||
+            entry.size > _kMaxPythonSnapshotFileBytes) {
+          skippedFiles++;
+          continue;
+        }
         final read = await fs.readBinaryFile(child);
         final bytes = read.valueOrNull;
         if (bytes != null) {
+          if (bytes.length > _kMaxPythonSnapshotFileBytes) {
+            skippedFiles++;
+            continue;
+          }
           files[child] = bytes;
           totalBytes += bytes.length;
+          final parts = child.split('/');
+          final top = parts.length > 2 ? '/${parts[1]}/${parts[2]}' : '/${parts[1]}';
+          bytesByTopDir[top] = (bytesByTopDir[top] ?? 0) + bytes.length;
         }
       }
     }
   }
 
   await walk('/');
+  final topDirs = (bytesByTopDir.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value)))
+      .take(3)
+      .map((e) => '${e.key}=${e.value}')
+      .join(',');
   // ignore: avoid_print
   print(
     '[perf] python snapshot dirs=${dirs.length} files=${files.length} '
-    'bytes=$totalBytes ms=${sw.elapsedMilliseconds}',
+    'bytes=$totalBytes skipped=$skippedFiles ms=${sw.elapsedMilliseconds} '
+    'top=[$topDirs]',
   );
   return _PythonFsSnapshot(dirs, files);
 }

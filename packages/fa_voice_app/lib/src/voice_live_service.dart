@@ -235,6 +235,8 @@ class VoiceLiveService extends ChangeNotifier {
   String? _pendingAudioFilename;
   var _audioFallbackAttempted = false;
   AiinRealtimeStSession? _liveStt;
+  var _liveSttEpoch = 0;
+  MediaEndpoint? _checkedTtsEndpoint;
   final BytesBuilder _livePcmCapture = BytesBuilder(copy: false);
   AsrLivePcmTap? _livePcmTap;
   var _turnGeneration = 0;
@@ -409,22 +411,30 @@ class VoiceLiveService extends ChangeNotifier {
   Future<bool> _checkModelSetup() async {
     _needsAsrModel = false;
     _needsTtsModel = false;
+    _checkedTtsEndpoint = null;
     final chatService = _host;
     if (chatService != null) {
-      if (_sttOverride == null && !_sendsAudioDirectly) {
-        _needsAsrModel = await chatService.resolveAsrTranscriber() == null;
-      }
-      if (_ttsOverride == null) {
-        final gateway = chatService.mediaGateway;
-        _needsTtsModel =
-            gateway == null ||
-            await gateway.endpointFor(MediaSlot.audioTts) == null;
+      final checkAsr = _sttOverride == null && !_sendsAudioDirectly;
+      final gateway = chatService.mediaGateway;
+      final checkTts = _ttsOverride == null;
+      final asrFuture = checkAsr
+          ? chatService.resolveAsrTranscriber()
+          : Future<Object?>.value(true);
+      final ttsFuture = (checkTts && gateway != null)
+          ? gateway.endpointFor(MediaSlot.audioTts)
+          : Future<MediaEndpoint?>.value(null);
+      final results = await Future.wait<Object?>([asrFuture, ttsFuture]);
+      if (checkAsr) _needsAsrModel = results[0] == null;
+      if (checkTts) {
+        _checkedTtsEndpoint = results[1] as MediaEndpoint?;
+        _needsTtsModel = gateway == null || _checkedTtsEndpoint == null;
       }
     }
     return !needsModelSetup;
   }
 
   Future<void> _beginSession(VoiceChatBridge chat) async {
+    final startWatch = Stopwatch()..start();
     final model =
         _ownedVoiceSubagent?.agent.state.model ?? _host?.agent.state.model;
     debugPrint(
@@ -439,7 +449,9 @@ class VoiceLiveService extends ChangeNotifier {
     MediaEndpoint? ttsEndpoint;
     final gateway = _host?.mediaGateway;
     if (_ttsOverride == null && gateway != null) {
-      ttsEndpoint = await gateway.endpointFor(MediaSlot.audioTts);
+      ttsEndpoint =
+          _checkedTtsEndpoint ?? await gateway.endpointFor(MediaSlot.audioTts);
+      _checkedTtsEndpoint = null;
       streamingTts =
           ttsEndpoint != null && useAiinTtsStreamEndpoint(ttsEndpoint);
     }
@@ -490,7 +502,6 @@ class VoiceLiveService extends ChangeNotifier {
         transcriptDecorator: _decorateUserTranscript,
       ),
     );
-    await _ownedVoiceSubagent?.start();
     _session = session;
     _events = session.events.listen(_onEvent);
     await session.start();
@@ -509,7 +520,22 @@ class VoiceLiveService extends ChangeNotifier {
     });
     _state = VoiceTurnState.listening;
     notifyListeners();
+    final uiMs = startWatch.elapsedMilliseconds;
+    // Start voice child session recall / mailbox registration in parallel
+    // with opening the microphone so clicking Voice Call feels instant
+    // instead of stalling 2-4s on Drive session IO before showing the UI.
+    final subagent = _ownedVoiceSubagent;
+    if (subagent != null) {
+      unawaited(
+        subagent.start().catchError((Object error) {
+          debugPrint('[voice] subagent background start failed: $error');
+        }),
+      );
+    }
     await _startRecording();
+    debugPrint(
+      '[perf] voice start uiMs=$uiMs totalMs=${startWatch.elapsedMilliseconds}',
+    );
   }
 
   VoiceChatBridge? _buildBridge() {
@@ -1053,6 +1079,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   Future<void> _startLiveStt() async {
     await _cancelLiveStt();
+    final epoch = ++_liveSttEpoch;
     final retiredAt = _liveSttRetiredAt;
     if (retiredAt != null) {
       final wait = retiredAt
@@ -1060,19 +1087,22 @@ class VoiceLiveService extends ChangeNotifier {
           .difference(DateTime.now());
       if (wait > Duration.zero) await Future<void>.delayed(wait);
     }
+    if (epoch != _liveSttEpoch || !_recording) return;
     await _ensureVad();
+    if (epoch != _liveSttEpoch || !_recording) return;
     final asr = _asr;
     final stt = _session?.stt;
     if (asr is! AsrLivePcmSource || stt is! GatewayVoiceStt) return;
     try {
       final realtime = await stt.startStreaming(onPartial: _onLivePartial);
       if (realtime == null) return;
-      if (!_recording) {
+      if (epoch != _liveSttEpoch || !_recording) {
         await realtime.cancel();
         return;
       }
       _livePcmCapture.clear();
       final tap = await (asr as AsrLivePcmSource).startLivePcm((pcm) {
+        if (epoch != _liveSttEpoch) return;
         realtime.addPcm(pcm);
         _rememberLivePcm(pcm);
         _logMicPcm(pcm);
@@ -1082,17 +1112,26 @@ class VoiceLiveService extends ChangeNotifier {
         await realtime.cancel();
         return;
       }
-      if (!_recording) {
+      if (epoch != _liveSttEpoch || !_recording) {
         await tap.cancel();
         await realtime.cancel();
         return;
+      }
+      // Defensively close any stale handle before replacing.
+      if (_liveStt != null || _livePcmTap != null) {
+        final prevTap = _livePcmTap;
+        final prevStt = _liveStt;
+        _livePcmTap = null;
+        _liveStt = null;
+        if (prevTap != null) unawaited(prevTap.cancel());
+        if (prevStt != null) unawaited(prevStt.cancel());
       }
       _liveStt = realtime;
       _livePcmTap = tap;
       debugPrint('[voice] AIN STT live ready');
     } on Object catch (error) {
       debugPrint('[voice] AIN STT live start failed: $error');
-      await _cancelLiveStt();
+      if (epoch == _liveSttEpoch) await _cancelLiveStt();
     }
   }
 
@@ -1192,6 +1231,7 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _cancelLiveStt() async {
+    _liveSttEpoch++;
     final tap = _livePcmTap;
     final stt = _liveStt;
     _livePcmTap = null;
