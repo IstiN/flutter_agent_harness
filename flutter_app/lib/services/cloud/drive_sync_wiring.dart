@@ -35,6 +35,7 @@ import '../ext/extension_boot.dart' show kProductExtensions;
 import 'drive_sync_controller.dart';
 import 'drive_sync_store_factory.dart' show defaultDriveSyncStore;
 import 'drive_native_runtime.dart';
+import 'drive_web_runtime.dart';
 import '../project_mount_env.dart' show AppStorageCwd;
 
 /// The gh-2631 Files = Drive product bootstrap (leg 2/2): turns the
@@ -178,8 +179,11 @@ final class DriveSyncWiring extends ChangeNotifier
   /// window cannot build N stacks (gh-2631 review PRRT_…D22n).
   Future<void>? _wireAttempt;
 
+  /// Background Drive runtime is on unless the product opts out with
+  /// `driveSync.backgroundRuntimeOff`. A worker that fails to start falls
+  /// back to the inline engine.
   bool get _backgroundRuntime =>
-      productConfig.featureFlags.contains('driveSync.backgroundRuntime');
+      !productConfig.featureFlags.contains('driveSync.backgroundRuntimeOff');
 
   static bool _usesMemorySandbox(ExecutionEnv env) {
     ExecutionEnv current = env;
@@ -218,6 +222,15 @@ final class DriveSyncWiring extends ChangeNotifier
         containerRoot: container,
         storeDirectory: '$container/.fah-drive',
         provider: provider,
+        mode: mode,
+        autoResolve: productConfig.driveAutoResolve,
+      );
+      if (client != null) return client;
+    }
+    if (kIsWeb && _backgroundRuntime && webDriveRuntimeAvailable) {
+      final client = await startWebDriveRuntime(
+        provider: provider,
+        files: innerEnv,
         mode: mode,
         autoResolve: productConfig.driveAutoResolve,
       );

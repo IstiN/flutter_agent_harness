@@ -72,7 +72,10 @@ Future<void> buildProductWeb({
     if (baseHref != null) {
       throw const FormatException('--base-href requires --profile');
     }
-    if (!validateOnly) await build(outputPath);
+    if (!validateOnly) {
+      await build(outputPath);
+      await compileDriveWorker(outputPath);
+    }
     return;
   }
   if (assetsPath == null) {
@@ -116,6 +119,7 @@ Future<void> buildProductWeb({
     if (baseHref != null) {
       _stageBaseHref(staging.path, baseHref);
     }
+    await compileDriveWorker(staging.path);
     final hadOutput = output.existsSync();
     if (hadOutput) output.renameSync(backup.path);
     try {
@@ -1040,6 +1044,49 @@ String _html(String value) => value
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+
+
+/// Compiles the Drive sync Web Worker and places it next to drive_store.js.
+Future<void> compileDriveWorker(String outputPath) async {
+  final output = Directory(outputPath).absolute;
+  final source = File('flutter_app/web/fah_drive_worker.dart');
+  if (!source.existsSync()) {
+    throw const FormatException('Drive worker entrypoint missing');
+  }
+  final target = File('${output.path}/fah_drive_worker.js');
+  final result = await Process.run('dart', [
+    'compile',
+    'js',
+    '-O2',
+    '-o',
+    target.path,
+    source.path,
+  ]);
+  if (result.exitCode != 0) {
+    throw ProcessException(
+      'dart compile js',
+      ['-O2', target.path],
+      '${result.stdout}\n${result.stderr}',
+      result.exitCode,
+    );
+  }
+  const bootstrap =
+      '// Drive worker bootstrap: dart2js refers to window, absent in a Worker.\n'
+      'var window = self;\n'
+      "importScripts('product_config.js', 'fs_store.js', 'drive_store.js');\n";
+  target.writeAsStringSync(bootstrap + target.readAsStringSync());
+  for (final extra in ['${target.path}.deps', '${target.path}.map']) {
+    final file = File(extra);
+    if (file.existsSync()) file.deleteSync();
+  }
+  if (!target.existsSync() || target.lengthSync() == 0) {
+    throw const FormatException('compiled Drive worker missing from web output');
+  }
+  final built = target.readAsStringSync();
+  if (!built.contains('importScripts(') || !built.contains('__fahDriveLoad')) {
+    throw const FormatException('compiled Drive worker is incomplete');
+  }
+}
 
 Future<void> _flutterBuild(String outputPath) async {
   final result = await Process.run('flutter', [
