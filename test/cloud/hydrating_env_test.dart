@@ -150,6 +150,9 @@ void main() {
       '//sessions/--work--/messages/owner_main/inbox/m.json',
       '{"text":"from second device"}',
     );
+    await Future<void>.delayed(
+      HydratingEnv.kDeferredCaptureDebounce + const Duration(milliseconds: 200),
+    );
 
     final snapshot = await store.load(scope.mountKey);
     expect(snapshot.pending, hasLength(1));
@@ -499,7 +502,7 @@ void main() {
     provider.gate.complete();
     await flush;
     // The background capture lands once the flush releases the queue.
-    for (var i = 0; i < 50; i++) {
+    for (var i = 0; i < 250; i++) {
       final pending = (await store.load(scope.mountKey)).pending;
       if (pending.any((op) => op.path.absolute.contains('note.json'))) {
         break;
@@ -771,6 +774,29 @@ void main() {
     expect(snapshot.pending.length, 1);
     expect(snapshot.pending.single.delete, isFalse);
     expect(captures, 1);
+  });
+
+  test('inter-agent mailbox writes do not await Drive capture', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    await env.writeFile(
+      '/sessions/messages/voice/inbox/reply.json',
+      '{"text":"done"}',
+    );
+    expect(
+      (await store.load(scope.mountKey)).pending,
+      isEmpty,
+      reason: 'agent_message must return before Drive capture',
+    );
+    await Future<void>.delayed(
+      HydratingEnv.kDeferredCaptureDebounce + const Duration(milliseconds: 200),
+    );
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, isNotEmpty);
+    expect(
+      snapshot.pending.single.path.absolute,
+      contains('/messages/voice/inbox/reply.json'),
+    );
   });
 
   test(

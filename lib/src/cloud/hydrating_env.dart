@@ -810,7 +810,12 @@ final class HydratingEnv extends ForwardingFs
     final isSessionJsonl =
         path.endsWith('.jsonl') && path.contains('/sessions/');
     final isVoiceArchive = path.contains('/generated/voice/');
-    if (isSessionJsonl || isVoiceArchive) {
+    // Inbox files and subagent registry writes are on the agent_message
+    // critical path. Awaiting Drive capture here delayed voice->main
+    // handoff (~15s) and main->voice replies (~14s).
+    final isMessaging =
+        path.contains('/messages/') || path.contains('/subagents/');
+    if (isSessionJsonl || isVoiceArchive || isMessaging) {
       _scheduleDeferredCapture(path);
       return null;
     }

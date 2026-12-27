@@ -144,6 +144,12 @@ class VoiceLiveService extends ChangeNotifier {
   bool _interruptionDetected = false;
   bool _monitorDucked = false;
   bool _vadCandidate = false;
+
+  /// VAD heard speech onset while the assistant was speaking, even if the
+  /// detector never reached the confirmed "speaking" candidate and live STT
+  /// had not produced a partial yet. Playback ending must not throw that
+  /// utterance away.
+  bool _monitorSpeechOnset = false;
   String _pendingBargeText = '';
   String? _pendingArchiveAudio;
   DateTime? _turnSubmittedAt;
@@ -850,6 +856,7 @@ class VoiceLiveService extends ChangeNotifier {
         _vadBytes.clear();
         _vadQueue.clear();
         _vadCandidate = false;
+        _monitorSpeechOnset = false;
         _setBargeInDucked(false);
       }
       _continuationMonitor = continuation;
@@ -1015,6 +1022,7 @@ class VoiceLiveService extends ChangeNotifier {
       final state = _vadDetector.addFrame(probability, volume);
       if (state == VoiceVadState.starting &&
           previous != VoiceVadState.starting) {
+        _monitorSpeechOnset = true;
         debugPrint(
           '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
           'rms=${volume.toStringAsFixed(3)}',
@@ -2537,10 +2545,17 @@ class VoiceLiveService extends ChangeNotifier {
         }
         if (state == VoiceTurnState.listening) {
           if (_recording && _bargeInMonitor) {
-            if (_transcript.trim().isNotEmpty) {
+            if (_transcript.trim().isNotEmpty ||
+                _vadCandidate ||
+                _monitorSpeechOnset) {
               // The agent finished while the user was (or just stopped)
               // speaking: finish/commit the take instead of throwing the
-              // user's words away.
+              // user's words away. VAD onset counts even when live STT
+              // has not emitted a partial yet (common while a long main
+              // command keeps the isolate busy).
+              if (_transcript.trim().isEmpty) {
+                _vadCandidate = true;
+              }
               unawaited(_finishRecording());
               notifyListeners();
               _notifyPeersTurnSettled();
