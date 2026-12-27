@@ -20,6 +20,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         AskQuestion,
         FollowMode,
         MemoryExecutionEnv,
+        PreparedMarkdownDocument,
         RequestSecretResult,
         TrajectorySnapshot,
         authExpiredProvider;

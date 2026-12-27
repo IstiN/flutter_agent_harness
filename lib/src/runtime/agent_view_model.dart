@@ -457,13 +457,37 @@ final class AgentViewDelta {
       byId[item.id] = item;
     }
     final ids = order ?? [for (final item in previous.items) item.id];
-    return AgentViewModel.fromMap({
-      ...header,
-      'items': [
+    return AgentViewModel(
+      revision: (header['revision'] as num?)?.toInt() ?? revision,
+      sessionId: header['sessionId'] as String? ?? previous.sessionId,
+      items: List.unmodifiable([
         for (final id in ids)
-          if (byId[id] != null) byId[id]!.toMap(),
-      ],
-    });
+          if (byId[id] != null) byId[id]!,
+      ]),
+      running: header['running'] == true,
+      streaming: header['streaming'] == true,
+      statusLabel: header['statusLabel'] as String? ?? previous.statusLabel,
+      activeTool: header['activeTool'] is Map
+          ? AgentActiveToolView.fromMap(
+              (header['activeTool']! as Map).cast<String, Object?>(),
+            )
+          : null,
+      pendingInteractions: List.unmodifiable([
+        for (final pending in (header['pendingInteractions'] as List?) ?? const [])
+          AgentPendingInteractionView.fromMap(
+            (pending as Map).cast<String, Object?>(),
+          ),
+      ]),
+      driveStatus: header['driveStatus'] is Map
+          ? AgentDriveStatusView.fromMap(
+              (header['driveStatus']! as Map).cast<String, Object?>(),
+            )
+          : null,
+      errorText: header['errorText'] as String?,
+      sessionIds: List.unmodifiable([
+        for (final id in (header['sessionIds'] as List?) ?? const []) '$id',
+      ]),
+    );
   }
 
   Map<String, Object?> toMap() => {
@@ -701,6 +725,7 @@ final class AgentViewProjector {
         }
       }
       for (final call in calls) {
+        if (call.id.isEmpty) continue;
         if (!_toolRows.containsKey(call.id)) {
           _upsertToolRow(
             call.id,

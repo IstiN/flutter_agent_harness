@@ -760,6 +760,15 @@ final class HydratingEnv extends ForwardingFs
   Future<FileError?> _captureAfterWrite(String path) async {
     if (!_driveWired) return null;
     if (_drivePath(path) == null) return null;
+    // Session JSONL logs are append-heavy and live on the critical path of
+    // voice/agent turns: always coalesce them through deferred capture so a
+    // long Drive flush never blocks session IO into a 30s timeout.
+    final isSessionJsonl =
+        path.endsWith('.jsonl') && path.contains('/sessions/');
+    if (isSessionJsonl) {
+      _scheduleDeferredCapture(path);
+      return null;
+    }
     final info = await delegate.fileInfo(mapPath(path));
     final size = info.valueOrNull?.size ?? 0;
     if (size >= kDeferredCaptureThresholdBytes) {

@@ -465,6 +465,7 @@ final class AgentWorkerRuntime {
       String name;
       String description;
       Map<String, dynamic> parameters;
+      var tier = ApprovalTier.exec;
       if (entry is String && entry.isNotEmpty) {
         name = entry;
         description = '$name $defaultDescriptionSuffix';
@@ -478,6 +479,13 @@ final class AgentWorkerRuntime {
         parameters = m['parameters'] is Map
             ? (m['parameters']! as Map).cast<String, dynamic>()
             : const {'type': 'object'};
+        final tierName = m['tier'];
+        if (tierName is String) {
+          tier = ApprovalTier.values.firstWhere(
+            (t) => t.name == tierName,
+            orElse: () => ApprovalTier.exec,
+          );
+        }
       } else {
         continue;
       }
@@ -486,7 +494,7 @@ final class AgentWorkerRuntime {
           name: name,
           description: description,
           parameters: parameters,
-          tier: ApprovalTier.exec,
+          tier: tier,
           execute: (args, cancelToken, onUpdate) async {
             final result = await _host(
               RuntimeHostService.pluginTool,
@@ -535,6 +543,13 @@ final class AgentWorkerRuntime {
             'reason': request.reason,
           },
         );
+        final updatedMode = decision['approvalMode'];
+        if (updatedMode is String && updatedMode.isNotEmpty) {
+          _approvalMode = _approvalModeFromName(updatedMode);
+          for (final session in _sessions.values) {
+            session.approval.mode = _approvalMode;
+          }
+        }
         final decisionName = decision['decision'];
         if (decisionName == 'approveAlways') {
           return ApprovalDecision.approveAlways;

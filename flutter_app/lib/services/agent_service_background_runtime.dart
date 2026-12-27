@@ -168,6 +168,17 @@ extension AgentServiceBackgroundRuntime on AgentService {
         );
       case RuntimeHostService.interaction:
         if (call.method == hostApprovalMethod) {
+          if (approval.mode == ApprovalMode.yolo) {
+            unawaited(syncBackgroundRuntimeConfig());
+            return RuntimeHostResult.ok(
+              id: call.id,
+              result: {
+                'approved': true,
+                'decision': ApprovalDecision.approveAlways.name,
+                'approvalMode': approval.mode.name,
+              },
+            );
+          }
           final prompt = approval.prompt;
           if (prompt == null) {
             return RuntimeHostResult.ok(
@@ -180,6 +191,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
             (t) => t.name == tierName,
             orElse: () => ApprovalTier.exec,
           );
+          final beforeMode = approval.mode;
           final decision = await prompt(
             ApprovalRequest(
               toolName: '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}',
@@ -190,11 +202,15 @@ extension AgentServiceBackgroundRuntime on AgentService {
               reason: '${call.args['reason'] ?? call.args['body'] ?? ''}',
             ),
           );
+          if (approval.mode != beforeMode) {
+            unawaited(syncBackgroundRuntimeConfig());
+          }
           return RuntimeHostResult.ok(
             id: call.id,
             result: {
               'approved': decision != ApprovalDecision.deny,
               'decision': decision.name,
+              'approvalMode': approval.mode.name,
             },
           );
         }
@@ -207,11 +223,18 @@ extension AgentServiceBackgroundRuntime on AgentService {
         final args = call.args['args'] is Map
             ? (call.args['args']! as Map).cast<String, dynamic>()
             : <String, dynamic>{};
+        final beforeToolsCount = agent.state.tools.length;
         final result = await agent.toolExecutor(
           ToolCall(id: 'host-${call.id}', name: name, arguments: args),
           null,
           null,
         );
+        // Lazy tool loaders (like `others`) mutate host `agent.state.tools`;
+        // re-sync immediately so newly loaded tools (e.g. agent_message) are
+        // visible in the worker's LLM schema on the very next turn.
+        if (name == 'others' || agent.state.tools.length != beforeToolsCount) {
+          await syncBackgroundRuntimeConfig();
+        }
         final text = result.content
             .whereType<TextContent>()
             .map((b) => b.text)
@@ -253,6 +276,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
           'name': tool.name,
           'description': tool.description,
           'parameters': tool.parameters,
+          'tier': tool is AgentTool ? tool.tier.name : ApprovalTier.exec.name,
         },
   ];
 

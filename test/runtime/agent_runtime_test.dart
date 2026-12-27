@@ -404,4 +404,59 @@ void main() {
     expect(emitted, hasLength(2));
     coalescer.close();
   });
+
+  test('pluginTools respect read tier and YOLO approvalMode propagation stops repeat prompts', () async {
+    var approvalPrompts = 0;
+    final runtime = AgentWorkerRuntime(
+      emit: (_) {},
+      callHost: (call) async {
+        if (call.service == RuntimeHostService.interaction &&
+            call.method == hostApprovalMethod) {
+          approvalPrompts++;
+          return RuntimeHostResult.ok(
+            id: call.id,
+            result: {
+              'approved': true,
+              'decision': 'approveOnce',
+              'approvalMode': 'yolo',
+            },
+          );
+        }
+        if (call.service == RuntimeHostService.pluginTool) {
+          return RuntimeHostResult.ok(
+            id: call.id,
+            result: {'text': 'ran ${call.args['tool']}'},
+          );
+        }
+        return RuntimeHostResult.ok(id: call.id, result: const {});
+      },
+      config: {
+        'approvalMode': 'write',
+        'pluginTools': [
+          {'name': 'others', 'tier': 'read'},
+          {'name': 'danger_exec', 'tier': 'exec'},
+        ],
+        'turns': [
+          {'tool': {'id': 't1', 'name': 'others', 'args': {'tool_name': 'agent_message'}}},
+          {'tool': {'id': 't2', 'name': 'danger_exec', 'args': {}}},
+          {'tool': {'id': 't3', 'name': 'danger_exec', 'args': {}}},
+          {'text': 'all done'},
+        ],
+      },
+    );
+
+    final res = await runtime.handle(
+      const RuntimeRequest(
+        id: 1,
+        method: agentPromptMethod,
+        params: {'text': 'run tools'},
+      ),
+    );
+    expect(res.isOk, isTrue);
+    // 'others' (read-tier) never prompts in write mode; first 'danger_exec'
+    // prompts once and propagates approvalMode='yolo', so the second
+    // 'danger_exec' runs without prompting again.
+    expect(approvalPrompts, 1);
+    runtime.close();
+  });
 }

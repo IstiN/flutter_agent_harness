@@ -77,6 +77,13 @@ Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
       ..sort((a, b) => a.name.compareTo(b.name));
     for (final entry in entries) {
       final child = dir == '/' ? '/${entry.name}' : '$dir/${entry.name}';
+      if (child == '/.fah' ||
+          child == '/.fah-drive' ||
+          child == '/sessions' ||
+          child == '/drive/sessions' ||
+          child == '/generated/voice') {
+        continue;
+      }
       visited++;
       if (visited % 32 == 0) {
         await Future<void>.delayed(Duration.zero);

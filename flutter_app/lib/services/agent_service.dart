@@ -1446,6 +1446,7 @@ class AgentService extends ChangeNotifier
     if (approval.mode == mode) return;
     approval.mode = mode;
     notifyListeners();
+    unawaited(syncBackgroundRuntimeConfig());
     final store = approvalModeStore;
     if (store != null) unawaited(store.save(mode));
   }

@@ -12,18 +12,23 @@ extension _FaChatScreenMessageList on _FaChatScreenState {
   }) {
     return _keyed(
       message.id,
-      ChatMessageTile(
-        message: FaChatMessage(
-          role: isSentByMe ? 'user' : 'assistant',
-          content: message.text,
-        ),
+      RepaintBoundary(
+        child: ChatMessageTile(
+          message: FaChatMessage(
+            role: isSentByMe ? 'user' : 'assistant',
+            content: message.text,
+            preparedMarkdown:
+                message.metadata?['preparedMarkdown']
+                    as PreparedMarkdownDocument?,
+          ),
         images: _images,
         avatarBuilder: widget.avatarBuilder,
         onPermissionAction: widget.onPermissionAction,
         onAuthRecovery: widget.onAuthRecovery,
         audioControllerFactory: widget.audioControllerFactory,
         videoControllerFactory: widget.videoControllerFactory,
-        imageCacheWidth: widget.imagePreviewCacheWidth,
+          imageCacheWidth: widget.imagePreviewCacheWidth,
+        ),
       ),
     );
   }
@@ -38,7 +43,8 @@ extension _FaChatScreenMessageList on _FaChatScreenState {
     final metadata = message.metadata ?? const {};
     final row = _keyed(
       message.id,
-      ChatMessageTile(
+      RepaintBoundary(
+        child: ChatMessageTile(
         message: FaChatMessage(
           role: (metadata['role'] as String?) ?? 'system',
           content: (metadata['content'] as String?) ?? '',
@@ -69,9 +75,10 @@ extension _FaChatScreenMessageList on _FaChatScreenState {
         // transcript's NEWEST thinking message, matched by its index —
         // finished thinking notes (every earlier turn) keep a frozen
         // face. The global isStreaming flag animated all of them.
-        thinkingLive:
-            (metadata['transcriptIndex'] as int?) ==
-            liveThinkingMessageIndex(widget.service),
+          thinkingLive:
+              (metadata['transcriptIndex'] as int?) ==
+              liveThinkingMessageIndex(widget.service),
+        ),
       ),
     );
     // Issue #379 AC3: a touch anywhere on a live widget row is an

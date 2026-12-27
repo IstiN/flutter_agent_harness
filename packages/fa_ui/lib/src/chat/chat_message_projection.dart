@@ -106,6 +106,9 @@ Message _projectDisplayMessage(
         authorId: 'user',
         text: chat.content,
         createdAt: now,
+        metadata: chat.preparedMarkdown != null
+            ? <String, dynamic>{'preparedMarkdown': chat.preparedMarkdown}
+            : null,
       );
     case 'assistant':
       // gh-2472: the rendered assistant text strips the model-facing
@@ -119,6 +122,9 @@ Message _projectDisplayMessage(
         authorId: 'assistant',
         text: stripRecordTags(chat.content),
         createdAt: now,
+        metadata: chat.preparedMarkdown != null
+            ? <String, dynamic>{'preparedMarkdown': chat.preparedMarkdown}
+            : null,
       );
     case 'system':
     case 'systemNotice':

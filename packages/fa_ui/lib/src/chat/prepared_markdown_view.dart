@@ -24,6 +24,9 @@ class PreparedMarkdownView extends StatefulWidget {
 
 class _PreparedMarkdownViewState extends State<PreparedMarkdownView> {
   final _recognizers = <TapGestureRecognizer>[];
+  PreparedMarkdownDocument? _cachedDoc;
+  MarkdownStyleSheet? _cachedStyle;
+  Widget? _cachedTree;
 
   void _disposeRecognizers() {
     for (final r in _recognizers) {
@@ -40,11 +43,21 @@ class _PreparedMarkdownViewState extends State<PreparedMarkdownView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_cachedTree != null &&
+        identical(_cachedDoc, widget.document) &&
+        _cachedStyle == widget.styleSheet) {
+      return _cachedTree!;
+    }
     _disposeRecognizers();
     final blocks = widget.document.blocks;
-    if (blocks.isEmpty) return const SizedBox.shrink();
+    if (blocks.isEmpty) {
+      _cachedDoc = widget.document;
+      _cachedStyle = widget.styleSheet;
+      _cachedTree = const SizedBox.shrink();
+      return _cachedTree!;
+    }
     final gap = widget.styleSheet.blockSpacing ?? 8.0;
-    return Column(
+    final tree = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -54,6 +67,10 @@ class _PreparedMarkdownViewState extends State<PreparedMarkdownView> {
         ],
       ],
     );
+    _cachedDoc = widget.document;
+    _cachedStyle = widget.styleSheet;
+    _cachedTree = tree;
+    return tree;
   }
 
   Widget _buildBlock(BuildContext context, PreparedMarkdownBlock block) {
