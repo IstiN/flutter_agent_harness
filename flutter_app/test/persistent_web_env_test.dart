@@ -900,7 +900,7 @@ void main() {
     });
 
     test(
-      'a later full-tree persist reuses base64 for unchanged files',
+      'an unchanged full-tree persist skips re-encoding and envelope rewrite',
       () async {
         final store = InMemoryFsSnapshotStore();
         final env = await _restoreEnv(store);
@@ -911,17 +911,21 @@ void main() {
         (await env.writeFile('/drive/note.txt', 'one')).getOrThrow();
         await env.flush();
         final encodedAfterFirst = env.debugEncodedFiles;
+        final savesAfterFirst = store.saveCount;
         expect(encodedAfterFirst, greaterThan(0));
+
+        await env.exec('true');
+        await env.flush();
+        expect(env.debugSkippedEnvelopeWrites, greaterThan(0));
+        expect(
+          env.debugEncodedFiles,
+          encodedAfterFirst,
+          reason: 'unchanged files must not be base64-encoded again',
+        );
+        expect(store.saveCount, savesAfterFirst);
 
         (await env.writeFile('/drive/note.txt', 'two')).getOrThrow();
         await env.flush();
-        expect(env.debugReusedEncodings, greaterThan(0));
-        expect(
-          env.debugEncodedFiles - encodedAfterFirst,
-          lessThan(encodedAfterFirst),
-          reason: 'unchanged media must not be base64-encoded again',
-        );
-
         final restored = await _restoreEnv(store);
         expect(
           (await restored.readBinaryFile('/drive/media.bin')).getOrThrow(),

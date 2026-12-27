@@ -147,11 +147,19 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   Timer? _timer;
   int _fullPersists = 0;
 
-  /// Last base64 payload per path, keyed by content hash. A full-tree
-  /// persist during scrolling otherwise re-encodes every unchanged file,
-  /// including multi-megabyte media, and the CPU worker plus the encoded
-  /// copies pushed the tab toward gigabytes.
-  final Map<String, ({String sha, String encoded})> _encodedCache = {};
+  /// Last content hash per path. Encoded base64 is NOT retained: the
+  /// previous cache held a second copy of the whole sandbox (about 113 MB
+  /// in the scroll heap, including a 23 MB session payload).
+  final Map<String, String> _contentSha = {};
+
+  /// Fingerprint of the last envelope written (dirs + non-session files).
+  String? _envelopeFingerprint;
+
+  /// Envelope JSON writes skipped because non-session content was unchanged.
+  int debugSkippedEnvelopeWrites = 0;
+
+  /// Session-record writes skipped because that file was unchanged.
+  int debugSkippedSessionWrites = 0;
 
   /// Files actually base64-encoded by full-tree saves (test observability).
   int debugEncodedFiles = 0;
@@ -421,22 +429,38 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     for (final (_, bytes) in treeFiles) {
       snapshotBytes += bytes.length;
     }
-    final encodedFiles = List<String?>.filled(treeFiles.length, null);
-    final pendingIndexes = <int>[];
-    final pendingBytes = <Uint8List>[];
     final shas = List<String>.filled(treeFiles.length, '');
+    final envelopeParts = <String>[for (final dir in dirs) 'd:$dir'];
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, bytes) = treeFiles[i];
       final sha = cryptoSha256(bytes);
       shas[i] = sha;
-      final cached = _encodedCache[path];
-      if (cached != null && cached.sha == sha) {
-        encodedFiles[i] = cached.encoded;
+      if (!_isSessionPath(path)) envelopeParts.add('f:$path:$sha');
+    }
+    envelopeParts.sort();
+    final envelopeFingerprint = envelopeParts.join('\n');
+    final envelopeUnchanged =
+        _envelopeFingerprint != null &&
+        _envelopeFingerprint == envelopeFingerprint &&
+        !_envelopeIsV1;
+
+    final encodedFiles = List<String?>.filled(treeFiles.length, null);
+    final pendingIndexes = <int>[];
+    final pendingBytes = <Uint8List>[];
+    for (var i = 0; i < treeFiles.length; i++) {
+      final (path, bytes) = treeFiles[i];
+      final sessionKey = '$sessionKeyPrefix$path';
+      final unchangedSession =
+          _isSessionPath(path) &&
+          _contentSha[path] == shas[i] &&
+          _knownSessionKeys.contains(sessionKey);
+      final unchangedEnvelopeFile = !_isSessionPath(path) && envelopeUnchanged;
+      if (unchangedSession || unchangedEnvelopeFile) {
         debugReusedEncodings++;
-      } else {
-        pendingIndexes.add(i);
-        pendingBytes.add(bytes);
+        continue;
       }
+      pendingIndexes.add(i);
+      pendingBytes.add(bytes);
     }
     if (pendingBytes.isNotEmpty) {
       final fresh = await _cpuCodec.encodeBase64Batch(pendingBytes);
@@ -455,24 +479,32 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         'encodeMs=${encodeWatch.elapsedMilliseconds}',
       );
     }
+    final unchangedSessionKeys = <String>{};
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, _) = treeFiles[i];
-      final encoded = encodedFiles[i]!;
-      _encodedCache[treeFiles[i].$1] = (sha: shas[i], encoded: encoded);
+      final encoded = encodedFiles[i];
       if (_isSessionPath(path)) {
-        sessionRecords['$sessionKeyPrefix$path'] = encoded;
-      } else {
+        final key = '$sessionKeyPrefix$path';
+        if (encoded == null) {
+          unchangedSessionKeys.add(key);
+          debugSkippedSessionWrites++;
+        } else {
+          sessionRecords[key] = encoded;
+        }
+      } else if (encoded != null) {
         envelopeFiles.add({'path': path, 'data': encoded});
       }
+      _contentSha[path] = shas[i];
     }
     final livePaths = {for (final (path, _) in treeFiles) path};
-    _encodedCache.removeWhere((path, _) => !livePaths.contains(path));
+    _contentSha.removeWhere((path, _) => !livePaths.contains(path));
     var failed = false;
     // Evict ONLY records whose session file is gone from the tree (user
     // delete / session reset); live session data is never dropped (issue
     // #237 vector 1). Runs before the writes so nothing later in the
     // pass can skip it.
-    final stale = _knownSessionKeys.difference(sessionRecords.keys.toSet());
+    final liveSessionKeys = {...sessionRecords.keys, ...unchangedSessionKeys};
+    final stale = _knownSessionKeys.difference(liveSessionKeys);
     if (stale.isNotEmpty) {
       try {
         await store.remove(stale);
@@ -500,18 +532,23 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         'envelope as the only durable copy of the sessions',
       );
     }
-    await store.save({
-      storageKey: await _cpuCodec.encodeJson({
-        'version': snapshotVersion,
-        'dirs': dirs,
-        'files': envelopeFiles,
-      }),
-    });
+    if (envelopeUnchanged) {
+      debugSkippedEnvelopeWrites++;
+    } else {
+      await store.save({
+        storageKey: await _cpuCodec.encodeJson({
+          'version': snapshotVersion,
+          'dirs': dirs,
+          'files': envelopeFiles,
+        }),
+      });
+      _envelopeFingerprint = envelopeFingerprint;
+    }
     if (failed) {
       throw StateError('a session record could not be saved (quota?)');
     }
     _envelopeIsV1 = false;
-    _knownSessionKeys = sessionRecords.keys.toSet();
+    _knownSessionKeys = liveSessionKeys;
   }
 
   /// True when mutations since the last completed save are still
