@@ -612,6 +612,7 @@ final class DriveSyncWiring extends ChangeNotifier
   static const _adoptSkipTop = {
     'drive',
     '.fah',
+    '.fah-drive',
     'tmp',
     'cache',
     'caches',
@@ -669,7 +670,8 @@ final class DriveSyncWiring extends ChangeNotifier
     DriveWorkspaceSnapshot snapshot,
   ) async {
     final stats = _AdoptStats();
-    final pending = <String>['/'];
+    final container = syncEnv.containerRoot;
+    final pending = <String>[container ?? '/'];
     while (pending.isNotEmpty && stats.visited < 4000) {
       final level = List.of(pending);
       pending.clear();
@@ -678,7 +680,10 @@ final class DriveSyncWiring extends ChangeNotifier
         final listed = await syncEnv.listDir(dir);
         if (!listed.isOk) continue;
         for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
-          if (dir == '/' && _adoptSkipTop.contains(entry.name)) continue;
+          if ((dir == '/' || dir == container) &&
+              _adoptSkipTop.contains(entry.name)) {
+            continue;
+          }
           if (entry.kind == FileKind.directory) {
             if (pending.length > 200) {
               stats.record(_AdoptEntryOutcome.skipped, entry.path);

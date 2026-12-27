@@ -274,7 +274,7 @@ final class HydratingEnv extends ForwardingFs
   static bool _isServicePath(String relative) {
     if (relative.isEmpty) return false;
     final segments = relative.split('/');
-    if (segments.first == '.fah') return true;
+    if (segments.first == '.fah' || segments.first == '.fah-drive') return true;
     final name = segments.last;
     if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
       return true;

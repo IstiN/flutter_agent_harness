@@ -272,8 +272,12 @@ Future<void> nativeDriveWorkerMain(List<Object?> message) async {
     final decoded = RuntimeMessage.fromMap(map);
     switch (decoded) {
       case RuntimeRequest():
-        final response = await runtime.handle(decoded);
-        host.send(response.toMap());
+        // Do not await: hydrate must start while flush/pull is still in
+        // flight. The engine keeps its own store mutex and sync lane.
+        unawaited(() async {
+          final response = await runtime.handle(decoded);
+          host.send(response.toMap());
+        }());
       default:
         break;
     }
