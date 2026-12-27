@@ -2399,7 +2399,18 @@ class AgentService extends ChangeNotifier
     if (trimmed.isEmpty) return;
     final background = backgroundAgentRuntime;
     if (background != null) {
-      await sendThroughBackgroundRuntime(background, trimmed);
+      // Match _sendFreshPrompt's non-blocking contract: callers like
+      // send_to_main_agent (VoiceChatSubagent) await sendText() expecting
+      // immediate dispatch, never blocking voice for the full main turn.
+      if (isStreaming) {
+        unawaited(
+          sendThroughBackgroundRuntime(background, trimmed, steer: true),
+        );
+      } else {
+        isStreaming = true;
+        notifyListeners();
+        unawaited(sendThroughBackgroundRuntime(background, trimmed));
+      }
       return;
     }
     final ownership = _ownershipAllowsSend();

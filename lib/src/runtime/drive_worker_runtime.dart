@@ -388,6 +388,54 @@ final class FileEnvHostHandler {
             },
           ),
         );
+      case 'listDir':
+        final r = await env.listDir(path);
+        return RuntimeHostResult.ok(
+          id: call.id,
+          result: wrap(
+            r,
+            (items) => [
+              for (final info in items)
+                {
+                  'name': info.name,
+                  'path': info.path,
+                  'kind': info.kind.name,
+                  'size': info.size,
+                  'mtimeMs': info.mtimeMs,
+                },
+            ],
+          ),
+        );
+      case 'appendFile':
+        final r = await env.appendFile(path, a['content'] as String? ?? '');
+        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (_) => null));
+      case 'exec':
+        final cmd = a['command'] as String? ?? '';
+        final timeoutMs = (a['timeoutMs'] as num?)?.toInt();
+        final r = await env.exec(
+          cmd,
+          options: timeoutMs != null
+              ? ShellExecOptions(timeout: Duration(milliseconds: timeoutMs))
+              : null,
+        );
+        return switch (r) {
+          Ok(:final value) => RuntimeHostResult.ok(
+            id: call.id,
+            result: {
+              'ok': {
+                'exitCode': value.exitCode,
+                'stdout': value.stdout,
+                'stderr': value.stderr,
+              },
+            },
+          ),
+          Err(:final error) => RuntimeHostResult.ok(
+            id: call.id,
+            result: {
+              'error': {'code': error.code.name, 'message': error.message},
+            },
+          ),
+        };
     }
     return RuntimeHostResult.failure(
       id: call.id,
@@ -672,15 +720,7 @@ final class RpcExecutionEnv implements ExecutionEnv {
   Future<Result<void, FileError>> appendFile(
     String path,
     String content,
-  ) async {
-    final existing = await readBinaryFile(path);
-    final before = existing.valueOrNull ?? Uint8List(0);
-    final add = utf8.encode(content);
-    final merged = Uint8List(before.length + add.length)
-      ..setAll(0, before)
-      ..setAll(before.length, add);
-    return writeBinaryFile(path, merged);
-  }
+  ) => _call('appendFile', {'path': path, 'content': content}, (_) {});
 
   @override
   Future<Result<bool, FileError>> exists(String path) =>
@@ -720,19 +760,72 @@ final class RpcExecutionEnv implements ExecutionEnv {
       });
 
   @override
-  Future<Result<List<FileInfo>, FileError>> listDir(String path) async =>
-      Err(FileError(FileErrorCode.notSupported, 'listDir is host-only'));
+  Future<Result<List<FileInfo>, FileError>> listDir(String path) =>
+      _call('listDir', {'path': path}, (ok) {
+        final raw = ok as List? ?? const [];
+        return [
+          for (final item in raw)
+            if (item is Map)
+              () {
+                final m = item.cast<String, Object?>();
+                return FileInfo(
+                  name: m['name']! as String,
+                  path: m['path']! as String,
+                  kind: FileKind.values.firstWhere(
+                    (kind) => kind.name == m['kind'],
+                    orElse: () => FileKind.file,
+                  ),
+                  size: (m['size']! as num).toInt(),
+                  mtimeMs: (m['mtimeMs']! as num).toInt(),
+                );
+              }(),
+        ];
+      });
 
   @override
   Future<Result<ShellExecResult, ExecutionError>> exec(
     String command, {
     ShellExecOptions? options,
-  }) async => Err(
-    const ExecutionError(
-      ExecutionErrorCode.shellUnavailable,
-      'the drive runtime does not execute shell commands',
-    ),
-  );
+  }) async {
+    final result = await _send(
+      RuntimeHostCall(
+        id: 0,
+        service: RuntimeHostService.fileEnv,
+        method: 'exec',
+        args: {
+          'command': command,
+          if (options?.timeout != null)
+            'timeoutMs': options!.timeout!.inMilliseconds,
+        },
+      ),
+    );
+    if (!result.isOk) {
+      return Err(
+        ExecutionError(ExecutionErrorCode.unknown, result.error!.message),
+      );
+    }
+    final error = result.result['error'];
+    if (error is Map) {
+      final e = error.cast<String, Object?>();
+      return Err(
+        ExecutionError(
+          ExecutionErrorCode.values.firstWhere(
+            (code) => code.name == e['code'],
+            orElse: () => ExecutionErrorCode.unknown,
+          ),
+          e['message'] as String? ?? '',
+        ),
+      );
+    }
+    final ok = (result.result['ok'] as Map?)?.cast<String, Object?>() ?? const {};
+    return Ok(
+      ShellExecResult(
+        exitCode: (ok['exitCode'] as num?)?.toInt() ?? 0,
+        stdout: ok['stdout'] as String? ?? '',
+        stderr: ok['stderr'] as String? ?? '',
+      ),
+    );
+  }
 }
 
 /// Runtime request dispatcher: owns the [DriveSyncEngine] and maps

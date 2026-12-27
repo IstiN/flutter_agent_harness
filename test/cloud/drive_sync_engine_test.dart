@@ -1277,6 +1277,43 @@ void main() {
       expect(remote.textAt(scope, session), 'base\nextra\n');
     },
   );
+
+  test(
+    '409 operation_id_conflict rotates pending operationId and self-heals on next flush',
+    () async {
+      final remote = FakeRemoteDriveProvider();
+      var ids = 0;
+      final store = MemoryDriveSyncStore();
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: store,
+        env: MemoryExecutionEnv(),
+        operationId: () => 'op-rot-${++ids}',
+      );
+      final file = DrivePath.parse('/drive/events.jsonl');
+      await engine.enqueueUpload(scope, identity, file, _bytes('first\n'));
+      final before = await store.load(scope.mountKey);
+      final originalId = before.pending.single.operationId;
+      expect(originalId, 'op-rot-1');
+
+      remote.forcedError = const DriveProviderException(
+        DriveErrorKind.preconditionFailed,
+        'operation_id_conflict: operation_id was already used for a different upload fingerprint',
+        statusCode: 409,
+      );
+      final afterConflict = await engine.flush(scope, identity);
+      expect(afterConflict.pending, hasLength(1));
+      expect(afterConflict.pending.single.operationId, isNot(originalId));
+      expect(afterConflict.files[file.absolute]!.status, DriveSyncStatus.syncing);
+      expect(afterConflict.files[file.absolute]!.retryAt, isNull);
+
+      remote.forcedError = null;
+      final healed = await engine.flush(scope, identity);
+      expect(healed.pending, isEmpty);
+      expect(healed.files[file.absolute]!.status, DriveSyncStatus.synced);
+      expect(remote.textAt(scope, file), 'first\n');
+    },
+  );
 }
 
 DriveSyncEngine _engine(

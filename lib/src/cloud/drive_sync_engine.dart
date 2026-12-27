@@ -907,9 +907,14 @@ final class DriveSyncEngine implements DriveEngineApi {
       parsedBase: parsedBase,
       appendProvider: appendProvider,
     );
+    var fallbackOpId = operation.operationId;
     if (appended != null) {
       if (appended.isOk) return appended;
       if (!_shouldFallbackFromAppendFailure(appended.error)) return appended;
+      // The /append attempt already used operation.operationId with a suffix
+      // fingerprint; mint a fresh operationId for the whole-file upload so
+      // the server never rejects it with 409 operation_id_conflict.
+      fallbackOpId = operationId();
     }
     return _uploadWholeOperation(
       scope: scope,
@@ -917,6 +922,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       operation: operation,
       bytes: operation.bytes,
       baseRevision: baseRevision,
+      operationIdOverride: fallbackOpId,
     );
   }
 
@@ -966,6 +972,8 @@ final class DriveSyncEngine implements DriveEngineApi {
         operation: operation,
         bytes: full,
         baseRevision: baseRevision,
+        // Fresh operationId when falling back from /append to full upload.
+        operationIdOverride: operationId(),
       );
     }
     return DriveResult.failure(
@@ -974,6 +982,13 @@ final class DriveSyncEngine implements DriveEngineApi {
         'append-only pending operation — local bytes no longer match',
       ),
     );
+  }
+
+  static bool _isOperationIdConflict(DriveProviderException? error) {
+    if (error == null) return false;
+    final msg = error.message.toLowerCase();
+    return msg.contains('operation_id_conflict') ||
+        msg.contains('operation_id was already used');
   }
 
   static bool _shouldFallbackFromAppendFailure(DriveProviderException? error) {
@@ -997,13 +1012,14 @@ final class DriveSyncEngine implements DriveEngineApi {
     required DriveOperationRecord operation,
     required Uint8List bytes,
     required String? baseRevision,
+    String? operationIdOverride,
   }) => provider.upload(
     DriveUploadRequest(
       scope: scope,
       path: operation.path,
       bytes: bytes,
       sha256: operation.sha256,
-      operationId: operation.operationId,
+      operationId: operationIdOverride ?? operation.operationId,
       baseRevision: baseRevision,
       authGeneration: identity.authGeneration,
     ),
@@ -1134,7 +1150,44 @@ final class DriveSyncEngine implements DriveEngineApi {
   ) async {
     final files = {...snapshot.files};
     var current = files[operation.path.absolute];
-    if (error.kind == DriveErrorKind.preconditionFailed) {
+    if (_isOperationIdConflict(error)) {
+      // The server already recorded this operation_id under a different
+      // fingerprint (e.g. a coalesced retry or an older fallback). Rotate
+      // the pending operation's idempotency key so the next flush succeeds
+      // instead of looping 409 forever.
+      final rotatedId = operationId();
+      final rotatedPending = [
+        for (final op in snapshot.pending)
+          if (op.operationId == operation.operationId)
+            DriveOperationRecord(
+              operationId: rotatedId,
+              path: op.path,
+              delete: op.delete,
+              bytes: op.bytes,
+              sha256: op.sha256,
+              fingerprint: op.fingerprint,
+              baseRevision: op.baseRevision,
+              localRevision: op.localRevision,
+              createdAt: op.createdAt,
+              authGeneration: op.authGeneration,
+              appendOffset: op.appendOffset,
+              payloadSha256: op.payloadSha256,
+            )
+          else
+            op,
+      ];
+      files[operation.path.absolute] =
+          (current ?? _emptyFile(operation.path)).copyWith(
+            status: DriveSyncStatus.syncing,
+            dirty: true,
+            providerDetails: null,
+            clearRetryAt: true,
+          );
+      return await _commitDerived(
+        snapshot,
+        snapshot.copyWith(files: files, pending: rotatedPending),
+      );
+    } else if (error.kind == DriveErrorKind.preconditionFailed) {
       final remote = await provider.get(scope, operation.path);
       if (remote.isOk) {
         current = (current ?? _emptyFile(operation.path)).copyWith(

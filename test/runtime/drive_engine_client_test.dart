@@ -157,6 +157,23 @@ void main() {
     expect(response.error!.code, 'unsupported');
     await booted.client.close();
   });
+  test('RpcExecutionEnv forwards listDir, appendFile, and exec via FileEnvHostHandler', () async {
+    final hostEnv = MemoryExecutionEnv(cwd: '/');
+    await hostEnv.writeFile('/dir/a.txt', 'hello');
+    final handler = FileEnvHostHandler(hostEnv);
+    final rpcEnv = RpcExecutionEnv((call) => handler.handle(call));
+
+    expect((await rpcEnv.appendFile('/dir/a.txt', ' world')).isOk, isTrue);
+    expect((await rpcEnv.readTextFile('/dir/a.txt')).valueOrNull, 'hello world');
+
+    final listed = await rpcEnv.listDir('/dir');
+    expect(listed.isOk, isTrue);
+    expect(listed.valueOrNull!.map((e) => e.name), contains('a.txt'));
+
+    final execRes = await rpcEnv.exec('echo hi');
+    // MemoryExecutionEnv without a shell returns shellUnavailable through RPC.
+    expect(execRes.isErr, isTrue);
+  });
 }
 
 late DriveWorkerRuntime runtime;

@@ -21,6 +21,7 @@ Future<DriveEngineClient?> startWebDriveRuntime({
       files: FileEnvHostHandler(files),
     ).handle;
     await transport.startWorker({
+      'unified': false,
       'mode': mode.name,
       'autoResolve': autoResolve,
     });

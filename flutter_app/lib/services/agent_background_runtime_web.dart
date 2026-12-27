@@ -14,7 +14,7 @@ Future<AgentRuntimeClient?> startBackgroundAgentRuntime({
       driveWorkerScriptUrl('fah_drive_worker.js'),
     );
     if (hostHandler != null) transport.hostHandler = hostHandler;
-    await transport.startWorker({'unified': true, ...config});
+    await transport.startWorker({'unified': false, ...config});
     final client = AgentRuntimeClient(transport: transport);
     final ping = await client.ping().timeout(const Duration(seconds: 10));
     if (ping['ok'] != true) {

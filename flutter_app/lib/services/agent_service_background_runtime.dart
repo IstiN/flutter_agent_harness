@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fa_ui/fa_ui.dart' show FaChatMessage;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_background_runtime.dart';
@@ -23,15 +24,24 @@ extension AgentServiceBackgroundRuntime on AgentService {
     if (kind == 'webllm' || kind == 'transformers_js') return false;
 
     final model = agent.state.model;
-    final sandboxRoot = env is MemoryExecutionEnv ? null : env.cwd;
+    final isWebMemory = kIsWeb || env is MemoryExecutionEnv;
+    final sandboxRoot = isWebMemory ? null : env.cwd;
+    final hostTools = _hostPluginToolsPayload();
     final client = await startBackgroundAgentRuntime(
       config: {
-        'unified': true,
+        // On Web the main tab already owns PersistentWebExecutionEnv +
+        // DriveSyncWiring's worker; never restore a duplicate sandbox copy
+        // or spawn a nested IdbFsSnapshotStore/fah_cpu_worker in the agent
+        // worker. Route sandbox file/exec calls via FileEnvHostHandler RPC.
+        'unified': false,
+        'useHostEnv': isWebMemory,
+        'initDrive': false,
         'coalesceMs': 32,
-        'persistSessions': true,
+        'persistSessions': !isWebMemory,
         'approvalMode': approval.mode.name,
         'systemPrompt': agent.state.systemPrompt,
         'includeEcho': false,
+        if (hostTools.isNotEmpty) 'pluginTools': hostTools,
         if (sandboxRoot != null && sandboxRoot.isNotEmpty)
           'sandboxRoot': sandboxRoot,
         'model': _runtimeModelMap(model),
@@ -56,11 +66,13 @@ extension AgentServiceBackgroundRuntime on AgentService {
     final kind = providerKindValue;
     if (kind == 'webllm' || kind == 'transformers_js') return;
     final model = agent.state.model;
+    final hostTools = _hostPluginToolsPayload();
     await client.configure({
       'providerKind': kind,
       'apiKey': activeApiKey,
       'systemPrompt': agent.state.systemPrompt,
       'approvalMode': approval.mode.name,
+      if (hostTools.isNotEmpty) 'pluginTools': hostTools,
       'model': _runtimeModelMap(model),
     });
   }
@@ -78,9 +90,10 @@ extension AgentServiceBackgroundRuntime on AgentService {
     AgentRuntimeClient client,
     String text, {
     String? sessionId,
+    bool steer = false,
   }) async {
     try {
-      if (isStreaming && sessionId == null) {
+      if (steer && sessionId == null) {
         await client.steer(text);
       } else {
         if (sessionId == null) isStreaming = true;
@@ -90,7 +103,10 @@ extension AgentServiceBackgroundRuntime on AgentService {
       this.error = 'Background agent failed: $error';
       notifyListeners();
     } finally {
-      if (sessionId == null && !client.view.running) isStreaming = false;
+      if (sessionId == null && !client.view.running) {
+        isStreaming = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -202,31 +218,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
             .join('\n');
         return RuntimeHostResult.ok(id: call.id, result: {'text': text});
       case RuntimeHostService.fileEnv:
-        if (call.method == 'exec') {
-          final cmd = '${call.args['command'] ?? ''}';
-          final res = await env.exec(cmd);
-          return switch (res) {
-            Ok(:final value) => RuntimeHostResult.ok(
-              id: call.id,
-              result: {
-                'exitCode': value.exitCode,
-                'stdout': value.stdout,
-                'stderr': value.stderr,
-              },
-            ),
-            Err(:final error) => RuntimeHostResult.failure(
-              id: call.id,
-              error: RuntimeError(code: 'exec', message: '$error'),
-            ),
-          };
-        }
-        return RuntimeHostResult.failure(
-          id: call.id,
-          error: const RuntimeError(
-            code: 'unsupported',
-            message: 'unsupported fileEnv method',
-          ),
-        );
+        return FileEnvHostHandler(env).handle(call);
       case RuntimeHostService.driveProvider:
         return RuntimeHostResult.failure(
           id: call.id,
@@ -237,6 +229,32 @@ extension AgentServiceBackgroundRuntime on AgentService {
         );
     }
   }
+
+  static const Set<String> _workerBuiltinToolNames = {
+    'read',
+    'write',
+    'edit',
+    'bash',
+    'grep',
+    'glob',
+    'find',
+    'ls',
+    'ask',
+    'web_search',
+    'web_fetch',
+    'shell_job',
+    'shell_jobs',
+  };
+
+  List<Map<String, Object?>> _hostPluginToolsPayload() => [
+    for (final tool in agent.state.tools)
+      if (!_workerBuiltinToolNames.contains(tool.name))
+        {
+          'name': tool.name,
+          'description': tool.description,
+          'parameters': tool.parameters,
+        },
+  ];
 
   static Map<String, Object?> _runtimeModelMap(Model model) => {
     'id': model.id,

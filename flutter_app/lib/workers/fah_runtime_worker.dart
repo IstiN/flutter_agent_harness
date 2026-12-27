@@ -195,7 +195,9 @@ Future<void> main() async {
     return completer.future;
   }
 
-  final unified = config['unified'] != false;
+  final unified = config['unified'] == true;
+  final useHostEnv = config['useHostEnv'] == true;
+  final initDrive = config['initDrive'] != false;
   ExecutionEnv? sandbox;
   MemoryShell? sandboxShell;
   if (unified) {
@@ -210,10 +212,13 @@ Future<void> main() async {
     } on Object {
       sandbox = memory;
     }
+  } else if (useHostEnv) {
+    sandbox = RpcExecutionEnv(callHost);
   }
 
   DriveWorkerRuntime? driveRuntime;
-  try {
+  if (initDrive) {
+    try {
     final provider = await RpcDriveSyncProvider.connect(callHost);
     final engine = DriveSyncEngine(
       provider: provider,
@@ -229,8 +234,9 @@ Future<void> main() async {
       engine: engine,
       emit: (event) => _post(event.toMap()),
     );
-  } on Object {
-    driveRuntime = null;
+    } on Object {
+      driveRuntime = null;
+    }
   }
 
   final effectiveConfig = <String, Object?>{
