@@ -77,7 +77,7 @@ if [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
     latest_commit="$(git ls-remote origin "refs/tags/$latest_existing^{}" 2>/dev/null | awk 'NR==1{print $1}' || true)"
     if [ "$latest_commit" = "$target_sha" ]; then
       if ! train_json="$(gh run list --repo "$repo" --branch "$latest_existing" \
-          --limit 10 --json status,conclusion,event 2>&1)"; then
+          --limit 10 --json status,conclusion,event,databaseId 2>&1)"; then
         echo "::error::gh-2830: refusing to mint $tag — the train-state probe for $latest_existing failed (fail closed): $train_json" >&2
         exit 1
       fi
@@ -87,9 +87,69 @@ if [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
         echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is IN FLIGHT on the same sha (${target_sha:0:12}); one tag train per sha (AC4/E5). The next tick re-arms after it concludes." >&2
         exit 1
       fi
+      # ── gh-2842: the refusal's own prescription, EXECUTED ────────────────
+      # A RED same-sha train used to be a terminal refusal: no automation
+      # ever ran the "recovery is a rerun of the failed run" the message
+      # names, so a quiet main deadlocked every publishing leg at this
+      # refusal (gh-2842 + gh-2843 the same day; the v1.0.914 incident —
+      # a gh-2718 macos-app-gate red is terminal-by-design for its own
+      # train, and its rerun converges GREEN without the wedged producer:
+      # macos-app probes the PUBLISHED release → published-immutable →
+      # the gate passes). Arm the same recovery the pubdev leg automates
+      # (verify_pubdev_release.sh): `gh run rerun --failed` on the newest
+      # RED push run — a rerun keeps the original push event, so E5's
+      # one-train-per-sha is intact and NOTHING is cancelled (gh-1903) —
+      # watch it bounded, then re-judge: green ⇒ the refusal condition
+      # dissolved, the mint proceeds; in-flight ⇒ the IN FLIGHT refusal
+      # below (the next tick re-arms); still red ⇒ the RED refusal with
+      # the recovery outcome recorded. A rejected rerun (permissions, an
+      # already-rerunning run, a stub) falls through to the unchanged
+      # refusals — fail-closed is never weakened.
+      recovery_outcome="not attempted"
       if [ "${mint_red:-0}" -gt 0 ]; then
-        echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is RED on the same sha (${target_sha:0:12}); recovery is a rerun of the failed run, never a second tag (AC4/E5)." >&2
+        failed_run_id="$(printf '%s' "$train_json" | jq -r 'map(select(.event == "push" and (.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "canceled" or .conclusion == "timed_out"))) | sort_by(-.databaseId) | (.[0].databaseId // empty)' 2>/dev/null || true)"
+        if [ -n "$failed_run_id" ]; then
+          echo "::notice::gh-2842: the $latest_existing train is RED on the same sha (${target_sha:0:12}) — arming the recovery this refusal prescribes: gh run rerun $failed_run_id --failed (recovery rides the existing train, never a second tag; nothing is cancelled, gh-1903)" >&2
+          if gh run rerun "$failed_run_id" --repo "$repo" --failed >/dev/null 2>&1; then
+            rec_tries="${RELEASE_TRAIN_RECOVERY_TRIES:-12}"
+            rec_sleep="${RELEASE_TRAIN_RECOVERY_SLEEP:-20}"
+            recovery_outcome="rerun armed; still inconclusive within the bounded watch"
+            for _ in $(seq 1 "$rec_tries"); do
+              sleep "$rec_sleep"
+              rec_json="$(gh run view "$failed_run_id" --repo "$repo" --json status,conclusion 2>/dev/null)" || break
+              rec_status="$(printf '%s' "$rec_json" | jq -r '.status // empty' 2>/dev/null || true)"
+              rec_concl="$(printf '%s' "$rec_json" | jq -r '.conclusion // empty' 2>/dev/null || true)"
+              if [ "$rec_status" = "completed" ]; then
+                recovery_outcome="rerun concluded ${rec_concl:-unknown}"
+                break
+              fi
+            done
+            # Re-probe the train state and recompute both verdicts — the
+            # recovery may have flipped it (or armed a rerun that is now
+            # in flight).
+            if ! train_json="$(gh run list --repo "$repo" --branch "$latest_existing" \
+                --limit 10 --json status,conclusion,event,databaseId 2>&1)"; then
+              echo "::error::gh-2830: refusing to mint $tag — the train-state probe for $latest_existing failed (fail closed): $train_json" >&2
+              exit 1
+            fi
+            mint_in_flight="$(printf '%s' "$train_json" | jq -r '[.[] | select(.status == "queued" or .status == "in_progress")] | length' 2>/dev/null || echo 0)"
+            mint_red="$(printf '%s' "$train_json" | jq -r '[.[] | select(.event == "push") | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "canceled" or .conclusion == "timed_out")] | length' 2>/dev/null || echo 0)"
+          else
+            recovery_outcome="rerun rejected (permissions or an attempt is already running)"
+            echo "::warning::gh-2842: the recovery rerun of $failed_run_id was rejected — continuing to the unchanged refusal" >&2
+          fi
+        fi
+      fi
+      if [ "${mint_in_flight:-0}" -gt 0 ]; then
+        echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is IN FLIGHT on the same sha (${target_sha:0:12}) (gh-2842 recovery: $recovery_outcome); one tag train per sha (AC4/E5). The next tick re-arms after it concludes." >&2
         exit 1
+      fi
+      if [ "${mint_red:-0}" -gt 0 ]; then
+        echo "::error::gh-2830: refusing to mint $tag — the $latest_existing train is RED on the same sha (${target_sha:0:12}) (gh-2842 recovery: $recovery_outcome); recovery is a rerun of the failed run, never a second tag (AC4/E5)." >&2
+        exit 1
+      fi
+      if [ "$recovery_outcome" != "not attempted" ] && [ "$recovery_outcome" != "rerun rejected (permissions or an attempt is already running)" ]; then
+        echo "::notice::gh-2842: the $latest_existing train recovered on the same sha (${target_sha:0:12}) — gh-2842 recovery: $recovery_outcome; the mint of $tag proceeds" >&2
       fi
     fi
   fi

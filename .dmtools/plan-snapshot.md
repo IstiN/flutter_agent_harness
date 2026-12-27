@@ -15,12 +15,12 @@
    miss") → train green (release_macos_app_assets.sh:357/523).
 
 ## Tasks
-- [ ] T1 protocol: scope_estimate.json + this plan + `.dmtools/plan-snapshot.md`
+- [x] T1 protocol: scope_estimate.json + this plan + `.dmtools/plan-snapshot.md`
       committed (`gh-2842: plan`).
       verify: git log shows the plan commit; files exist.
-- [ ] T2 `outputs/gh-2842/rca.md` (format per output_rules.md).
+- [x] T2 `outputs/gh-2842/rca.md` (format per output_rules.md).
       verify: file exists with Root cause / Impact / Fix approach.
-- [ ] T3 RED: new behavioral guard test `test/ci_2842_mint_train_recovery_test.dart`
+- [x] T3 RED: new behavioral guard test `test/ci_2842_mint_train_recovery_test.dart`
       (bare-origin + gh-stub fixture, ci_2830_tag_train_gate_test.dart style) pinning:
       (a) RED train + rerun converges green → mint PROCEEDS (tag pushed, no refusal);
       (b) RED train + rerun still red → refusal (exit ≠ 0, no push) naming the attempted recovery;
@@ -28,13 +28,13 @@
       (d) IN-FLIGHT train → unchanged refusal, NO rerun attempt (gh-1903).
       verify: `dart test test/ci_2842_mint_train_recovery_test.dart` RED at the
       predicted site (mint proceeds never happens / no `gh run rerun` in gh.log).
-- [ ] T4 GREEN: implement the recovery in `scripts/release_tag_mint.sh` — add
+- [x] T4 GREEN: implement the recovery in `scripts/release_tag_mint.sh` — add
       `databaseId` to the train query; on the RED branch arm
       `gh run rerun <newest failed push run> --failed`, bounded watch
       (RELEASE_TRAIN_RECOVERY_TRIES × RELEASE_TRAIN_RECOVERY_SLEEP), re-probe,
       then the unchanged in-flight/red refusals; green → mint proceeds.
       verify: T3 suite GREEN; existing suites untouched.
-- [ ] T5 related suites: ci_2830_tag_train_gate_test, release_tag_mint_test,
+- [x] T5 related suites: ci_2830_tag_train_gate_test, release_tag_mint_test,
       release_attach_or_create_mint_test, release_lazy_draft_mint_test,
       ci_2830_train_gate_test, release_flow_race_test.
       verify: all pass.
