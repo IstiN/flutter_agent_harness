@@ -67,8 +67,10 @@ final class _PythonFsSnapshot {
 
 /// Copies the sandbox tree for pyodide, yielding so mic/UI events can run.
 Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
+  final sw = Stopwatch()..start();
   final dirs = <String>[];
   final files = <String, Uint8List>{};
+  var totalBytes = 0;
   var visited = 0;
   Future<void> walk(String dir) async {
     final listing = await fs.listDir(dir);
@@ -94,12 +96,20 @@ Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
       } else {
         final read = await fs.readBinaryFile(child);
         final bytes = read.valueOrNull;
-        if (bytes != null) files[child] = bytes;
+        if (bytes != null) {
+          files[child] = bytes;
+          totalBytes += bytes.length;
+        }
       }
     }
   }
 
   await walk('/');
+  // ignore: avoid_print
+  print(
+    '[perf] python snapshot dirs=${dirs.length} files=${files.length} '
+    'bytes=$totalBytes ms=${sw.elapsedMilliseconds}',
+  );
   return _PythonFsSnapshot(dirs, files);
 }
 

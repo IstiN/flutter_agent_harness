@@ -1156,6 +1156,10 @@ final class DriveSyncEngine implements DriveEngineApi {
       // the pending operation's idempotency key so the next flush succeeds
       // instead of looping 409 forever.
       final rotatedId = operationId();
+      print(
+        '[fah][drive] rotated operation_id on 409 conflict: '
+        '${operation.path.absolute} ${operation.operationId} -> $rotatedId',
+      );
       final rotatedPending = [
         for (final op in snapshot.pending)
           if (op.operationId == operation.operationId)

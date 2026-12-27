@@ -6,6 +6,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_background_runtime.dart';
 import 'agent_service.dart';
+import 'app_log.dart';
 
 /// Phase 3 unified background runtime client (no feature flag):
 /// the background Dart runtime (compiled Web Worker on Web, `Isolate.spawn`
@@ -23,6 +24,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
     final kind = providerKindValue;
     if (kind == 'webllm' || kind == 'transformers_js') return false;
 
+    final startSw = Stopwatch()..start();
     final model = agent.state.model;
     final isWebMemory = kIsWeb || env is MemoryExecutionEnv;
     final sandboxRoot = isWebMemory ? null : env.cwd;
@@ -48,12 +50,32 @@ extension AgentServiceBackgroundRuntime on AgentService {
       },
       hostHandler: _handleBackgroundHostCall,
     );
-    if (client == null) return false;
+    if (client == null) {
+      AppLog.i('perf', 'bg-runtime start failed ms=${startSw.elapsedMilliseconds}');
+      return false;
+    }
     backgroundAgentRuntime = client;
     await syncBackgroundRuntimeConfig();
+    AppLog.i(
+      'perf',
+      'bg-runtime started ms=${startSw.elapsedMilliseconds} '
+      'useHostEnv=$isWebMemory approval=${approval.mode.name} '
+      'pluginTools=${hostTools.length}',
+    );
+    var viewSeq = 0;
     client.views.listen((view) {
       preparedAgentView = view;
+      final sw = Stopwatch()..start();
       applyPreparedAgentView(view);
+      final applyMs = sw.elapsedMilliseconds;
+      viewSeq++;
+      if (applyMs >= 16 || viewSeq % 25 == 0) {
+        AppLog.i(
+          'perf',
+          'bg-view apply rev=${view.revision} items=${view.items.length} '
+          'running=${view.running} applyMs=$applyMs seq=$viewSeq',
+        );
+      }
     });
     return true;
   }
@@ -66,6 +88,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
     final kind = providerKindValue;
     if (kind == 'webllm' || kind == 'transformers_js') return;
     final model = agent.state.model;
+    final sw = Stopwatch()..start();
     final hostTools = _hostPluginToolsPayload();
     await client.configure({
       'providerKind': kind,
@@ -75,6 +98,12 @@ extension AgentServiceBackgroundRuntime on AgentService {
       if (hostTools.isNotEmpty) 'pluginTools': hostTools,
       'model': _runtimeModelMap(model),
     });
+    AppLog.i(
+      'agent-comm',
+      'bg-runtime configure ms=${sw.elapsedMilliseconds} '
+      'approval=${approval.mode.name} model=${model.id} '
+      'pluginTools=${hostTools.length}',
+    );
   }
 
   /// Disposes the background runtime when [AgentService] shuts down.
@@ -92,6 +121,12 @@ extension AgentServiceBackgroundRuntime on AgentService {
     String? sessionId,
     bool steer = false,
   }) async {
+    final sw = Stopwatch()..start();
+    final target = sessionId ?? 'main';
+    AppLog.i(
+      'agent-comm',
+      'bg-turn start session=$target steer=$steer chars=${text.length}',
+    );
     try {
       if (steer && sessionId == null) {
         await client.steer(text);
@@ -99,7 +134,16 @@ extension AgentServiceBackgroundRuntime on AgentService {
         if (sessionId == null) isStreaming = true;
         await client.prompt(text, sessionId: sessionId);
       }
+      AppLog.i(
+        'agent-comm',
+        'bg-turn done session=$target steer=$steer '
+        'ms=${sw.elapsedMilliseconds} items=${client.view.items.length}',
+      );
     } on Object catch (error) {
+      AppLog.i(
+        'agent-comm',
+        'bg-turn error session=$target ms=${sw.elapsedMilliseconds} err=$error',
+      );
       this.error = 'Background agent failed: $error';
       notifyListeners();
     } finally {
@@ -168,7 +212,13 @@ extension AgentServiceBackgroundRuntime on AgentService {
         );
       case RuntimeHostService.interaction:
         if (call.method == hostApprovalMethod) {
+          final toolName = '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}';
+          final tierName = call.args['tier'] as String? ?? 'exec';
           if (approval.mode == ApprovalMode.yolo) {
+            AppLog.i(
+              'agent-comm',
+              'approval auto-approved tool=$toolName tier=$tierName mode=yolo',
+            );
             unawaited(syncBackgroundRuntimeConfig());
             return RuntimeHostResult.ok(
               id: call.id,
@@ -181,20 +231,24 @@ extension AgentServiceBackgroundRuntime on AgentService {
           }
           final prompt = approval.prompt;
           if (prompt == null) {
+            AppLog.i(
+              'agent-comm',
+              'approval denied(no-prompt) tool=$toolName tier=$tierName mode=${approval.mode.name}',
+            );
             return RuntimeHostResult.ok(
               id: call.id,
               result: {'approved': false, 'decision': 'deny'},
             );
           }
-          final tierName = call.args['tier'] as String?;
           final tier = ApprovalTier.values.firstWhere(
             (t) => t.name == tierName,
             orElse: () => ApprovalTier.exec,
           );
           final beforeMode = approval.mode;
+          final sw = Stopwatch()..start();
           final decision = await prompt(
             ApprovalRequest(
-              toolName: '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}',
+              toolName: toolName,
               tier: tier,
               arguments: call.args['arguments'] is Map
                   ? (call.args['arguments']! as Map).cast<String, dynamic>()
@@ -205,6 +259,12 @@ extension AgentServiceBackgroundRuntime on AgentService {
           if (approval.mode != beforeMode) {
             unawaited(syncBackgroundRuntimeConfig());
           }
+          AppLog.i(
+            'agent-comm',
+            'approval prompted tool=$toolName tier=$tierName '
+            'mode=${beforeMode.name}->${approval.mode.name} '
+            'decision=${decision.name} ms=${sw.elapsedMilliseconds}',
+          );
           return RuntimeHostResult.ok(
             id: call.id,
             result: {
@@ -219,6 +279,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
           result: {'deferred': true},
         );
       case RuntimeHostService.pluginTool:
+        final sw = Stopwatch()..start();
         final name = '${call.args['tool'] ?? ''}';
         final args = call.args['args'] is Map
             ? (call.args['args']! as Map).cast<String, dynamic>()
@@ -229,19 +290,40 @@ extension AgentServiceBackgroundRuntime on AgentService {
           null,
           null,
         );
+        final resynced =
+            name == 'others' || agent.state.tools.length != beforeToolsCount;
         // Lazy tool loaders (like `others`) mutate host `agent.state.tools`;
         // re-sync immediately so newly loaded tools (e.g. agent_message) are
         // visible in the worker's LLM schema on the very next turn.
-        if (name == 'others' || agent.state.tools.length != beforeToolsCount) {
+        if (resynced) {
           await syncBackgroundRuntimeConfig();
         }
+        final detail = switch (name) {
+          'agent_message' => ' to=${args['to']}',
+          'others' => ' tool_name=${args['tool_name']}',
+          _ => '',
+        };
+        AppLog.i(
+          'agent-comm',
+          'host-tool $name$detail ms=${sw.elapsedMilliseconds} resynced=$resynced',
+        );
         final text = result.content
             .whereType<TextContent>()
             .map((b) => b.text)
             .join('\n');
         return RuntimeHostResult.ok(id: call.id, result: {'text': text});
       case RuntimeHostService.fileEnv:
-        return FileEnvHostHandler(env).handle(call);
+        final sw = Stopwatch()..start();
+        final res = await FileEnvHostHandler(env).handle(call);
+        final ms = sw.elapsedMilliseconds;
+        if (call.method == 'exec') {
+          final rawCmd = '${call.args['command'] ?? ''}';
+          final preview = rawCmd.length > 80 ? '${rawCmd.substring(0, 80)}...' : rawCmd;
+          AppLog.i('perf', 'rpc fileEnv.exec ms=$ms ok=${res.isOk} cmd="$preview"');
+        } else if (ms >= 50) {
+          AppLog.i('perf', 'rpc slow fileEnv.${call.method} ms=$ms path=${call.args['path']}');
+        }
+        return res;
       case RuntimeHostService.driveProvider:
         return RuntimeHostResult.failure(
           id: call.id,

@@ -329,6 +329,8 @@ extension AgentServiceInbox on AgentService {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final sw = Stopwatch()..start();
+    AppLog.i('agent-comm', 'handoff $fromId->main start chars=${trimmed.length}');
     final manager = subagentManagerValue;
     if (manager != null) {
       try {
@@ -355,6 +357,7 @@ extension AgentServiceInbox on AgentService {
       'the user only hears your answer if it is sent back to $fromId; a '
       'normal chat reply is not delivered to it.',
     );
+    AppLog.i('agent-comm', 'handoff $fromId->main dispatched ms=${sw.elapsedMilliseconds}');
   }
 
   /// Custom-record type for persisted voice-call history cards.
