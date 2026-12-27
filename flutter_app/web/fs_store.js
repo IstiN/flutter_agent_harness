@@ -5,30 +5,30 @@
 // the sandbox envelope rides one key and every session file its own record,
 // so an oversized or torn write damages one record instead of the whole
 // history.
-globalThis.__fahFsDatabaseName = function() {
+window.__fahFsDatabaseName = function() {
   // null/undefined is the stock compatibility sentinel: NEVER rename the
   // legacy store. Branded builds inject their product/schema namespace.
-  var ns = globalThis.__faProductStorageNamespace;
+  var ns = window.__faProductStorageNamespace;
   return ns ? 'fah_web_fs:' + ns : 'fah_web_fs';
 };
-globalThis.__fahFsUseStorageNamespace = function(namespace) {
+window.__fahFsUseStorageNamespace = function(namespace) {
   // Account/auth coordinators call this only after fencing old writes.
-  if (globalThis.__fahFsDbPromise) {
-    globalThis.__fahFsDbPromise.then(function(db) { db.close(); });
+  if (window.__fahFsDbPromise) {
+    window.__fahFsDbPromise.then(function(db) { db.close(); });
   }
   ['__fahDriveDbPromise', '__fahCloudSessionDbPromise'].forEach(function(key) {
-    if (globalThis[key]) {
-      globalThis[key].then(function(db) { db.close(); });
+    if (window[key]) {
+      window[key].then(function(db) { db.close(); });
     }
-    globalThis[key] = null;
+    window[key] = null;
   });
-  globalThis.__faProductStorageNamespace = namespace || null;
-  globalThis.__fahFsDbPromise = null;
+  window.__faProductStorageNamespace = namespace || null;
+  window.__fahFsDbPromise = null;
 };
-globalThis.__fahFsOpen = function() {
-  if (!globalThis.__fahFsDbPromise) {
-    globalThis.__fahFsDbPromise = new Promise(function(resolve, reject) {
-      var req = indexedDB.open(globalThis.__fahFsDatabaseName(), 1);
+window.__fahFsOpen = function() {
+  if (!window.__fahFsDbPromise) {
+    window.__fahFsDbPromise = new Promise(function(resolve, reject) {
+      var req = indexedDB.open(window.__fahFsDatabaseName(), 1);
       req.onupgradeneeded = function() {
         var db = req.result;
         if (!db.objectStoreNames.contains('snapshots')) {
@@ -37,15 +37,15 @@ globalThis.__fahFsOpen = function() {
       };
       req.onsuccess = function() { resolve(req.result); };
       req.onerror = function() {
-        globalThis.__fahFsDbPromise = null;
+        window.__fahFsDbPromise = null;
         reject(req.error);
       };
     });
   }
-  return globalThis.__fahFsDbPromise;
+  return window.__fahFsDbPromise;
 };
-globalThis.__fahFsGetAll = function() {
-  return globalThis.__fahFsOpen().then(function(db) {
+window.__fahFsGetAll = function() {
+  return window.__fahFsOpen().then(function(db) {
     return new Promise(function(resolve, reject) {
       var txn = db.transaction('snapshots', 'readonly');
       var store = txn.objectStore('snapshots');
@@ -63,8 +63,8 @@ globalThis.__fahFsGetAll = function() {
     });
   });
 };
-globalThis.__fahFsSet = function(items) {
-  return globalThis.__fahFsOpen().then(function(db) {
+window.__fahFsSet = function(items) {
+  return window.__fahFsOpen().then(function(db) {
     return new Promise(function(resolve, reject) {
       var txn = db.transaction('snapshots', 'readwrite');
       var store = txn.objectStore('snapshots');
@@ -77,8 +77,8 @@ globalThis.__fahFsSet = function(items) {
     });
   });
 };
-globalThis.__fahFsRemove = function(keys) {
-  return globalThis.__fahFsOpen().then(function(db) {
+window.__fahFsRemove = function(keys) {
+  return window.__fahFsOpen().then(function(db) {
     return new Promise(function(resolve, reject) {
       var txn = db.transaction('snapshots', 'readwrite');
       var store = txn.objectStore('snapshots');
