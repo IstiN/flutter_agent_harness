@@ -2,17 +2,6 @@
   "pr-2749": [
     {
       "leg": "review",
-      "at": "2026-12-13T08:44:44Z",
-      "prompt": 211827,
-      "completion": 38796,
-      "total": 250623,
-      "cacheRead": 4970112,
-      "requests": 75,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-12-13T10:17:23Z",
       "prompt": 376700,
       "completion": 29127,
@@ -2266,6 +2255,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52079517268"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-27T09:51:54Z",
+      "prompt": 1619830,
+      "completion": 66295,
+      "total": 1686125,
+      "cacheRead": 159710464,
+      "requests": 823,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52083223656"
     }
   ]
 }
