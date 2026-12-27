@@ -68,3 +68,7 @@ export 'src/network/connector/connector_daemon_recovery_io.dart'
 export 'src/network/connector/connector_autostart_io.dart';
 export 'src/network/connector/connector_autostart_backfill_io.dart';
 export 'src/voice/voice_audio_io.dart';
+
+export 'src/runtime/file_drive_sync_store.dart';
+export 'src/runtime/native_worker_transport.dart';
+export 'src/runtime/drive_container_env.dart';

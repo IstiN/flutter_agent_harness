@@ -8,7 +8,13 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, debugPrint, kIsWeb, visibleForTesting;
+    show
+        ChangeNotifier,
+        TargetPlatform,
+        debugPrint,
+        defaultTargetPlatform,
+        kIsWeb,
+        visibleForTesting;
 import 'package:flutter/widgets.dart'
     show
         BuildContext,
@@ -28,6 +34,8 @@ import '../drive/drive_provider_factory.dart' show appDriveBridge;
 import '../ext/extension_boot.dart' show kProductExtensions;
 import 'drive_sync_controller.dart';
 import 'drive_sync_store_factory.dart' show defaultDriveSyncStore;
+import 'drive_native_runtime.dart';
+import '../project_mount_env.dart' show AppStorageCwd;
 
 /// The gh-2631 Files = Drive product bootstrap (leg 2/2): turns the
 /// substrate (DriveSyncEngine + HydratingEnv + DriveSyncController +
@@ -170,12 +178,66 @@ final class DriveSyncWiring extends ChangeNotifier
   /// window cannot build N stacks (gh-2631 review PRRT_…D22n).
   Future<void>? _wireAttempt;
 
-  static bool _defaultPlatformGate() => kIsWeb;
+  bool get _backgroundRuntime =>
+      productConfig.featureFlags.contains('driveSync.backgroundRuntime');
+
+  static bool _usesMemorySandbox(ExecutionEnv env) {
+    ExecutionEnv current = env;
+    final seen = <ExecutionEnv>{};
+    while (seen.add(current)) {
+      if (current is MemoryExecutionEnv) return true;
+      if (current is ForwardingFs) {
+        current = current.delegate;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  Future<DriveEngineApi> _buildEngine({
+    required DriveSyncProvider provider,
+    required DriveSyncMode mode,
+  }) async {
+    final memory = _usesMemorySandbox(innerEnv);
+    final nativeDisk = !kIsWeb && nativeDriveRuntimeAvailable && !memory;
+    final container = innerEnv.appStorageCwd;
+    final DriveSyncStore store;
+    if (_storeFactory != _defaultStoreFactory) {
+      store = _storeFactory();
+    } else if (nativeDisk) {
+      store = nativeFileDriveSyncStore('$container/.fah-drive');
+    } else {
+      store = _storeFactory();
+    }
+    final ExecutionEnv engineEnv = nativeDisk
+        ? nativeDriveContainerEnv(innerEnv, containerRoot: container)
+        : innerEnv;
+    if (nativeDisk && _backgroundRuntime) {
+      final client = await startNativeDriveRuntime(
+        containerRoot: container,
+        storeDirectory: '$container/.fah-drive',
+        provider: provider,
+        mode: mode,
+        autoResolve: productConfig.driveAutoResolve,
+      );
+      if (client != null) return client;
+    }
+    return DriveSyncEngine(
+      provider: provider,
+      store: store,
+      env: engineEnv,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  static bool _defaultPlatformGate() => true;
 
   static DriveSyncStore _defaultStoreFactory() => defaultDriveSyncStore();
 
   DriveSyncController? _controller;
-  DriveSyncEngine? _engine;
+  DriveEngineApi? _engine;
   CloudIdentity? _identity;
 
   /// Upload ceiling resolved from the extension quota (0 = unknown → the
@@ -244,7 +306,18 @@ final class DriveSyncWiring extends ChangeNotifier
     final gate = platformSupported ?? _defaultPlatformGate;
     if (!productConfig.driveSyncEnabled || !gate()) return null;
     // R2 (owner decision, mandatory): the WHOLE sandbox mounts.
-    return HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+    if (kIsWeb || _usesMemorySandbox(innerEnv)) {
+      return HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+    }
+    final container = innerEnv.appStorageCwd;
+    return HydratingEnv(
+      inner: nativeDriveContainerEnv(innerEnv, containerRoot: container),
+      sandboxRoot: '/',
+      containerRoot: container,
+      uncontainedAbsoluteIsVirtual:
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS,
+    );
   }
 
   /// Idempotent start: resolves the drive registration (polling until the
@@ -451,12 +524,9 @@ final class DriveSyncWiring extends ChangeNotifier
       registration: registration,
       credentials: () async => networkSessions?.ensureFreshJwt(),
     );
-    final engine = DriveSyncEngine(
+    final DriveEngineApi engine = await _buildEngine(
       provider: provider,
-      store: _storeFactory(),
-      env: innerEnv,
       mode: syncConfig.mode,
-      autoResolve: productConfig.driveAutoResolve,
     );
     _engine = engine;
     syncEnv.wire(
@@ -498,7 +568,11 @@ final class DriveSyncWiring extends ChangeNotifier
     notifyListeners();
     if (!_migrated) {
       _migrated = true;
-      await _migrateLegacySandbox();
+      // Native disk files already live in the app container. The virtual
+      // `/drive` migration is for web and the mobile in-memory fallback.
+      if (kIsWeb || _usesMemorySandbox(innerEnv)) {
+        await _migrateLegacySandbox();
+      }
     }
     // AC4: writes captured while signed out (the env stayed unwired, the
     // local bytes landed) flush right after the fence returns — the
@@ -589,7 +663,7 @@ final class DriveSyncWiring extends ChangeNotifier
   }
 
   Future<_AdoptStats> _walkLocalOnly(
-    DriveSyncEngine engine,
+    DriveEngineApi engine,
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
@@ -665,7 +739,7 @@ final class DriveSyncWiring extends ChangeNotifier
   }
 
   Future<_AdoptEntryOutcome> _adoptFileEntry(
-    DriveSyncEngine engine,
+    DriveEngineApi engine,
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,

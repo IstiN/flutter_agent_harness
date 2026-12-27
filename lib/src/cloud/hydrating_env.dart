@@ -40,6 +40,8 @@ final class HydratingEnv extends ForwardingFs
     this.identity,
     this.sandboxRoot = '/sessions',
     this.driveRoot = '/drive',
+    this.containerRoot,
+    this.uncontainedAbsoluteIsVirtual = false,
   }) : super(inner);
 
   /// Null until [wire] (or construction) attaches the sync stack — stock Fa
@@ -97,6 +99,15 @@ final class HydratingEnv extends ForwardingFs
   final String sandboxRoot;
   final String driveRoot;
 
+  /// Native container directory. When set, host paths under this directory
+  /// map to container-relative `/drive/...` paths. `/project` stays local.
+  final String? containerRoot;
+
+  /// Mobile sandbox-absolute paths (`/sessions/...`) are virtual and live
+  /// under [containerRoot]. Desktop host paths outside the container (the
+  /// CLI-shared sessions root) stay local.
+  final bool uncontainedAbsoluteIsVirtual;
+
   /// Files at or above this size defer drive capture until the write burst
   /// goes quiet (or the large-file throttle allows the next upload).
   /// Re-reading/hashing/base64-encoding a multi-MB session JSONL on EVERY
@@ -125,8 +136,39 @@ final class HydratingEnv extends ForwardingFs
   /// root is `/sessions`; `sandboxRoot: '/'` mounts the WHOLE sandbox
   /// (`sessions/` + `apps/` + `memory/` + uploads — the owner's whole-sandbox
   /// scope decision) into the single `/drive` namespace.
+  static String _posix(String path) => path.replaceAll('\\', '/');
+
+  String? _nativeRelative(String path) {
+    final root = containerRoot;
+    if (root == null) return null;
+    final effective = _posix(_effectivePath(path));
+    final container = _posix(root);
+    if (effective == '/project' || effective.startsWith('/project/')) {
+      return null;
+    }
+    final projectHost = container.endsWith('/')
+        ? '${container}project'
+        : '$container/project';
+    if (effective == projectHost || effective.startsWith('$projectHost/')) {
+      return null;
+    }
+    if (effective == container) return '';
+    final prefix = container.endsWith('/') ? container : '$container/';
+    if (effective.startsWith(prefix)) {
+      return effective.substring(prefix.length);
+    }
+    final windowsDrive = RegExp(r'^[a-zA-Z]:/').hasMatch(effective);
+    if (uncontainedAbsoluteIsVirtual &&
+        effective.startsWith('/') &&
+        !windowsDrive) {
+      return effective.replaceFirst(RegExp(r'^/+'), '');
+    }
+    return null;
+  }
+
   bool _inMount(String path) {
     if (!_driveWired) return false;
+    if (containerRoot != null) return _nativeRelative(path) != null;
     final effective = _effectivePath(path);
     if (sandboxRoot == '/') return effective.startsWith('/');
     if (effective == sandboxRoot || effective.startsWith('$sandboxRoot/')) {
@@ -184,6 +226,9 @@ final class HydratingEnv extends ForwardingFs
   /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
   /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.
   String _relativeOf(String path) {
+    if (containerRoot != null) {
+      return _nativeRelative(path) ?? '';
+    }
     final effective = _effectivePath(path);
     if (effective == sandboxRoot) return '';
     final rest = sandboxRoot == '/'
@@ -246,6 +291,14 @@ final class HydratingEnv extends ForwardingFs
   }
 
   String _sandboxPath(DrivePath path) {
+    final container = containerRoot;
+    if (container != null) {
+      if (path.isRoot) return container;
+      final relative = path.relativePath;
+      return container.endsWith('/')
+          ? '$container$relative'
+          : '$container/$relative';
+    }
     if (path.isRoot) return sandboxRoot;
     final relative = path.relativePath;
     return sandboxRoot.endsWith('/')

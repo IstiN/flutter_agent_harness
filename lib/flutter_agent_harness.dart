@@ -433,6 +433,7 @@ export 'src/runtime/runtime_transport.dart';
 export 'src/runtime/drive_worker_runtime.dart';
 export 'src/runtime/drive_engine_client.dart';
 export 'src/runtime/inline_transport.dart';
+export 'src/runtime/drive_container_env.dart';
 
 export 'src/cloud/hydrating_env.dart';
 export 'src/cloud/session_sync_contract.dart';
