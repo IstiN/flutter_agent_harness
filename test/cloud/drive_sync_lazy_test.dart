@@ -783,14 +783,20 @@ void main() {
     );
     provider.seed(stayPath, bytesOf('stay-v2-updated'));
     final stayV1 = (await env.readBinaryFile(stayPath.absolute)).getOrThrow();
-    store.failOnCall = 4; // the pull's CAS save — after pull+2 hydrates.
+    // Every save from the pull's CAS save on is rejected (a writer that
+    // keeps winning) — a single rejection is retried by the rebase commit.
+    store.failFromCall = 4; // after pull+2 hydrates.
 
     await expectLater(
       engine.pull(scope, identity),
       throwsA(isA<DriveStoreConcurrencyException>()),
     );
 
-    expect(store.saveCalls, 4, reason: 'the CAS save rejected');
+    expect(
+      store.saveCalls,
+      greaterThanOrEqualTo(4),
+      reason: 'the CAS save rejected',
+    );
     expect(
       (await env.exists(gonePath.absolute)).getOrThrow(),
       isTrue,
@@ -1058,6 +1064,9 @@ class CasRejectingStore implements DriveSyncStore {
 
   /// 1-based index of the save() call to reject; 0 = never reject.
   int failOnCall;
+
+  /// 1-based index from which every save() call is rejected; 0 = never.
+  int failFromCall = 0;
   int saveCalls = 0;
 
   @override
@@ -1069,7 +1078,8 @@ class CasRejectingStore implements DriveSyncStore {
     required int expectedStorageRevision,
   }) async {
     saveCalls++;
-    if (saveCalls == failOnCall) {
+    if (saveCalls == failOnCall ||
+        (failFromCall > 0 && saveCalls >= failFromCall)) {
       throw DriveStoreConcurrencyException(snapshot.scopeKey);
     }
     return _inner.save(

@@ -180,10 +180,7 @@ extension on DriveSyncEngine {
       providerDetails: 'unchanged remote base; retrying conditional write',
     );
     return (
-      snapshot: await store.save(
-        snapshot.copyWith(files: files),
-        expectedStorageRevision: snapshot.storageRevision,
-      ),
+      snapshot: await _commitDerived(snapshot, snapshot.copyWith(files: files)),
       resolved: true,
     );
   }
@@ -348,10 +345,7 @@ extension on DriveSyncEngine {
       clearAutoResolution: true,
     );
     return (
-      snapshot: await store.save(
-        snapshot.copyWith(files: files),
-        expectedStorageRevision: snapshot.storageRevision,
-      ),
+      snapshot: await _commitDerived(snapshot, snapshot.copyWith(files: files)),
       resolved: false,
     );
   }
@@ -404,9 +398,9 @@ extension on DriveSyncEngine {
       autoResolution: resolution,
       clearRetryAt: true,
     );
-    final saved = await store.save(
+    final saved = await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     if (_autoHeadOwnsLocalContent(snapshot, operation)) {
       await _writeLocal(path, bytes);
@@ -440,9 +434,9 @@ extension on DriveSyncEngine {
       lastHydratedAt: ownsLocal ? now() : current.lastHydratedAt,
       lastSyncedAt: ownsLocal ? now() : current.lastSyncedAt,
     );
-    final saved = await store.save(
+    final saved = await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     if (ownsLocal) await _writeLocal(path, bytes);
     return saved;
@@ -475,9 +469,9 @@ extension on DriveSyncEngine {
       size: operation.delete && ownsLocal ? 0 : current.size,
       lastSyncedAt: ownsLocal ? now() : current.lastSyncedAt,
     );
-    return store.save(
+    return await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
   }
 

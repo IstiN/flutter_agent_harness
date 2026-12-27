@@ -570,6 +570,9 @@ final class DriveSyncController extends ChangeNotifier {
         : _storageFingerprintOf(_snapshot!);
     try {
       _setSnapshot(await engine.store.load(scope.mountKey));
+      // The store may have changed outside this engine (another tab);
+      // metadata caches keyed on engine saves must reload.
+      engine.notifySnapshotChanged(scope.mountKey);
       lastError = null;
       await _refreshQuotaIfStorageChanged(
         storageBefore,

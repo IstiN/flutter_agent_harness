@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart' show visibleForTesting;
+
 import '../env/delegating_execution_env.dart';
 import '../env/execution_env.dart';
 import '../product/fa_product_config.dart';
@@ -69,6 +71,7 @@ final class HydratingEnv extends ForwardingFs
     this.engine = engine;
     this.scope = scope;
     this.identity = identity;
+    _dropSnapshotCache();
   }
 
   /// Invoked after every successful capture (an upload or delete enqueued
@@ -87,6 +90,7 @@ final class HydratingEnv extends ForwardingFs
   /// decorator degrades to a pure passthrough until the next [wire].
   void unwireIdentity() {
     identity = null;
+    _dropSnapshotCache();
   }
 
   final String sandboxRoot;
@@ -264,11 +268,65 @@ final class HydratingEnv extends ForwardingFs
   }
 
   /// Loads the drive snapshot, or null when drive is not wired.
+  /// In-memory metadata cache: `exists`, `fileInfo` and `listDir` answer
+  /// placeholder questions from this copy instead of loading (and, on web,
+  /// JSON/base64-decoding) the whole drive snapshot on every call. The
+  /// engine notifies [_onSnapshotSaved] after every snapshot save it makes,
+  /// which drops the copy; the next metadata call reloads it once.
+  DriveWorkspaceSnapshot? _cachedSnapshot;
+  String? _cachedScopeKey;
+  int _cacheEpoch = 0;
+
+  /// Store loads performed by metadata reads (test observability).
+  @visibleForTesting
+  int debugSnapshotLoads = 0;
+
+  void _onSnapshotSaved(String scopeKey) {
+    if (scopeKey != _cachedScopeKey) return;
+    _cachedSnapshot = null;
+    _cacheEpoch++;
+  }
+
+  void _dropSnapshotCache() {
+    _cachedSnapshot = null;
+    _cachedScopeKey = null;
+    _cacheEpoch++;
+    final previous = _listenedEngine;
+    if (previous != null) previous.removeSnapshotListener(_onSnapshotSaved);
+    _listenedEngine = null;
+  }
+
+  DriveSyncEngine? _listenedEngine;
+
   Future<DriveWorkspaceSnapshot?> _snapshot() async {
     final eng = engine;
     final sc = scope;
     if (!_driveWired || eng == null || sc == null) return null;
-    return eng.store.load(sc.mountKey);
+    if (!identical(_listenedEngine, eng)) {
+      _dropSnapshotCache();
+      eng.addSnapshotListener(_onSnapshotSaved);
+      _listenedEngine = eng;
+    }
+    final cached = _cachedSnapshot;
+    if (cached != null && _cachedScopeKey == sc.mountKey) return cached;
+    final epoch = _cacheEpoch;
+    debugSnapshotLoads++;
+    final loaded = await eng.store.load(sc.mountKey);
+    // A save that landed while loading makes this copy stale already.
+    if (epoch == _cacheEpoch) {
+      _cachedSnapshot = loaded;
+      _cachedScopeKey = sc.mountKey;
+    }
+    return loaded;
+  }
+
+  /// Tells the engine the local bytes changed, so a pull that started
+  /// earlier never writes its stale remote bytes over this mutation.
+  void _noteLocalMutation(String path) {
+    final eng = engine;
+    final drivePath = _drivePath(path);
+    if (eng == null || drivePath == null) return;
+    eng.noteLocalMutation(drivePath);
   }
 
   Future<DriveFileState?> _stateFor(DrivePath path) async {
@@ -632,26 +690,10 @@ final class HydratingEnv extends ForwardingFs
   ) async {
     final result = await write();
     if (!result.isOk) return result;
-    // Drive flush/pull/hydrate share one serial queue and can hold it for
-    // tens of seconds (large session uploads). Awaiting capture here made
-    // small local writes — including agent_message inbox files — hang until
-    // that queue drained, which also kept steering messages queued behind
-    // the tool. The bytes are already local; record the upload on the tail
-    // without blocking the caller when the engine is busy.
-    final eng = engine;
-    if (_driveWired && eng != null && eng.hasSerializedBacklog) {
-      unawaited(
-        _captureAfterWrite(path).then((capture) {
-          if (capture == null) return;
-          // ignore: avoid_print
-          print(
-            '[fah][drive] background capture failed for $path: '
-            '${capture.message}',
-          );
-        }),
-      );
-      return result;
-    }
+    _noteLocalMutation(path);
+    // Enqueueing takes only the engine's short store mutex — never the
+    // network — so awaiting capture keeps the outbox durable before the
+    // write returns without waiting behind a flush/pull/hydrate download.
     final capture = await _captureAfterWrite(path);
     if (capture != null) return Err(capture);
     return result;
@@ -788,6 +830,7 @@ final class HydratingEnv extends ForwardingFs
     if (!_driveWired || eng == null || sc == null || drivePath == null) {
       return result;
     }
+    _noteLocalMutation(path);
     Future<Result<void, FileError>> captureDelete() async {
       try {
         if (!result.isOk) {
@@ -813,18 +856,7 @@ final class HydratingEnv extends ForwardingFs
       }
     }
 
-    if (eng.hasSerializedBacklog) {
-      unawaited(captureDelete());
-      // Same result the awaited capture reports for a cloud-only
-      // placeholder: the tombstone is recorded, so the remove succeeded.
-      if (!result.isOk && result.errorOrNull?.code == FileErrorCode.notFound) {
-        final state = await _stateFor(drivePath);
-        if (state != null && !await _isPendingDelete(drivePath)) {
-          return const Ok(null);
-        }
-      }
-      return result;
-    }
+    // Delete capture only takes the short store mutex (see _captureWrite).
     return captureDelete();
   }
 
@@ -839,13 +871,9 @@ final class HydratingEnv extends ForwardingFs
     _deferredCaptureSince.remove(to);
     final result = await _delegateRename(from, to);
     if (!result.isOk) return result;
-    final renameEngine = engine;
-    if (_driveWired &&
-        renameEngine != null &&
-        renameEngine.hasSerializedBacklog) {
-      unawaited(_captureRename(from, to));
-      return result;
-    }
+    _noteLocalMutation(from);
+    _noteLocalMutation(to);
+    // Rename capture only takes the short store mutex (see _captureWrite).
     final failure = await _captureRename(from, to);
     if (failure != null) return Err(failure);
     return result;

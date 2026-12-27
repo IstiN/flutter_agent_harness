@@ -75,35 +75,244 @@ final class DriveSyncEngine {
   final DriveUtcNow now;
   final DriveOperationId operationId;
 
-  /// Serializes in-process snapshot mutations. Periodic pulls, session
-  /// writes and hydration can all run on different async turns; letting
-  /// them save snapshots derived from the same revision produces a false
-  /// DriveStoreConcurrencyException and aborts the owning chat turn.
-  Future<void> _operationTail = Future<void>.value();
+  /// Short in-process mutex around snapshot load/merge/CAS-save only.
+  /// Network I/O never runs while this mutex is held, so a sandbox write
+  /// that records its upload waits at most for another short store access,
+  /// never for a long flush/pull/hydrate download.
+  Future<void> _storeTail = Future<void>.value();
 
-  /// Operations queued or running on [_operationTail]. A sandbox write uses
-  /// this to avoid waiting behind a long flush/pull just to record its
-  /// upload in the outbox.
-  int _queuedOperations = 0;
+  /// Flush/pull lane: keeps flush and pull (and explicit conflict
+  /// resolution) ordered relative to each other exactly as the old single
+  /// queue did, WITHOUT holding the store mutex across their network calls.
+  /// Hydration and outbox capture never enter this lane.
+  Future<void> _syncLaneTail = Future<void>.value();
 
-  /// Whether a serialized drive operation is running or waiting.
-  bool get hasSerializedBacklog => _queuedOperations > 0;
+  /// Flush/pull operations running or waiting on [_syncLaneTail].
+  int _laneOperations = 0;
 
-  Future<T> _serialize<T>(Future<T> Function() action) {
-    _queuedOperations++;
+  /// Whether a flush or pull is running or waiting. Sandbox capture uses
+  /// this only as a hint; capture itself never waits on the network.
+  bool get hasSerializedBacklog => _laneOperations > 0;
+
+  /// Listeners notified after every successful snapshot save made through
+  /// this engine (metadata caches invalidate on it).
+  final _snapshotListeners = <void Function(String scopeKey)>{};
+
+  void addSnapshotListener(void Function(String scopeKey) listener) =>
+      _snapshotListeners.add(listener);
+
+  void removeSnapshotListener(void Function(String scopeKey) listener) =>
+      _snapshotListeners.remove(listener);
+
+  /// Drops metadata caches after the snapshot store was written or observed
+  /// outside this engine's own saves (a host refresh that reloaded the
+  /// store, another tab's IndexedDB write seen by a pull).
+  void notifySnapshotChanged(String scopeKey) =>
+      _notifySnapshotSaved(scopeKey);
+
+  void _notifySnapshotSaved(String scopeKey) {
+    for (final listener in [..._snapshotListeners]) {
+      listener(scopeKey);
+    }
+  }
+
+  /// Per-path count of local sandbox mutations observed since engine start
+  /// (user writes/deletes/renames noted by [HydratingEnv], plus outbox
+  /// captures). A pull records the generation before its network phase and
+  /// skips a sandbox byte write when the generation moved meanwhile.
+  final _localMutationGeneration = <String, int>{};
+
+  /// Records that the local sandbox bytes of [path] (drive namespace) just
+  /// changed on this device.
+  void noteLocalMutation(DrivePath path) {
+    final key = path.absolute;
+    _localMutationGeneration[key] = (_localMutationGeneration[key] ?? 0) + 1;
+  }
+
+  int _generationOf(String key) => _localMutationGeneration[key] ?? 0;
+
+  static Future<T> _chain<T>(
+    Future<void> Function(Future<void> next) setTail,
+    Future<void> tail,
+    Future<T> Function() action,
+  ) {
     final completer = Completer<T>();
-    _operationTail = _operationTail
-        .then((_) async {
-          try {
-            completer.complete(await action());
-          } on Object catch (error, stack) {
-            completer.completeError(error, stack);
-          }
-        })
-        .whenComplete(() {
-          _queuedOperations--;
-        });
+    final next = tail.then((_) async {
+      try {
+        completer.complete(await action());
+      } on Object catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    setTail(next);
     return completer.future;
+  }
+
+  /// Runs [action] while holding the short store mutex.
+  Future<T> _withStoreLock<T>(Future<T> Function() action) =>
+      _chain<T>((next) => _storeTail = next, _storeTail, action);
+
+  Future<T> _withSyncLane<T>(Future<T> Function() action) {
+    _laneOperations++;
+    return _chain<T>(
+      (next) => _syncLaneTail = next,
+      _syncLaneTail,
+      action,
+    ).whenComplete(() {
+      _laneOperations--;
+    });
+  }
+
+  /// Loads a snapshot under the store mutex.
+  Future<DriveWorkspaceSnapshot> _loadLocked(String scopeKey) =>
+      _withStoreLock(() => store.load(scopeKey));
+
+  /// Saves [desired], which was derived from [base], under the store mutex.
+  ///
+  /// When another writer (a concurrent enqueue, hydration, or another tab)
+  /// saved since [base] was loaded, the change from [base] to [desired] is
+  /// rebased onto the latest snapshot instead of failing with
+  /// [DriveStoreConcurrencyException] or overwriting the concurrent change.
+  Future<DriveWorkspaceSnapshot> _commitDerived(
+    DriveWorkspaceSnapshot base,
+    DriveWorkspaceSnapshot desired,
+  ) => _withStoreLock(() => _commitDerivedLocked(base, desired));
+
+  Future<DriveWorkspaceSnapshot> _commitDerivedLocked(
+    DriveWorkspaceSnapshot base,
+    DriveWorkspaceSnapshot desired,
+  ) async {
+    for (var attempt = 0; ; attempt++) {
+      final latest = await store.load(base.scopeKey);
+      final next = latest.storageRevision == base.storageRevision
+          ? desired
+          : _rebaseSnapshot(base, desired, latest);
+      try {
+        final saved = await store.save(
+          next,
+          expectedStorageRevision: latest.storageRevision,
+        );
+        _notifySnapshotSaved(base.scopeKey);
+        return saved;
+      } on DriveStoreConcurrencyException {
+        if (attempt >= 5) rethrow;
+      }
+    }
+  }
+
+  static bool _sameFile(DriveFileState? a, DriveFileState? b) {
+    if (a == null || b == null) return a == null && b == null;
+    if (identical(a, b)) return true;
+    return jsonEncode(a.toJson()) == jsonEncode(b.toJson());
+  }
+
+  static bool _sameOperation(DriveOperationRecord a, DriveOperationRecord b) =>
+      a.operationId == b.operationId &&
+      a.localRevision == b.localRevision &&
+      a.sha256 == b.sha256 &&
+      a.baseRevision == b.baseRevision &&
+      a.delete == b.delete &&
+      a.bytes.length == b.bytes.length;
+
+  /// Three-way merge of a snapshot change. Rows/operations the operation did
+  /// not change keep the latest value. When both sides changed the same
+  /// path, a newer local edit in [latest] wins for local fields and the
+  /// operation's remote metadata is carried over; a hydration that landed in
+  /// [latest] is never reverted to a placeholder of the same revision.
+  static DriveWorkspaceSnapshot _rebaseSnapshot(
+    DriveWorkspaceSnapshot base,
+    DriveWorkspaceSnapshot desired,
+    DriveWorkspaceSnapshot latest,
+  ) {
+    final files = {...latest.files};
+    final keys = {...base.files.keys, ...desired.files.keys};
+    for (final key in keys) {
+      final b = base.files[key];
+      final d = desired.files[key];
+      final l = latest.files[key];
+      if (_sameFile(b, d)) continue;
+      if (_sameFile(l, b)) {
+        if (d == null) {
+          files.remove(key);
+        } else {
+          files[key] = d;
+        }
+        continue;
+      }
+      if (d == null || l == null) continue; // latest removal/insert wins
+      final latestPending = latest.pending.any((op) => op.path.absolute == key);
+      final latestLocalNewer =
+          l.localRevision > (b?.localRevision ?? 0) || l.dirty || latestPending;
+      if (latestLocalNewer) {
+        final remoteMoved =
+            d.remoteRevision != (b?.remoteRevision ?? l.remoteRevision);
+        files[key] = l.copyWith(
+          remoteRevision: d.remoteRevision,
+          remoteSha256: d.remoteSha256,
+          remoteSize: d.remoteSize,
+          status: remoteMoved && d.remoteRevision != l.remoteRevision
+              ? DriveSyncStatus.conflict
+              : l.status,
+          dirty: true,
+        );
+      } else if (l.contentLocal &&
+          !d.contentLocal &&
+          l.remoteRevision == d.remoteRevision) {
+        files[key] = l;
+      } else {
+        files[key] = d.copyWith(
+          localRevision: l.localRevision > d.localRevision
+              ? l.localRevision
+              : d.localRevision,
+        );
+      }
+    }
+
+    final pending = [...latest.pending];
+    final baseById = {for (final op in base.pending) op.operationId: op};
+    final desiredById = {for (final op in desired.pending) op.operationId: op};
+    for (final entry in baseById.entries) {
+      final d = desiredById[entry.key];
+      final index = pending.indexWhere((op) => op.operationId == entry.key);
+      if (index < 0) continue;
+      final current = pending[index];
+      if (!_sameOperation(current, entry.value)) continue; // newer coalesced
+      if (d == null) {
+        pending.removeAt(index);
+      } else if (!_sameOperation(d, entry.value)) {
+        pending[index] = d;
+      }
+    }
+    for (final op in desired.pending) {
+      if (baseById.containsKey(op.operationId)) continue;
+      if (pending.any((other) => other.operationId == op.operationId)) {
+        continue;
+      }
+      pending.add(op);
+    }
+    // Keep the desired FIFO order for operations it still carries.
+    final order = {
+      for (var i = 0; i < desired.pending.length; i++)
+        desired.pending[i].operationId: i,
+    };
+    pending.sort((a, b) {
+      final ia = order[a.operationId];
+      final ib = order[b.operationId];
+      if (ia == null || ib == null) return 0;
+      return ia.compareTo(ib);
+    });
+
+    final cursor = desired.cursor != base.cursor && latest.cursor == base.cursor
+        ? desired.cursor
+        : latest.cursor;
+    return latest.copyWith(
+      files: files,
+      pending: pending,
+      cursor: cursor,
+      nextLocalRevision: desired.nextLocalRevision > latest.nextLocalRevision
+          ? desired.nextLocalRevision
+          : latest.nextLocalRevision,
+    );
   }
 
   Future<DriveWorkspaceSnapshot> enqueueUpload(
@@ -112,7 +321,7 @@ final class DriveSyncEngine {
     DrivePath path,
     Uint8List bytes, {
     bool writeLocal = true,
-  }) => _serialize(
+  }) => _withStoreLock(
     () => _enqueueUpload(scope, identity, path, bytes, writeLocal: writeLocal),
   );
 
@@ -202,13 +411,13 @@ final class DriveSyncEngine {
       size: bytes.length,
       lastHydratedAt: now(),
     );
-    snapshot = await store.save(
+    snapshot = await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(
         nextLocalRevision: revision + 1,
         files: files,
         pending: pending,
       ),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     if (writeLocal) await _writeLocal(path, bytes);
     return snapshot;
@@ -219,7 +428,7 @@ final class DriveSyncEngine {
     CloudIdentity identity,
     DrivePath path, {
     bool removeLocal = true,
-  }) => _serialize(
+  }) => _withStoreLock(
     () => _enqueueDelete(scope, identity, path, removeLocal: removeLocal),
   );
 
@@ -252,13 +461,13 @@ final class DriveSyncEngine {
       status: DriveSyncStatus.syncing,
       dirty: true,
     );
-    snapshot = await store.save(
+    snapshot = await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(
         nextLocalRevision: revision + 1,
         files: files,
         pending: [...snapshot.pending, operation],
       ),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     if (removeLocal) {
       (await env.remove(path.absolute, force: true)).getOrThrow();
@@ -275,7 +484,7 @@ final class DriveSyncEngine {
     CloudIdentity identity,
     DrivePath path,
     int size,
-  ) => _serialize(() => _markTooLarge(scope, identity, path, size));
+  ) => _withStoreLock(() => _markTooLarge(scope, identity, path, size));
 
   Future<DriveWorkspaceSnapshot> _markTooLarge(
     DriveMountScope scope,
@@ -300,9 +509,9 @@ final class DriveSyncEngine {
       lastHydratedAt: now(),
       lastSyncedAt: previous?.lastSyncedAt,
     );
-    return store.save(
+    return await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(files: files),
-      expectedStorageRevision: snapshot.storageRevision,
     );
   }
 
@@ -314,7 +523,7 @@ final class DriveSyncEngine {
   Future<DriveWorkspaceSnapshot> refencePending(
     DriveMountScope scope,
     CloudIdentity identity,
-  ) => _serialize(() => _refencePending(scope, identity));
+  ) => _withStoreLock(() => _refencePending(scope, identity));
 
   Future<DriveWorkspaceSnapshot> _refencePending(
     DriveMountScope scope,
@@ -327,9 +536,9 @@ final class DriveSyncEngine {
       for (final operation in snapshot.pending)
         operation.refence(identity.authGeneration),
     ];
-    return store.save(
+    return await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
   }
 
@@ -340,8 +549,48 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity, {
     bool respectRetryAt = false,
-  }) =>
-      _serialize(() => _flush(scope, identity, respectRetryAt: respectRetryAt));
+  }) => _flushSingleFlight(scope, identity, respectRetryAt: respectRetryAt);
+
+  /// In-flight flush per mount. A concurrent [flush] joins it instead of
+  /// sending the same head operation twice; if the joined call asked for a
+  /// stricter pass (respectRetryAt=false) or arrived after the running pass
+  /// started, one follow-up pass runs after it.
+  final _flushInFlight = <String, Future<DriveWorkspaceSnapshot>>{};
+  final _flushRerun = <String, bool>{};
+
+  Future<DriveWorkspaceSnapshot> _flushSingleFlight(
+    DriveMountScope scope,
+    CloudIdentity identity, {
+    required bool respectRetryAt,
+  }) {
+    final key = scope.mountKey;
+    final running = _flushInFlight[key];
+    if (running != null) {
+      if (!respectRetryAt) _flushRerun[key] = true;
+      return running;
+    }
+    late final Future<DriveWorkspaceSnapshot> future;
+    future =
+        _withSyncLane(
+              () => _flush(scope, identity, respectRetryAt: respectRetryAt),
+            )
+            .then((snapshot) async {
+              if (_flushRerun.remove(key) ?? false) {
+                if (identical(_flushInFlight[key], future)) {
+                  _flushInFlight.remove(key);
+                }
+                return flush(scope, identity, respectRetryAt: respectRetryAt);
+              }
+              return snapshot;
+            })
+            .whenComplete(() {
+              if (identical(_flushInFlight[key], future)) {
+                _flushInFlight.remove(key);
+              }
+            });
+    _flushInFlight[key] = future;
+    return future;
+  }
 
   static bool _isPausedForRetry(DriveFileState? file, DateTime currentTime) {
     final retryAt = file?.retryAt;
@@ -851,9 +1100,9 @@ final class DriveSyncEngine {
       clearRetryAt: true,
       lastSyncedAt: now(),
     );
-    return store.save(
+    return await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
   }
 
@@ -898,7 +1147,8 @@ final class DriveSyncEngine {
         retryAt: null,
       );
       files[operation.path.absolute] = current;
-      return store.save(
+      return await _commitDerived(
+        snapshot,
         snapshot.copyWith(
           files: files,
           pending: _removePendingOperation(
@@ -906,7 +1156,6 @@ final class DriveSyncEngine {
             operation.operationId,
           ),
         ),
-        expectedStorageRevision: snapshot.storageRevision,
       );
     } else {
       final syncState = DriveSyncState(
@@ -925,10 +1174,7 @@ final class DriveSyncEngine {
       );
     }
     files[operation.path.absolute] = current;
-    return store.save(
-      snapshot.copyWith(files: files),
-      expectedStorageRevision: snapshot.storageRevision,
-    );
+    return await _commitDerived(snapshot, snapshot.copyWith(files: files));
   }
 
   /// Pulls remote delta changes. A dirty path with a different remote revision
@@ -942,8 +1188,9 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity, {
     bool forceReconcile = false,
-  }) =>
-      _serialize(() => _pull(scope, identity, forceReconcile: forceReconcile));
+  }) => _withSyncLane(
+    () => _pull(scope, identity, forceReconcile: forceReconcile),
+  );
 
   Future<DriveWorkspaceSnapshot> _pull(
     DriveMountScope scope,
@@ -952,7 +1199,8 @@ final class DriveSyncEngine {
   }) async {
     _checkIdentity(scope, identity);
     final sw = Stopwatch()..start();
-    final snapshot = await store.load(scope.mountKey);
+    final snapshot = await _loadLocked(scope.mountKey);
+    final generations = Map<String, int>.of(_localMutationGeneration);
     final loadMs = sw.elapsedMilliseconds;
     // A full metadata replay from the earliest change ignores the stored
     // cursor: the platform changes feed is an updated_at snapshot, so a
@@ -994,12 +1242,12 @@ final class DriveSyncEngine {
     // stale `contentLocal=true` row — the mutations run only after this
     // save succeeded (UT-CAS-PULL-1). A post-save env failure is healed by
     // the contentLocal-miss probe in [_hydrate].
-    final saved = await store.save(
+    final saved = await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, cursor: nextCursor),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     final saveMs = sw.elapsedMilliseconds - loadMs - changesMs - mergeMs;
-    await _applyPullMutations(snapshot, mutations);
+    await _applyPullMutations(snapshot, mutations, generations);
     print(
       '[fah][drive] engine.pull: load=${loadMs}ms changes=${changesMs}ms '
       'items=${items.length} fullListing=${page.fullListing} '
@@ -1074,11 +1322,35 @@ final class DriveSyncEngine {
   Future<void> _applyPullMutations(
     DriveWorkspaceSnapshot before,
     List<DrivePullMutation> mutations,
+    Map<String, int> generations,
   ) async {
     var index = 0;
     for (final DrivePullMutation(:path, :bytes) in mutations) {
       if (index++ > 0 && index % 16 == 0) {
         await Future<void>.delayed(Duration.zero);
+      }
+      // A local write/delete/rename landed after this pull started: the
+      // local bytes are newer than anything this pull downloaded.
+      if (_generationOf(path.absolute) != (generations[path.absolute] ?? 0)) {
+        print(
+          '[fah][drive] pull: preserve local mutation ${path.absolute} '
+          '— skip remote write',
+        );
+        continue;
+      }
+      final latest = await _loadLocked(before.scopeKey);
+      final latestRow = latest.files[path.absolute];
+      final beforeRow = before.files[path.absolute];
+      // A newer local capture (higher localRevision) landed meanwhile. A
+      // pending operation alone is NOT a reason to skip: pull repairs a
+      // stale sandbox copy from the durable outbox through this channel.
+      if (latestRow != null &&
+          latestRow.localRevision > (beforeRow?.localRevision ?? 0)) {
+        print(
+          '[fah][drive] pull: preserve newer local revision ${path.absolute} '
+          '— skip remote write',
+        );
+        continue;
       }
       final old = before.files[path.absolute];
       final hasPending = before.pending.any(
@@ -1482,7 +1754,7 @@ final class DriveSyncEngine {
     final key = '${scope.mountKey}\n${path.collisionKey}';
     final running = _inFlight[key];
     if (running != null) return running;
-    final future = _serialize(() => _hydrate(scope, identity, path));
+    final future = _withHydrateSlot(() => _hydrate(scope, identity, path));
     _inFlight[key] = future;
     // Side channel: the single-flight future's error must never surface as
     // an unhandled async error — callers of [hydrate] own it.
@@ -1494,12 +1766,42 @@ final class DriveSyncEngine {
     return future;
   }
 
+  /// Maximum hydrations downloading at the same time.
+  static const int _maxConcurrentHydrations = 4;
+  int _activeHydrations = 0;
+  final _hydrateWaiters = <Completer<void>>[];
+
+  Future<DriveWorkspaceSnapshot> _withHydrateSlot(
+    Future<DriveWorkspaceSnapshot> Function() action,
+  ) async {
+    if (_activeHydrations >= _maxConcurrentHydrations) {
+      final waiter = Completer<void>();
+      _hydrateWaiters.add(waiter);
+      await waiter.future;
+    }
+    _activeHydrations++;
+    try {
+      return await action();
+    } finally {
+      _activeHydrations--;
+      if (_hydrateWaiters.isNotEmpty) {
+        _hydrateWaiters.removeAt(0).complete();
+      }
+    }
+  }
+
   /// Writes one hydrated row back, merging into the LATEST snapshot on a
   /// storage-revision conflict. A listing hydrates many files in parallel;
   /// each save races the others, and a lost race used to fail the hydration
   /// (the row stayed a placeholder and the caller saw a typed error). Retry
   /// with the fresh revision instead.
   Future<DriveWorkspaceSnapshot> _saveMerged(
+    DriveMountScope scope,
+    DrivePath path,
+    DriveFileState state,
+  ) => _withStoreLock(() => _saveMergedLocked(scope, path, state));
+
+  Future<DriveWorkspaceSnapshot> _saveMergedLocked(
     DriveMountScope scope,
     DrivePath path,
     DriveFileState state, {
@@ -1510,10 +1812,12 @@ final class DriveSyncEngine {
       final latest = await store.load(scope.mountKey);
       final files = {...latest.files, path.absolute: state};
       try {
-        return await store.save(
+        final saved = await store.save(
           latest.copyWith(files: files),
           expectedStorageRevision: latest.storageRevision,
         );
+        _notifySnapshotSaved(scope.mountKey);
+        return saved;
       } on DriveStoreConcurrencyException catch (error) {
         lastError = error;
       }
@@ -1526,7 +1830,8 @@ final class DriveSyncEngine {
     CloudIdentity identity,
     DrivePath path,
   ) async {
-    final snapshot = await store.load(scope.mountKey);
+    final snapshot = await _loadLocked(scope.mountKey);
+    final generation = _generationOf(path.absolute);
     final current = snapshot.files[path.absolute];
     if (current == null) {
       throw const DriveProviderException(
@@ -1548,6 +1853,12 @@ final class DriveSyncEngine {
       if (!result.isOk) throw result.error!;
       final download = result.value!;
       _validateDownloadHash(download);
+      // A local write landed while the download was in flight: those bytes
+      // are the local truth — never overwrite them with the placeholder's
+      // remote content.
+      if (_generationOf(path.absolute) != generation) {
+        return await _loadLocked(scope.mountKey);
+      }
       await _writeLocal(path, download.bytes);
       final files = {...snapshot.files};
       files[path.absolute] = current.copyWith(
@@ -1597,7 +1908,7 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     int budgetBytes,
-  ) => _serialize(() => _evictToBudget(scope, identity, budgetBytes));
+  ) => _withStoreLock(() => _evictToBudget(scope, identity, budgetBytes));
 
   Future<DriveWorkspaceSnapshot> _evictToBudget(
     DriveMountScope scope,
@@ -1644,9 +1955,9 @@ final class DriveSyncEngine {
     // concurrent-writer CAS failure the bytes are still behind their
     // contentLocal=true rows — the old order stranded them as permanent
     // typed notFounds.
-    final saved = await store.save(
+    final saved = await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(files: files),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     for (final key in evicted) {
       (await env.remove(key, force: true)).getOrThrow();
@@ -1668,7 +1979,10 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
-  ) => _serialize(() => _resolveConflictKeepLocal(scope, identity, path));
+  ) => _withSyncLane(
+    () =>
+        _withStoreLock(() => _resolveConflictKeepLocal(scope, identity, path)),
+  );
 
   Future<DriveWorkspaceSnapshot> _resolveConflictKeepLocal(
     DriveMountScope scope,
@@ -1687,9 +2001,9 @@ final class DriveSyncEngine {
       dirty: true,
       providerDetails: 'explicit keep-local resolution',
     );
-    return store.save(
+    return await _commitDerivedLocked(
+      snapshot,
       snapshot.copyWith(files: files),
-      expectedStorageRevision: snapshot.storageRevision,
     );
   }
 
@@ -1697,7 +2011,7 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
-  ) => _serialize(() => _resolveConflictAcceptRemote(scope, identity, path));
+  ) => _withSyncLane(() => _resolveConflictAcceptRemote(scope, identity, path));
 
   Future<DriveWorkspaceSnapshot> _resolveConflictAcceptRemote(
     DriveMountScope scope,
@@ -1718,9 +2032,9 @@ final class DriveSyncEngine {
       dirty: false,
       providerDetails: 'explicit accept-remote resolution',
     );
-    snapshot = await store.save(
+    snapshot = await _commitDerived(
+      snapshot,
       snapshot.copyWith(files: files, pending: pending),
-      expectedStorageRevision: snapshot.storageRevision,
     );
     final download = await provider.download(scope, path);
     if (!download.isOk) throw download.error!;
@@ -1733,10 +2047,7 @@ final class DriveSyncEngine {
       dirty: false,
       lastSyncedAt: now(),
     );
-    return store.save(
-      snapshot.copyWith(files: files),
-      expectedStorageRevision: snapshot.storageRevision,
-    );
+    return await _commitDerived(snapshot, snapshot.copyWith(files: files));
   }
 
   /// Whether [bytes] (the full new local content of [path]) is a pure
