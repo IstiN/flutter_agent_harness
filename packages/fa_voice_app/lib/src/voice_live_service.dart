@@ -967,6 +967,16 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  /// Feeds one microphone PCM chunk into VAD. Used by regression tests
+  /// because the live PCM tap only starts for the gateway STT client.
+  @visibleForTesting
+  Future<void> debugFeedVadPcm(Uint8List pcm) async {
+    await _ensureVad();
+    _onVadPcm(pcm);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+
   void _onVadPcm(Uint8List pcm) {
     final listenOverPeers = !_bargeInMonitor && _listeningOverPeers;
     if (listenOverPeers && !_peerVadActive) {

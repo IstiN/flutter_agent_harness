@@ -408,6 +408,49 @@ void main() {
   });
 
 
+
+  test('barge-in speech heard by VAD is kept when playback ends before STT partial', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt()..text = 'повтори ещё раз';
+    final tts = _FakeTts();
+    final sink = _FakeSink()..gate = Completer<void>();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+      vadScorer: _LoudVad(),
+    );
+    await service.start();
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    chat.deltas.add('Сейчас выполню команду.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.state, VoiceTurnState.speaking);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(service.isRecording, isTrue);
+
+    final pcm = Uint8List(1024);
+    final data = ByteData.sublistView(pcm);
+    for (var i = 0; i < 512; i++) {
+      data.setInt16(i * 2, 12000, Endian.little);
+    }
+    for (var i = 0; i < 1; i++) {
+      await service.debugFeedVadPcm(pcm);
+    }
+
+    sink.gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(chat.steered.where((t) => t.contains('[voice interruption]')), isNotEmpty);
+    expect(chat.steered.last, contains('повтори ещё раз'));
+    await service.stop();
+    service.dispose();
+  });
+
+
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {
@@ -415,4 +458,15 @@ final class _LevelAsr extends _FakeAsr implements AsrLevelSource {
 
   @override
   Future<double?> recordingLevel() async => level;
+}
+
+final class _LoudVad implements VoiceActivityScorer {
+  @override
+  Future<void> init() async {}
+  @override
+  Future<double> probability(Uint8List pcm16) async => 1;
+  @override
+  Future<void> reset() async {}
+  @override
+  Future<void> dispose() async {}
 }
