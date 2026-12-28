@@ -82,4 +82,81 @@ void main() {
     expect(kept[1].offset, 0);
     expect(identical(kept[1], c), isTrue);
   });
+
+  group('PcmStreamPrebuffer', () {
+    test('eliminates startup underruns on bursty realtime TTS arrival timings', () {
+      // Observed HAR arrival times (seconds from first frame) where frame 1
+      // arrives 274–367 ms after frame 0 (frame duration = 170.67 ms).
+      const harPatterns = <List<double>>[
+        [0.0, 0.291, 0.292, 0.523, 0.543],
+        [0.0, 0.350, 0.351, 0.351, 0.576],
+        [0.0, 0.034, 0.377, 0.377, 0.377],
+        [0.0, 0.367, 0.600, 0.619, 0.619],
+        [0.0, 0.289, 0.540, 0.560, 0.560],
+      ];
+
+      for (final times in harPatterns) {
+        final timeline = PcmStreamTimeline();
+        final prebuffer = PcmStreamPrebuffer();
+        for (final t in times) {
+          final active =
+              timeline.remainingSeconds(t) > timeline.underrunSlackSeconds;
+          final ready = prebuffer.add(
+            PcmSegment(Float32List(frameSamples)),
+            timelineActive: active,
+            speed: timeline.speed,
+          );
+          for (final seg in ready) {
+            timeline.schedule(t, seg.remaining);
+          }
+        }
+        for (final seg in prebuffer.flush()) {
+          timeline.schedule(times.last, seg.remaining);
+        }
+        expect(
+          timeline.underruns,
+          0,
+          reason: 'Expected 0 underruns for arrival pattern $times',
+        );
+      }
+    });
+
+    test('flushes a short single-frame utterance immediately on drain', () {
+      final prebuffer = PcmStreamPrebuffer();
+      final held = prebuffer.add(
+        PcmSegment(Float32List(frameSamples)),
+        timelineActive: false,
+      );
+      expect(held, isEmpty);
+      expect(prebuffer.hasPending, isTrue);
+
+      final flushed = prebuffer.flush();
+      expect(flushed.length, 1);
+      expect(flushed.single.remaining, frameSamples);
+      expect(prebuffer.hasPending, isFalse);
+
+      prebuffer.reset();
+      expect(prebuffer.isPrimed, isFalse);
+    });
+
+    test('re-arms after reset for consecutive utterances', () {
+      final prebuffer = PcmStreamPrebuffer();
+      expect(
+        prebuffer.add(PcmSegment(Float32List(frameSamples)), timelineActive: false),
+        isEmpty,
+      );
+      expect(
+        prebuffer.add(PcmSegment(Float32List(frameSamples)), timelineActive: false).length,
+        2,
+      );
+      expect(prebuffer.isPrimed, isTrue);
+
+      prebuffer.reset();
+      expect(prebuffer.isPrimed, isFalse);
+      expect(
+        prebuffer.add(PcmSegment(Float32List(frameSamples)), timelineActive: false),
+        isEmpty,
+      );
+    });
+  });
 }

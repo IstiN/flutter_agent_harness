@@ -30,6 +30,7 @@ import 'drive_sync_store.dart';
 /// decorator is byte-identical to its inner env and makes zero drive calls.
 final class HydratingEnv extends ForwardingFs
     with
+        ForwardingBackgroundShell,
         ForwardingRangedReadFs,
         ForwardingRenamableFs,
         ForwardingExclusiveCreateFs {

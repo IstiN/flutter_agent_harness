@@ -89,6 +89,81 @@ final class PcmStreamTimeline {
       _nextStart > now ? _nextStart - now : 0;
 }
 
+/// Startup jitter buffer for streamed PCM chunks.
+///
+/// Realtime TTS servers often deliver the first ~171 ms frame immediately and
+/// the second frame 250–370 ms later while synthesis warms up. Scheduling the
+/// first frame immediately causes a 100–200 ms underrun gap right after the
+/// first syllable. Holding frames until [targetSeconds] of audio is buffered
+/// (or until [flush] on drain for short utterances) eliminates that stutter.
+final class PcmStreamPrebuffer {
+  PcmStreamPrebuffer({
+    this.sampleRate = 24000,
+    this.targetSeconds = 0.30,
+  });
+
+  final int sampleRate;
+  final double targetSeconds;
+
+  final List<PcmSegment> _pending = [];
+  int _pendingSamples = 0;
+  bool _primed = false;
+
+  bool get isPrimed => _primed;
+  bool get hasPending => _pending.isNotEmpty;
+  int get pendingSamples => _pendingSamples;
+
+  /// Adds [segment] and returns the segments ready to schedule immediately.
+  ///
+  /// When the buffer is already primed and the playback timeline still has
+  /// queued audio ([timelineActive]), [segment] passes straight through.
+  /// Otherwise segments accumulate until their playback duration reaches
+  /// [targetSeconds], at which point the whole burst releases together.
+  List<PcmSegment> add(
+    PcmSegment segment, {
+    required bool timelineActive,
+    double speed = 1.0,
+  }) {
+    if (segment.remaining <= 0) return const [];
+    if (_primed && timelineActive) return [segment];
+    if (_primed && !timelineActive) {
+      // Previous audio ran dry (or a new utterance started without reset):
+      // re-arm the jitter buffer so the burst resumes gaplessly.
+      _primed = false;
+    }
+    _pending.add(segment);
+    _pendingSamples += segment.remaining;
+    final clampedSpeed = speed.clamp(0.5, 2.0).toDouble();
+    final bufferedSeconds = _pendingSamples / sampleRate / clampedSpeed;
+    if (bufferedSeconds >= targetSeconds) {
+      _primed = true;
+      final out = List<PcmSegment>.of(_pending);
+      _pending.clear();
+      _pendingSamples = 0;
+      return out;
+    }
+    return const [];
+  }
+
+  /// Releases any held segments immediately (e.g. on drain of a short
+  /// utterance or when pausing).
+  List<PcmSegment> flush() {
+    _primed = true;
+    if (_pending.isEmpty) return const [];
+    final out = List<PcmSegment>.of(_pending);
+    _pending.clear();
+    _pendingSamples = 0;
+    return out;
+  }
+
+  /// Resets to the unprimed startup state (after drain finishes or on stop).
+  void reset() {
+    _primed = false;
+    _pending.clear();
+    _pendingSamples = 0;
+  }
+}
+
 /// Cuts the segments that were scheduled on [timeline] down to what has not
 /// been played yet at context time [now], for resuming after a pause.
 ///

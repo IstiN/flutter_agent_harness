@@ -450,7 +450,39 @@ void main() {
     service.dispose();
   });
 
+  test('auto-listen still starts after speech drains even while host agent is streaming a tool call', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt()..text = 'алло ты меня слышишь';
+    final tts = _FakeTts();
+    final sink = _FakeSink()..gate = Completer<void>();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+    );
+    await service.start();
+    final startsBefore = asr.starts;
+    // Submit first turn and speak a short preamble ("Секунду.").
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    chat.deltas.add('Секунду.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.state, VoiceTurnState.speaking);
 
+    // Finish playback ("stream drain") -> state returns to listening.
+    sink.gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(service.state, VoiceTurnState.listening);
+    expect(service.isRecording, isTrue);
+    expect(asr.starts, greaterThan(startsBefore));
+
+    await service.stop();
+    service.dispose();
+  });
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {

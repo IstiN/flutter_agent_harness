@@ -7,6 +7,7 @@ import 'dart:typed_data';
 /// Non-web platforms use the native `fah/stream_audio` channel.
 final class WebPcmStreamBackend {
   bool get isStarted => false;
+  int get underruns => 0;
   Future<void> start({
     int sampleRate = 24000,
     int channels = 1,

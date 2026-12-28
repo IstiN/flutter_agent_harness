@@ -838,6 +838,31 @@ void main() {
       );
     },
   );
+
+  test('forwards BackgroundShell capability so background bash jobs stay supported', () {
+    final bgInner = _BackgroundCapableEnv(MemoryExecutionEnv(cwd: '/'));
+    final wrapped = HydratingEnv(inner: bgInner);
+    expect(wrapped, isA<BackgroundShell>());
+    expect(wrapped.backgroundJobsSupported, isTrue);
+
+    final plainWrapped = HydratingEnv(inner: MemoryExecutionEnv(cwd: '/'));
+    expect(plainWrapped.backgroundJobsSupported, isFalse);
+  });
+}
+
+class _BackgroundCapableEnv extends ForwardingFs implements BackgroundShell {
+  _BackgroundCapableEnv(super.inner);
+
+  @override
+  bool get backgroundJobsSupported => true;
+
+  @override
+  Future<Result<ShellJob, ExecutionError>> startShellJob(
+    String command, {
+    required String id,
+    required String logPath,
+    ShellExecOptions? options,
+  }) => throw UnimplementedError();
 }
 
 /// Memory inner + the exclusive-create capability the real sandbox envs

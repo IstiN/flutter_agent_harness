@@ -85,6 +85,9 @@ class PcmStreamPlayer {
   /// True after [start] succeeded on this player instance.
   bool get isStarted => _web?.isStarted ?? _started;
 
+  /// Cumulative playback underrun count reported by the web timeline (0 on native).
+  int get underruns => _web?.underruns ?? 0;
+
   Future<void> _invoke(String method, [Object? arguments]) async {
     try {
       await _channel.invokeMethod<void>(method, arguments);

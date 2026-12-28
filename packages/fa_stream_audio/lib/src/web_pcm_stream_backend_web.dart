@@ -24,6 +24,7 @@ final class WebPcmStreamBackend {
   web.AudioContext? _context;
   web.GainNode? _gain;
   final PcmStreamTimeline _timeline = PcmStreamTimeline();
+  PcmStreamPrebuffer _prebuffer = PcmStreamPrebuffer();
   final List<_Scheduled> _scheduled = [];
   List<PcmSegment> _pausedQueue = [];
   int _sampleRate = 24000;
@@ -33,6 +34,7 @@ final class WebPcmStreamBackend {
   int _generation = 0;
 
   bool get isStarted => _started;
+  int get underruns => _timeline.underruns;
 
   Future<web.AudioContext> _ensureContext() async {
     var context = _sharedContext;
@@ -64,6 +66,9 @@ final class WebPcmStreamBackend {
       gain.connect(context.destination);
       _gain = gain;
     }
+    if (_prebuffer.sampleRate != sampleRate) {
+      _prebuffer = PcmStreamPrebuffer(sampleRate: sampleRate);
+    }
     _timeline.speed = speed;
     _started = true;
   }
@@ -76,7 +81,17 @@ final class WebPcmStreamBackend {
       _pausedQueue.add(PcmSegment(samples));
       return;
     }
-    _schedule(PcmSegment(samples));
+    final now = _context?.currentTime ?? 0;
+    final timelineActive =
+        _timeline.remainingSeconds(now) > _timeline.underrunSlackSeconds;
+    final ready = _prebuffer.add(
+      PcmSegment(samples),
+      timelineActive: timelineActive,
+      speed: _timeline.speed,
+    );
+    for (final segment in ready) {
+      _schedule(segment);
+    }
   }
 
   void _schedule(PcmSegment segment) {
@@ -107,15 +122,31 @@ final class WebPcmStreamBackend {
   }
 
   Future<void> drain() async {
+    if (!_paused) {
+      for (final segment in _prebuffer.flush()) {
+        _schedule(segment);
+      }
+    }
     while (true) {
       if (_paused) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         continue;
       }
+      if (_prebuffer.hasPending) {
+        for (final segment in _prebuffer.flush()) {
+          _schedule(segment);
+        }
+      }
       final context = _context;
-      if (context == null || !_started) return;
+      if (context == null || !_started) {
+        _prebuffer.reset();
+        return;
+      }
       final remaining = _timeline.remainingSeconds(context.currentTime);
-      if (remaining <= 0) return;
+      if (remaining <= 0) {
+        _prebuffer.reset();
+        return;
+      }
       final ms = (remaining * 1000).ceil().clamp(5, 100);
       await Future<void>.delayed(Duration(milliseconds: ms));
     }
@@ -132,8 +163,10 @@ final class WebPcmStreamBackend {
       now,
       _timeline,
     );
+    final buffered = _prebuffer.flush();
+    _prebuffer.reset();
     _stopSources();
-    _pausedQueue = [...kept, ..._pausedQueue];
+    _pausedQueue = [...kept, ...buffered, ..._pausedQueue];
     _timeline.reset();
   }
 
@@ -151,6 +184,7 @@ final class WebPcmStreamBackend {
 
   Future<void> stop() async {
     _generation++;
+    _prebuffer.reset();
     _stopSources();
     _pausedQueue = [];
     _paused = false;

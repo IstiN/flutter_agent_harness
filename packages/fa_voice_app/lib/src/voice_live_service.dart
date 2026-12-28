@@ -1682,12 +1682,14 @@ class VoiceLiveService extends ChangeNotifier {
           _ownedVoiceSubagent?.agent.state.isStreaming ??
           _host?.agent.state.isStreaming ??
           false;
-      if (voiceBusy) {
-        // The voice subagent is still producing text after the latest spoken
-        // sentence; keep waiting instead of dropping the auto-listen.
-        _scheduleAutoListen();
-        return;
-      }
+      // Keep listening even when the voice subagent is still streaming (e.g.
+      // executing a tool call or handoff after speaking "One second..."): if
+      // the user speaks, submitTranscript steers the agent; if the assistant
+      // starts speaking again first, _cancelTakeForAssistantSpeech drops the
+      // idle take cleanly.
+      debugPrint(
+        '[voice] auto-listen start state=${_state.name} voiceBusy=$voiceBusy',
+      );
       unawaited(_startRecording());
     });
   }
@@ -2539,7 +2541,11 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveStateEvent(:final state):
         _monitorTimer?.cancel();
         _monitorTimer = null;
-        if (_state != state) _archiveVoiceEvent('state', {'state': state.name});
+        if (_state != state) {
+          final prev = _state;
+          _archiveVoiceEvent('state', {'state': state.name});
+          debugPrint('[voice] state ${prev.name}->${state.name}');
+        }
         _state = state;
         if (state != VoiceTurnState.speaking) _currentSpokenText = '';
         if (state == VoiceTurnState.speaking) {
