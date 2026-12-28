@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:flutter_agent_harness/io.dart';
 import 'package:test/test.dart';
 
 import '../cloud/drive_sync_lazy_test.dart';

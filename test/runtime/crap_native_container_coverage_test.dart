@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
@@ -20,7 +18,6 @@ void main() {
     connectionId: 'connection-a',
     identity: identity,
   );
-  Uint8List bytesOf(String text) => Uint8List.fromList(utf8.encode(text));
 
   Future<(DriveSyncEngine, MemoryDriveSyncStore)> engineFor(
     ExecutionEnv inner,
