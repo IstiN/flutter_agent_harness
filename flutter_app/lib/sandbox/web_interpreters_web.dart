@@ -10,6 +10,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+import 'package:fa/sandbox/memory_shell/paths.dart'
+    show unwrapLocalSnapshotFs;
 import 'package:fa/sandbox/sandbox_pip.dart';
 import 'package:fa/sandbox/web_interpreters_urls.dart'
     show InterpreterAssets, interpreterAssets;
@@ -83,7 +85,12 @@ bool _isSkippedPythonMedia(String name) {
 }
 
 /// Copies the sandbox tree for pyodide, yielding so mic/UI events can run.
+/// Always reads from the unwrapped local FS (never [HydratingEnv]) so
+/// running `python3` never downloads hundreds of unhydrated Drive
+/// placeholders over HTTP.
 Future<_PythonFsSnapshot> _snapshotForPython(FileSystem fs) async {
+  final localFs = unwrapLocalSnapshotFs(fs);
+  final unwrapped = !identical(localFs, fs);
   final sw = Stopwatch()..start();
   final dirs = <String>[];
   final files = <String, Uint8List>{};
@@ -92,7 +99,7 @@ Future<_PythonFsSnapshot> _snapshotForPython(FileSystem fs) async {
   var skippedFiles = 0;
   var visited = 0;
   Future<void> walk(String dir) async {
-    final listing = await fs.listDir(dir);
+    final listing = await localFs.listDir(dir);
     if (listing.isErr) return;
     final entries = listing.valueOrNull!.toList()
       ..sort((a, b) => a.name.compareTo(b.name));
@@ -124,7 +131,7 @@ Future<_PythonFsSnapshot> _snapshotForPython(FileSystem fs) async {
           skippedFiles++;
           continue;
         }
-        final read = await fs.readBinaryFile(child);
+        final read = await localFs.readBinaryFile(child);
         final bytes = read.valueOrNull;
         if (bytes != null) {
           if (bytes.length > _kMaxPythonSnapshotFileBytes) {
@@ -151,7 +158,7 @@ Future<_PythonFsSnapshot> _snapshotForPython(FileSystem fs) async {
   print(
     '[perf] python snapshot dirs=${dirs.length} files=${files.length} '
     'bytes=$totalBytes skipped=$skippedFiles ms=${sw.elapsedMilliseconds} '
-    'top=[$topDirs]',
+    'unwrapped=$unwrapped top=[$topDirs]',
   );
   return _PythonFsSnapshot(dirs, files);
 }

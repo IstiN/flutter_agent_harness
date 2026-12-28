@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:fa/sandbox/memory_shell.dart';
+import 'package:fa/sandbox/memory_shell/paths.dart'
+    show unwrapLocalSnapshotFs;
 import 'package:fa/sandbox/sandbox_builtins.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1374,6 +1376,23 @@ void shellJobTests() {
               .valueOrNull,
           'tick_1_2_3\n',
         );
+      },
+    );
+
+    test(
+      'unwrapLocalSnapshotFs skips HydratingEnv so python snapshots never hydrate cloud placeholders',
+      () async {
+        final inner = MemoryExecutionEnv(cwd: '/');
+        await inner.writeFile('/drive/local.txt', 'already_here');
+        final hydrating = HydratingEnv(inner: inner, sandboxRoot: '/');
+        final local = unwrapLocalSnapshotFs(hydrating);
+        expect(identical(local, inner), isTrue);
+        expect(
+          (await local.readTextFile('/drive/local.txt')).valueOrNull,
+          'already_here',
+        );
+        // Non-hydrating FS passes through unchanged.
+        expect(identical(unwrapLocalSnapshotFs(inner), inner), isTrue);
       },
     );
   });

@@ -78,10 +78,24 @@ external JSPromise<JSAny?> _saveJs(
 /// IndexedDB CAS store owned by the worker. JSON encoding stays in the
 /// worker, so the main thread does not serialize snapshots.
 final class WorkerIdbDriveSyncStore implements DriveSyncStore {
+  /// Last decoded snapshot per scope. IndexedDB still returns the stored
+  /// revision so a write from another tab is noticed, but an unchanged
+  /// revision skips JSON parsing, base64 decoding and SHA-256 of every
+  /// pending operation payload.
+  final Map<String, DriveWorkspaceSnapshot> _decoded = {};
+  int _loads = 0;
+  int _cacheHits = 0;
+  int _saves = 0;
+
   @override
   Future<DriveWorkspaceSnapshot> load(String scopeKey) async {
+    final sw = Stopwatch()..start();
     final raw = _normalize((await _loadJs(scopeKey).toDart).dartify());
-    if (raw == null) return DriveWorkspaceSnapshot.empty(scopeKey);
+    _loads++;
+    if (raw == null) {
+      _decoded.remove(scopeKey);
+      return DriveWorkspaceSnapshot.empty(scopeKey);
+    }
     if (raw is! Map) {
       throw const FormatException('invalid IndexedDB drive record');
     }
@@ -89,11 +103,21 @@ final class WorkerIdbDriveSyncStore implements DriveSyncStore {
     if (revision is! num || revision < 1) {
       throw const FormatException('invalid drive storage revision');
     }
+    final rev = revision.toInt();
+    final cached = _decoded[scopeKey];
+    if (cached != null && cached.storageRevision == rev) {
+      _cacheHits++;
+      _logPerf('load-hit', cached, sw.elapsedMilliseconds);
+      return cached;
+    }
     final payload = jsonDecode(raw['payloadJson']! as String);
-    return DriveWorkspaceSnapshot.fromPayload(
+    final decoded = DriveWorkspaceSnapshot.fromPayload(
       (payload as Map).cast<String, Object?>(),
-      storageRevision: revision.toInt(),
+      storageRevision: rev,
     );
+    _decoded[scopeKey] = decoded;
+    _logPerf('load-decode', decoded, sw.elapsedMilliseconds);
+    return decoded;
   }
 
   @override
@@ -101,6 +125,7 @@ final class WorkerIdbDriveSyncStore implements DriveSyncStore {
     DriveWorkspaceSnapshot snapshot, {
     required int expectedStorageRevision,
   }) async {
+    final sw = Stopwatch()..start();
     final payloadJson = jsonEncode(snapshot.payloadJson());
     try {
       final raw = _normalize(
@@ -110,6 +135,7 @@ final class WorkerIdbDriveSyncStore implements DriveSyncStore {
           payloadJson,
         ).toDart).dartify(),
       );
+      _saves++;
       if (raw is! Map) {
         throw const FormatException('invalid IndexedDB drive record');
       }
@@ -117,17 +143,39 @@ final class WorkerIdbDriveSyncStore implements DriveSyncStore {
       if (revision is! num || revision < 1) {
         throw const FormatException('invalid drive storage revision');
       }
-      final payload = jsonDecode(raw['payloadJson']! as String);
-      return DriveWorkspaceSnapshot.fromPayload(
-        (payload as Map).cast<String, Object?>(),
+      // The CAS stored this payload. Decoding the returned JSON would
+      // base64-decode and SHA-256 every pending payload again.
+      final retained = snapshot.copyWith(
         storageRevision: revision.toInt(),
+        files: Map<String, DriveFileState>.of(snapshot.files),
+        pending: List<DriveOperationRecord>.of(snapshot.pending),
       );
+      _decoded[snapshot.scopeKey] = retained;
+      _logPerf('save', retained, sw.elapsedMilliseconds);
+      return retained;
     } catch (error) {
       if (_isConcurrency(error)) {
+        _decoded.remove(snapshot.scopeKey);
         throw DriveStoreConcurrencyException(snapshot.scopeKey);
       }
       rethrow;
     }
+  }
+
+  void _logPerf(String kind, DriveWorkspaceSnapshot snapshot, int ms) {
+    final slow = ms >= 200;
+    final tick = (_loads + _saves) % 20 == 0;
+    if (!slow && !tick) return;
+    var pendingBytes = 0;
+    for (final op in snapshot.pending) {
+      pendingBytes += op.bytes.length;
+    }
+    // ignore: avoid_print
+    print(
+      '[perf] worker-drive-store $kind ms=$ms loads=$_loads '
+      'hits=$_cacheHits saves=$_saves pending=${snapshot.pending.length} '
+      'pendingBytes=$pendingBytes rev=${snapshot.storageRevision}',
+    );
   }
 
   static bool _isConcurrency(Object? error) {

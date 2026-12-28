@@ -107,6 +107,12 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// #237, mirroring the extension twin's `faFs.session`).
   static const sessionKeyPrefix = '$storageKey.session';
 
+  /// Per-file record key prefix for large/Drive-mounted/voice-archive files:
+  /// `sandbox.file<path>`. Keeping `/drive/...` and `/generated/voice/...`
+  /// files in their own records prevents a single 1 KB edit from re-encoding
+  /// 600+ files (~120 MB) into a monolithic JSON envelope.
+  static const fileKeyPrefix = '$storageKey.file';
+
   /// Envelope schema version. v2 moves session files out of the envelope
   /// into [sessionKeyPrefix] records (issue #237). v1 envelopes restore
   /// (migration); anything else is backed up under [backupKey], never
@@ -142,6 +148,32 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   static bool _isExcludedFromEnvelope(String path) =>
       _isEphemeralPresencePath(path) || _isDiagnosticLogPath(path);
+
+  /// Files at or above this size are stored as individual [fileKeyPrefix]
+  /// records even outside the known high-churn subtrees.
+  static const int kPerFileThresholdBytes = 64 * 1024;
+
+  static bool _isPerFilePath(String path, [int? byteLength]) {
+    if (_isSessionPath(path) || _isExcludedFromEnvelope(path)) return false;
+    final normalized = path.replaceAll('\\', '/');
+    if (normalized.startsWith('/drive/generated/voice/') ||
+        normalized.startsWith('/generated/voice/') ||
+        normalized.startsWith('/drive/apps/')) {
+      return true;
+    }
+    return byteLength != null && byteLength >= kPerFileThresholdBytes;
+  }
+
+  static String? _filePathOfKey(String key) {
+    if (!key.startsWith(fileKeyPrefix)) return null;
+    final path = key.substring(fileKeyPrefix.length);
+    if (!path.startsWith('/') ||
+        _isSessionPath(path) ||
+        _isExcludedFromEnvelope(path)) {
+      return null;
+    }
+    return path;
+  }
 
   /// True when a mutation at [path] touches session data: the session
   /// files themselves, the sessions root (a recursive wipe takes the
@@ -211,6 +243,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// mutation on an already-v2 store does not: it uses the per-path set.
   bool _fullSnapshotDirty = false;
   final Set<String> _dirtySessionPaths = <String>{};
+  final Set<String> _dirtyFilePaths = <String>{};
 
   bool _disposed = false;
   Future<void>? _saving;
@@ -220,6 +253,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// keys whose session file the user deleted — never live session data
   /// (issue #237, eviction vector).
   Set<String> _knownSessionKeys = {};
+  Set<String> _knownFileKeys = {};
 
   /// True while the stored envelope is still the pre-migration v1
   /// (sessions inline): the only durable copy of the chat history until a
@@ -276,7 +310,12 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         _envelopeIsV1 = restoredV1;
       }
     }
-    // 2. Session records overlay the envelope (version-independent keys,
+    // 2. Per-file records (/drive/*, /generated/voice/*) overlay the
+    //    envelope and seed their eviction set.
+    _knownFileKeys.addAll(
+      await restoreSessionRecords(delegate, all, _filePathOfKey),
+    );
+    // 3. Session records overlay the envelope (version-independent keys,
     //    newer-or-equal truth) and seed the eviction set (#237).
     _knownSessionKeys.addAll(
       await restoreSessionRecords(delegate, all, _sessionPathOfKey),
@@ -369,13 +408,15 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     while (_dirty && !_disposed) {
       _dirty = false;
       final fullSnapshot =
-          _fullSnapshotDirty || _envelopeIsV1 || _dirtySessionPaths.isEmpty;
+          _fullSnapshotDirty ||
+          _envelopeIsV1 ||
+          (_dirtySessionPaths.isEmpty && _dirtyFilePaths.isEmpty);
       if (fullSnapshot) _fullSnapshotDirty = false;
       try {
         if (fullSnapshot) {
           await _saveOnce();
         } else {
-          await _saveDirtySessionsOnce();
+          await _saveDirtyRecordsOnce();
         }
         _persistErrorLogged = false;
       } on Object catch (error) {
@@ -401,43 +442,72 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// and independent records yield to the event loop between saves. A
   /// mutation racing a store write re-adds its path,
   /// so the serialized loop persists that newer value before [flush] ends.
-  Future<void> _saveDirtySessionsOnce() async {
+  Future<void> _saveDirtyRecordsOnce() async {
     final store = _store;
     if (store == null) {
       _dirtySessionPaths.clear();
+      _dirtyFilePaths.clear();
       return;
     }
-    final paths = _dirtySessionPaths.toList();
+    final sessionPaths = _dirtySessionPaths.toList();
     _dirtySessionPaths.clear();
+    final filePaths = _dirtyFilePaths.toList();
+    _dirtyFilePaths.clear();
     var failed = false;
-    for (var i = 0; i < paths.length; i++) {
-      if (i > 0) await Future<void>.delayed(Duration.zero);
-      final path = paths[i];
-      final key = '$sessionKeyPrefix$path';
+    var idx = 0;
+    Future<void> persistOne(
+      String path,
+      String prefix,
+      Set<String> knownKeys,
+      Set<String> retrySet,
+    ) async {
+      if (idx++ > 0) await Future<void>.delayed(Duration.zero);
+      final key = '$prefix$path';
       try {
         final result = await delegate.readBinaryFile(path);
         final bytes = result.valueOrNull;
         if (bytes != null) {
           await store.save({key: await _cpuCodec.encodeBase64(bytes)});
-          _knownSessionKeys.add(key);
+          knownKeys.add(key);
+          _contentSha[path] = cryptoSha256(bytes);
+          _contentRevision.remove(path);
         } else {
           final error = result.errorOrNull!;
           if (error.code != FileErrorCode.notFound &&
               error.code != FileErrorCode.isDirectory) {
             throw StateError('could not read $path for persistence: $error');
           }
-          if (_knownSessionKeys.contains(key)) {
+          if (knownKeys.contains(key)) {
             await store.remove([key]);
-            _knownSessionKeys.remove(key);
+            knownKeys.remove(key);
           }
+          _contentSha.remove(path);
+          _contentRevision.remove(path);
         }
       } on Object {
         failed = true;
-        _dirtySessionPaths.add(path);
+        retrySet.add(path);
       }
     }
+
+    for (final path in sessionPaths) {
+      await persistOne(
+        path,
+        sessionKeyPrefix,
+        _knownSessionKeys,
+        _dirtySessionPaths,
+      );
+    }
+    for (final path in filePaths) {
+      await persistOne(
+        path,
+        fileKeyPrefix,
+        _knownFileKeys,
+        _dirtyFilePaths,
+      );
+    }
     if (failed) {
-      throw StateError('a session record could not be saved (quota?)');
+      throw StateError('a per-file record could not be saved (quota?)');
     }
   }
 
@@ -458,9 +528,11 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     // atomic export are covered. Mutations during the save re-add their
     // paths and remain for the serialized loop's next pass.
     _dirtySessionPaths.clear();
+    _dirtyFilePaths.clear();
     final (dirs, treeFiles, revisions) = await _exportTree();
     final envelopeFiles = <Map<String, String>>[];
     final sessionRecords = <String, String>{};
+    final fileRecords = <String, String>{};
     // One worker request for the whole exported tree, never one request per
     // tiny file. _exportTree owns these deep copies and no buffer is
     // transferred, so concurrent delegate mutations cannot detach/tear them.
@@ -498,7 +570,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       } else {
         _contentRevision.remove(path);
       }
-      if (!_isSessionPath(path) && !_isExcludedFromEnvelope(path)) {
+      if (!_isSessionPath(path) &&
+          !_isPerFilePath(path, bytes.length) &&
+          !_isExcludedFromEnvelope(path)) {
         envelopeParts.add('f:$path:$sha');
         currentEnvelopeEntries['f:$path'] = sha;
       }
@@ -543,13 +617,24 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, bytes) = treeFiles[i];
       final sessionKey = '$sessionKeyPrefix$path';
+      final fileKey = '$fileKeyPrefix$path';
+      final isSession = _isSessionPath(path);
+      final isPerFile = _isPerFilePath(path, bytes.length);
       final unchangedSession =
-          _isSessionPath(path) &&
+          isSession &&
           _contentSha[path] == shas[i] &&
           _knownSessionKeys.contains(sessionKey);
+      final unchangedPerFile =
+          isPerFile &&
+          _contentSha[path] == shas[i] &&
+          _knownFileKeys.contains(fileKey);
       final excludedFromEnvelope = _isExcludedFromEnvelope(path);
-      final unchangedEnvelopeFile = !_isSessionPath(path) && envelopeUnchanged;
-      if (unchangedSession || unchangedEnvelopeFile || excludedFromEnvelope) {
+      final unchangedEnvelopeFile =
+          !isSession && !isPerFile && envelopeUnchanged;
+      if (unchangedSession ||
+          unchangedPerFile ||
+          unchangedEnvelopeFile ||
+          excludedFromEnvelope) {
         debugReusedEncodings++;
         continue;
       }
@@ -580,6 +665,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       );
     }
     final unchangedSessionKeys = <String>{};
+    final unchangedFileKeys = <String>{};
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, _) = treeFiles[i];
       final encoded = encodedFiles[i];
@@ -590,6 +676,13 @@ base class PersistentWebExecutionEnv extends ForwardingFs
           debugSkippedSessionWrites++;
         } else {
           sessionRecords[key] = encoded;
+        }
+      } else if (_isPerFilePath(path, treeFiles[i].$2.length)) {
+        final key = '$fileKeyPrefix$path';
+        if (encoded == null) {
+          unchangedFileKeys.add(key);
+        } else {
+          fileRecords[key] = encoded;
         }
       } else if (encoded != null) {
         envelopeFiles.add({'path': path, 'data': encoded});
@@ -614,6 +707,16 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         failed = true; // retried by the next pass
       }
     }
+    final liveFileKeys = {...fileRecords.keys, ...unchangedFileKeys};
+    final staleFiles = _knownFileKeys.difference(liveFileKeys);
+    if (staleFiles.isNotEmpty) {
+      try {
+        await store.remove(staleFiles);
+        _knownFileKeys.removeAll(staleFiles);
+      } on Object {
+        failed = true;
+      }
+    }
     for (final record in sessionRecords.entries) {
       try {
         await store.save({record.key: record.value});
@@ -621,7 +724,16 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         failed = true; // This session stays dirty; the rest keep saving.
       }
     }
-    if (failed && _envelopeIsV1) {
+    var fileRecordFailed = false;
+    for (final record in fileRecords.entries) {
+      try {
+        await store.save({record.key: record.value});
+      } on Object {
+        failed = true;
+        fileRecordFailed = true;
+      }
+    }
+    if (failed && (_envelopeIsV1 || fileRecordFailed)) {
       // Migration ordering (issue #238 F1): overwriting the v1 envelope
       // with the session-stripped v2 shape while a record write failed
       // would destroy the only durable copy of the sessions. Already-v2
@@ -651,6 +763,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
     _envelopeIsV1 = false;
     _knownSessionKeys = liveSessionKeys;
+    _knownFileKeys = liveFileKeys;
   }
 
   /// True when mutations since the last completed save are still
@@ -688,6 +801,11 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     if (_isSessionPath(path) && !_envelopeIsV1) {
       _dirtySessionPaths.add(path);
       _schedulePersist(session: true, fullSnapshot: false);
+      return;
+    }
+    if (_isPerFilePath(path) && !_envelopeIsV1) {
+      _dirtyFilePaths.add(path);
+      _schedulePersist(session: false, fullSnapshot: false);
       return;
     }
     _schedulePersist(session: _affectsSessions(path));

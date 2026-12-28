@@ -17,6 +17,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
+import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaChatMessage, FaVoiceCallCard, FaVoiceCallTurn;
 import 'agent_service.dart';
@@ -436,6 +437,7 @@ extension AgentServiceInbox on AgentService {
             customType: voiceCallRecordType,
             data: recordData,
           );
+          await _flushPersistentEnv('recordVoiceCall:target');
           return;
         }
       } on Object catch (error) {
@@ -465,6 +467,26 @@ extension AgentServiceInbox on AgentService {
       customType: voiceCallRecordType,
       data: recordData,
     );
+    await _flushPersistentEnv('recordVoiceCall');
+  }
+
+  Future<void> _flushPersistentEnv(String reason) async {
+    var current = env;
+    while (true) {
+      if (current is PersistentWebExecutionEnv) {
+        final sw = Stopwatch()..start();
+        await current.flush();
+        debugPrint(
+          '[voice] $reason persisted ms=${sw.elapsedMilliseconds}',
+        );
+        return;
+      }
+      if (current is ForwardingFs) {
+        current = current.delegate;
+      } else {
+        return;
+      }
+    }
   }
 
   /// Appends the active branch's persisted voice-call cards to a rebuilt

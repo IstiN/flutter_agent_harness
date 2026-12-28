@@ -1151,6 +1151,90 @@ void main() {
         env.dispose();
       },
     );
+
+    test(
+      'per-file records isolate /drive/generated/voice, /drive/apps, and >=64KB files from the envelope',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        final largeBytes = Uint8List.fromList(
+          List<int>.generate(70 * 1024, (i) => i % 251),
+        );
+        (await env.writeFile('/notes/small.txt', 'ok')).getOrThrow();
+        (await env.writeFile(
+          '/drive/generated/voice/s1/events.jsonl',
+          '{"e":1}\n',
+        )).getOrThrow();
+        (await env.writeFile(
+          '/drive/apps/fa-craft/game/rng.js',
+          'export const r = 1;',
+        )).getOrThrow();
+        (await env.writeBinaryFile('/drive/big.bin', largeBytes)).getOrThrow();
+        await env.flush();
+
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/generated/voice/s1/events.jsonl',
+          ),
+          isTrue,
+        );
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/apps/fa-craft/game/rng.js',
+          ),
+          isTrue,
+        );
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/big.bin',
+          ),
+          isTrue,
+        );
+        expect(envelopeFilePaths(store.records, env), ['/notes/small.txt']);
+
+        // Mutating a voice archive file must save ONLY that per-file record
+        // without rewriting the envelope or re-encoding unrelated files.
+        final encodedBefore = env.debugEncodedFiles;
+        store.resetOperations();
+        (await env.appendFile(
+          '/drive/generated/voice/s1/events.jsonl',
+          '{"e":2}\n',
+        )).getOrThrow();
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(
+          store.saves.where(
+            (s) => s.containsKey(PersistentWebExecutionEnv.storageKey),
+          ),
+          isEmpty,
+        );
+
+        // Round-trip reload preserves all per-file records.
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile(
+            '/drive/generated/voice/s1/events.jsonl',
+          )).getOrThrow(),
+          '{"e":1}\n{"e":2}\n',
+        );
+        expect(
+          (await restored.readTextFile(
+            '/drive/apps/fa-craft/game/rng.js',
+          )).getOrThrow(),
+          'export const r = 1;',
+        );
+        expect(
+          (await restored.readBinaryFile('/drive/big.bin')).getOrThrow(),
+          largeBytes,
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
   });
 }
 

@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:fa/sandbox/fs_persistence.dart';
+import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -593,6 +595,56 @@ void main() {
     expect(recent.single.title, 'про голосовых агентов');
     expect(recent.single.duration, const Duration(seconds: 42));
     expect(recent.single.sessionId, 'voice-child-1');
+  });
+
+  test('recordVoiceCall flushes PersistentWebExecutionEnv so call survives immediate reload', () async {
+    final store = InMemoryFsSnapshotStore();
+    // Use a long debounce so an unflushed write would be lost on reload.
+    final persisted = await PersistentWebExecutionEnv.restore(
+      MemoryExecutionEnv(cwd: '/'),
+      store,
+      persistDelay: const Duration(minutes: 5),
+    );
+    final hydrating = HydratingEnv(inner: persisted, sandboxRoot: '/');
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: hydrating,
+      sessionsRoot: '/sessions',
+    );
+    service.session = await service.repo.create(
+      JsonlSessionCreateOptions(cwd: '/sessions'),
+    );
+    await service.recordVoiceCall(
+      title: 'переживает перезагрузку',
+      duration: const Duration(seconds: 19),
+      transcript: const [
+        (role: 'user', text: 'тест'),
+        (role: 'assistant', text: 'готово'),
+      ],
+      sessionId: 'voice-child-reload',
+    );
+    // Simulate immediate page reload without calling persisted.flush() manually.
+    persisted.dispose();
+
+    final reloaded = await PersistentWebExecutionEnv.restore(
+      MemoryExecutionEnv(cwd: '/'),
+      store,
+    );
+    final serviceAfterReload = AgentService(
+      agent: _agent(_textStream('main')),
+      env: HydratingEnv(inner: reloaded, sandboxRoot: '/'),
+      sessionsRoot: '/sessions',
+    );
+    final metas = await serviceAfterReload.repo.list();
+    expect(metas, hasLength(1));
+    serviceAfterReload.session = await serviceAfterReload.repo.open(
+      metas.single,
+    );
+    final recent = await serviceAfterReload.recentVoiceCallSessions();
+    expect(recent, hasLength(1));
+    expect(recent.single.title, 'переживает перезагрузку');
+    expect(recent.single.sessionId, 'voice-child-reload');
+    reloaded.dispose();
   });
 
   test('a new voice call recalls the previous voice child session', () async {
