@@ -144,6 +144,31 @@ List<FaChatAudioAttachment> _audioAttachments(List<ContentBlock> blocks) {
 /// removed and a single system note lands where the newest one was, so
 /// the transcript reads as resolved instead of stuck.
 extension AgentServiceTranscript on AgentService {
+  /// The visible transcript as Markdown (`## You` / `## Fa` / `## tool`
+  /// sections) — backs [AgentService.transcriptMarkdown].
+  String visibleTranscriptMarkdown() {
+    final buffer = StringBuffer();
+    for (final m in messages) {
+      final header = switch (m.role) {
+        'user' => '## You',
+        'assistant' => '## Fa',
+        'tool' => '## tool (${m.toolName ?? 'call'})',
+        _ => '## ${m.role}',
+      };
+      buffer.writeln(header);
+      final images = m.attachments.where((a) => a.bytes != null).length;
+      if (images > 0) buffer.writeln('[image attached ×$images]');
+      for (final attachment in m.attachments) {
+        if (attachment.path != null && attachment.bytes == null) {
+          buffer.writeln('[attached file: ${attachment.path}]');
+        }
+      }
+      if (m.content.isNotEmpty) buffer.writeln(m.content);
+      buffer.writeln();
+    }
+    return buffer.toString();
+  }
+
   /// Live rows a records-only transcript rebuild cannot know: the
   /// in-flight tool activity tiles and the streaming
   /// assistant/thinking bubbles, minus rows already visible. The

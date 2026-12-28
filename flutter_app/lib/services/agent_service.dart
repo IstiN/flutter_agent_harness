@@ -565,12 +565,9 @@ class AgentService extends ChangeNotifier
       configHomeDir: configHomeDir,
       capabilityOverridesOverride: capabilityOverrides,
     );
-    // Phase 3 unified cutover (no feature flag): start background agent
-    // runtime by default when no in-isolate test streamFunction closure is
-    // injected; graceful inline fallback only if spawning fails.
-    if (streamFunction == null) {
-      await service.startBackgroundRuntime();
-    }
+    // Phase 3 cutover (no flag): background runtime unless a test
+    // streamFunction is injected; inline fallback if spawning fails.
+    if (streamFunction == null) await service.startBackgroundRuntime();
     return service;
   }
 
@@ -1822,17 +1819,11 @@ class AgentService extends ChangeNotifier
   final List<FahChatMessage> messages = [];
 
   /// Background agent runtime client (Phase 3). Null while the agent runs
-  /// inline on the UI isolate (default, and fallback when a worker cannot
-  /// start).
+  /// inline on the UI isolate (fallback when a worker cannot start).
   AgentRuntimeClient? backgroundAgentRuntime;
 
   /// Latest ready-to-render view prepared by the background runtime.
   AgentViewModel? preparedAgentView;
-
-  /// Rollout switch for the background agent runtime. Off unless the host
-  /// enables it; the inline path stays the default so chat behavior is
-  /// unchanged until the runtime hosts the full tool set.
-  static bool backgroundAgentRuntimeEnabled = false;
 
   /// Internal transcript-delivery state, kept outside this God library.
   final deltaController = AgentServiceDeltaController();
@@ -2401,22 +2392,7 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
-    final background = backgroundAgentRuntime;
-    if (background != null) {
-      // Match _sendFreshPrompt's non-blocking contract: callers like
-      // send_to_main_agent (VoiceChatSubagent) await sendText() expecting
-      // immediate dispatch, never blocking voice for the full main turn.
-      if (isStreaming) {
-        unawaited(
-          sendThroughBackgroundRuntime(background, trimmed, steer: true),
-        );
-      } else {
-        isStreaming = true;
-        notifyListeners();
-        unawaited(sendThroughBackgroundRuntime(background, trimmed));
-      }
-      return;
-    }
+    if (trySendThroughBackgroundRuntime(trimmed)) return;
     final ownership = _ownershipAllowsSend();
     if (ownership is bool ? !ownership : !await ownership) {
       final ownerInput = runningAgentInput;
@@ -2659,11 +2635,7 @@ class AgentService extends ChangeNotifier
   /// Aborts the current run, if any.
   @override
   void abort() {
-    final background = backgroundAgentRuntime;
-    if (background != null) {
-      unawaited(background.cancel());
-      return;
-    }
+    if (tryAbortBackgroundRuntime()) return;
     agent.abort();
   }
 
@@ -2819,28 +2791,7 @@ class AgentService extends ChangeNotifier
   /// sections) — shared by the chat screen's and the sheet's "Copy session"
   /// actions so both copy the exact same text.
   @override
-  String transcriptMarkdown() {
-    final buffer = StringBuffer();
-    for (final m in messages) {
-      final header = switch (m.role) {
-        'user' => '## You',
-        'assistant' => '## Fa',
-        'tool' => '## tool (${m.toolName ?? 'call'})',
-        _ => '## ${m.role}',
-      };
-      buffer.writeln(header);
-      final images = m.attachments.where((a) => a.bytes != null).length;
-      if (images > 0) buffer.writeln('[image attached ×$images]');
-      for (final attachment in m.attachments) {
-        if (attachment.path != null && attachment.bytes == null) {
-          buffer.writeln('[attached file: ${attachment.path}]');
-        }
-      }
-      if (m.content.isNotEmpty) buffer.writeln(m.content);
-      buffer.writeln();
-    }
-    return buffer.toString();
-  }
+  String transcriptMarkdown() => visibleTranscriptMarkdown();
 
   @override
   Stream<TrajectorySnapshot> get trajectory => trajectoryFeed.stream;

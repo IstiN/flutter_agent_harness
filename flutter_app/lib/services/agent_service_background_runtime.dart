@@ -130,6 +130,33 @@ extension AgentServiceBackgroundRuntime on AgentService {
     }
   }
 
+  /// Routes [trimmed] through the live background runtime (steering when a
+  /// run is in flight). Matches _sendFreshPrompt's non-blocking contract:
+  /// callers like send_to_main_agent (VoiceChatSubagent) await sendText()
+  /// expecting immediate dispatch, never blocking voice for the full main
+  /// turn. Returns false when the agent runs inline.
+  bool trySendThroughBackgroundRuntime(String trimmed) {
+    final background = backgroundAgentRuntime;
+    if (background == null) return false;
+    if (isStreaming) {
+      unawaited(sendThroughBackgroundRuntime(background, trimmed, steer: true));
+    } else {
+      isStreaming = true;
+      notifyListeners();
+      unawaited(sendThroughBackgroundRuntime(background, trimmed));
+    }
+    return true;
+  }
+
+  /// Cancels the background run when the runtime is live. Returns false
+  /// when the agent runs inline (the caller aborts the inline agent).
+  bool tryAbortBackgroundRuntime() {
+    final background = backgroundAgentRuntime;
+    if (background == null) return false;
+    unawaited(background.cancel());
+    return true;
+  }
+
   Future<void> sendThroughBackgroundRuntime(
     AgentRuntimeClient client,
     String text, {

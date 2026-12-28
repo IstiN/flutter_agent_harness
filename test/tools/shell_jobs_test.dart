@@ -515,16 +515,26 @@ void main() {
       },
     );
 
-    test('background on an unsupported env answers a clean note', () async {
+    test('background on an unsupported env falls back to the foreground '
+        'run instead of refusing the call', () async {
+      // Voice mode forces background: true; a host without detached jobs
+      // runs the command in the foreground. This env has no shell at all,
+      // so the foreground run surfaces shellUnavailable — never the old
+      // "background not supported" refusal.
       final plainEnv = MemoryExecutionEnv(cwd: '/work');
       final plainRegistry = ShellJobRegistry(env: plainEnv);
       final plainTool = shellTool(plainEnv, jobs: plainRegistry);
-      final result = await plainTool.execute(
-        {'command': 'make', 'background': true},
-        null,
-        null,
+      await expectLater(
+        plainTool.execute({'command': 'make', 'background': true}, null, null),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('shellUnavailable'),
+          ),
+        ),
       );
-      expect(_text(result), contains('not supported'));
+      expect(plainRegistry.jobs, isEmpty);
     });
 
     test('a settled job yields the classic inline result', () async {
