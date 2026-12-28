@@ -6,6 +6,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
 import 'package:flutter_agent_harness/src/js_ext/trust.dart';
 
+import 'drive_worker_packages.dart';
+
 /// Builds stock Fa, or a branded static web shell from a host-owned profile.
 ///
 /// Product files never enter the harness source tree. Branded builds validate
@@ -76,7 +78,7 @@ Future<void> buildProductWeb({
     }
     if (!validateOnly) {
       await build(outputPath);
-      await compileDriveWorker(outputPath);
+      await (workerCompile ?? compileDriveWorker)(outputPath);
     }
     return;
   }
@@ -1055,14 +1057,21 @@ Future<void> compileDriveWorker(String outputPath) async {
     throw const FormatException('Drive worker entrypoint missing');
   }
   final target = File('${output.path}/fah_drive_worker.js');
-  final result = await Process.run('dart', [
-    'compile',
-    'js',
-    '-O2',
-    '-o',
-    target.path,
-    source.path,
-  ]);
+  final packages = await resolveDriveWorkerPackages();
+  final ProcessResult result;
+  try {
+    result = await Process.run('dart', [
+      'compile',
+      'js',
+      '-O2',
+      '--packages=${packages.path}',
+      '-o',
+      target.path,
+      source.path,
+    ]);
+  } finally {
+    packages.dispose();
+  }
   if (result.exitCode != 0) {
     throw ProcessException(
       'dart compile js',
