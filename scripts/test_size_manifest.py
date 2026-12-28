@@ -353,5 +353,140 @@ class IosFaVoiceOnxRatchetTest(unittest.TestCase):
             f"the voice shape {self.OBSERVED_TOTAL} (gh-2826)")
 
 
+class MacosFaVoiceOnxRatchetTest(unittest.TestCase):
+    """REG (gh-2846): the committed fa-macos-<arch>.tsv floors must accept
+    the voice2voice (onnxruntime_v2 plugin) macOS shape — the dynamic
+    libonnxruntime dylib + the Silero VAD model asset.
+
+    gh-2846: v1.0.917 build-macos failed "Size manifest + budget gate
+    (mac zip)" on BOTH arches (run 52239103490): the onnxruntime_v2
+    Flutter plugin (voice2voice Silero VAD, gh-2813 lineage) bundles its
+    native runtime as Fa.app/Contents/Frameworks/libonnxruntime.1.21.0.dylib
+    (arm64 31679008 / x64 35866048 bytes, NEW rows) next to the
+    silero_vad.onnx VAD model asset (2327524, NEW row below the 5% share).
+    The committed floors still predate the voice shape (last green gate
+    v1.0.907, TOTAL 80082680), so NEW-line > 5% + TOTAL-1P +43.8%/+47.4%
+    fail the gate, the macOS app set never lands, and the gh-2718 release
+    gate reds on the published mac-less release. The ratchet's documented
+    intentional-growth escape hatch is a baseline reseed (gh-2826
+    precedent); this test pins the ack end-to-end: synthetic mac zips
+    carrying the observed v1.0.917 manifest shape must pass through the
+    EXACT invocation shape build-macos.yml uses (committed baseline +
+    --init-if-missing, no --forbid on the mac zip gate), and the committed
+    floors must carry the reseeded rows. Also pins the #1096 size-diet
+    regrowth guard: the reseeded floor must not re-admit the evicted
+    wasm/interpreter payload (regrowth fails as a NEW line > 5%).
+    """
+
+    APP = "Fa.app/Contents/Frameworks/App.framework/Versions/A/App"
+    DYLIB = "Fa.app/Contents/Frameworks/libonnxruntime.1.21.0.dylib"
+    SILERO = ("Fa.app/Contents/Frameworks/App.framework/Versions/A/"
+              "Resources/flutter_assets/assets/models/silero_vad.onnx")
+    # Observed v1.0.917 manifests, run 52239103490 (gh-2846 failing log):
+    # baseline_arch -> (dylib, silero, app, total). MacOS/Fa also moved
+    # (+0.65%, within budget) and is NOT pinned here.
+    OBSERVED = {
+        "arm64": {
+            "dylib": 31679008, "silero": 2327524,
+            "app": 29912160, "total": 115035663,
+        },
+        "x64": {
+            "dylib": 35866048, "silero": 2327524,
+            "app": 30776256, "total": 121980767,
+        },
+    }
+    # #1096 size diet (build-macos.yml gate comment): the evicted payload
+    # must stay evicted — regrowth fails as a NEW line > 5% of TOTAL.
+    DIET_EVICTED = (
+        "Fa.app/Contents/Frameworks/wasm_run_flutter.framework/",
+        "Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/"
+        "flutter_assets/assets/wasm/",
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.td = Path(self._tmp.name)
+
+    def baseline_path(self, arch: str) -> Path:
+        return (Path(__file__).resolve().parent
+                / "size_budget" / f"fa-macos-{arch}.tsv")
+
+    def write_shipped_shape_zip(self, path: Path, arch: str):
+        """Fixture: the Fa.app zip shape the failing run actually produced
+        — every committed baseline row with App swapped to the observed
+        bytes and the voice-onx rows added at the observed sizes. TOTAL is
+        synthesized by the gate from the scan."""
+        baseline = size_manifest.load_baseline(self.baseline_path(arch))
+        observed = self.OBSERVED[arch]
+        rows = {name: size for name, size in baseline.items()
+                if name != "TOTAL"}
+        rows[self.APP] = observed["app"]
+        rows[self.DYLIB] = observed["dylib"]
+        rows[self.SILERO] = observed["silero"]
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, size in rows.items():
+                zf.writestr(name, b"\0" * size)
+
+    def test_committed_floor_accepts_voice_onx_shape(self):
+        for arch in ("arm64", "x64"):
+            with self.subTest(arch=arch):
+                artifact = self.td / f"fa-macos-{arch}-shape.zip"
+                self.write_shipped_shape_zip(artifact, arch)
+                # Exact build-macos.yml "Size manifest + budget gate (mac
+                # zip)" invocation: baseline + --init-if-missing, no
+                # --forbid deny-list on the mac gate.
+                self.assertEqual(
+                    size_manifest.check(
+                        artifact, self.baseline_path(arch), 5.0,
+                        init_if_missing=True),
+                    0, "the committed fa-macos floor must accept the "
+                       "voice2voice ONNX Runtime + Silero VAD shape — "
+                       "re-seed the floor when growth is intentional "
+                       "(gh-2826 precedent, gh-2846)")
+
+    def test_floor_was_reseeded_to_voice_onx_shape(self):
+        for arch in ("arm64", "x64"):
+            observed = self.OBSERVED[arch]
+            with self.subTest(arch=arch):
+                baseline = size_manifest.load_baseline(
+                    self.baseline_path(arch))
+                self.assertIn(self.DYLIB, baseline,
+                              f"{self.baseline_path(arch)}: "
+                              f"libonnxruntime dylib missing from the floor "
+                              "— the onnxruntime_v2 plugin bundles it into "
+                              "Fa.app/Contents/Frameworks (gh-2846)")
+                self.assertGreaterEqual(
+                    baseline[self.DYLIB], observed["dylib"],
+                    f"{self.baseline_path(arch)}: the dylib floor "
+                    f"{baseline.get(self.DYLIB)} predates the observed "
+                    f"{observed['dylib']} bytes (gh-2846)")
+                self.assertIn(self.SILERO, baseline,
+                              f"{self.baseline_path(arch)}: silero_vad.onnx "
+                              "missing from the floor — the VAD model asset "
+                              "ships in flutter_assets (gh-2846)")
+                self.assertGreaterEqual(
+                    baseline["TOTAL"], observed["total"],
+                    f"{self.baseline_path(arch)}: TOTAL floor "
+                    f"{baseline['TOTAL']} predates the observed voice-onx "
+                    f"shape {observed['total']} (gh-2846)")
+
+    def test_floor_keeps_1096_size_diet_evictions(self):
+        for arch in ("arm64", "x64"):
+            with self.subTest(arch=arch):
+                baseline = size_manifest.load_baseline(
+                    self.baseline_path(arch))
+                for name in baseline:
+                    if name == "TOTAL":
+                        continue
+                    for evicted in self.DIET_EVICTED:
+                        self.assertFalse(
+                            name.startswith(evicted),
+                            f"{self.baseline_path(arch)}: reseeded floor "
+                            f"re-admits #1096-diet-evicted row {name} — the "
+                            "wasm/interpreter payload must stay evicted "
+                            "(regrowth fails as a NEW line > 5%)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
