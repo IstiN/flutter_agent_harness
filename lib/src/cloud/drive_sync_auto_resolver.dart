@@ -135,7 +135,7 @@ extension on DriveSyncEngine {
       );
     }
     final download = downloaded.value!;
-    DriveSyncEngine._validateDownloadHash(download);
+    validateDriveDownloadHash(download);
     return _autoResolveDownloaded(
       scope,
       identity,

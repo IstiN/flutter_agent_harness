@@ -9,7 +9,17 @@ import '../env/execution_env.dart';
 import '../product/fa_product_config.dart';
 import 'cloud_session_synchronizer.dart';
 import 'drive_contract.dart';
+import 'drive_sync_helpers.dart';
 import 'drive_sync_store.dart';
+
+// Preserve the public API for callers importing the engine library.
+export 'drive_sync_helpers.dart'
+    show
+        DrivePullDeleteOutcome,
+        DrivePullDownloadOutcome,
+        DrivePullMutation,
+        DrivePullRaceConflict,
+        DrivePullUpdate;
 
 part 'drive_sync_auto_resolver.dart';
 
@@ -20,28 +30,12 @@ typedef _FlushConflictResolution = ({
 
 typedef _RetryResolution = ({DriveWorkspaceSnapshot snapshot, bool resolved});
 
+/// The outcome of one flush-pipeline step: the next snapshot and whether
+/// the pass must stop.
+typedef FlushStep = ({DriveWorkspaceSnapshot snapshot, bool stop});
+
 typedef DriveUtcNow = DateTime Function();
 typedef DriveOperationId = String Function();
-
-/// Deferred sandbox mutation a pull applies AFTER the store CAS save:
-/// `bytes` null → remove the sandbox bytes, non-null → write them.
-typedef DrivePullMutation = ({DrivePath path, Uint8List? bytes});
-
-/// Per-remote-item pull outcome: `state` null → drop the snapshot entry.
-typedef DrivePullUpdate = ({
-  String key,
-  DriveFileState? state,
-  DrivePullMutation? mutation,
-});
-
-/// A dirty path raced a remote revision change — an explicit conflict.
-typedef DrivePullRaceConflict = ({String key, DriveFileState state});
-
-/// Outcome of recording a remote deletion on one entry.
-typedef DrivePullDeleteOutcome = ({DriveFileState state, Uint8List? bytes});
-
-/// Outcome of downloading one remote entry.
-typedef DrivePullDownloadOutcome = ({DriveFileState state, Uint8List bytes});
 
 /// Conditional-revision drive synchronizer. It deliberately knows nothing
 /// about a specific cloud provider or product and is never constructed for
@@ -185,7 +179,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       final latest = await store.load(base.scopeKey);
       final next = latest.storageRevision == base.storageRevision
           ? desired
-          : _rebaseSnapshot(base, desired, latest);
+          : rebaseDriveSnapshot(base, desired, latest);
       try {
         final saved = await store.save(
           next,
@@ -197,150 +191,6 @@ final class DriveSyncEngine implements DriveEngineApi {
         if (attempt >= 5) rethrow;
       }
     }
-  }
-
-  static bool _sameFile(DriveFileState? a, DriveFileState? b) {
-    if (a == null || b == null) return a == null && b == null;
-    if (identical(a, b)) return true;
-    return jsonEncode(a.toJson()) == jsonEncode(b.toJson());
-  }
-
-  static bool _sameOperation(DriveOperationRecord a, DriveOperationRecord b) =>
-      a.operationId == b.operationId &&
-      a.localRevision == b.localRevision &&
-      a.sha256 == b.sha256 &&
-      a.baseRevision == b.baseRevision &&
-      a.delete == b.delete &&
-      a.bytes.length == b.bytes.length;
-
-  /// Three-way merge of a snapshot change. Rows/operations the operation did
-  /// not change keep the latest value. When both sides changed the same path,
-  /// a newer local edit in [latest] wins for local fields, the operation's
-  /// remote metadata is carried over, and a landed hydration is never reverted.
-  static DriveWorkspaceSnapshot _rebaseSnapshot(
-    DriveWorkspaceSnapshot base,
-    DriveWorkspaceSnapshot desired,
-    DriveWorkspaceSnapshot latest,
-  ) {
-    final files = _rebaseFiles(base, desired, latest);
-    final pending = _rebasePending(base, desired, latest);
-    final cursor = desired.cursor != base.cursor && latest.cursor == base.cursor
-        ? desired.cursor
-        : latest.cursor;
-    return latest.copyWith(
-      files: files,
-      pending: pending,
-      cursor: cursor,
-      nextLocalRevision: desired.nextLocalRevision > latest.nextLocalRevision
-          ? desired.nextLocalRevision
-          : latest.nextLocalRevision,
-    );
-  }
-
-  static Map<String, DriveFileState> _rebaseFiles(
-    DriveWorkspaceSnapshot base,
-    DriveWorkspaceSnapshot desired,
-    DriveWorkspaceSnapshot latest,
-  ) {
-    final files = {...latest.files};
-    final keys = {...base.files.keys, ...desired.files.keys};
-    for (final key in keys) {
-      final b = base.files[key];
-      final d = desired.files[key];
-      final l = latest.files[key];
-      if (_sameFile(b, d)) continue;
-      if (_sameFile(l, b)) {
-        if (d == null) {
-          files.remove(key);
-        } else {
-          files[key] = d;
-        }
-        continue;
-      }
-      if (d == null || l == null) continue; // latest removal/insert wins
-      files[key] = _rebaseConflictedFile(latest, key, b, d, l);
-    }
-
-    return files;
-  }
-
-  /// Rebases one path whose operation changed it and whose latest value
-  /// diverged from [b] as well (both sides changed the same path).
-  static DriveFileState _rebaseConflictedFile(
-    DriveWorkspaceSnapshot latest,
-    String key,
-    DriveFileState? b,
-    DriveFileState d,
-    DriveFileState l,
-  ) {
-    final latestPending = latest.pending.any((op) => op.path.absolute == key);
-    final latestLocalNewer =
-        l.localRevision > (b?.localRevision ?? 0) || l.dirty || latestPending;
-    if (latestLocalNewer) {
-      final remoteMoved =
-          d.remoteRevision != (b?.remoteRevision ?? l.remoteRevision);
-      return l.copyWith(
-        remoteRevision: d.remoteRevision,
-        remoteSha256: d.remoteSha256,
-        remoteSize: d.remoteSize,
-        status: remoteMoved && d.remoteRevision != l.remoteRevision
-            ? DriveSyncStatus.conflict
-            : l.status,
-        dirty: true,
-      );
-    }
-    if (l.contentLocal &&
-        !d.contentLocal &&
-        l.remoteRevision == d.remoteRevision) {
-      return l;
-    }
-    return d.copyWith(
-      localRevision: l.localRevision > d.localRevision
-          ? l.localRevision
-          : d.localRevision,
-    );
-  }
-
-  static List<DriveOperationRecord> _rebasePending(
-    DriveWorkspaceSnapshot base,
-    DriveWorkspaceSnapshot desired,
-    DriveWorkspaceSnapshot latest,
-  ) {
-    final pending = [...latest.pending];
-    final baseById = {for (final op in base.pending) op.operationId: op};
-    final desiredById = {for (final op in desired.pending) op.operationId: op};
-    for (final entry in baseById.entries) {
-      final d = desiredById[entry.key];
-      final index = pending.indexWhere((op) => op.operationId == entry.key);
-      if (index < 0) continue;
-      final current = pending[index];
-      if (!_sameOperation(current, entry.value)) continue; // newer coalesced
-      if (d == null) {
-        pending.removeAt(index);
-      } else if (!_sameOperation(d, entry.value)) {
-        pending[index] = d;
-      }
-    }
-    for (final op in desired.pending) {
-      if (baseById.containsKey(op.operationId)) continue;
-      if (pending.any((other) => other.operationId == op.operationId)) {
-        continue;
-      }
-      pending.add(op);
-    }
-    // Keep the desired FIFO order for operations it still carries.
-    final order = {
-      for (var i = 0; i < desired.pending.length; i++)
-        desired.pending[i].operationId: i,
-    };
-    pending.sort((a, b) {
-      final ia = order[a.operationId];
-      final ib = order[b.operationId];
-      if (ia == null || ib == null) return 0;
-      return ia.compareTo(ib);
-    });
-
-    return pending;
   }
 
   @override
@@ -361,10 +211,10 @@ final class DriveSyncEngine implements DriveEngineApi {
     Uint8List bytes, {
     required bool writeLocal,
   }) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     provider.capabilities.requireUpload(bytes.length);
     var snapshot = await store.load(scope.mountKey);
-    _checkCollision(snapshot, path);
+    checkDriveCollision(snapshot, path);
     final revision = snapshot.nextLocalRevision;
     final previous = snapshot.files[path.absolute];
     // gh-2631 R5.2: an append storm must not enqueue N full-content
@@ -462,7 +312,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     DrivePath path, {
     required bool removeLocal,
   }) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     final revision = snapshot.nextLocalRevision;
     final previous = snapshot.files[path.absolute];
@@ -517,7 +367,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     DrivePath path,
     int size,
   ) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
     final previous = snapshot.files[path.absolute];
     final files = {...snapshot.files};
@@ -553,7 +403,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     DriveMountScope scope,
     CloudIdentity identity,
   ) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
     if (snapshot.pending.isEmpty) return snapshot;
     final pending = [
@@ -617,11 +467,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     return future;
   }
 
-  static bool _isPausedForRetry(DriveFileState? file, DateTime currentTime) {
-    final retryAt = file?.retryAt;
-    return retryAt != null && retryAt.isAfter(currentTime);
-  }
-
   /// Picks the next eligible pending operation. When [respectRetryAt] is true,
   /// backed-off paths (e.g. 402 quotaExceeded or 409 upload_in_progress) are
   /// skipped without starving unrelated paths, while preserving FIFO order
@@ -639,7 +484,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       final key = op.path.absolute;
       if (blockedPaths.contains(key)) continue;
       final file = snapshot.files[key];
-      if (_isPausedForRetry(file, currentTime)) {
+      if (driveIsPausedForRetry(file, currentTime)) {
         blockedPaths.add(key);
         continue;
       }
@@ -657,7 +502,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity, {
     bool respectRetryAt = false,
   }) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     // Production wiring flushes BEFORE the initial pull. Restore any stale
     // sandbox copy from the durable outbox before an upload can clear the
@@ -739,7 +584,7 @@ final class DriveSyncEngine implements DriveEngineApi {
   /// Conflict / identical-content checks before sending [operation].
   /// Returns null when the operation should be sent; otherwise the next
   /// snapshot and whether the flush pass must stop.
-  Future<({DriveWorkspaceSnapshot snapshot, bool stop})?> _flushPrecheck(
+  Future<FlushStep?> _flushPrecheck(
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
@@ -775,7 +620,7 @@ final class DriveSyncEngine implements DriveEngineApi {
 
   /// Handles a failed send of [operation]: precondition retry, failure
   /// recording, and whether a backed-off pass may continue.
-  Future<({DriveWorkspaceSnapshot snapshot, bool stop})> _flushFailureStep(
+  Future<FlushStep> _flushFailureStep(
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
@@ -809,7 +654,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     );
     if (!respectRetryAt) return (snapshot: recorded, stop: true);
     final updatedFile = recorded.files[operation.path.absolute];
-    if (!_isPausedForRetry(updatedFile, now())) {
+    if (!driveIsPausedForRetry(updatedFile, now())) {
       return (snapshot: recorded, stop: true);
     }
     attemptedFailedPaths.add(operation.path.absolute);
@@ -922,13 +767,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     );
   }
 
-  static bool _isSessionLog(DrivePath path) {
-    final segments = path.segments;
-    return segments.length >= 2 &&
-        segments[segments.length - 2] == 'sessions' &&
-        segments.last.endsWith('.jsonl');
-  }
-
   Future<DriveResult<RemoteDriveItem>> _uploadPendingFile({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -939,7 +777,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     final appendProvider = provider is DriveAppendProvider
         ? provider as DriveAppendProvider
         : null;
-    final parsedBase = _driveRevisionNumber(baseRevision);
+    final parsedBase = driveRevisionNumber(baseRevision);
     // Suffix operation (captured append-only session log): the payload is
     // ONLY the appended tail, verified against the remote base at capture
     // time — send it straight through the append API, never the whole file.
@@ -953,7 +791,7 @@ final class DriveSyncEngine implements DriveEngineApi {
         appendProvider: appendProvider,
       );
     }
-    if (_isShorterSessionLog(operation, file)) {
+    if (driveIsShorterSessionLog(operation, file)) {
       return DriveResult.failure(
         const DriveProviderException(
           DriveErrorKind.preconditionFailed,
@@ -972,7 +810,9 @@ final class DriveSyncEngine implements DriveEngineApi {
     var fallbackOpId = operation.operationId;
     if (appended != null) {
       if (appended.isOk) return appended;
-      if (!_shouldFallbackFromAppendFailure(appended.error)) return appended;
+      if (!driveShouldFallbackFromAppendFailure(appended.error)) {
+        return appended;
+      }
       // The /append attempt already used operation.operationId with a suffix
       // fingerprint; mint a fresh operationId for the whole-file upload so
       // the server never rejects it with 409 operation_id_conflict.
@@ -1018,7 +858,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       // Do not fall back to reading, hashing, and re-uploading a multi-MB
       // file when the server rejected the append for quota/plan/auth/transient
       // (402 quota_exceeded, 409 upload_in_progress, 429 rate_limited).
-      if (!_shouldFallbackFromAppendFailure(appended.error)) {
+      if (!driveShouldFallbackFromAppendFailure(appended.error)) {
         return appended;
       }
     }
@@ -1045,28 +885,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     );
   }
 
-  static bool _isOperationIdConflict(DriveProviderException? error) {
-    if (error == null) return false;
-    final msg = error.message.toLowerCase();
-    return msg.contains('operation_id_conflict') ||
-        msg.contains('operation_id was already used');
-  }
-
-  static bool _shouldFallbackFromAppendFailure(DriveProviderException? error) {
-    if (error == null) return true;
-    if (error.kind == DriveErrorKind.transient && error.statusCode == 409) {
-      return false;
-    }
-    return switch (error.kind) {
-      DriveErrorKind.quotaExceeded ||
-      DriveErrorKind.inactivePlan ||
-      DriveErrorKind.providerReauthRequired ||
-      DriveErrorKind.tooLarge ||
-      DriveErrorKind.rateLimited => false,
-      _ => true,
-    };
-  }
-
   Future<DriveResult<RemoteDriveItem>> _uploadWholeOperation({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -1086,31 +904,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     ),
   );
 
-  static bool _isShorterSessionLog(
-    DriveOperationRecord operation,
-    DriveFileState? file,
-  ) {
-    if (!_isSessionLog(operation.path)) return false;
-    final remoteSize = file?.remoteSize;
-    final remoteSha = file?.remoteSha256;
-    if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
-      return false;
-    }
-    return operation.bytes.length < remoteSize && operation.sha256 != remoteSha;
-  }
-
-  static bool _canAppendTail(
-    DriveAppendProvider? appendProvider,
-    int? parsedBase,
-    int? remoteSize,
-    String? remoteSha,
-  ) =>
-      appendProvider != null &&
-      parsedBase != null &&
-      remoteSize != null &&
-      remoteSize > 0 &&
-      remoteSha != null;
-
   Future<DriveResult<RemoteDriveItem>?> _appendTailIfPossible({
     required DriveMountScope scope,
     required CloudIdentity identity,
@@ -1121,7 +914,12 @@ final class DriveSyncEngine implements DriveEngineApi {
   }) async {
     final remoteSize = file?.remoteSize;
     final remoteSha = file?.remoteSha256;
-    if (!_canAppendTail(appendProvider, parsedBase, remoteSize, remoteSha)) {
+    if (!driveCanAppendTail(
+      appendProvider,
+      parsedBase,
+      remoteSize,
+      remoteSha,
+    )) {
       return null;
     }
     if (operation.bytes.length <= remoteSize!) return null;
@@ -1186,7 +984,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     required DriveOperationRecord operation,
     required RemoteDriveItem remote,
   }) async {
-    final pending = _removePendingOperation(
+    final pending = removeDrivePendingOperation(
       snapshot.pending,
       operation.operationId,
     );
@@ -1231,7 +1029,7 @@ final class DriveSyncEngine implements DriveEngineApi {
   ) async {
     final files = {...snapshot.files};
     var current = files[operation.path.absolute];
-    if (_isOperationIdConflict(error)) {
+    if (driveIsOperationIdConflict(error)) {
       // The server already recorded this operation_id under a different
       // fingerprint (e.g. a coalesced retry or an older fallback). Rotate
       // the pending operation's idempotency key so the next flush succeeds
@@ -1301,7 +1099,7 @@ final class DriveSyncEngine implements DriveEngineApi {
         snapshot,
         snapshot.copyWith(
           files: files,
-          pending: _removePendingOperation(
+          pending: removeDrivePendingOperation(
             snapshot.pending,
             operation.operationId,
           ),
@@ -1348,7 +1146,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity, {
     bool forceReconcile = false,
   }) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     final sw = Stopwatch()..start();
     final snapshot = await _loadLocked(scope.mountKey);
     final generations = Map<String, int>.of(_localMutationGeneration);
@@ -1422,7 +1220,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     for (final remote in page.items) {
       final update = await _pullRemoteItem(scope, snapshot, remote);
       if (update != null) changed = true;
-      _mergePullUpdate(files, mutations, update);
+      mergeDrivePullUpdate(files, mutations, update);
       if (++index % 16 == 0) {
         await Future<void>.delayed(Duration.zero);
       }
@@ -1434,7 +1232,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     if (page.fullListing) {
       for (final update in await _sweepFullListing(scope, snapshot, page)) {
         changed = true;
-        _mergePullUpdate(files, mutations, update);
+        mergeDrivePullUpdate(files, mutations, update);
       }
     }
     return changed;
@@ -1547,24 +1345,6 @@ final class DriveSyncEngine implements DriveEngineApi {
       saved.pending.isNotEmpty &&
       saved.files.values.any((file) => file.status == DriveSyncStatus.conflict);
 
-  /// Single merge point for per-item pull outcomes (the changes feed and
-  /// the no-`changes` listing sweep): update the file map and defer the
-  /// sandbox mutation until after the store CAS save.
-  static void _mergePullUpdate(
-    Map<String, DriveFileState> files,
-    List<DrivePullMutation> mutations,
-    DrivePullUpdate? update,
-  ) {
-    if (update == null) return;
-    final (:key, :state, :mutation) = update;
-    if (mutation != null) mutations.add(mutation);
-    if (state == null) {
-      files.remove(key);
-    } else {
-      files[key] = state;
-    }
-  }
-
   /// Thread PRRT_…6NPw: the no-`changes` fallback (a full listing) carries no
   /// tombstones, so a synced row missing from it is remotely deleted and runs
   /// through the same deleted fence as the `changes` path (clean placeholder
@@ -1611,7 +1391,7 @@ final class DriveSyncEngine implements DriveEngineApi {
   ) async {
     final path = remote.path;
     final current = snapshot.files[path.absolute] ?? _emptyFile(path);
-    final raced = _pullRaceConflict(snapshot, path, remote, current);
+    final raced = drivePullRaceConflict(snapshot, path, remote, current);
     if (raced != null) {
       return (key: raced.key, state: raced.state, mutation: null);
     }
@@ -1619,30 +1399,6 @@ final class DriveSyncEngine implements DriveEngineApi {
       return _pullRemoteDeleted(scope, snapshot, remote, current);
     }
     return _pullRemoteUpdate(scope, path, snapshot, remote, current);
-  }
-
-  /// A dirty path whose remote revision moved is an explicit conflict —
-  /// NEVER overwritten automatically (AC4).
-  DrivePullRaceConflict? _pullRaceConflict(
-    DriveWorkspaceSnapshot snapshot,
-    DrivePath path,
-    RemoteDriveItem remote,
-    DriveFileState current,
-  ) {
-    final hasLocal = snapshot.pending.any(
-      (operation) => operation.path.absolute == path.absolute,
-    );
-    if (!hasLocal || remote.revision == current.remoteRevision) return null;
-    return (
-      key: path.absolute,
-      state: current.copyWith(
-        remoteRevision: remote.revision,
-        remoteSha256: remote.sha256,
-        status: DriveSyncStatus.conflict,
-        dirty: true,
-        providerDetails: 'remote delta raced a local edit',
-      ),
-    );
   }
 
   /// Remote deletion: a dirty entry in EITHER mode becomes an explicit
@@ -1729,17 +1485,9 @@ final class DriveSyncEngine implements DriveEngineApi {
       // Only a missing file or a strict truncated PREFIX is provably stale;
       // a same-length or longer file is never truncated, so avoid hashing
       // multi-MB files synchronously on every pull/flush.
-      if (!_isStrictPrefixOfPending(bytes, pending.bytes)) return null;
+      if (!driveIsStrictPrefixOfPending(bytes, pending.bytes)) return null;
     }
     return (path: path, bytes: pending.bytes);
-  }
-
-  static bool _isStrictPrefixOfPending(Uint8List local, Uint8List pending) {
-    if (local.length >= pending.length) return false;
-    for (var i = 0; i < local.length; i++) {
-      if (local[i] != pending[i]) return false;
-    }
-    return true;
   }
 
   /// Content update: an unchanged entry is a no-op; a remote-revision change
@@ -1754,7 +1502,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     RemoteDriveItem remote,
     DriveFileState current,
   ) async {
-    if (_isUnchangedRemoteUpdate(remote, current)) return null;
+    if (driveIsUnchangedRemoteUpdate(remote, current)) return null;
     // The full-listing fallback replays the SAME remote base row on every
     // poll. A dirty local file is already ahead of that base: downloading
     // the row rolls back its pending edit and can truncate an append-only
@@ -1799,19 +1547,6 @@ final class DriveSyncEngine implements DriveEngineApi {
       mutation: (path: path, bytes: bytes),
     );
   }
-
-  bool _isUnchangedRemoteUpdate(
-    RemoteDriveItem remote,
-    DriveFileState current,
-  ) =>
-      remote.revision == current.remoteRevision &&
-      (remote.sha256 == current.localSha256 ||
-          // An unchanged lazy placeholder is a no-op too. Rebuilding it
-          // stamped lastSyncedAt=now on EVERY periodic pull, which looked
-          // like remote content churn and reloaded the open chat forever.
-          (!current.contentLocal &&
-              !current.dirty &&
-              remote.sha256 == current.remoteSha256));
 
   DrivePullUpdate _directoryPullUpdate(
     DrivePath path,
@@ -1884,7 +1619,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     final result = await provider.download(scope, path);
     if (!result.isOk) throw result.error!;
     final download = result.value!;
-    _validateDownloadHash(download);
+    validateDriveDownloadHash(download);
     return (
       state: current.copyWith(
         localSha256: cryptoSha256(download.bytes),
@@ -1914,7 +1649,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity,
     DrivePath path,
   ) {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     final key = '${scope.mountKey}\n${path.collisionKey}';
     final running = _inFlight[key];
     if (running != null) return running;
@@ -2016,7 +1751,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       final result = await provider.download(scope, path);
       if (!result.isOk) throw result.error!;
       final download = result.value!;
-      _validateDownloadHash(download);
+      validateDriveDownloadHash(download);
       // A local write landed while the download was in flight: those bytes
       // are the local truth — never overwrite them with the placeholder's
       // remote content.
@@ -2080,7 +1815,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity,
     int budgetBytes,
   ) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
     final candidates =
         snapshot.files.entries.where((entry) => entry.value.evictable).toList()
@@ -2130,16 +1865,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     return saved;
   }
 
-  static void _validateDownloadHash(RemoteDriveDownload download) {
-    final expected = download.item.sha256;
-    if (expected != null && cryptoSha256(download.bytes) != expected) {
-      throw const DriveProviderException(
-        DriveErrorKind.invalidResponse,
-        'downloaded bytes do not match provider hash',
-      );
-    }
-  }
-
   @override
   Future<DriveWorkspaceSnapshot> resolveConflictKeepLocal(
     DriveMountScope scope,
@@ -2155,7 +1880,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity,
     DrivePath path,
   ) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     final current = snapshot.files[path.absolute];
     if (current?.status != DriveSyncStatus.conflict) {
@@ -2185,7 +1910,7 @@ final class DriveSyncEngine implements DriveEngineApi {
     CloudIdentity identity,
     DrivePath path,
   ) async {
-    _checkIdentity(scope, identity);
+    checkDriveIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
     if (snapshot.files[path.absolute]?.status != DriveSyncStatus.conflict) {
       throw StateError('path is not in conflict');
@@ -2227,14 +1952,14 @@ final class DriveSyncEngine implements DriveEngineApi {
     DriveFileState? previous,
   ) async {
     if (provider is! DriveAppendProvider) return null;
-    if (!_isSessionLog(path) || previous == null) return null;
+    if (!driveIsSessionLog(path) || previous == null) return null;
     final remoteSize = previous.remoteSize;
     final remoteSha = previous.remoteSha256;
     if (remoteSize == null || remoteSize <= 0 || remoteSha == null) {
       return null;
     }
     if (bytes.length <= remoteSize) return null;
-    if (_driveRevisionNumber(previous.remoteRevision) == null) return null;
+    if (driveRevisionNumber(previous.remoteRevision) == null) return null;
     // The prefix is the whole remote session log (17 MB on the owner's
     // main session). A synchronous SHA-256 here froze the Flutter web main
     // thread on every capture of that file, stalling voice mic delivery.
@@ -2247,15 +1972,6 @@ final class DriveSyncEngine implements DriveEngineApi {
 
   /// The suffix operation: `bytes` is ONLY the appended tail while `sha256`
   /// stays the FULL local content hash.
-  static List<DriveOperationRecord> _removePendingOperation(
-    List<DriveOperationRecord> pending,
-    String operationId,
-  ) {
-    final next = [...pending];
-    final idx = next.indexWhere((op) => op.operationId == operationId);
-    if (idx >= 0) next.removeAt(idx);
-    return next;
-  }
 
   DateTime? _defaultFailureRetryAt(DriveProviderException error) {
     if (error.kind == DriveErrorKind.transient && error.statusCode == 409) {
@@ -2357,28 +2073,6 @@ final class DriveSyncEngine implements DriveEngineApi {
     );
   }
 
-  void _checkIdentity(DriveMountScope scope, CloudIdentity identity) {
-    identity.validate();
-    final expected = DriveMountScope.forIdentity(
-      providerId: scope.providerId,
-      connectionId: scope.connectionId,
-      identity: identity,
-      mount: scope.mount,
-    );
-    if (scope.mountKey != expected.mountKey) {
-      throw const FormatException('cloud identity does not match drive scope');
-    }
-  }
-
-  void _checkCollision(DriveWorkspaceSnapshot snapshot, DrivePath path) {
-    for (final entry in snapshot.files.entries) {
-      if (entry.key != path.absolute &&
-          entry.value.collisionKey == path.collisionKey) {
-        throw FormatException('Unicode/case path collision: ${path.absolute}');
-      }
-    }
-  }
-
   DriveFileState _emptyFile(DrivePath path) =>
       DriveFileState(collisionKey: path.collisionKey, localRevision: 0);
 
@@ -2393,12 +2087,4 @@ final class DriveSyncEngine implements DriveEngineApi {
     final seed = '${DateTime.now().microsecondsSinceEpoch}';
     return 'op-${sha256.convert(utf8.encode(seed)).toString().substring(0, 24)}';
   }
-}
-
-int? _driveRevisionNumber(String? raw) {
-  if (raw == null) return null;
-  final direct = int.tryParse(raw);
-  if (direct != null) return direct;
-  final match = RegExp(r'(\d+)$').firstMatch(raw);
-  return match == null ? null : int.tryParse(match.group(1)!);
 }

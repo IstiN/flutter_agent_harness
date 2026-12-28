@@ -23,6 +23,13 @@ import '../context.dart';
 import '../types.dart';
 import 'prepared_markdown.dart';
 
+/// The split of one assistant message into streamed sections.
+typedef _AssistantContentSections = ({
+  StringBuffer thinking,
+  StringBuffer text,
+  List<ToolCall> calls,
+});
+
 /// Transcript row kind.
 enum AgentViewRole { user, assistant, thinking, tool, system }
 
@@ -760,8 +767,9 @@ final class AgentViewProjector {
     }
   }
 
-  static ({StringBuffer thinking, StringBuffer text, List<ToolCall> calls})
-  _splitAssistantContent(AssistantMessage message) {
+  static _AssistantContentSections _splitAssistantContent(
+    AssistantMessage message,
+  ) {
     final thinking = StringBuffer();
     final text = StringBuffer();
     final calls = <ToolCall>[];
