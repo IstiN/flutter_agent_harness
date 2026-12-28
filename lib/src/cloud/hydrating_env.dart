@@ -817,19 +817,24 @@ final class HydratingEnv extends ForwardingFs
   /// hashes, base64-encodes and stores the whole multi-MB file per append.
   Future<FileError?> _captureAfterWrite(String path) async {
     if (!_driveWired) return null;
-    if (_drivePath(path) == null) return null;
+    final dp = _drivePath(path);
+    if (dp == null) return null;
+    // Normalize relative paths (e.g. `generated/voice/<sid>/events.jsonl`
+    // without a leading `/`) via DrivePath.absolute (`/drive/...`) so
+    // deferred-capture classification never misses relative writes.
+    final normalized = dp.absolute;
     // Session JSONL logs, inter-agent messaging/subagent metadata, and
     // voice WAV archives live on the critical path of voice/agent turns:
     // coalesce them through deferred capture so a long Drive flush never
     // blocks agent_message (39s) or session IO (30s timeout).
     final isSessionJsonl =
-        path.endsWith('.jsonl') && path.contains('/sessions/');
-    final isVoiceArchive = path.contains('/generated/voice/');
+        normalized.endsWith('.jsonl') && normalized.contains('/sessions/');
+    final isVoiceArchive = normalized.contains('/generated/voice/');
     // Inbox files and subagent registry writes are on the agent_message
     // critical path. Awaiting Drive capture here delayed voice->main
     // handoff (~15s) and main->voice replies (~14s).
     final isMessaging =
-        path.contains('/messages/') || path.contains('/subagents/');
+        normalized.contains('/messages/') || normalized.contains('/subagents/');
     if (isSessionJsonl || isVoiceArchive || isMessaging) {
       _scheduleDeferredCapture(path);
       return null;

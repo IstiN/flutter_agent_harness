@@ -69,10 +69,12 @@ final class VoiceHostAdapter {
     required Duration duration,
     required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
+    String? targetSessionId,
   }) => service.recordVoiceCall(
     title: title,
     duration: duration,
     transcript: transcript,
     sessionId: sessionId,
+    targetSessionId: targetSessionId,
   );
 }

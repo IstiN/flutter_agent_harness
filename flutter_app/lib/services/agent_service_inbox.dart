@@ -391,14 +391,60 @@ extension AgentServiceInbox on AgentService {
     ),
   );
 
-  /// Appends a voice-call summary row to the active chat and persists it as
-  /// a `voice_call` custom record (replayed on session load).
+  /// Appends a voice-call summary row to the originating session (or the
+  /// active chat when [targetSessionId] is null or matches [this.sessionId])
+  /// and persists it as a `voice_call` custom record (replayed on session load).
   Future<void> recordVoiceCall({
     required String title,
     required Duration duration,
     required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
+    String? targetSessionId,
   }) async {
+    final recordData = {
+      'title': title,
+      'durationMs': duration.inMilliseconds,
+      'sessionId': ?sessionId,
+      'transcript': [
+        for (final turn in transcript) {'role': turn.role, 'text': turn.text},
+      ],
+    };
+    final activeId = this.sessionId;
+    final switchedAway =
+        targetSessionId != null &&
+        targetSessionId.isNotEmpty &&
+        activeId != null &&
+        targetSessionId != activeId;
+    if (switchedAway) {
+      try {
+        final metas = await repo.list();
+        SessionMetadata? match;
+        for (final meta in metas) {
+          if (meta.id == targetSessionId) {
+            match = meta;
+            break;
+          }
+        }
+        if (match != null) {
+          final target = await repo.open(match, windowed: true);
+          debugPrint(
+            '[voice] call history record title="$title" '
+            'duration_ms=${duration.inMilliseconds} turns=${transcript.length} '
+            'targetSessionId=$targetSessionId activeSessionId=$activeId',
+          );
+          await target.appendCustomEntry(
+            customType: voiceCallRecordType,
+            data: recordData,
+          );
+          return;
+        }
+      } on Object catch (error) {
+        debugPrint(
+          '[voice] target session $targetSessionId lookup failed: $error '
+          '(falling back to active session)',
+        );
+      }
+    }
     messages.add(
       voiceCallMessage(
         title: title,
@@ -412,18 +458,12 @@ extension AgentServiceInbox on AgentService {
     if (s == null) return;
     debugPrint(
       '[voice] call history record title="$title" '
-      'duration_ms=${duration.inMilliseconds} turns=${transcript.length}',
+      'duration_ms=${duration.inMilliseconds} turns=${transcript.length} '
+      'sessionId=${targetSessionId ?? activeId}',
     );
     await s.appendCustomEntry(
       customType: voiceCallRecordType,
-      data: {
-        'title': title,
-        'durationMs': duration.inMilliseconds,
-        if (sessionId != null) 'sessionId': sessionId,
-        'transcript': [
-          for (final turn in transcript) {'role': turn.role, 'text': turn.text},
-        ],
-      },
+      data: recordData,
     );
   }
 

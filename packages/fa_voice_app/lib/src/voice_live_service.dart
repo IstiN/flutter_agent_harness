@@ -90,7 +90,9 @@ class VoiceLiveService extends ChangeNotifier {
     this.levelPollInterval = const Duration(milliseconds: 80),
     int? voiceContextWindowCap,
     VoiceActivityScorer? vadScorer,
+    Duration archiveFlushTimeout = const Duration(seconds: 2),
   }) : _host = service,
+       _archiveFlushTimeout = archiveFlushTimeout,
        _vadScorerOverride = vadScorer,
        voiceContextWindowCap =
            voiceContextWindowCap ??
@@ -236,7 +238,13 @@ class VoiceLiveService extends ChangeNotifier {
   var _wavePhase = 0.0;
   Stopwatch? _recordingWatch;
   DateTime? _callStartedAt;
+  String? _callOriginSessionId;
   Timer? _callTimer;
+  final Duration _archiveFlushTimeout;
+  final List<String> _pendingArchiveEvents = [];
+  String? _pendingArchiveEventsRoot;
+  Timer? _archiveEventsFlushTimer;
+  static const Duration _archiveEventsFlushInterval = Duration(seconds: 5);
   Uint8List? _pendingAudioBytes;
   String? _pendingAudioFilename;
   var _audioFallbackAttempted = false;
@@ -519,6 +527,7 @@ class VoiceLiveService extends ChangeNotifier {
     _active = true;
     if (!_room.contains(this)) _room.add(this);
     _callStartedAt = DateTime.now();
+    _callOriginSessionId = _host?.sessionId as String?;
     _archiveVoiceEvent('session_start', {
       'model': model?.id,
       'provider': model?.provider,
@@ -959,9 +968,6 @@ class VoiceLiveService extends ChangeNotifier {
     if (_micRmsWatch.elapsedMilliseconds >= 2000) {
       final peak = _micRmsPeak;
       debugPrint('[voice] mic stream rms_peak=${peak.toStringAsFixed(3)}');
-      _archiveVoiceEvent('mic_rms_peak', {
-        'rms': double.parse(peak.toStringAsFixed(3)),
-      });
       _micRmsWatch.reset();
       _micRmsPeak = 0;
     }
@@ -1702,7 +1708,7 @@ class VoiceLiveService extends ChangeNotifier {
     if (svc == null) return null;
     final env = svc.env;
     final cwd = env.cwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
-    final base = cwd.isEmpty ? 'generated' : '$cwd/generated';
+    final base = cwd.isEmpty ? '/generated' : '$cwd/generated';
     final sid = (svc.sessionId ?? 'local').replaceAll(
       RegExp(r'[^A-Za-z0-9._-]'),
       '_',
@@ -1784,15 +1790,43 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _archiveVoiceEvent(String type, [Map<String, Object?> data = const {}]) {
+    if (type == 'mic_rms_peak') return;
     final root = _voiceArchiveRoot();
     if (root == null) return;
-    final line =
-        '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), 'event': type, ...data})}\n';
+    if (_pendingArchiveEventsRoot != null &&
+        _pendingArchiveEventsRoot != root) {
+      _flushPendingArchiveEvents();
+    }
+    _pendingArchiveEventsRoot = root;
+    _pendingArchiveEvents.add(
+      '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), 'event': type, ...data})}\n',
+    );
+    _archiveEventsFlushTimer ??= Timer(
+      _archiveEventsFlushInterval,
+      _flushPendingArchiveEvents,
+    );
+  }
+
+  void _flushPendingArchiveEvents() {
+    _archiveEventsFlushTimer?.cancel();
+    _archiveEventsFlushTimer = null;
+    if (_pendingArchiveEvents.isEmpty) return;
+    final root = _pendingArchiveEventsRoot ?? _voiceArchiveRoot();
+    final batch = _pendingArchiveEvents.join();
+    _pendingArchiveEvents.clear();
+    _pendingArchiveEventsRoot = null;
+    if (root == null || batch.isEmpty) return;
     _queueVoiceArchive(() async {
       final env = _host?.env;
       if (env == null) return;
-      await env.appendFile('$root/events.jsonl', line);
+      await env.appendFile('$root/events.jsonl', batch);
     });
+  }
+
+  /// Exposed for regression tests simulating a slow/stalled archive write.
+  @visibleForTesting
+  void debugQueueArchiveTask(Future<void> Function() task) {
+    _queueVoiceArchive(task);
   }
 
   void _markTurnSubmitted() {
@@ -2801,6 +2835,11 @@ class VoiceLiveService extends ChangeNotifier {
     _callTimer = null;
     final callStartedAt = _callStartedAt;
     _callStartedAt = null;
+    final originSessionId = _callOriginSessionId;
+    _callOriginSessionId = null;
+    debugPrint(
+      '[voice] stop begin sessionId=${originSessionId ?? _host?.sessionId}',
+    );
     _archiveVoiceEvent('session_stop', {
       'durationMs': callStartedAt == null
           ? null
@@ -2858,7 +2897,6 @@ class VoiceLiveService extends ChangeNotifier {
     }
     await events?.cancel();
     await session?.dispose();
-    await _flushVoiceArchive(callStartedAt);
     if (bridge != null) await bridge.dispose();
     subagent?.dispose();
     if (_host != null && subagent != null && callStartedAt != null) {
@@ -2874,15 +2912,22 @@ class VoiceLiveService extends ChangeNotifier {
               break;
             }
           }
+          final recordWatch = Stopwatch()..start();
           try {
-            // Record the history card first so it shows immediately with
-            // the child sessionId; the id is already known before the
-            // end-of-call digest runs.
+            // Record the history card BEFORE flushing the voice archive so
+            // a slow/backlogged archive chain can never block persisting the
+            // call card into the originating main session.
             await _host!.recordVoiceCall(
               title: title ?? 'Voice call',
               duration: elapsed,
               transcript: turns,
               sessionId: subagent.voiceSessionId,
+              targetSessionId: originSessionId,
+            );
+            debugPrint(
+              '[voice] recordVoiceCall done '
+              'ms=${recordWatch.elapsedMilliseconds} '
+              'sessionId=${originSessionId ?? _host?.sessionId}',
             );
           } on Object catch (error) {
             debugPrint('[voice] call history record failed: $error');
@@ -2897,6 +2942,19 @@ class VoiceLiveService extends ChangeNotifier {
         debugPrint('[voice] end-of-call compaction failed: $error');
       }
     }
+    _flushPendingArchiveEvents();
+    final archiveWatch = Stopwatch()..start();
+    var archiveTimedOut = false;
+    await _flushVoiceArchive(callStartedAt).timeout(
+      _archiveFlushTimeout,
+      onTimeout: () {
+        archiveTimedOut = true;
+      },
+    );
+    debugPrint(
+      '[voice] archive flush done ms=${archiveWatch.elapsedMilliseconds}'
+      '${archiveTimedOut ? ' timedOut=true' : ''}',
+    );
   }
 
   static String? _effectiveVoiceLanguage(
@@ -2977,6 +3035,8 @@ class VoiceLiveService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _archiveEventsFlushTimer?.cancel();
+    _archiveEventsFlushTimer = null;
     unawaited(stop());
     meterTicks.dispose();
     super.dispose();

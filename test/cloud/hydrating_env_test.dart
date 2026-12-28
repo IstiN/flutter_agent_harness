@@ -859,6 +859,26 @@ void main() {
     final plainWrapped = HydratingEnv(inner: MemoryExecutionEnv(cwd: '/'));
     expect(plainWrapped.backgroundJobsSupported, isFalse);
   });
+
+  test(
+    'relative generated/voice/<sid>/events.jsonl hits deferred capture, not sync upload',
+    () async {
+      final (engine, store, inner) = await wired();
+      final wrapped = wholeSandboxEnvFor(inner, engine);
+
+      // Write with a relative path (no leading `/`), matching the historical
+      // VoiceLiveService archive path when cwd was `/`.
+      final res = await wrapped.appendFile(
+        'generated/voice/sess-1/events.jsonl',
+        '{"event":"state"}\n',
+      );
+      expect(res.isOk, isTrue);
+
+      // Deferred capture must NOT enqueue synchronously on appendFile.
+      final immediate = await store.load(scope.mountKey);
+      expect(immediate.pending, isEmpty);
+    },
+  );
 }
 
 class _BackgroundCapableEnv extends ForwardingFs implements BackgroundShell {

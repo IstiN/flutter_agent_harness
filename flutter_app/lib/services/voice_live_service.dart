@@ -8,7 +8,6 @@ library;
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_host_adapter.dart';
 import 'package:fa_voice_app/fa_voice_app.dart' as p;
-import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 export 'package:fa_voice_app/fa_voice_app.dart' hide VoiceLiveService;
 
@@ -27,6 +26,7 @@ class VoiceLiveService extends p.VoiceLiveService {
     super.levelPollInterval,
     super.voiceContextWindowCap,
     super.vadScorer,
+    super.archiveFlushTimeout,
   }) : _appService = service,
        super(service: service == null ? null : VoiceHostAdapter(service));
 

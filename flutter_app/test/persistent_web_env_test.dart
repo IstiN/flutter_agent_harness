@@ -1073,6 +1073,84 @@ void main() {
         restored.dispose();
       },
     );
+
+    test(
+      'logs/app.log writes do not invalidate envelopeFingerprint or re-encode non-session files',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        await env.writeFile('/drive/notes.txt', 'hello world');
+        await env.writeFile('/drive/logs/app.log', '[boot] line 1\n');
+        await env.flush();
+
+        final encodedBefore = env.debugEncodedFiles;
+        final skippedBefore = env.debugSkippedEnvelopeWrites;
+        store.resetOperations();
+
+        // Append diagnostic logs (excluded from afterMutation AND envelope).
+        await env.appendFile('/drive/logs/app.log', '[perf] line 2\n');
+        expect(env.hasPendingChanges, isFalse);
+
+        // Even when a full persist runs (e.g. from exec), the mutated
+        // logs/app.log must NOT invalidate envelopeFingerprint or re-encode
+        // non-session files.
+        await env.exec('true');
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(env.debugSkippedEnvelopeWrites, greaterThan(skippedBefore));
+        expect(
+          store.saves.where(
+            (s) => s.containsKey(PersistentWebExecutionEnv.storageKey),
+          ),
+          isEmpty,
+        );
+        final envelope =
+            jsonDecode(store.records[PersistentWebExecutionEnv.storageKey]!)
+                as Map<String, dynamic>;
+        final filePaths = (envelope['files'] as List)
+            .cast<Map<String, dynamic>>()
+            .map((e) => e['path'] as String)
+            .toList();
+        expect(filePaths, contains('/drive/notes.txt'));
+        expect(filePaths, isNot(contains('/drive/logs/app.log')));
+        env.dispose();
+      },
+    );
+
+    test(
+      'FileMessagingRepository.touch() on an existing mailbox does not trigger full persist',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        final messaging = FileMessagingRepository(
+          env: env,
+          root: '/drive/messages',
+        );
+        await messaging.register('main', sessionName: 'Main');
+        await env.flush();
+
+        final encodedBefore = env.debugEncodedFiles;
+        store.resetOperations();
+
+        // Repeated 6s heartbeats on an existing mailbox must not call
+        // createDir or schedule a full-tree persist.
+        await messaging.touch('main');
+        await messaging.touch('main');
+        expect(env.hasPendingChanges, isFalse);
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(store.saves, isEmpty);
+        env.dispose();
+      },
+    );
   });
 }
 

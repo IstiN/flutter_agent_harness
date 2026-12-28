@@ -64,7 +64,9 @@ typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 base class PersistentWebExecutionEnv extends ForwardingFs
     with ForwardingBackgroundShell, ForwardingRangedReadFs {
   PersistentWebExecutionEnv._(super.delegate, this._store, this._persistDelay)
-    : _cpuCodec = WebCpuCodec(workerIdleTimeout: Duration.zero);
+    : _cpuCodec = WebCpuCodec(
+        workerIdleTimeout: const Duration(seconds: 15),
+      );
 
   /// Shared with mobile's mount/persistence composition (gh-2052).
   @protected
@@ -72,7 +74,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     super.delegate,
     this._store,
     this._persistDelay,
-  ) : _cpuCodec = WebCpuCodec(workerIdleTimeout: Duration.zero);
+  ) : _cpuCodec = WebCpuCodec(
+        workerIdleTimeout: const Duration(seconds: 15),
+      );
 
   /// Restores a subtype before exposing it to boot.
   @protected
@@ -129,9 +133,15 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     final normalized = path.replaceAll('\\', '/');
     return normalized.endsWith('/.heartbeat') ||
         normalized.endsWith('/.presence') ||
+        normalized.contains('/.presence/') ||
+        normalized.startsWith('.presence/') ||
+        normalized.endsWith('.lease.json') ||
         normalized == '.heartbeat' ||
         normalized == '.presence';
   }
+
+  static bool _isExcludedFromEnvelope(String path) =>
+      _isEphemeralPresencePath(path) || _isDiagnosticLogPath(path);
 
   /// True when a mutation at [path] touches session data: the session
   /// files themselves, the sessions root (a recursive wipe takes the
@@ -167,6 +177,10 @@ base class PersistentWebExecutionEnv extends ForwardingFs
 
   /// Fingerprint of the last envelope written (dirs + non-session files).
   String? _envelopeFingerprint;
+
+  /// Last written envelope entries (`d:<dir>` / `f:<path>` -> sha) for
+  /// attributing envelope-fingerprint invalidations in perf logs.
+  Map<String, String> _lastEnvelopeEntries = const {};
 
   /// Envelope JSON writes skipped because non-session content was unchanged.
   int debugSkippedEnvelopeWrites = 0;
@@ -457,6 +471,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
     final shas = List<String>.filled(treeFiles.length, '');
     final envelopeParts = <String>[for (final dir in dirs) 'd:$dir'];
+    final currentEnvelopeEntries = <String, String>{
+      for (final dir in dirs) 'd:$dir': '',
+    };
     for (var i = 0; i < treeFiles.length; i++) {
       final (path, bytes) = treeFiles[i];
       // Hashing the whole tree (every session file included) on the main
@@ -481,8 +498,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       } else {
         _contentRevision.remove(path);
       }
-      if (!_isSessionPath(path) && !_isEphemeralPresencePath(path)) {
+      if (!_isSessionPath(path) && !_isExcludedFromEnvelope(path)) {
         envelopeParts.add('f:$path:$sha');
+        currentEnvelopeEntries['f:$path'] = sha;
       }
     }
     envelopeParts.sort();
@@ -491,6 +509,33 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         _envelopeFingerprint != null &&
         _envelopeFingerprint == envelopeFingerprint &&
         !_envelopeIsV1;
+
+    var changedEnvelopePaths = const <String>[];
+    if (!envelopeUnchanged) {
+      if (_envelopeFingerprint == null) {
+        changedEnvelopePaths = const ['<initial>'];
+      } else {
+        final diffs = <String>[];
+        for (final entry in currentEnvelopeEntries.entries) {
+          final prev = _lastEnvelopeEntries[entry.key];
+          if (prev == null) {
+            diffs.add('+${entry.key}');
+          } else if (prev != entry.value) {
+            diffs.add('~${entry.key}');
+          }
+          if (diffs.length >= 3) break;
+        }
+        if (diffs.length < 3) {
+          for (final key in _lastEnvelopeEntries.keys) {
+            if (!currentEnvelopeEntries.containsKey(key)) {
+              diffs.add('-$key');
+              if (diffs.length >= 3) break;
+            }
+          }
+        }
+        changedEnvelopePaths = diffs;
+      }
+    }
 
     final encodedFiles = List<String?>.filled(treeFiles.length, null);
     final pendingIndexes = <int>[];
@@ -502,9 +547,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
           _isSessionPath(path) &&
           _contentSha[path] == shas[i] &&
           _knownSessionKeys.contains(sessionKey);
-      final ephemeralPresence = _isEphemeralPresencePath(path);
+      final excludedFromEnvelope = _isExcludedFromEnvelope(path);
       final unchangedEnvelopeFile = !_isSessionPath(path) && envelopeUnchanged;
-      if (unchangedSession || unchangedEnvelopeFile || ephemeralPresence) {
+      if (unchangedSession || unchangedEnvelopeFile || excludedFromEnvelope) {
         debugReusedEncodings++;
         continue;
       }
@@ -520,13 +565,18 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       }
     }
     _fullPersists++;
-    if (encodeWatch.elapsedMilliseconds >= 100 || _fullPersists % 10 == 0) {
+    if (encodeWatch.elapsedMilliseconds >= 100 ||
+        _fullPersists % 10 == 0 ||
+        (!envelopeUnchanged && _envelopeFingerprint != null)) {
+      final changedSuffix = changedEnvelopePaths.isEmpty
+          ? ''
+          : ' changed=${changedEnvelopePaths.join(',')}';
       // ignore: avoid_print
       print(
         '[perf] sandbox persist full count=$_fullPersists '
         'files=${treeFiles.length} bytes=$snapshotBytes '
         'encoded=${pendingBytes.length} skippedEnv=$envelopeUnchanged '
-        'encodeMs=${encodeWatch.elapsedMilliseconds}',
+        'encodeMs=${encodeWatch.elapsedMilliseconds}$changedSuffix',
       );
     }
     final unchangedSessionKeys = <String>{};
@@ -594,6 +644,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         }),
       });
       _envelopeFingerprint = envelopeFingerprint;
+      _lastEnvelopeEntries = currentEnvelopeEntries;
     }
     if (failed) {
       throw StateError('a session record could not be saved (quota?)');

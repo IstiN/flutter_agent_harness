@@ -5,7 +5,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -528,6 +528,111 @@ void main() {
       sink.gate!.complete();
       await service.stop();
       service.dispose();
+    },
+  );
+
+  test(
+    'stop() records voice call immediately even when archive chain is stalled and targets originating session after session switch',
+    () async {
+      final env = MemoryExecutionEnv(cwd: '/');
+      final appService = AgentService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 128000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'test',
+          streamFunction: (model, context, {cancelToken}) {
+            final stream = AssistantMessageEventStream();
+            stream.push(
+              DoneEvent(
+                reason: StopReason.stop,
+                message: AssistantMessage(
+                  content: const [TextContent(text: 'Привет, всё готово.')],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: Usage.zero,
+                  stopReason: StopReason.stop,
+                  timestamp: DateTime.now(),
+                ),
+              ),
+            );
+            stream.end();
+            return stream;
+          },
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+        config: AgentConfig(
+          providerKind: 'test',
+          modelId: 'test-model',
+          baseUrl: 'https://example.com',
+          apiKey: '',
+        ),
+      );
+      final originSession = await appService.repo.create(
+        JsonlSessionCreateOptions(cwd: '/'),
+      );
+      final originId = (await originSession.getMetadata()).id;
+      final otherSession = await appService.repo.create(
+        JsonlSessionCreateOptions(cwd: '/'),
+      );
+      final otherId = (await otherSession.getMetadata()).id;
+      appService.session = originSession;
+      appService.sessionId = originId;
+
+      final live = VoiceLiveService(
+        service: appService,
+        asr: _FakeAsr(),
+        stt: _FakeStt()..text = 'проверь статус сборки',
+        tts: _FakeTts(),
+        sink: _FakeSink(),
+        archiveFlushTimeout: const Duration(milliseconds: 50),
+      );
+      await live.start();
+      await live.onMicTap();
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+      // Queue a stalled archive task (simulating a 6-minute archive backlog).
+      final stalledArchive = Completer<void>();
+      live.debugQueueArchiveTask(() => stalledArchive.future);
+
+      // Switch active session away from the originating session before stop().
+      appService.session = otherSession;
+      appService.sessionId = otherId;
+      appService.messages.clear();
+
+      final stopWatch = Stopwatch()..start();
+      await live.stop();
+      stopWatch.stop();
+
+      // stop() must not hang on the stalled archive task.
+      expect(stopWatch.elapsedMilliseconds, lessThan(1500));
+
+      // The other (now-active) session must NOT receive the voice call card.
+      expect(appService.messages, isEmpty);
+      final otherRows = await appService.voiceCallRowsFromSession(otherSession);
+      expect(otherRows, isEmpty);
+
+      // The originating session MUST have the persisted voice call card.
+      final reopenedOrigin = await appService.repo.open(
+        await originSession.getMetadata(),
+      );
+      final originRows = await appService.voiceCallRowsFromSession(
+        reopenedOrigin,
+      );
+      expect(originRows, hasLength(1));
+      expect(originRows.single.content, contains('проверь статус сборки'));
+
+      stalledArchive.complete();
+      live.dispose();
+      appService.dispose();
     },
   );
 }
