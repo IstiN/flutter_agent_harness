@@ -224,7 +224,13 @@ extension AgentServiceOfficeReadiness on AgentService {
     if (api == null) return null;
     final coordinator = OfficeReadinessCoordinator.forApi(api);
     if (!coordinator.isReady) return officeReadinessPromptNote(api);
-    if (!toolsAvailability.hasLateFamily(officeReadinessGatedToolId)) {
+    // gh-2837: the first compose runs mid-construction, before the
+    // availability gate (a `late` field) exists — a clone built after the
+    // handshake hit LateInitializationError here. The watch attaches only
+    // after the gate is assigned, so no watch yet means "installing"; the
+    // install's rebuildPrompt recomposes this note once it lands.
+    if (_officeWatchSubs[this] == null ||
+        !toolsAvailability.hasLateFamily(officeReadinessGatedToolId)) {
       return '## Office host status\n$officeReadinessInstallingNote';
     }
     return null;
