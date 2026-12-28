@@ -331,7 +331,10 @@ extension AgentServiceInbox on AgentService {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final sw = Stopwatch()..start();
-    AppLog.i('agent-comm', 'handoff $fromId->main start chars=${trimmed.length}');
+    AppLog.i(
+      'agent-comm',
+      'handoff $fromId->main start chars=${trimmed.length}',
+    );
     final manager = subagentManagerValue;
     if (manager != null) {
       try {
@@ -358,7 +361,10 @@ extension AgentServiceInbox on AgentService {
       'the user only hears your answer if it is sent back to $fromId; a '
       'normal chat reply is not delivered to it.',
     );
-    AppLog.i('agent-comm', 'handoff $fromId->main dispatched ms=${sw.elapsedMilliseconds}');
+    AppLog.i(
+      'agent-comm',
+      'handoff $fromId->main dispatched ms=${sw.elapsedMilliseconds}',
+    );
   }
 
   /// Custom-record type for persisted voice-call history cards.
@@ -479,9 +485,7 @@ extension AgentServiceInbox on AgentService {
       if (current is PersistentWebExecutionEnv) {
         final sw = Stopwatch()..start();
         await current.flush();
-        debugPrint(
-          '[voice] $reason persisted ms=${sw.elapsedMilliseconds}',
-        );
+        debugPrint('[voice] $reason persisted ms=${sw.elapsedMilliseconds}');
         return;
       }
       if (current is ForwardingFs) {
@@ -551,8 +555,8 @@ extension AgentServiceInbox on AgentService {
   }
 
   static int _compareIndexedVoiceCalls(
-    ({int index, FaChatMessage message}) a,
-    ({int index, FaChatMessage message}) b,
+    _IndexedVoiceCall a,
+    _IndexedVoiceCall b,
   ) {
     final ta = a.message.timestamp;
     final tb = b.message.timestamp;
@@ -704,3 +708,5 @@ extension AgentServiceInbox on AgentService {
   @visibleForTesting
   ScheduledReceiptLog get scheduledReceiptsForTest => scheduledReceipts;
 }
+
+typedef _IndexedVoiceCall = ({int index, FaChatMessage message});

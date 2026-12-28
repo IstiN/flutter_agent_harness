@@ -699,67 +699,85 @@ final class DriveSyncController extends ChangeNotifier {
   }) async {
     if (signedOut) return;
     final before = _snapshot;
-    final revBefore = before?.storageRevision;
-    final hadError = lastError != null;
-    final uiBefore = before == null ? null : _fingerprintOf(before);
-    var changed = true;
-    var uiChanged = true;
+    final state = _GuardedActionState()
+      ..hadError = lastError != null
+      ..uiBefore = before == null ? null : _fingerprintOf(before);
     final sw = Stopwatch()..start();
     try {
       final next = await action();
-      final actionMs = sw.elapsedMilliseconds;
-      final unchanged = before != null && next.storageRevision == revBefore;
-      lastError = null;
-      if (!unchanged) {
-        final storageBefore = before == null
-            ? null
-            : _storageFingerprintOf(before);
-        final fp = Stopwatch()..start();
-        _setSnapshot(next);
-        // Storage revision can advance for bookkeeping the UI does not
-        // show. Notifying then rebuilds the chat/transcript for nothing.
-        uiChanged = hadError || uiBefore != _fingerprintOf(next);
-        final fingerprintMs = fp.elapsedMilliseconds;
-        await _refreshQuotaIfStorageChanged(
-          storageBefore,
-          allowInitialLoad: true,
-        );
-        debugPrint(
-          '[fah][drive] controller.$label: action=${actionMs}ms '
-          'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
-          '${next.storageRevision} changed=true',
-        );
-      } else {
-        changed = hadError;
-        uiChanged = hadError;
-        debugPrint(
-          '[fah][drive] controller.$label: action=${actionMs}ms '
-          'rev=$revBefore unchanged — no snapshot/UI update',
-        );
-      }
+      await _applyGuardedSnapshot(before, next, state, sw, label);
     } on DriveStoreConcurrencyException {
       await refresh();
-      uiChanged = false; // refresh() notifies only when UI state changed
+      state.uiChanged = false; // refresh() notifies only when UI state changed
     } on DriveProviderException catch (error) {
-      final previous = lastError?.toString();
-      await refresh();
-      lastError = error;
-      uiChanged = previous != error.toString();
+      await _recordGuardedError(error, state);
     } on Object catch (error) {
-      final previous = lastError?.toString();
-      await refresh();
-      lastError = error;
-      uiChanged = previous != error.toString();
+      await _recordGuardedError(error, state);
       if (rethrowUnknown) rethrow;
     } finally {
-      if (!_disposed) {
-        if (changed && uiChanged) {
-          notifyListeners();
-          debugPrint('[fah][drive] controller.$label: notifyListeners()');
-        }
-        _scheduleFlushRetry();
-      }
+      _finishGuardedAction(state, label);
     }
+  }
+
+  Future<void> _applyGuardedSnapshot(
+    DriveWorkspaceSnapshot? before,
+    DriveWorkspaceSnapshot next,
+    _GuardedActionState state,
+    Stopwatch sw,
+    String label,
+  ) async {
+    final revBefore = before?.storageRevision;
+    final hadError = state.hadError;
+    final uiBefore = state.uiBefore;
+    final actionMs = sw.elapsedMilliseconds;
+    final unchanged = before != null && next.storageRevision == revBefore;
+    lastError = null;
+    if (!unchanged) {
+      final storageBefore = before == null
+          ? null
+          : _storageFingerprintOf(before);
+      final fp = Stopwatch()..start();
+      _setSnapshot(next);
+      // Storage revision can advance for bookkeeping the UI does not
+      // show. Notifying then rebuilds the chat/transcript for nothing.
+      state.uiChanged = hadError || uiBefore != _fingerprintOf(next);
+      final fingerprintMs = fp.elapsedMilliseconds;
+      await _refreshQuotaIfStorageChanged(
+        storageBefore,
+        allowInitialLoad: true,
+      );
+      debugPrint(
+        '[fah][drive] controller.$label: action=${actionMs}ms '
+        'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
+        '${next.storageRevision} changed=true',
+      );
+    } else {
+      state.changed = hadError;
+      state.uiChanged = hadError;
+      debugPrint(
+        '[fah][drive] controller.$label: action=${actionMs}ms '
+        'rev=$revBefore unchanged — no snapshot/UI update',
+      );
+    }
+  }
+
+  Future<void> _recordGuardedError(
+    Object error,
+    _GuardedActionState state,
+  ) async {
+    final previous = lastError?.toString();
+    await refresh();
+    lastError = error;
+    state.uiChanged = previous != error.toString();
+  }
+
+  void _finishGuardedAction(_GuardedActionState state, String label) {
+    if (_disposed) return;
+    if (state.changed && state.uiChanged) {
+      notifyListeners();
+      debugPrint('[fah][drive] controller.$label: notifyListeners()');
+    }
+    _scheduleFlushRetry();
   }
 
   Future<void> synchronize() => _drainSingleFlight();
@@ -839,4 +857,11 @@ final class DriveSyncController extends ChangeNotifier {
     }
     return null;
   }
+}
+
+final class _GuardedActionState {
+  var hadError = false;
+  Object? uiBefore;
+  var changed = true;
+  var uiChanged = true;
 }

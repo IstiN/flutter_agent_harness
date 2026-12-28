@@ -20,6 +20,7 @@ import 'package:fa/sandbox/memory_shell/paths.dart';
 import 'package:fa/sandbox/memory_shell/sed.dart';
 import 'package:fa/sandbox/memory_shell/tar.dart';
 import 'package:fa/sandbox/memory_shell/test_expr.dart';
+import 'package:fa/sandbox/memory_shell/text_helpers.dart' as text_helpers;
 import 'package:fa/sandbox/glob_expand.dart';
 import 'package:fa/sandbox/grep_args.dart';
 import 'package:fa/sandbox/sandbox_builtins.dart';
@@ -783,47 +784,6 @@ final class MemoryShell implements Shell, BackgroundShell {
 
   // ---------------------------------------------------------------------------
 
-  /// The printf format escape carried by a `\` + letter (`\n`, `\t`,
-  /// `\r`), or null when the letter is not one.
-  static String? _printfLetterEscape(String ch) => switch (ch) {
-    'n' => '\n',
-    't' => '\t',
-    'r' => '\r',
-    _ => null,
-  };
-
-  /// The printf format escape carried by `\` + [ch], or null when printf
-  /// writes the pair literally.
-  static String? _printfEscape(String ch) {
-    final letter = _printfLetterEscape(ch);
-    if (letter != null) return letter;
-    if (ch == '0') return '\x00';
-    if (ch == '\\') return '\\';
-    return null;
-  }
-
-  /// Whether [i] opens a backslash escape pair in [input].
-  static bool _atEscapePair(String input, int i) =>
-      input[i] == '\\' && i + 1 < input.length;
-
-  /// Interprets the backslash escapes printf understands in its format
-  /// string (`\n`, `\t`, `\r`, `\\`, `\0`).
-  String _unescapePrintf(String input) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < input.length; i++) {
-      if (_atEscapePair(input, i)) {
-        final escape = _printfEscape(input[i + 1]);
-        if (escape != null) {
-          buffer.write(escape);
-          i++;
-          continue;
-        }
-      }
-      buffer.write(input[i]);
-    }
-    return buffer.toString();
-  }
-
   Future<_StageResult> _sed(_Context ctx) async {
     final parsed = parseSedArgs(ctx.args);
     final parseError = parsed.error;
@@ -1149,36 +1109,6 @@ final class MemoryShell implements Shell, BackgroundShell {
   // ---------------------------------------------------------------------------
   // Commands
   // ---------------------------------------------------------------------------
-
-  /// POSIX `echo -e` escape char → literal (the subset the sandbox
-  /// honors; issue #1713 data table).
-  static const _echoEscapes = {
-    'n': '\n',
-    't': '\t',
-    'r': '\r',
-    '\\': '\\',
-    '0': '\x00',
-  };
-
-  String _interpretEchoEscapes(String input) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < input.length; i++) {
-      final escape = _echoEscapeAt(input, i);
-      if (escape == null) {
-        buffer.write(input[i]);
-        continue;
-      }
-      buffer.write(escape);
-      i++;
-    }
-    return buffer.toString();
-  }
-
-  /// The escape sequence starting at [input] index [i], or `null`.
-  String? _echoEscapeAt(String input, int i) {
-    if (input[i] != '\\' || i + 1 >= input.length) return null;
-    return _echoEscapes[input[i + 1]];
-  }
 
   Future<_StageResult> _mkdir(_Context ctx) async {
     final split = splitArgs(ctx.args);
@@ -1734,25 +1664,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     return i;
   }
 
-  /// Drops the empty element a trailing newline produces when splitting.
-  static void _dropTrailingEmpty(List<String> lines) {
-    if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-  }
-
-  /// The head/tail selection of [lines]: the first [count], or the last
-  /// [count] for tail (a count past the length keeps everything).
-  static List<String> _headTailLines(List<String> lines, int count, bool head) {
-    if (head) return lines.take(count).toList();
-    return lines.skip(lines.length > count ? lines.length - count : 0).toList();
-  }
-
-  /// Line-list output text: the joined lines plus their trailing newline;
-  /// empty stays empty.
-  static String _joinedLines(List<String> lines) {
-    final out = lines.join('\n');
-    return out.isEmpty ? '' : '$out\n';
-  }
-
   Future<_StageResult> _headTail(_Context ctx, {required bool head}) async {
     final name = _headTailName(head);
     final args = _HeadTailArgsState();
@@ -1788,51 +1699,12 @@ final class MemoryShell implements Shell, BackgroundShell {
       return _StageResult(stdout: slice, stderr: const [], exitCode: 0);
     }
     final lines = input.split('\n');
-    _dropTrailingEmpty(lines);
-    return _text(_joinedLines(_headTailLines(lines, args.count, head)));
-  }
-
-  /// Numeric-aware comparator: unparseable words sort as 0.
-  static int _numericCompare(String a, String b) {
-    final na = num.tryParse(a.trim()) ?? 0;
-    final nb = num.tryParse(b.trim()) ?? 0;
-    return na.compareTo(nb);
-  }
-
-  /// Reverses [lines] in place.
-  static void _sortReverse(List<String> lines) {
-    final reversed = lines.reversed.toList();
-    lines
-      ..clear()
-      ..addAll(reversed);
-  }
-
-  /// Deduplicates [lines] in place, keeping first occurrences.
-  static void _sortUnique(List<String> lines) {
-    final seen = <String>{};
-    lines.retainWhere(seen.add);
-  }
-
-  /// Applies the -r/-u post-ordering: reversal then first-occurrence
-  /// deduplication, in place.
-  static void _sortPost(
-    List<String> lines, {
-    required bool reverse,
-    required bool unique,
-  }) {
-    if (reverse) _sortReverse(lines);
-    if (unique) _sortUnique(lines);
-  }
-
-  /// Sorts [lines] in place: numeric-aware under [numeric], then -r/-u.
-  static void _sortLines(
-    List<String> lines, {
-    required bool reverse,
-    required bool unique,
-    required bool numeric,
-  }) {
-    lines.sort(numeric ? _numericCompare : null);
-    _sortPost(lines, reverse: reverse, unique: unique);
+    text_helpers.dropTrailingEmpty(lines);
+    return _text(
+      text_helpers.joinedLines(
+        text_helpers.headTailLines(lines, args.count, head),
+      ),
+    );
   }
 
   Future<_StageResult> _sort(_Context ctx) async {
@@ -1854,9 +1726,14 @@ final class MemoryShell implements Shell, BackgroundShell {
       );
     }
     final lines = input.split('\n');
-    _dropTrailingEmpty(lines);
-    _sortLines(lines, reverse: reverse, unique: unique, numeric: numeric);
-    return _text(_joinedLines(lines));
+    text_helpers.dropTrailingEmpty(lines);
+    text_helpers.sortLines(
+      lines,
+      reverse: reverse,
+      unique: unique,
+      numeric: numeric,
+    );
+    return _text(text_helpers.joinedLines(lines));
   }
 
   /// Consumes one tr argv word into [args]: `-d` toggles delete mode,
@@ -1893,90 +1770,15 @@ final class MemoryShell implements Shell, BackgroundShell {
     return null;
   }
 
-  /// Deletes every character in [chars] from [input].
-  static String _trDelete(String input, Set<String> chars) =>
-      input.split('').where((c) => !chars.contains(c)).join();
-
-  /// The per-character translate map: SET1[i] → SET2[i], the last SET2
-  /// character covering any excess.
-  static Map<String, String> _trMap(List<String> set1, List<String> set2) {
-    final map = <String, String>{};
-    for (var i = 0; i < set1.length; i++) {
-      map[set1[i]] = i < set2.length ? set2[i] : set2.last;
-    }
-    return map;
-  }
-
-  /// Translates [input] through [map]; unmapped characters pass through.
-  static String _trTranslate(String input, Map<String, String> map) =>
-      input.split('').map((c) => map.containsKey(c) ? map[c]! : c).join();
-
-  /// The tr output for stdin [input]: SET2-less deletion or translation.
-  static String _trOutput(
-    String input,
-    List<String> set1,
-    List<String>? set2,
-    bool delete,
-  ) {
-    if (delete) {
-      return _trDelete(input, set1.toSet());
-    }
-    return _trTranslate(input, _trMap(set1, set2!));
-  }
-
   _StageResult _tr(_Context ctx) {
     final args = _parseTrArgs(ctx.args);
     final usage = _trUsage(args);
     if (usage != null) return usage;
     final expanded1 = _expandTrSet(args.set1!);
     final expanded2 = args.delete ? null : _expandTrSet(args.set2!);
-    return _text(_trOutput(ctx.stdin ?? '', expanded1, expanded2, args.delete));
-  }
-
-  /// POSIX `tr` character classes, in match order.
-  static const _trClasses = <String, String>{
-    '[:lower:]': 'abcdefghijklmnopqrstuvwxyz',
-    '[:upper:]': 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-    '[:digit:]': '0123456789',
-    '[:alnum:]':
-        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-    '[:space:]': ' \t\n\r\f\v',
-  };
-
-  /// The characters of the POSIX class starting at [i], or null.
-  static String? _trClassAt(String set, int i) {
-    for (final entry in _trClasses.entries) {
-      if (set.startsWith(entry.key, i)) return entry.value;
-    }
-    return null;
-  }
-
-  /// Whether the `a-z` range form starts at [i].
-  static bool _trRangeStartsAt(String set, int i) =>
-      i + 2 < set.length && set[i + 1] == '-';
-
-  /// Expands the `a-z` range at [i] into [result]; returns the next index.
-  static int _trRangeAt(String set, int i, List<String> result) {
-    final start = set.codeUnitAt(i);
-    final end = set.codeUnitAt(i + 2);
-    for (var c = start; c <= end; c++) {
-      result.add(String.fromCharCode(c));
-    }
-    return i + 3;
-  }
-
-  /// Expands the class or range form at [i] into [result]; null when [i]
-  /// starts neither (the caller emits the literal character).
-  static int? _trExpandedAt(String set, int i, List<String> result) {
-    final chars = _trClassAt(set, i);
-    if (chars != null) {
-      result.addAll(chars.split(''));
-      return i + 9;
-    }
-    if (_trRangeStartsAt(set, i)) {
-      return _trRangeAt(set, i, result);
-    }
-    return null;
+    return _text(
+      text_helpers.trOutput(ctx.stdin ?? '', expanded1, expanded2, args.delete),
+    );
   }
 
   /// Expands POSIX character classes (`[:lower:]`) and ranges (`a-z`) used by
@@ -1985,7 +1787,7 @@ final class MemoryShell implements Shell, BackgroundShell {
     final result = <String>[];
     var i = 0;
     while (i < set.length) {
-      final next = _trExpandedAt(set, i, result);
+      final next = text_helpers.trExpandedAt(set, i, result);
       if (next != null) {
         i = next;
       } else {

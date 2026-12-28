@@ -44,4 +44,41 @@ void main() {
     expect(result.stderr, isNot(contains('No such file')));
     expect(result.exitCode, 1);
   });
+  test('cut handles fields, attached options, and end of options', () async {
+    await env.writeFile('/fields.txt', 'a:b:c\nd:e:f\n');
+    var result = await run('cut -d : -f 1,3 /fields.txt');
+    expect(result.stdout, 'a:c\nd:f\n');
+    result = await run('cut -d: -f2- -- /fields.txt');
+    expect(result.stdout, 'b:c\ne:f\n');
+    result = await run('cut -b -1 /fields.txt');
+    expect(result.stdout, 'a\nd\n');
+    result = await run('cut -b 1 /fields.txt');
+    expect(result.stdout, 'a\nd\n');
+    result = await run('cut -c ,2 /fields.txt');
+    expect(result.stderr, contains('invalid byte, character or field list'));
+    for (final spec in ['0', '3-2', '1-2-3', 'x', '1-x']) {
+      result = await run('cut -c $spec /fields.txt');
+      expect(result.exitCode, 1, reason: spec);
+    }
+  });
+
+  test('cut and uniq report invalid arguments and missing files', () async {
+    final cases = <String, String>{
+      'cut -f': 'option requires an argument',
+      'cut -z /a': 'unrecognized option',
+      'cut /a': 'you must specify',
+      'cut -f 1 /missing': 'No such file or directory',
+      'uniq -z': 'unrecognized option',
+      'uniq /a /b': 'extra operand',
+      'uniq /missing': 'No such file or directory',
+    };
+    for (final entry in cases.entries) {
+      final result = await run(entry.key);
+      expect(result.exitCode, isNot(0), reason: entry.key);
+      expect(result.stderr, contains(entry.value), reason: entry.key);
+    }
+    await env.writeFile('/u.txt', 'a\na\nb\na\n');
+    final result = await run('uniq /u.txt');
+    expect(result.stdout, 'a\nb\na\n');
+  });
 }

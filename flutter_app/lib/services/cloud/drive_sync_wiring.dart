@@ -208,33 +208,16 @@ final class DriveSyncWiring extends ChangeNotifier
     final memory = _usesMemorySandbox(innerEnv);
     final nativeDisk = !kIsWeb && nativeDriveRuntimeAvailable && !memory;
     final container = innerEnv.appStorageCwd;
-    final DriveSyncStore store;
-    if (_storeFactory != _defaultStoreFactory) {
-      store = _storeFactory();
-    } else if (nativeDisk) {
-      store = nativeFileDriveSyncStore('$container/.fah-drive');
-    } else {
-      store = _storeFactory();
-    }
+    final store = _driveEngineStore(nativeDisk, container);
     final ExecutionEnv engineEnv = nativeDisk
         ? nativeDriveContainerEnv(innerEnv, containerRoot: container)
         : innerEnv;
-    if (nativeDisk && _backgroundRuntime) {
-      final client = await startNativeDriveRuntime(
-        containerRoot: container,
-        storeDirectory: '$container/.fah-drive',
+    if (_backgroundRuntime) {
+      final client = await _startBackgroundDriveEngine(
         provider: provider,
         mode: mode,
-        autoResolve: productConfig.driveAutoResolve,
-      );
-      if (client != null) return client;
-    }
-    if (kIsWeb && _backgroundRuntime && webDriveRuntimeAvailable) {
-      final client = await startWebDriveRuntime(
-        provider: provider,
-        files: innerEnv,
-        mode: mode,
-        autoResolve: productConfig.driveAutoResolve,
+        nativeDisk: nativeDisk,
+        container: container,
       );
       if (client != null) return client;
     }
@@ -242,6 +225,52 @@ final class DriveSyncWiring extends ChangeNotifier
       provider: provider,
       store: store,
       env: engineEnv,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  DriveSyncStore _driveEngineStore(bool nativeDisk, String container) {
+    if (_storeFactory != _defaultStoreFactory) return _storeFactory();
+    if (nativeDisk) return nativeFileDriveSyncStore('$container/.fah-drive');
+    return _storeFactory();
+  }
+
+  Future<DriveEngineApi?> _startBackgroundDriveEngine({
+    required DriveSyncProvider provider,
+    required DriveSyncMode mode,
+    required bool nativeDisk,
+    required String container,
+  }) async {
+    if (nativeDisk) {
+      final client = await _startNativeDriveEngine(provider, mode, container);
+      if (client != null) return client;
+    }
+    return _startWebDriveEngine(provider, mode);
+  }
+
+  Future<DriveEngineApi?> _startNativeDriveEngine(
+    DriveSyncProvider provider,
+    DriveSyncMode mode,
+    String container,
+  ) async {
+    return startNativeDriveRuntime(
+      containerRoot: container,
+      storeDirectory: '$container/.fah-drive',
+      provider: provider,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  Future<DriveEngineApi?> _startWebDriveEngine(
+    DriveSyncProvider provider,
+    DriveSyncMode mode,
+  ) async {
+    if (!kIsWeb || !webDriveRuntimeAvailable) return null;
+    return startWebDriveRuntime(
+      provider: provider,
+      files: innerEnv,
       mode: mode,
       autoResolve: productConfig.driveAutoResolve,
     );
@@ -684,6 +713,21 @@ final class DriveSyncWiring extends ChangeNotifier
     }
   }
 
+  bool _skipLocalOnlyEntry(String dir, String? container, FileInfo entry) =>
+      (dir == '/' || dir == container) && _adoptSkipTop.contains(entry.name);
+
+  void _queueLocalOnlyDirectory(
+    List<String> pending,
+    _AdoptStats stats,
+    FileInfo entry,
+  ) {
+    if (pending.length > 200) {
+      stats.record(_AdoptEntryOutcome.skipped, entry.path);
+    } else {
+      pending.add(entry.path);
+    }
+  }
+
   Future<_AdoptStats> _walkLocalOnly(
     DriveEngineApi engine,
     DriveMountScope scope,
@@ -701,16 +745,9 @@ final class DriveSyncWiring extends ChangeNotifier
         final listed = await syncEnv.listDir(dir);
         if (!listed.isOk) continue;
         for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
-          if ((dir == '/' || dir == container) &&
-              _adoptSkipTop.contains(entry.name)) {
-            continue;
-          }
+          if (_skipLocalOnlyEntry(dir, container, entry)) continue;
           if (entry.kind == FileKind.directory) {
-            if (pending.length > 200) {
-              stats.record(_AdoptEntryOutcome.skipped, entry.path);
-            } else {
-              pending.add(entry.path);
-            }
+            _queueLocalOnlyDirectory(pending, stats, entry);
             continue;
           }
           final outcome = await _adoptFileEntry(

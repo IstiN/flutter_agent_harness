@@ -210,17 +210,14 @@ Future<InterpreterOutcome> runPythonCommand(
   List<String> args, {
   String? stdin,
 }) async {
-  if (args.contains('--version') || args.contains('-V')) {
-    final version = await WebInterpreters.pythonVersion();
-    return _versionBanner('python3', version, 'Python $version\n');
+  if (_pythonVersionFlags.any(args.contains)) {
+    return _pythonVersionOutcome();
   }
   var code = await interpreterCode(fs, cwd, args, flag: '-c');
-  var programStdin = stdin;
   // `python3 <<'EOF'` and bare `python3` read the program from stdin.
-  if (code == null && args.isEmpty && stdin != null && stdin.isNotEmpty) {
-    code = stdin;
-    programStdin = null;
-  }
+  final fromStdin = _pythonReadsProgramFromStdin(code, args, stdin);
+  if (fromStdin) code = stdin;
+  final programStdin = fromStdin ? null : stdin;
   if (code == null) {
     return _usage(
       'usage: python3 [--version] [-c code] [script.py] [args...]\n',
@@ -236,6 +233,19 @@ Future<InterpreterOutcome> runPythonCommand(
     ),
   );
 }
+
+const _pythonVersionFlags = ['--version', '-V'];
+
+Future<InterpreterOutcome> _pythonVersionOutcome() async {
+  final version = await WebInterpreters.pythonVersion();
+  return _versionBanner('python3', version, 'Python $version\n');
+}
+
+bool _pythonReadsProgramFromStdin(
+  String? code,
+  List<String> args,
+  String? stdin,
+) => code == null && args.isEmpty && stdin != null && stdin.isNotEmpty;
 
 /// Runs `qjs`/`js`: `--version`/`-v`, inline `-e`, or a script file.
 Future<InterpreterOutcome> runQjsCommand(

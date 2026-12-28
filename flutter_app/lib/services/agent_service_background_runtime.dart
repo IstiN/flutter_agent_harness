@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fa_ui/fa_ui.dart' show FaChatMessage;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_background_runtime.dart';
@@ -20,36 +20,13 @@ extension AgentServiceBackgroundRuntime on AgentService {
   /// when an on-device browser engine (WebLLM / Transformers.js) is active.
   Future<bool> startBackgroundRuntime() async {
     if (backgroundAgentRuntime != null) return true;
-    if (!backgroundAgentRuntimeAvailable) return false;
-    final kind = providerKindValue;
-    if (kind == 'webllm' || kind == 'transformers_js') return false;
+    if (!_canStartBackgroundRuntime()) return false;
 
     final startSw = Stopwatch()..start();
-    final model = agent.state.model;
     final isWebMemory = kIsWeb || env is MemoryExecutionEnv;
-    final sandboxRoot = isWebMemory ? null : env.cwd;
-    final hostTools = _hostPluginToolsPayload();
+    final config = _backgroundRuntimeStartConfig();
     final client = await startBackgroundAgentRuntime(
-      config: {
-        // On Web the main tab already owns PersistentWebExecutionEnv +
-        // DriveSyncWiring's worker; never restore a duplicate sandbox copy
-        // or spawn a nested IdbFsSnapshotStore/fah_cpu_worker in the agent
-        // worker. Route sandbox file/exec calls via FileEnvHostHandler RPC.
-        'unified': false,
-        'useHostEnv': isWebMemory,
-        'initDrive': false,
-        'coalesceMs': 32,
-        'persistSessions': !isWebMemory,
-        'approvalMode': approval.mode.name,
-        if (approval.alwaysAllowedTools.isNotEmpty)
-          'alwaysAllowedTools': approval.alwaysAllowedTools,
-        'systemPrompt': agent.state.systemPrompt,
-        'includeEcho': false,
-        if (hostTools.isNotEmpty) 'pluginTools': hostTools,
-        if (sandboxRoot != null && sandboxRoot.isNotEmpty)
-          'sandboxRoot': sandboxRoot,
-        'model': _runtimeModelMap(model),
-      },
+      config: config,
       hostHandler: _handleBackgroundHostCall,
     );
     if (client == null) {
@@ -67,7 +44,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
       'perf',
       'bg-runtime started ms=${startSw.elapsedMilliseconds} '
           'useHostEnv=$isWebMemory approval=${approval.mode.name} '
-          'pluginTools=${hostTools.length}',
+          'pluginTools=${(config['pluginTools'] as List?)?.length ?? 0}',
     );
     var viewSeq = 0;
     client.views.listen((view) {
@@ -86,6 +63,37 @@ extension AgentServiceBackgroundRuntime on AgentService {
       }
     });
     return true;
+  }
+
+  bool _canStartBackgroundRuntime() {
+    if (!backgroundAgentRuntimeAvailable) return false;
+    return !_onDeviceProviderKinds.contains(providerKindValue);
+  }
+
+  Map<String, Object?> _backgroundRuntimeStartConfig() {
+    final isWebMemory = kIsWeb || env is MemoryExecutionEnv;
+    final sandboxRoot = isWebMemory ? null : env.cwd;
+    final hostTools = _hostPluginToolsPayload();
+    return {
+      // On Web the main tab already owns PersistentWebExecutionEnv +
+      // DriveSyncWiring's worker; never restore a duplicate sandbox copy
+      // or spawn a nested IdbFsSnapshotStore/fah_cpu_worker in the agent
+      // worker. Route sandbox file/exec calls via FileEnvHostHandler RPC.
+      'unified': false,
+      'useHostEnv': isWebMemory,
+      'initDrive': false,
+      'coalesceMs': 32,
+      'persistSessions': !isWebMemory,
+      'approvalMode': approval.mode.name,
+      if (approval.alwaysAllowedTools.isNotEmpty)
+        'alwaysAllowedTools': approval.alwaysAllowedTools,
+      'systemPrompt': agent.state.systemPrompt,
+      'includeEcho': false,
+      if (hostTools.isNotEmpty) 'pluginTools': hostTools,
+      if (sandboxRoot != null && sandboxRoot.isNotEmpty)
+        'sandboxRoot': sandboxRoot,
+      'model': _runtimeModelMap(agent.state.model),
+    };
   }
 
   /// Propagates provider/model/key/systemPrompt/approvalMode changes to the
@@ -180,17 +188,16 @@ extension AgentServiceBackgroundRuntime on AgentService {
       'bg-turn start session=$target steer=$steer chars=${text.length}',
     );
     try {
-      Map<String, Object?>? promptResult;
-      if (steer && sessionId == null) {
-        await client.steer(text);
-      } else {
-        if (sessionId == null) isStreaming = true;
-        promptResult = await client.prompt(text, sessionId: sessionId);
-      }
-      var persistedAdded = 0;
-      if (sessionId == null && promptResult != null) {
-        persistedAdded = await _persistBackgroundTurnMessages(promptResult);
-      }
+      final promptResult = await _dispatchBackgroundTurn(
+        client,
+        text,
+        sessionId: sessionId,
+        steer: steer,
+      );
+      final persistedAdded = await _persistMainBackgroundTurn(
+        sessionId,
+        promptResult,
+      );
       AppLog.i(
         'agent-comm',
         'bg-turn done session=$target steer=$steer '
@@ -198,22 +205,60 @@ extension AgentServiceBackgroundRuntime on AgentService {
             'persisted=$persistedAdded',
       );
     } on Object catch (error) {
-      AppLog.i(
-        'agent-comm',
-        'bg-turn error session=$target ms=${sw.elapsedMilliseconds} err=$error',
-      );
-      if (backgroundAgentRuntime == client) {
-        this.error = 'Background agent failed: $error';
-        notifyListeners();
-      }
+      _reportBackgroundTurnError(client, target, sw, error);
     } finally {
-      if (backgroundAgentRuntime == client &&
-          sessionId == null &&
-          !client.view.running) {
-        isStreaming = false;
-        notifyListeners();
-      }
+      _finishBackgroundTurn(client, sessionId);
     }
+  }
+
+  Future<int> _persistMainBackgroundTurn(
+    String? sessionId,
+    Map<String, Object?>? promptResult,
+  ) async {
+    if (sessionId != null || promptResult == null) return 0;
+    return _persistBackgroundTurnMessages(promptResult);
+  }
+
+  Future<Map<String, Object?>?> _dispatchBackgroundTurn(
+    AgentRuntimeClient client,
+    String text, {
+    required String? sessionId,
+    required bool steer,
+  }) async {
+    if (sessionId != null) return client.prompt(text, sessionId: sessionId);
+    if (steer) {
+      await client.steer(text);
+      return null;
+    }
+    isStreaming = true;
+    return client.prompt(text);
+  }
+
+  void _reportBackgroundTurnError(
+    AgentRuntimeClient client,
+    String target,
+    Stopwatch sw,
+    Object error,
+  ) {
+    AppLog.i(
+      'agent-comm',
+      'bg-turn error session=$target ms=${sw.elapsedMilliseconds} err=$error',
+    );
+    if (backgroundAgentRuntime == client) {
+      this.error = 'Background agent failed: $error';
+      notifyListeners();
+    }
+  }
+
+  void _finishBackgroundTurn(AgentRuntimeClient client, String? sessionId) {
+    if (backgroundAgentRuntime != client || sessionId != null) return;
+    _stopBackgroundStreaming(client);
+  }
+
+  void _stopBackgroundStreaming(AgentRuntimeClient client) {
+    if (client.view.running) return;
+    isStreaming = false;
+    notifyListeners();
   }
 
   /// Runs a voice subagent turn inside the shared background runtime under a
@@ -225,18 +270,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
   Future<int> _persistBackgroundTurnMessages(
     Map<String, Object?> promptResult,
   ) async {
-    final raw = promptResult['newMessages'];
-    if (raw is! List || raw.isEmpty) return 0;
-    final added = <Message>[];
-    for (final entry in raw) {
-      if (entry is Map) {
-        try {
-          added.add(messageFromJson(entry.cast<String, dynamic>()));
-        } on FormatException catch (error) {
-          AppLog.i('agent-comm', 'bg-turn decode message skipped: $error');
-        }
-      }
-    }
+    final added = _decodeBackgroundMessages(promptResult['newMessages']);
     if (added.isEmpty) return 0;
     final sw = Stopwatch()..start();
     agent.state.messages = [...agent.state.messages, ...added];
@@ -256,20 +290,35 @@ extension AgentServiceBackgroundRuntime on AgentService {
     return added.length;
   }
 
+  List<Message> _decodeBackgroundMessages(Object? raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map(_decodeBackgroundMessage)
+        .whereType<Message>()
+        .toList();
+  }
+
+  Message? _decodeBackgroundMessage(Map entry) {
+    try {
+      return messageFromJson(entry.cast<String, dynamic>());
+    } on FormatException catch (error) {
+      AppLog.i('agent-comm', 'bg-turn decode message skipped: $error');
+      return null;
+    }
+  }
+
   Future<String?> runVoiceTurnInBackgroundRuntime(String text) async {
     final client = backgroundAgentRuntime;
     if (client == null) return null;
     final result = await client.prompt(text, sessionId: 'voice');
     final rawView = result['view'];
-    if (rawView is Map) {
-      final view = AgentViewModel.fromMap(rawView.cast<String, Object?>());
-      for (var i = view.items.length - 1; i >= 0; i--) {
-        if (view.items[i].role == AgentViewRole.assistant) {
-          return view.items[i].text;
-        }
-      }
-    }
-    return null;
+    if (rawView is! Map) return null;
+    final view = AgentViewModel.fromMap(rawView.cast<String, Object?>());
+    return view.items.reversed
+        .where((item) => item.role == AgentViewRole.assistant)
+        .firstOrNull
+        ?.text;
   }
 
   void applyPreparedAgentView(AgentViewModel view) {
@@ -300,155 +349,224 @@ extension AgentServiceBackgroundRuntime on AgentService {
     notifyListeners();
   }
 
+  /// Exposes host RPC handling to unit tests.
+  @visibleForTesting
+  Future<RuntimeHostResult> handleBackgroundHostCallForTest(
+    RuntimeHostCall call,
+  ) => _handleBackgroundHostCall(call);
+
   Future<RuntimeHostResult> _handleBackgroundHostCall(
     RuntimeHostCall call,
   ) async {
-    switch (call.service) {
-      case RuntimeHostService.token:
-        return RuntimeHostResult.ok(
-          id: call.id,
-          result: {'token': activeApiKey},
-        );
-      case RuntimeHostService.interaction:
-        if (call.method == hostApprovalMethod) {
-          final toolName =
-              '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}';
-          final tierName = call.args['tier'] as String? ?? 'exec';
-          if (approval.mode == ApprovalMode.yolo) {
-            AppLog.i(
-              'agent-comm',
-              'approval auto-approved tool=$toolName tier=$tierName mode=yolo',
-            );
-            unawaited(syncBackgroundRuntimeConfig());
-            return RuntimeHostResult.ok(
-              id: call.id,
-              result: {
-                'approved': true,
-                'decision': ApprovalDecision.approveAlways.name,
-                'approvalMode': approval.mode.name,
-              },
-            );
-          }
-          final prompt = approval.prompt;
-          if (prompt == null) {
-            AppLog.i(
-              'agent-comm',
-              'approval denied(no-prompt) tool=$toolName tier=$tierName mode=${approval.mode.name}',
-            );
-            return RuntimeHostResult.ok(
-              id: call.id,
-              result: {'approved': false, 'decision': 'deny'},
-            );
-          }
-          final tier = ApprovalTier.values.firstWhere(
-            (t) => t.name == tierName,
-            orElse: () => ApprovalTier.exec,
-          );
-          final beforeMode = approval.mode;
-          final sw = Stopwatch()..start();
-          final decision = await prompt(
-            ApprovalRequest(
-              toolName: toolName,
-              tier: tier,
-              arguments: call.args['arguments'] is Map
-                  ? (call.args['arguments']! as Map).cast<String, dynamic>()
-                  : const <String, dynamic>{},
-              reason: '${call.args['reason'] ?? call.args['body'] ?? ''}',
-            ),
-          );
-          if (decision == ApprovalDecision.approveAlways) {
-            approval.allowAlways(toolName);
-          }
-          if (approval.mode != beforeMode ||
-              decision == ApprovalDecision.approveAlways) {
-            unawaited(syncBackgroundRuntimeConfig());
-          }
-          AppLog.i(
-            'agent-comm',
-            'approval prompted tool=$toolName tier=$tierName '
-                'mode=${beforeMode.name}->${approval.mode.name} '
-                'decision=${decision.name} ms=${sw.elapsedMilliseconds}',
-          );
-          return RuntimeHostResult.ok(
+    final handlers =
+        <
+          RuntimeHostService,
+          FutureOr<RuntimeHostResult> Function(RuntimeHostCall)
+        >{
+          RuntimeHostService.token: (call) => RuntimeHostResult.ok(
             id: call.id,
-            result: {
-              'approved': decision != ApprovalDecision.deny,
-              'decision': decision.name,
-              'approvalMode': approval.mode.name,
-            },
-          );
-        }
-        return RuntimeHostResult.ok(id: call.id, result: {'deferred': true});
-      case RuntimeHostService.pluginTool:
-        final sw = Stopwatch()..start();
-        final name = '${call.args['tool'] ?? ''}';
-        final args = call.args['args'] is Map
-            ? (call.args['args']! as Map).cast<String, dynamic>()
-            : <String, dynamic>{};
-        final beforeToolsCount = agent.state.tools.length;
-        final result = await agent.toolExecutor(
-          ToolCall(id: 'host-${call.id}', name: name, arguments: args),
-          null,
-          null,
-        );
-        final resynced =
-            name == 'others' || agent.state.tools.length != beforeToolsCount;
-        // Lazy tool loaders (like `others`) mutate host `agent.state.tools`;
-        // re-sync immediately so newly loaded tools (e.g. agent_message) are
-        // visible in the worker's LLM schema on the very next turn.
-        if (resynced) {
-          await syncBackgroundRuntimeConfig();
-        }
-        final text = result.content
-            .whereType<TextContent>()
-            .map((b) => b.text)
-            .join('\n');
-        final compactText = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-        final preview = compactText.length > 120
-            ? '${compactText.substring(0, 120)}…'
-            : compactText;
-        final detail = switch (name) {
-          'agent_message' =>
-            ' to=${args['to']} msgChars=${(args['message']?.toString() ?? '').length} '
-                'result="$preview"',
-          'others' => ' tool_name=${args['tool_name']}',
-          _ => '',
-        };
-        AppLog.i(
-          'agent-comm',
-          'host-tool $name$detail ok=${!compactText.startsWith('error:')} '
-              'ms=${sw.elapsedMilliseconds} resynced=$resynced',
-        );
-        return RuntimeHostResult.ok(id: call.id, result: {'text': text});
-      case RuntimeHostService.fileEnv:
-        final sw = Stopwatch()..start();
-        final res = await FileEnvHostHandler(env).handle(call);
-        final ms = sw.elapsedMilliseconds;
-        if (call.method == 'exec') {
-          final rawCmd = '${call.args['command'] ?? ''}';
-          final preview = rawCmd.length > 80
-              ? '${rawCmd.substring(0, 80)}...'
-              : rawCmd;
-          AppLog.i(
-            'perf',
-            'rpc fileEnv.exec ms=$ms ok=${res.isOk} cmd="$preview"',
-          );
-        } else if (ms >= 50) {
-          AppLog.i(
-            'perf',
-            'rpc slow fileEnv.${call.method} ms=$ms path=${call.args['path']}',
-          );
-        }
-        return res;
-      case RuntimeHostService.driveProvider:
-        return RuntimeHostResult.failure(
-          id: call.id,
-          error: const RuntimeError(
-            code: 'unsupported',
-            message: 'driveProvider is handled by DriveSyncWiring',
+            result: {'token': activeApiKey},
           ),
-        );
+          RuntimeHostService.interaction: _handleBackgroundInteraction,
+          RuntimeHostService.pluginTool: _handleBackgroundPluginTool,
+          RuntimeHostService.fileEnv: _handleBackgroundFileEnv,
+          RuntimeHostService.driveProvider: (call) => RuntimeHostResult.failure(
+            id: call.id,
+            error: const RuntimeError(
+              code: 'unsupported',
+              message: 'driveProvider is handled by DriveSyncWiring',
+            ),
+          ),
+        };
+    return handlers[call.service]!(call);
+  }
+
+  Future<RuntimeHostResult> _handleBackgroundInteraction(
+    RuntimeHostCall call,
+  ) async {
+    if (call.method != hostApprovalMethod) {
+      return RuntimeHostResult.ok(id: call.id, result: {'deferred': true});
     }
+    return _handleBackgroundApproval(call);
+  }
+
+  Future<RuntimeHostResult> _handleBackgroundApproval(
+    RuntimeHostCall call,
+  ) async {
+    final toolName = '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}';
+    final tierName = call.args['tier'] as String? ?? 'exec';
+    if (approval.mode == ApprovalMode.yolo) {
+      return _autoApproveBackgroundCall(call, toolName, tierName);
+    }
+    if (approval.prompt == null) {
+      return _denyBackgroundApproval(call, toolName, tierName);
+    }
+    return _promptBackgroundApproval(call, toolName, tierName);
+  }
+
+  RuntimeHostResult _denyBackgroundApproval(
+    RuntimeHostCall call,
+    String toolName,
+    String tierName,
+  ) {
+    AppLog.i(
+      'agent-comm',
+      'approval denied(no-prompt) tool=$toolName tier=$tierName mode=${approval.mode.name}',
+    );
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: {'approved': false, 'decision': 'deny'},
+    );
+  }
+
+  RuntimeHostResult _autoApproveBackgroundCall(
+    RuntimeHostCall call,
+    String toolName,
+    String tierName,
+  ) {
+    AppLog.i(
+      'agent-comm',
+      'approval auto-approved tool=$toolName tier=$tierName mode=yolo',
+    );
+    unawaited(syncBackgroundRuntimeConfig());
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: {
+        'approved': true,
+        'decision': ApprovalDecision.approveAlways.name,
+        'approvalMode': approval.mode.name,
+      },
+    );
+  }
+
+  Future<RuntimeHostResult> _promptBackgroundApproval(
+    RuntimeHostCall call,
+    String toolName,
+    String tierName,
+  ) async {
+    final tier = ApprovalTier.values.firstWhere(
+      (t) => t.name == tierName,
+      orElse: () => ApprovalTier.exec,
+    );
+    final beforeMode = approval.mode;
+    final sw = Stopwatch()..start();
+    final decision = await approval.prompt!(
+      ApprovalRequest(
+        toolName: toolName,
+        tier: tier,
+        arguments: _backgroundCallMap(call.args['arguments']),
+        reason: '${call.args['reason'] ?? call.args['body'] ?? ''}',
+      ),
+    );
+    _syncBackgroundApproval(toolName, decision, beforeMode);
+    AppLog.i(
+      'agent-comm',
+      'approval prompted tool=$toolName tier=$tierName '
+          'mode=${beforeMode.name}->${approval.mode.name} '
+          'decision=${decision.name} ms=${sw.elapsedMilliseconds}',
+    );
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: {
+        'approved': decision != ApprovalDecision.deny,
+        'decision': decision.name,
+        'approvalMode': approval.mode.name,
+      },
+    );
+  }
+
+  void _syncBackgroundApproval(
+    String toolName,
+    ApprovalDecision decision,
+    ApprovalMode beforeMode,
+  ) {
+    if (decision == ApprovalDecision.approveAlways) {
+      approval.allowAlways(toolName);
+      unawaited(syncBackgroundRuntimeConfig());
+      return;
+    }
+    if (approval.mode != beforeMode) {
+      unawaited(syncBackgroundRuntimeConfig());
+    }
+  }
+
+  Future<RuntimeHostResult> _handleBackgroundPluginTool(
+    RuntimeHostCall call,
+  ) async {
+    final sw = Stopwatch()..start();
+    final name = '${call.args['tool'] ?? ''}';
+    final args = _backgroundCallMap(call.args['args']);
+    final beforeToolsCount = agent.state.tools.length;
+    final result = await agent.toolExecutor(
+      ToolCall(id: 'host-${call.id}', name: name, arguments: args),
+      null,
+      null,
+    );
+    final resynced =
+        name == 'others' || agent.state.tools.length != beforeToolsCount;
+    // Lazy tool loaders (like `others`) mutate host `agent.state.tools`;
+    // re-sync immediately so newly loaded tools (e.g. agent_message) are
+    // visible in the worker's LLM schema on the very next turn.
+    if (resynced) {
+      await syncBackgroundRuntimeConfig();
+    }
+    final text = result.content
+        .whereType<TextContent>()
+        .map((b) => b.text)
+        .join('\n');
+    _logBackgroundPluginTool(name, args, text, sw, resynced: resynced);
+    return RuntimeHostResult.ok(id: call.id, result: {'text': text});
+  }
+
+  void _logBackgroundPluginTool(
+    String name,
+    Map<String, dynamic> args,
+    String text,
+    Stopwatch sw, {
+    required bool resynced,
+  }) {
+    final compactText = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final preview = _backgroundPreview(compactText, 120, '…');
+    final detail = _backgroundToolDetail(name, args, preview);
+    AppLog.i(
+      'agent-comm',
+      'host-tool $name$detail ok=${!compactText.startsWith('error:')} '
+          'ms=${sw.elapsedMilliseconds} resynced=$resynced',
+    );
+  }
+
+  String _backgroundToolDetail(
+    String name,
+    Map<String, dynamic> args,
+    String preview,
+  ) {
+    if (name == 'agent_message') {
+      final chars = (args['message']?.toString() ?? '').length;
+      return ' to=${args['to']} msgChars=$chars result="$preview"';
+    }
+    if (name == 'others') return ' tool_name=${args['tool_name']}';
+    return '';
+  }
+
+  Future<RuntimeHostResult> _handleBackgroundFileEnv(
+    RuntimeHostCall call,
+  ) async {
+    final sw = Stopwatch()..start();
+    final res = await FileEnvHostHandler(env).handle(call);
+    final ms = sw.elapsedMilliseconds;
+    if (call.method == 'exec') {
+      final rawCmd = '${call.args['command'] ?? ''}';
+      final preview = _backgroundPreview(rawCmd, 80, '...');
+      AppLog.i('perf', 'rpc fileEnv.exec ms=$ms ok=${res.isOk} cmd="$preview"');
+      return res;
+    }
+    if (ms >= 50) {
+      AppLog.i(
+        'perf',
+        'rpc slow fileEnv.${call.method} ms=$ms path=${call.args['path']}',
+      );
+    }
+    return res;
   }
 
   static const Set<String> _workerBuiltinToolNames = {
@@ -487,3 +605,11 @@ extension AgentServiceBackgroundRuntime on AgentService {
     'maxTokens': model.maxTokens,
   };
 }
+
+const Set<String> _onDeviceProviderKinds = {'webllm', 'transformers_js'};
+
+Map<String, dynamic> _backgroundCallMap(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : <String, dynamic>{};
+
+String _backgroundPreview(String text, int limit, String suffix) =>
+    text.length > limit ? '${text.substring(0, limit)}$suffix' : text;

@@ -64,9 +64,7 @@ typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 base class PersistentWebExecutionEnv extends ForwardingFs
     with ForwardingBackgroundShell, ForwardingRangedReadFs {
   PersistentWebExecutionEnv._(super.delegate, this._store, this._persistDelay)
-    : _cpuCodec = WebCpuCodec(
-        workerIdleTimeout: const Duration(seconds: 15),
-      );
+    : _cpuCodec = WebCpuCodec(workerIdleTimeout: const Duration(seconds: 15));
 
   /// Shared with mobile's mount/persistence composition (gh-2052).
   @protected
@@ -74,9 +72,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     super.delegate,
     this._store,
     this._persistDelay,
-  ) : _cpuCodec = WebCpuCodec(
-        workerIdleTimeout: const Duration(seconds: 15),
-      );
+  ) : _cpuCodec = WebCpuCodec(workerIdleTimeout: const Duration(seconds: 15));
 
   /// Restores a subtype before exposing it to boot.
   @protected
@@ -326,14 +322,15 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// delegates go through [FsSnapshotExporter.exportSnapshot] — a
   /// synchronous deep copy with no yield points (#201); anything else
   /// keeps the historical async walk.
-  Future<(List<String>, List<(String, Uint8List)>, Map<String, int>)>
-  _exportTree() async {
+  Future<_ExportedSnapshotTree> _exportTree() async {
     if (delegate case final FsSnapshotExporter exporter) {
       final snapshot = exporter.exportSnapshot();
       return (
-        snapshot.dirs,
-        [for (final file in snapshot.files.entries) (file.key, file.value)],
-        snapshot.revisions,
+        dirs: snapshot.dirs,
+        files: [
+          for (final file in snapshot.files.entries) (file.key, file.value),
+        ],
+        revisions: snapshot.revisions,
       );
     }
     final dirs = <String>[];
@@ -353,7 +350,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     }
 
     await walk(delegate.cwd);
-    return (dirs, files, const <String, int>{});
+    return (dirs: dirs, files: files, revisions: const <String, int>{});
   }
 
   void _schedulePersist({bool session = false, bool fullSnapshot = true}) {
@@ -499,12 +496,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       );
     }
     for (final path in filePaths) {
-      await persistOne(
-        path,
-        fileKeyPrefix,
-        _knownFileKeys,
-        _dirtyFilePaths,
-      );
+      await persistOne(path, fileKeyPrefix, _knownFileKeys, _dirtyFilePaths);
     }
     if (failed) {
       throw StateError('a per-file record could not be saved (quota?)');
@@ -529,211 +521,244 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     // paths and remain for the serialized loop's next pass.
     _dirtySessionPaths.clear();
     _dirtyFilePaths.clear();
-    final (dirs, treeFiles, revisions) = await _exportTree();
-    final envelopeFiles = <Map<String, String>>[];
-    final sessionRecords = <String, String>{};
-    final fileRecords = <String, String>{};
-    // One worker request for the whole exported tree, never one request per
-    // tiny file. _exportTree owns these deep copies and no buffer is
-    // transferred, so concurrent delegate mutations cannot detach/tear them.
-    final encodeWatch = Stopwatch()..start();
-    var snapshotBytes = 0;
-    for (final (_, bytes) in treeFiles) {
-      snapshotBytes += bytes.length;
+    final (dirs: dirs, files: treeFiles, revisions: revisions) =
+        await _exportTree();
+    final pass = _SnapshotSavePass(store, dirs, treeFiles, revisions);
+    _hashSnapshotFiles(pass);
+    _fingerprintSnapshotEnvelope(pass);
+    await _encodeSnapshotFiles(pass);
+    _logSnapshotPersist(pass);
+    _classifySnapshotFiles(pass);
+    await _writeSnapshotPass(pass);
+  }
+
+  void _hashSnapshotFiles(_SnapshotSavePass pass) {
+    for (var i = 0; i < pass.treeFiles.length; i++) {
+      _hashSnapshotFile(pass, i);
     }
-    final shas = List<String>.filled(treeFiles.length, '');
-    final envelopeParts = <String>[for (final dir in dirs) 'd:$dir'];
-    final currentEnvelopeEntries = <String, String>{
-      for (final dir in dirs) 'd:$dir': '',
-    };
-    for (var i = 0; i < treeFiles.length; i++) {
-      final (path, bytes) = treeFiles[i];
-      // Hashing the whole tree (every session file included) on the main
-      // thread froze session switches for ~1.7 s. A file whose delegate
-      // revision is unchanged since its cached hash was computed cannot
-      // have different bytes, so reuse that hash instead of re-reading it.
-      final revision = revisions[path];
-      final cachedSha = _contentSha[path];
-      final String sha;
-      if (revision != null &&
-          cachedSha != null &&
-          _contentRevision[path] == revision) {
-        sha = cachedSha;
-        debugReusedHashes++;
-      } else {
-        sha = cryptoSha256(bytes);
-        debugHashedFiles++;
-      }
-      shas[i] = sha;
-      if (revision != null) {
-        _contentRevision[path] = revision;
-      } else {
-        _contentRevision.remove(path);
-      }
-      if (!_isSessionPath(path) &&
-          !_isPerFilePath(path, bytes.length) &&
-          !_isExcludedFromEnvelope(path)) {
-        envelopeParts.add('f:$path:$sha');
-        currentEnvelopeEntries['f:$path'] = sha;
-      }
+  }
+
+  void _hashSnapshotFile(_SnapshotSavePass pass, int i) {
+    final (path, bytes) = pass.treeFiles[i];
+    final sha = _snapshotFileHash(path, bytes, pass.revisions[path]);
+    pass.shas[i] = sha;
+    if (_belongsInSnapshotEnvelope(path, bytes)) {
+      pass.envelopeParts.add('f:$path:$sha');
+      pass.currentEnvelopeEntries['f:$path'] = sha;
     }
-    envelopeParts.sort();
-    final envelopeFingerprint = envelopeParts.join('\n');
-    final envelopeUnchanged =
+  }
+
+  String _snapshotFileHash(String path, Uint8List bytes, int? revision) {
+    // Hashing the whole tree (every session file included) on the main
+    // thread froze session switches for ~1.7 s. A file whose delegate
+    // revision is unchanged since its cached hash was computed cannot
+    // have different bytes, so reuse that hash instead of re-reading it.
+    final cachedSha = _contentSha[path];
+    final String sha;
+    if (revision != null &&
+        cachedSha != null &&
+        _contentRevision[path] == revision) {
+      sha = cachedSha;
+      debugReusedHashes++;
+    } else {
+      sha = cryptoSha256(bytes);
+      debugHashedFiles++;
+    }
+    if (revision != null) {
+      _contentRevision[path] = revision;
+    } else {
+      _contentRevision.remove(path);
+    }
+    return sha;
+  }
+
+  bool _belongsInSnapshotEnvelope(String path, Uint8List bytes) {
+    return !_isSessionPath(path) &&
+        !_isPerFilePath(path, bytes.length) &&
+        !_isExcludedFromEnvelope(path);
+  }
+
+  void _fingerprintSnapshotEnvelope(_SnapshotSavePass pass) {
+    pass.envelopeParts.sort();
+    pass.envelopeFingerprint = pass.envelopeParts.join('\n');
+    pass.envelopeUnchanged =
         _envelopeFingerprint != null &&
-        _envelopeFingerprint == envelopeFingerprint &&
+        _envelopeFingerprint == pass.envelopeFingerprint &&
         !_envelopeIsV1;
+    if (pass.envelopeUnchanged) return;
+    if (_envelopeFingerprint == null) {
+      pass.changedEnvelopePaths = const ['<initial>'];
+      return;
+    }
+    final diffs = _changedSnapshotEntries(pass.currentEnvelopeEntries);
+    if (diffs.length < 3) {
+      _addRemovedSnapshotEntries(pass.currentEnvelopeEntries, diffs);
+    }
+    pass.changedEnvelopePaths = diffs;
+  }
 
-    var changedEnvelopePaths = const <String>[];
-    if (!envelopeUnchanged) {
-      if (_envelopeFingerprint == null) {
-        changedEnvelopePaths = const ['<initial>'];
-      } else {
-        final diffs = <String>[];
-        for (final entry in currentEnvelopeEntries.entries) {
-          final prev = _lastEnvelopeEntries[entry.key];
-          if (prev == null) {
-            diffs.add('+${entry.key}');
-          } else if (prev != entry.value) {
-            diffs.add('~${entry.key}');
-          }
-          if (diffs.length >= 3) break;
-        }
-        if (diffs.length < 3) {
-          for (final key in _lastEnvelopeEntries.keys) {
-            if (!currentEnvelopeEntries.containsKey(key)) {
-              diffs.add('-$key');
-              if (diffs.length >= 3) break;
-            }
-          }
-        }
-        changedEnvelopePaths = diffs;
+  List<String> _changedSnapshotEntries(Map<String, String> current) {
+    final diffs = <String>[];
+    for (final entry in current.entries) {
+      final prev = _lastEnvelopeEntries[entry.key];
+      if (prev == null) {
+        diffs.add('+${entry.key}');
+      } else if (prev != entry.value) {
+        diffs.add('~${entry.key}');
       }
+      if (diffs.length >= 3) break;
     }
+    return diffs;
+  }
 
-    final encodedFiles = List<String?>.filled(treeFiles.length, null);
-    final pendingIndexes = <int>[];
-    final pendingBytes = <Uint8List>[];
-    for (var i = 0; i < treeFiles.length; i++) {
-      final (path, bytes) = treeFiles[i];
-      final sessionKey = '$sessionKeyPrefix$path';
-      final fileKey = '$fileKeyPrefix$path';
-      final isSession = _isSessionPath(path);
-      final isPerFile = _isPerFilePath(path, bytes.length);
-      final unchangedSession =
-          isSession &&
-          _contentSha[path] == shas[i] &&
-          _knownSessionKeys.contains(sessionKey);
-      final unchangedPerFile =
-          isPerFile &&
-          _contentSha[path] == shas[i] &&
-          _knownFileKeys.contains(fileKey);
-      final excludedFromEnvelope = _isExcludedFromEnvelope(path);
-      final unchangedEnvelopeFile =
-          !isSession && !isPerFile && envelopeUnchanged;
-      if (unchangedSession ||
-          unchangedPerFile ||
-          unchangedEnvelopeFile ||
-          excludedFromEnvelope) {
-        debugReusedEncodings++;
-        continue;
-      }
-      pendingIndexes.add(i);
-      pendingBytes.add(bytes);
-    }
-    if (pendingBytes.isNotEmpty) {
-      final fresh = await _cpuCodec.encodeBase64Batch(pendingBytes);
-      for (var j = 0; j < pendingIndexes.length; j++) {
-        final i = pendingIndexes[j];
-        encodedFiles[i] = fresh[j];
-        debugEncodedFiles++;
+  void _addRemovedSnapshotEntries(
+    Map<String, String> current,
+    List<String> diffs,
+  ) {
+    for (final key in _lastEnvelopeEntries.keys) {
+      if (!current.containsKey(key)) {
+        diffs.add('-$key');
+        if (diffs.length >= 3) break;
       }
     }
-    _fullPersists++;
-    if (encodeWatch.elapsedMilliseconds >= 100 ||
-        _fullPersists % 10 == 0 ||
-        (!envelopeUnchanged && _envelopeFingerprint != null)) {
-      final changedSuffix = changedEnvelopePaths.isEmpty
-          ? ''
-          : ' changed=${changedEnvelopePaths.join(',')}';
-      // ignore: avoid_print
-      print(
-        '[perf] sandbox persist full count=$_fullPersists '
-        'files=${treeFiles.length} bytes=$snapshotBytes '
-        'encoded=${pendingBytes.length} skippedEnv=$envelopeUnchanged '
-        'encodeMs=${encodeWatch.elapsedMilliseconds}$changedSuffix',
+  }
+
+  bool _needsSnapshotEncoding(_SnapshotSavePass pass, int i) {
+    final (path, bytes) = pass.treeFiles[i];
+    final isSession = _isSessionPath(path);
+    final isPerFile = _isPerFilePath(path, bytes.length);
+    if (_isExcludedFromEnvelope(path)) return false;
+    if (isSession) {
+      return !_isUnchangedSnapshotRecord(
+        path,
+        pass.shas[i],
+        '$sessionKeyPrefix$path',
+        _knownSessionKeys,
       );
     }
-    final unchangedSessionKeys = <String>{};
-    final unchangedFileKeys = <String>{};
-    for (var i = 0; i < treeFiles.length; i++) {
-      final (path, _) = treeFiles[i];
-      final encoded = encodedFiles[i];
+    if (isPerFile) {
+      return !_isUnchangedSnapshotRecord(
+        path,
+        pass.shas[i],
+        '$fileKeyPrefix$path',
+        _knownFileKeys,
+      );
+    }
+    return !pass.envelopeUnchanged;
+  }
+
+  bool _isUnchangedSnapshotRecord(
+    String path,
+    String sha,
+    String key,
+    Set<String> known,
+  ) {
+    return _contentSha[path] == sha && known.contains(key);
+  }
+
+  Future<void> _encodeSnapshotFiles(_SnapshotSavePass pass) async {
+    for (var i = 0; i < pass.treeFiles.length; i++) {
+      if (_needsSnapshotEncoding(pass, i)) {
+        final (_, bytes) = pass.treeFiles[i];
+        pass.pendingIndexes.add(i);
+        pass.pendingBytes.add(bytes);
+      } else {
+        debugReusedEncodings++;
+      }
+    }
+    if (pass.pendingBytes.isEmpty) return;
+    final fresh = await _cpuCodec.encodeBase64Batch(pass.pendingBytes);
+    for (var j = 0; j < pass.pendingIndexes.length; j++) {
+      pass.encodedFiles[pass.pendingIndexes[j]] = fresh[j];
+      debugEncodedFiles++;
+    }
+  }
+
+  void _classifySnapshotFiles(_SnapshotSavePass pass) {
+    for (var i = 0; i < pass.treeFiles.length; i++) {
+      final (path, bytes) = pass.treeFiles[i];
+      final encoded = pass.encodedFiles[i];
       if (_isSessionPath(path)) {
         final key = '$sessionKeyPrefix$path';
         if (encoded == null) {
-          unchangedSessionKeys.add(key);
+          pass.unchangedSessionKeys.add(key);
           debugSkippedSessionWrites++;
         } else {
-          sessionRecords[key] = encoded;
+          pass.sessionRecords[key] = encoded;
         }
-      } else if (_isPerFilePath(path, treeFiles[i].$2.length)) {
-        final key = '$fileKeyPrefix$path';
-        if (encoded == null) {
-          unchangedFileKeys.add(key);
-        } else {
-          fileRecords[key] = encoded;
-        }
+      } else if (_isPerFilePath(path, bytes.length)) {
+        _classifySnapshotPerFile(pass, '$fileKeyPrefix$path', encoded);
       } else if (encoded != null) {
-        envelopeFiles.add({'path': path, 'data': encoded});
+        pass.envelopeFiles.add({'path': path, 'data': encoded});
       }
-      _contentSha[path] = shas[i];
+      _contentSha[path] = pass.shas[i];
     }
-    final livePaths = {for (final (path, _) in treeFiles) path};
+    final livePaths = {for (final (path, _) in pass.treeFiles) path};
     _contentSha.removeWhere((path, _) => !livePaths.contains(path));
     _contentRevision.removeWhere((path, _) => !livePaths.contains(path));
-    var failed = false;
+    pass.liveSessionKeys = {
+      ...pass.sessionRecords.keys,
+      ...pass.unchangedSessionKeys,
+    };
+    pass.liveFileKeys = {...pass.fileRecords.keys, ...pass.unchangedFileKeys};
+  }
+
+  void _classifySnapshotPerFile(
+    _SnapshotSavePass pass,
+    String key,
+    String? encoded,
+  ) {
+    if (encoded == null) {
+      pass.unchangedFileKeys.add(key);
+    } else {
+      pass.fileRecords[key] = encoded;
+    }
+  }
+
+  Future<void> _evictSnapshotRecords(
+    _SnapshotSavePass pass,
+    Set<String> known,
+    Set<String> live,
+  ) async {
+    final stale = known.difference(live);
+    if (stale.isEmpty) return;
+    try {
+      await pass.store.remove(stale);
+      known.removeAll(stale);
+    } on Object {
+      pass.failed = true; // retried by the next pass
+    }
+  }
+
+  Future<bool> _writeSnapshotRecords(
+    _SnapshotSavePass pass,
+    Map<String, String> records,
+  ) async {
+    var recordFailed = false;
+    for (final record in records.entries) {
+      try {
+        await pass.store.save({record.key: record.value});
+      } on Object {
+        pass.failed = true; // This record stays dirty; the rest keep saving.
+        recordFailed = true;
+      }
+    }
+    return recordFailed;
+  }
+
+  Future<void> _writeSnapshotPass(_SnapshotSavePass pass) async {
     // Evict ONLY records whose session file is gone from the tree (user
     // delete / session reset); live session data is never dropped (issue
     // #237 vector 1). Runs before the writes so nothing later in the
     // pass can skip it.
-    final liveSessionKeys = {...sessionRecords.keys, ...unchangedSessionKeys};
-    final stale = _knownSessionKeys.difference(liveSessionKeys);
-    if (stale.isNotEmpty) {
-      try {
-        await store.remove(stale);
-        _knownSessionKeys.removeAll(stale);
-      } on Object {
-        failed = true; // retried by the next pass
-      }
-    }
-    final liveFileKeys = {...fileRecords.keys, ...unchangedFileKeys};
-    final staleFiles = _knownFileKeys.difference(liveFileKeys);
-    if (staleFiles.isNotEmpty) {
-      try {
-        await store.remove(staleFiles);
-        _knownFileKeys.removeAll(staleFiles);
-      } on Object {
-        failed = true;
-      }
-    }
-    for (final record in sessionRecords.entries) {
-      try {
-        await store.save({record.key: record.value});
-      } on Object {
-        failed = true; // This session stays dirty; the rest keep saving.
-      }
-    }
-    var fileRecordFailed = false;
-    for (final record in fileRecords.entries) {
-      try {
-        await store.save({record.key: record.value});
-      } on Object {
-        failed = true;
-        fileRecordFailed = true;
-      }
-    }
-    if (failed && (_envelopeIsV1 || fileRecordFailed)) {
+    await _evictSnapshotRecords(pass, _knownSessionKeys, pass.liveSessionKeys);
+    await _evictSnapshotRecords(pass, _knownFileKeys, pass.liveFileKeys);
+    await _writeSnapshotRecords(pass, pass.sessionRecords);
+    final fileRecordFailed = await _writeSnapshotRecords(
+      pass,
+      pass.fileRecords,
+    );
+    if (pass.failed && (_envelopeIsV1 || fileRecordFailed)) {
       // Migration ordering (issue #238 F1): overwriting the v1 envelope
       // with the session-stripped v2 shape while a record write failed
       // would destroy the only durable copy of the sessions. Already-v2
@@ -745,25 +770,43 @@ base class PersistentWebExecutionEnv extends ForwardingFs
         'envelope as the only durable copy of the sessions',
       );
     }
-    if (envelopeUnchanged) {
+    if (pass.envelopeUnchanged) {
       debugSkippedEnvelopeWrites++;
     } else {
-      await store.save({
+      await pass.store.save({
         storageKey: await _cpuCodec.encodeJson({
           'version': snapshotVersion,
-          'dirs': dirs,
-          'files': envelopeFiles,
+          'dirs': pass.dirs,
+          'files': pass.envelopeFiles,
         }),
       });
-      _envelopeFingerprint = envelopeFingerprint;
-      _lastEnvelopeEntries = currentEnvelopeEntries;
+      _envelopeFingerprint = pass.envelopeFingerprint;
+      _lastEnvelopeEntries = pass.currentEnvelopeEntries;
     }
-    if (failed) {
+    if (pass.failed) {
       throw StateError('a session record could not be saved (quota?)');
     }
     _envelopeIsV1 = false;
-    _knownSessionKeys = liveSessionKeys;
-    _knownFileKeys = liveFileKeys;
+    _knownSessionKeys = pass.liveSessionKeys;
+    _knownFileKeys = pass.liveFileKeys;
+  }
+
+  void _logSnapshotPersist(_SnapshotSavePass pass) {
+    _fullPersists++;
+    if (pass.encodeWatch.elapsedMilliseconds >= 100 ||
+        _fullPersists % 10 == 0 ||
+        (!pass.envelopeUnchanged && _envelopeFingerprint != null)) {
+      final changedSuffix = pass.changedEnvelopePaths.isEmpty
+          ? ''
+          : ' changed=${pass.changedEnvelopePaths.join(',')}';
+      // ignore: avoid_print
+      print(
+        '[perf] sandbox persist full count=$_fullPersists '
+        'files=${pass.treeFiles.length} bytes=${pass.snapshotBytes} '
+        'encoded=${pass.pendingBytes.length} skippedEnv=${pass.envelopeUnchanged} '
+        'encodeMs=${pass.encodeWatch.elapsedMilliseconds}$changedSuffix',
+      );
+    }
   }
 
   /// True when mutations since the last completed save are still
@@ -827,3 +870,49 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     return result;
   }
 }
+
+/// Data collected and written by one full snapshot save pass.
+final class _SnapshotSavePass {
+  _SnapshotSavePass(this.store, this.dirs, this.treeFiles, this.revisions)
+    : shas = List<String>.filled(treeFiles.length, ''),
+      encodedFiles = List<String?>.filled(treeFiles.length, null),
+      envelopeParts = [for (final dir in dirs) 'd:$dir'],
+      currentEnvelopeEntries = {for (final dir in dirs) 'd:$dir': ''} {
+    // One worker request for the whole exported tree, never one request per
+    // tiny file. _exportTree owns these deep copies and no buffer is
+    // transferred, so concurrent delegate mutations cannot detach/tear them.
+    for (final (_, bytes) in treeFiles) {
+      snapshotBytes += bytes.length;
+    }
+  }
+
+  final FsSnapshotStore store;
+  final List<String> dirs;
+  final List<(String, Uint8List)> treeFiles;
+  final Map<String, int> revisions;
+  final envelopeFiles = <Map<String, String>>[];
+  final sessionRecords = <String, String>{};
+  final fileRecords = <String, String>{};
+  final encodeWatch = Stopwatch()..start();
+  var snapshotBytes = 0;
+  final List<String> shas;
+  final List<String> envelopeParts;
+  final Map<String, String> currentEnvelopeEntries;
+  var envelopeFingerprint = '';
+  var envelopeUnchanged = false;
+  var changedEnvelopePaths = const <String>[];
+  final List<String?> encodedFiles;
+  final pendingIndexes = <int>[];
+  final pendingBytes = <Uint8List>[];
+  final unchangedSessionKeys = <String>{};
+  final unchangedFileKeys = <String>{};
+  var liveSessionKeys = <String>{};
+  var liveFileKeys = <String>{};
+  var failed = false;
+}
+
+typedef _ExportedSnapshotTree = ({
+  List<String> dirs,
+  List<(String, Uint8List)> files,
+  Map<String, int> revisions,
+});
