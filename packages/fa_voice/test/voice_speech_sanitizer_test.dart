@@ -28,5 +28,20 @@ void main() {
       expect(sanitizeSpeechText('.'), '');
       expect(sanitizeSpeechText(' . '), '');
     });
+
+    test('preserves BlueTTS emotion and vocal-cue meta-tags', () {
+      expect(
+        sanitizeSpeechText(
+          '[excited] Great news! [laugh] [warm] Glad that worked.',
+        ),
+        '[excited] Great news! [laugh] [warm] Glad that worked.',
+      );
+      expect(
+        sanitizeSpeechText(
+          '[neutral] [serious] [sad] [sigh] [cry]',
+        ),
+        '[neutral] [serious] [sad] [sigh] [cry]',
+      );
+    });
   });
 }

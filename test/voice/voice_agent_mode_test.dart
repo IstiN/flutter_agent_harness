@@ -87,6 +87,18 @@ void main() {
       expect(mode.active, isTrue);
       expect(source.started, 1);
       expect(agent.state.systemPrompt, contains('live voice agent'));
+      for (final tag in const [
+        '[neutral]',
+        '[excited]',
+        '[warm]',
+        '[sad]',
+        '[serious]',
+        '[laugh]',
+        '[sigh]',
+        '[cry]',
+      ]) {
+        expect(agent.state.systemPrompt, contains(tag));
+      }
       expect(
         agent.state.systemPrompt,
         contains('Always speak in short sentences.'),
