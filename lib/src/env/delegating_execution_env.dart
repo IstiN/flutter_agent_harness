@@ -178,7 +178,7 @@ mixin ForwardingBackgroundShell on ForwardingFs implements BackgroundShell {
       return bg.startShellJob(
         command,
         id: id,
-        logPath: logPath,
+        logPath: mapPath(logPath),
         options: await mergeJobOptions(options),
       );
     }

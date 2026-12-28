@@ -839,11 +839,22 @@ void main() {
     },
   );
 
-  test('forwards BackgroundShell capability so background bash jobs stay supported', () {
-    final bgInner = _BackgroundCapableEnv(MemoryExecutionEnv(cwd: '/'));
-    final wrapped = HydratingEnv(inner: bgInner);
+  test('forwards BackgroundShell capability and maps logPath through mapPath', () async {
+    final (engine, _, inner) = await wired();
+    final bgInner = _BackgroundCapableEnv(inner);
+    final wrapped = wholeSandboxEnvFor(bgInner, engine);
     expect(wrapped, isA<BackgroundShell>());
     expect(wrapped.backgroundJobsSupported, isTrue);
+
+    await wrapped.startShellJob(
+      'echo ok',
+      id: 'sh-1-test',
+      logPath: '/.fah/bash_jobs/sh-1-test.log',
+    );
+    expect(bgInner.lastLogPath, '/drive/.fah/bash_jobs/sh-1-test.log');
+
+    expect(HydratingEnv.isServicePath('tmp/probe_voice.txt'), isTrue);
+    expect(HydratingEnv.isServicePath('approval_mode.json'), isTrue);
 
     final plainWrapped = HydratingEnv(inner: MemoryExecutionEnv(cwd: '/'));
     expect(plainWrapped.backgroundJobsSupported, isFalse);
@@ -852,6 +863,8 @@ void main() {
 
 class _BackgroundCapableEnv extends ForwardingFs implements BackgroundShell {
   _BackgroundCapableEnv(super.inner);
+
+  String? lastLogPath;
 
   @override
   bool get backgroundJobsSupported => true;
@@ -862,7 +875,12 @@ class _BackgroundCapableEnv extends ForwardingFs implements BackgroundShell {
     required String id,
     required String logPath,
     ShellExecOptions? options,
-  }) => throw UnimplementedError();
+  }) async {
+    lastLogPath = logPath;
+    return const Err(
+      ExecutionError(ExecutionErrorCode.shellUnavailable, 'stub'),
+    );
+  }
 }
 
 /// Memory inner + the exclusive-create capability the real sandbox envs

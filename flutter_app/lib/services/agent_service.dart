@@ -473,6 +473,7 @@ class AgentService extends ChangeNotifier
     final secrets = mergeSecrets(await secretsStore.readAll(), sessionKeys);
     final approvalModeStore = ApprovalModeStore(resolvedEnv);
     final savedApprovalMode = await approvalModeStore.load();
+    AppLog.i('approval', 'boot loaded=${savedApprovalMode?.name ?? 'none'}');
     final skillsAccessStore = SkillsAccessStore(resolvedEnv);
     final savedSkillsAccess = await skillsAccessStore.load();
     final toolsAvailabilityStore = ToolsAvailabilityStore(resolvedEnv);
@@ -1443,8 +1444,10 @@ class AgentService extends ChangeNotifier
   /// never blocks on the write).
   @override
   void setApprovalMode(ApprovalMode mode) {
-    if (approval.mode == mode) return;
+    final prev = approval.mode;
+    if (prev == mode) return;
     approval.mode = mode;
+    AppLog.i('approval', 'mode changed ${prev.name}->${mode.name}');
     notifyListeners();
     unawaited(syncBackgroundRuntimeConfig());
     final store = approvalModeStore;

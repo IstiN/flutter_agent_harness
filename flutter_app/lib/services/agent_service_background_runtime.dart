@@ -41,6 +41,8 @@ extension AgentServiceBackgroundRuntime on AgentService {
         'coalesceMs': 32,
         'persistSessions': !isWebMemory,
         'approvalMode': approval.mode.name,
+        if (approval.alwaysAllowedTools.isNotEmpty)
+          'alwaysAllowedTools': approval.alwaysAllowedTools,
         'systemPrompt': agent.state.systemPrompt,
         'includeEcho': false,
         if (hostTools.isNotEmpty) 'pluginTools': hostTools,
@@ -95,15 +97,21 @@ extension AgentServiceBackgroundRuntime on AgentService {
     final historyPayload = syncHistory
         ? [for (final msg in agent.state.messages) msg.toJson()]
         : null;
-    await client.configure({
-      'providerKind': kind,
-      'apiKey': activeApiKey,
-      'systemPrompt': agent.state.systemPrompt,
-      'approvalMode': approval.mode.name,
-      if (hostTools.isNotEmpty) 'pluginTools': hostTools,
-      'history': ?historyPayload,
-      'model': _runtimeModelMap(model),
-    });
+    try {
+      await client.configure({
+        'providerKind': kind,
+        'apiKey': activeApiKey,
+        'systemPrompt': agent.state.systemPrompt,
+        'approvalMode': approval.mode.name,
+        'alwaysAllowedTools': approval.alwaysAllowedTools,
+        if (hostTools.isNotEmpty) 'pluginTools': hostTools,
+        'history': ?historyPayload,
+        'model': _runtimeModelMap(model),
+      });
+    } on Object {
+      // Best-effort: runtime may be disposing/closed.
+      return;
+    }
     AppLog.i(
       'agent-comm',
       'bg-runtime configure ms=${sw.elapsedMilliseconds} '
@@ -306,7 +314,11 @@ extension AgentServiceBackgroundRuntime on AgentService {
               reason: '${call.args['reason'] ?? call.args['body'] ?? ''}',
             ),
           );
-          if (approval.mode != beforeMode) {
+          if (decision == ApprovalDecision.approveAlways) {
+            approval.allowAlways(toolName);
+          }
+          if (approval.mode != beforeMode ||
+              decision == ApprovalDecision.approveAlways) {
             unawaited(syncBackgroundRuntimeConfig());
           }
           AppLog.i(

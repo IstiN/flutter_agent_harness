@@ -1175,6 +1175,9 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  @visibleForTesting
+  void debugReceiveLivePartial(String partial) => _onLivePartial(partial);
+
   void _onLivePartial(String partial) {
     if (!_active || !_recording) return;
     if (!_firstPartialLatencyLogged && partial.trim().isNotEmpty) {
@@ -2465,7 +2468,32 @@ class VoiceLiveService extends ChangeNotifier {
     await _startRecording(manual: true);
   }
 
+  bool get _hasActiveUserUtterance =>
+      _recording &&
+      (_transcript.trim().isNotEmpty ||
+          _pauseDetector.voicedDuration > Duration.zero ||
+          _vadCandidate ||
+          _monitorSpeechOnset);
+
   void _cancelTakeForAssistantSpeech() {
+    if (_hasActiveUserUtterance) {
+      // The user is already speaking (partial transcript or voiced speech in
+      // progress): never wipe their transcript or kill the recording just
+      // because assistant TTS started. Keep recording & accumulating so the
+      // complete utterance is submitted when they finish speaking.
+      _setBargeInDucked(false);
+      _pendingBargeText = '';
+      _bargeInMonitor = false;
+      _continuationMonitor = false;
+      _continuationInterrupted = false;
+      _interruptionDetected = true;
+      debugPrint(
+        '[voice] assistant speech started — preserving active user take '
+        'chars=${_transcript.length} '
+        'voiced_ms=${_pauseDetector.voicedDuration.inMilliseconds}',
+      );
+      return;
+    }
     _setBargeInDucked(false);
     _pendingBargeText = '';
     _micRequest++;
@@ -2551,13 +2579,15 @@ class VoiceLiveService extends ChangeNotifier {
         if (state == VoiceTurnState.speaking) {
           // The assistant started speaking while a listening take was
           // open (e.g. its tool call finished after the first sentence):
-          // drop that take instead of recording our own TTS and
-          // transcribing it back as a fake user turn. Also drop any
-          // pending wait so the OTHER listening agent(s) can take the
-          // microphone and hear this speech.
-          _micLease.cancelWaiter(this);
-          _cancelTakeForAssistantSpeech();
-          _micLease.release(this);
+          // if the user is already speaking, preserve their take and
+          // transcript; only drop an idle take and release the mic lease.
+          if (_hasActiveUserUtterance) {
+            _cancelTakeForAssistantSpeech();
+          } else {
+            _micLease.cancelWaiter(this);
+            _cancelTakeForAssistantSpeech();
+            _micLease.release(this);
+          }
         }
         if (state == VoiceTurnState.listening) {
           if (_recording && _bargeInMonitor) {

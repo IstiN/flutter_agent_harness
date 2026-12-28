@@ -483,6 +483,53 @@ void main() {
     await service.stop();
     service.dispose();
   });
+
+  test(
+    'preserves active user transcript and recording when assistant starts speaking',
+    () async {
+      final asr = _FakeAsr();
+      final stt = _FakeStt()..text = 'проверь пожалуйста файл и скажи итог';
+      final tts = _FakeTts();
+      final sink = _FakeSink()..gate = Completer<void>();
+      final chat = _FakeChat();
+      final service = VoiceLiveService(
+        asr: asr,
+        stt: stt,
+        tts: tts,
+        sink: sink,
+        chat: chat,
+      );
+      await service.start();
+      expect(service.isRecording, isTrue);
+
+      // User has started speaking: live STT emitted a partial transcript.
+      service.debugReceiveLivePartial('проверь пожалуйста');
+      expect(service.transcript, 'проверь пожалуйста');
+
+      // Assistant unexpectedly starts speaking (e.g. from background handoff /
+      // inbox message): must NOT wipe the user's transcript or kill recording.
+      chat.deltas.add('Фоновая задача завершилась.');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.state, VoiceTurnState.speaking);
+      expect(service.isRecording, isTrue);
+      expect(service.transcript, 'проверь пожалуйста');
+
+      // User continues speaking and finishes the utterance.
+      service.debugReceiveLivePartial('проверь пожалуйста файл и скажи итог');
+      expect(service.transcript, 'проверь пожалуйста файл и скажи итог');
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        chat.steered.any((t) => t.contains('проверь пожалуйста файл и скажи итог')),
+        isTrue,
+      );
+
+      sink.gate!.complete();
+      await service.stop();
+      service.dispose();
+    },
+  );
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {

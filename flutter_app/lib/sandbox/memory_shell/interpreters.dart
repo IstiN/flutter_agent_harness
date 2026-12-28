@@ -97,7 +97,7 @@ String _sqliteSql(List<String> positionals, String? stdin) =>
 
 /// Reads the database file the invocation names (`:memory:` names no file).
 Future<Uint8List?> _readSqliteDb(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   String? dbPath,
 ) async {
@@ -114,7 +114,7 @@ bool _isMemorySqliteDb(String? dbPath) =>
 /// Persists the exported database back after every invocation so it
 /// survives across exec calls (sql.js keeps it in memory only).
 Future<void> _writeBackSqliteDb(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   String? dbPath,
   Uint8List? dbBytes,
@@ -149,7 +149,7 @@ InterpreterOutcome _sqliteOutcome(SqliteRunResult r) {
 /// file, executes via the browser-hosted sql.js, and serializes the
 /// database back after every invocation so it persists across exec calls.
 Future<InterpreterOutcome> runSqliteCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args,
   String? stdin,
@@ -205,7 +205,7 @@ InterpreterOutcome snippetOutcome(String name, InterpreterResult r) {
 
 /// Runs `python`/`python3`: `--version`/`-V`, inline `-c`, or a script file.
 Future<InterpreterOutcome> runPythonCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args, {
   String? stdin,
@@ -239,7 +239,7 @@ Future<InterpreterOutcome> runPythonCommand(
 
 /// Runs `qjs`/`js`: `--version`/`-v`, inline `-e`, or a script file.
 Future<InterpreterOutcome> runQjsCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args,
 ) async {
@@ -256,7 +256,7 @@ Future<InterpreterOutcome> runQjsCommand(
 
 /// Extracts the code to run: inline via [flag], or a script file's content.
 Future<String?> interpreterCode(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args, {
   required String flag,

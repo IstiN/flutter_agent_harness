@@ -283,7 +283,11 @@ final class HydratingEnv extends ForwardingFs
   static bool _isServicePath(String relative) {
     if (relative.isEmpty) return false;
     final segments = relative.split('/');
-    if (segments.first == '.fah' || segments.first == '.fah-drive') return true;
+    if (segments.first == '.fah' ||
+        segments.first == '.fah-drive' ||
+        segments.first == 'tmp') {
+      return true;
+    }
     // In-app diagnostic log (`logs/app.log`) is rewritten on every debug
     // line. Syncing it uploaded the log and scheduled Drive flushes that
     // hitched scrolling.
@@ -300,7 +304,9 @@ final class HydratingEnv extends ForwardingFs
     // manufactured a conflict on each device without the owner touching
     // anything («Conflict — choose a version», count 2 in a fresh incognito
     // window).
-    return name == 'last_active_session.json' || name == 'last_connection.json';
+    return name == 'last_active_session.json' ||
+        name == 'last_connection.json' ||
+        name == 'approval_mode.json';
   }
 
   String _sandboxPath(DrivePath path) {

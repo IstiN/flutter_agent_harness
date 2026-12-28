@@ -1315,5 +1315,82 @@ void shellJobTests() {
         expect(log, isNot(contains('w${total - 1}')));
       },
     );
+
+    test(
+      'rebindMemoryShellFileSystem aligns bash (/tmp, cwd, background job logs) '
+      'with a wired root-mounted HydratingEnv',
+      () async {
+        final shell = MemoryShell();
+        final inner = MemoryExecutionEnv(cwd: '/', shell: shell);
+        shell.attach(inner);
+        final hydrating = HydratingEnv(inner: inner, sandboxRoot: '/');
+        expect(rebindMemoryShellFileSystem(inner, hydrating), isTrue);
+
+        const identity = CloudIdentity(
+          tenantId: 't1',
+          subject: 's1',
+          deviceId: 'd1',
+          authGeneration: 1,
+        );
+        final scope = DriveMountScope.forIdentity(
+          providerId: 'test',
+          connectionId: 'c1',
+          identity: identity,
+        );
+        final engine = DriveSyncEngine(
+          provider: _NoopDriveProvider(),
+          store: MemoryDriveSyncStore(),
+          env: inner,
+        );
+        hydrating.wire(engine: engine, scope: scope, identity: identity);
+
+        // 1. bash writes /tmp/probe_voice.txt -> read via HydratingEnv sees it.
+        final wRes = await hydrating.exec('echo hello_root > /tmp/probe_voice.txt');
+        expect(wRes.isOk, isTrue);
+        expect(
+          (await hydrating.readTextFile('/tmp/probe_voice.txt')).valueOrNull,
+          'hello_root\n',
+        );
+
+        // 2. write via HydratingEnv -> bash reads it at the exact same path.
+        await hydrating.writeFile('/notes.txt', 'from_read_world');
+        final rRes = await hydrating.exec('cat /notes.txt');
+        expect(rRes.valueOrNull!.stdout, 'from_read_world');
+
+        // 3. background job via ShellJobRegistry writes a normalized path
+        //    (no '//') readable through HydratingEnv.
+        final registry = ShellJobRegistry(env: hydrating);
+        final entry = await registry.start('echo tick_1_2_3');
+        expect(entry.logPath, contains('/.fah/bash_jobs/'));
+        expect(entry.logPath, isNot(contains('//')));
+        await entry.settled;
+        expect(entry.exitCode, 0);
+        expect(
+          (await hydrating.readTextFile(entry.logPath)).valueOrNull,
+          'tick_1_2_3\n',
+        );
+        expect(
+          (await hydrating.readTextFile('/.fah/bash_jobs/${entry.id}.log'))
+              .valueOrNull,
+          'tick_1_2_3\n',
+        );
+      },
+    );
   });
+}
+
+
+final class _NoopDriveProvider implements DriveSyncProvider {
+  @override
+  DriveCapabilities get capabilities => const DriveCapabilities(
+    deltaCursors: false,
+    conditionalWrites: false,
+    revisions: false,
+    hashes: false,
+    move: false,
+    trash: false,
+    maxFileBytes: 1024 * 1024,
+  );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

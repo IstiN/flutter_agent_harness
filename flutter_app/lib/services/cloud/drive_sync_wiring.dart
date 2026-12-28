@@ -25,6 +25,8 @@ import 'package:flutter/widgets.dart'
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+import 'package:fa/sandbox/memory_shell.dart' show rebindMemoryShellFileSystem;
+
 import 'drive_lease_registry.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart'
     show jwtClaims;
@@ -320,7 +322,13 @@ final class DriveSyncWiring extends ChangeNotifier
     if (!productConfig.driveSyncEnabled || !gate()) return null;
     // R2 (owner decision, mandatory): the WHOLE sandbox mounts.
     if (kIsWeb || _usesMemorySandbox(innerEnv)) {
-      return HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+      final hydrating = HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+      final rebound = rebindMemoryShellFileSystem(innerEnv, hydrating);
+      debugPrint(
+        '[fah][drive] wrapIfNeeded sandboxRoot=/ driveRoot=${hydrating.driveRoot} '
+        'shellRebound=$rebound',
+      );
+      return hydrating;
     }
     final container = innerEnv.appStorageCwd;
     return HydratingEnv(

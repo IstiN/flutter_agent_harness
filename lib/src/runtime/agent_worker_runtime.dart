@@ -275,6 +275,11 @@ final class AgentWorkerRuntime {
          for (final name in (config['approvalTools'] as List?) ?? const [])
            '$name',
        },
+       _alwaysAllowedTools = {
+         for (final name
+             in (config['alwaysAllowedTools'] as List?) ?? const [])
+           '$name',
+       },
        _autoCompact = config['autoCompact'] == true,
        _includeEcho = config['includeEcho'] != false {
     _model = modelFromRuntimeConfig(_config) ?? defaultRuntimeModel;
@@ -299,6 +304,7 @@ final class AgentWorkerRuntime {
   final List<Tool> _extraTools;
   ApprovalMode _approvalMode;
   final Set<String> _approvalTools;
+  final Set<String> _alwaysAllowedTools;
   final bool _autoCompact;
   final bool _includeEcho;
 
@@ -528,6 +534,7 @@ final class AgentWorkerRuntime {
     return ApprovalManager(
       mode: _approvalMode,
       overrides: overrides,
+      alwaysAllow: _alwaysAllowedTools,
       prompt: (request) async {
         final decision = await requestInteraction(
           kind: 'approval',
@@ -552,6 +559,10 @@ final class AgentWorkerRuntime {
         }
         final decisionName = decision['decision'];
         if (decisionName == 'approveAlways') {
+          _alwaysAllowedTools.add(request.toolName);
+          for (final session in _sessions.values) {
+            session.approval.allowAlways(request.toolName);
+          }
           return ApprovalDecision.approveAlways;
         }
         if (decisionName == 'approveOnce') {
@@ -989,6 +1000,16 @@ final class AgentWorkerRuntime {
           _approvalMode = _approvalModeFromName(params['approvalMode']);
           for (final session in _sessions.values) {
             session.approval.mode = _approvalMode;
+          }
+        }
+        if (params['alwaysAllowedTools'] is List) {
+          for (final raw in params['alwaysAllowedTools']! as List) {
+            final name = '$raw';
+            if (name.isEmpty) continue;
+            _alwaysAllowedTools.add(name);
+            for (final session in _sessions.values) {
+              session.approval.allowAlways(name);
+            }
           }
         }
         var toolsChanged = false;

@@ -48,7 +48,7 @@ final class _StageResult {
 final class _MemoryTestFs implements TestFs {
   const _MemoryTestFs(this._fs, this._cwd);
 
-  final MemoryFileSystem _fs;
+  final FileSystem _fs;
   final String _cwd;
 
   @override

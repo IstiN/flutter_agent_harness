@@ -142,6 +142,21 @@ bool attachWebShellHttpRelay(
   return false;
 }
 
+/// Rebinds any [MemoryShell] attached inside [env]'s decorator chain to [fs]
+/// (e.g. a root-mounted [HydratingEnv]) so shell commands (bash, python3,
+/// background job logs) and file tools (read/write/ls) see the exact
+/// same filesystem root.
+bool rebindMemoryShellFileSystem(ExecutionEnv env, FileSystem fs) {
+  for (final candidate in _executionEnvChain(env)) {
+    if (candidate is! MemoryFileSystem) continue;
+    final shell = _shellForFilesystem[candidate];
+    if (shell == null) continue;
+    shell.rebindFileSystem(fs);
+    return true;
+  }
+  return false;
+}
+
 final class MemoryShell implements Shell, BackgroundShell {
   /// Creates a shell without a filesystem. Call [attach] before [exec]; this
   /// indirection lets the shell and the [MemoryExecutionEnv] that owns it
@@ -168,14 +183,23 @@ final class MemoryShell implements Shell, BackgroundShell {
   final bool _browserWebShell;
   final _WebShellRelaySlot _webShellSlot;
 
-  late final MemoryFileSystem _fs;
-  late final WebGitCommands _gitCommands;
+  late FileSystem _fs;
+  late WebGitCommands _gitCommands;
 
-  /// Binds the shell to [fs]. Must be called exactly once before use.
-  void attach(MemoryFileSystem fs) {
+  /// Binds the shell to [fs].
+  void attach(FileSystem fs) {
     _fs = fs;
     _gitCommands = WebGitCommands(fs);
-    _shellForFilesystem[fs] ??= this;
+    if (fs is MemoryFileSystem) {
+      _shellForFilesystem[fs] ??= this;
+    }
+  }
+
+  /// Rebinds the shell's filesystem view (e.g. to a [HydratingEnv] decorator)
+  /// while keeping the original [MemoryFileSystem] lookup intact for relays.
+  void rebindFileSystem(FileSystem fs) {
+    _fs = fs;
+    _gitCommands = WebGitCommands(fs);
   }
 
   String _currentDir = '/';

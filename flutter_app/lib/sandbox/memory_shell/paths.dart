@@ -45,7 +45,7 @@ FlagsPaths splitArgs(List<String> args) {
 /// pointer is refused LOUDLY through [onError] (E1) — never a silent
 /// not-found.
 Future<String?> readCommandInput(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> paths,
   String? stdin,

@@ -525,7 +525,7 @@ final class ShellJobRegistry {
     final id = newShellJobId(_nextId++);
     // Issue #1408 AC1: the bench relocation keeps harness artifacts outside
     // the graded task workspace.
-    final dir = jobLogDir ?? '${baseEnv.cwd}/.fah/bash_jobs';
+    final dir = jobLogDir ?? (baseEnv.cwd == '/' ? '/.fah/bash_jobs' : '${baseEnv.cwd}/.fah/bash_jobs');
     await baseEnv.createDir(dir);
     final logPath = '$dir/$id.log';
     unawaited(_checkStaleOldFormatJobLogs(dir));
@@ -711,7 +711,7 @@ final class ShellJobRegistry {
   /// relocation, first boot) is simply an empty snapshot.
   Future<void> refreshExistingJobLogIds() async {
     final baseEnv = env;
-    final dir = jobLogDir ?? '${baseEnv.cwd}/.fah/bash_jobs';
+    final dir = jobLogDir ?? (baseEnv.cwd == '/' ? '/.fah/bash_jobs' : '${baseEnv.cwd}/.fah/bash_jobs');
     final listing = await baseEnv.listDir(dir);
     _existingJobLogIds = {
       for (final info in listing.valueOrNull ?? const <FileInfo>[])
@@ -725,7 +725,8 @@ final class ShellJobRegistry {
   /// sweep) — both fall back to the honest liveness-only surfaces.
   String _keptIdLogPath(String id) {
     if (!_existingJobLogIds.contains('$id.log')) return '';
-    return '${jobLogDir ?? '${env.cwd}/.fah/bash_jobs'}/$id.log';
+    final dir = jobLogDir ?? (env.cwd == '/' ? '/.fah/bash_jobs' : '${env.cwd}/.fah/bash_jobs');
+    return '$dir/$id.log';
   }
 
   ShellJobEntry _adopt({

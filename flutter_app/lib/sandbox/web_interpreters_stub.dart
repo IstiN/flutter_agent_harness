@@ -44,7 +44,7 @@ class WebInterpreters {
     String code, {
     String? cwd,
     String? stdin,
-    MemoryFileSystem? fs,
+    FileSystem? fs,
   }) {
     return Future.value((available: false, stdout: '', stderr: ''));
   }

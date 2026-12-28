@@ -49,7 +49,7 @@ JSAny? _pythonJsValue(Object? value) {
   return value.jsify();
 }
 
-Future<void> _applyPythonWrites(MemoryFileSystem fs, Object? files) async {
+Future<void> _applyPythonWrites(FileSystem fs, Object? files) async {
   if (files is! Map) return;
   for (final entry in files.entries) {
     final path = entry.key;
@@ -83,7 +83,7 @@ bool _isSkippedPythonMedia(String name) {
 }
 
 /// Copies the sandbox tree for pyodide, yielding so mic/UI events can run.
-Future<_PythonFsSnapshot> _snapshotForPython(MemoryFileSystem fs) async {
+Future<_PythonFsSnapshot> _snapshotForPython(FileSystem fs) async {
   final sw = Stopwatch()..start();
   final dirs = <String>[];
   final files = <String, Uint8List>{};
@@ -280,7 +280,7 @@ class WebInterpreters {
     String code, {
     String? cwd,
     String? stdin,
-    MemoryFileSystem? fs,
+    FileSystem? fs,
   }) async {
     try {
       final message = <String, Object?>{'kind': 'py', 'code': code};
