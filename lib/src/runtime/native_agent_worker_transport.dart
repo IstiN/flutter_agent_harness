@@ -20,11 +20,17 @@ import 'runtime_transport.dart';
 
 /// Host side of the native agent isolate transport.
 final class NativeAgentWorkerTransport implements RuntimeTransport {
-  NativeAgentWorkerTransport._(this._isolate, this._commands, this._inbox);
+  NativeAgentWorkerTransport._(
+    this._isolate,
+    this._commands,
+    this._inbox,
+    this._errors,
+  );
 
   final Isolate _isolate;
   final SendPort _commands;
   final ReceivePort _inbox;
+  final ReceivePort _errors;
 
   final _pending = <int, Completer<RuntimeResponse>>{};
   final _events = StreamController<RuntimeEvent>.broadcast();
@@ -38,42 +44,57 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
   ) async {
     final inbox = ReceivePort();
     final errors = ReceivePort();
-    final isolate = await Isolate.spawn(
-      nativeAgentWorkerMain,
-      [inbox.sendPort, config],
-      onError: errors.sendPort,
-      errorsAreFatal: true,
-      debugName: 'fah-agent-worker',
-    );
-    final ready = Completer<SendPort>();
-    NativeAgentWorkerTransport? transport;
-    final early = <Object?>[];
-    inbox.listen((message) {
-      if (message is SendPort) {
-        if (!ready.isCompleted) ready.complete(message);
-        return;
+    Isolate? isolate;
+    try {
+      isolate = await Isolate.spawn(
+        nativeAgentWorkerMain,
+        [inbox.sendPort, config],
+        onError: errors.sendPort,
+        errorsAreFatal: true,
+        debugName: 'fah-agent-worker',
+      );
+      final ready = Completer<SendPort>();
+      NativeAgentWorkerTransport? transport;
+      final early = <Object?>[];
+      inbox.listen((message) {
+        if (message is SendPort) {
+          if (!ready.isCompleted) ready.complete(message);
+          return;
+        }
+        final current = transport;
+        if (current == null) {
+          early.add(message);
+          return;
+        }
+        current._onMessage(message);
+      });
+      errors.listen((error) {
+        if (!ready.isCompleted) {
+          ready.completeError(
+            StateError('agent worker isolate failed: $error'),
+          );
+        }
+        transport?._onWorkerError(error);
+      });
+      final commands = await ready.future.timeout(const Duration(seconds: 10));
+      final created = NativeAgentWorkerTransport._(
+        isolate,
+        commands,
+        inbox,
+        errors,
+      );
+      transport = created;
+      for (final message in early) {
+        created._onMessage(message);
       }
-      final current = transport;
-      if (current == null) {
-        early.add(message);
-        return;
-      }
-      current._onMessage(message);
-    });
-    errors.listen((error) {
-      if (!ready.isCompleted) {
-        ready.completeError(StateError('agent worker isolate failed: $error'));
-      }
-      transport?._failPending('agent worker isolate failed');
-    });
-    final commands = await ready.future.timeout(const Duration(seconds: 10));
-    final created = NativeAgentWorkerTransport._(isolate, commands, inbox);
-    transport = created;
-    for (final message in early) {
-      created._onMessage(message);
+      early.clear();
+      return created;
+    } on Object {
+      isolate?.kill(priority: Isolate.immediate);
+      inbox.close();
+      errors.close();
+      rethrow;
     }
-    early.clear();
-    return created;
   }
 
   @override
@@ -160,6 +181,17 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
     return completer.future;
   }
 
+  void _onWorkerError(Object? error) {
+    if (_closed) return;
+    _closed = true;
+    _inbox.close();
+    _errors.close();
+    _failPending('agent worker isolate failed: $error');
+    if (!_events.isClosed) {
+      unawaited(_events.close());
+    }
+  }
+
   @override
   Future<void> close() async {
     if (_closed) return;
@@ -167,8 +199,11 @@ final class NativeAgentWorkerTransport implements RuntimeTransport {
     _commands.send({'v': runtimeProtocolVersion, 'kind': 'close', 'id': 0});
     _isolate.kill(priority: Isolate.beforeNextEvent);
     _inbox.close();
+    _errors.close();
     _failPending('native agent runtime transport closed');
-    await _events.close();
+    if (!_events.isClosed) {
+      await _events.close();
+    }
   }
 }
 

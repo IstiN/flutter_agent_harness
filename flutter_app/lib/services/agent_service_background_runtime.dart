@@ -71,6 +71,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
     );
     var viewSeq = 0;
     client.views.listen((view) {
+      if (backgroundAgentRuntime != client) return;
       preparedAgentView = view;
       final sw = Stopwatch()..start();
       applyPreparedAgentView(view);
@@ -201,10 +202,14 @@ extension AgentServiceBackgroundRuntime on AgentService {
         'agent-comm',
         'bg-turn error session=$target ms=${sw.elapsedMilliseconds} err=$error',
       );
-      this.error = 'Background agent failed: $error';
-      notifyListeners();
+      if (backgroundAgentRuntime == client) {
+        this.error = 'Background agent failed: $error';
+        notifyListeners();
+      }
     } finally {
-      if (sessionId == null && !client.view.running) {
+      if (backgroundAgentRuntime == client &&
+          sessionId == null &&
+          !client.view.running) {
         isStreaming = false;
         notifyListeners();
       }

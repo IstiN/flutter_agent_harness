@@ -428,6 +428,17 @@ void main() {
         );
         await tester.ensureVisible(find.text('Start chat'));
         await tester.tap(find.text('Start chat'));
+        // SetupScreen._connect awaits AgentService.create, which spawns the
+        // real background worker isolate; real isolate/ReceivePort futures
+        // cannot complete under FakeAsync alone, so pump with runAsync until
+        // WideLayoutShell mounts (same pattern as integration/boot_flows_test).
+        for (var i = 0; i < 60; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          if (find.byType(WideLayoutShell).evaluate().isNotEmpty) break;
+        }
         await tester.pumpAndSettle();
 
         // Connected: the home replaced the setup screen — on this narrow
@@ -460,6 +471,9 @@ void main() {
               transformersJsEngine: _FakeTransformersJsEngine({}),
             ),
           ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
 
