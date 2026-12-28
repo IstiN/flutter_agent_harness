@@ -504,7 +504,7 @@ void main() {
       // helper that holds THIS image (path-scoped), force-unmount as
       // the last resort — never a blanket helper kill.
       final helperKill = RegExp(
-        r'lsof 2>/dev/null \| awk -v p="\$(?:TMP_DMG|NO_DMGTMP)"',
+        r'lsof 2>/dev/null \| awk -v p="\$PWD/\$(?:TMP_DMG|NO_DMGTMP)"',
       );
       expect(
         helperKill.hasMatch(script),

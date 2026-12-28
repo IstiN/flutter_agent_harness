@@ -1126,9 +1126,9 @@ jobs:
                 break
               fi
               local helper
-              helper=$(lsof 2>/dev/null | awk -v p="$TMP_DMG" '$0 ~ p {print $2}' | head -1 || true)
-              if [ -n "${helper:-}" ]; then
-                echo "gh-2843: killing diskimages-helper $helper holding $TMP_DMG"
+              helper=$(lsof 2>/dev/null | awk -v p="$PWD/$TMP_DMG" '$0 ~ p {print $2}' | head -1 || true)
+              if [ -n "${helper:-}" ] && ps -p "$helper" -o comm= 2>/dev/null | grep -q diskimages-helper; then
+                echo "gh-2843: killing diskimages-helper $helper holding $PWD/$TMP_DMG"
                 kill -9 "$helper" 2>/dev/null || true
               fi
               sleep 1
@@ -1478,9 +1478,9 @@ jobs:
                 break
               fi
               local helper
-              helper=$(lsof 2>/dev/null | awk -v p="$NO_DMGTMP" '$0 ~ p {print $2}' | head -1 || true)
-              if [ -n "${helper:-}" ]; then
-                echo "gh-2843: killing diskimages-helper $helper holding $NO_DMGTMP"
+              helper=$(lsof 2>/dev/null | awk -v p="$PWD/$NO_DMGTMP" '$0 ~ p {print $2}' | head -1 || true)
+              if [ -n "${helper:-}" ] && ps -p "$helper" -o comm= 2>/dev/null | grep -q diskimages-helper; then
+                echo "gh-2843: killing diskimages-helper $helper holding $PWD/$NO_DMGTMP"
                 kill -9 "$helper" 2>/dev/null || true
               fi
               sleep 1
