@@ -264,12 +264,16 @@ extension AgentServiceOfficeReadiness on AgentService {
   /// content, attachment bytes, or arguments.
   void _logReadiness(OfficeApi api, String event) {
     final coordinator = OfficeReadinessCoordinator.forApi(api);
-    AppLog.i(
-      'office-readiness',
-      '$event stage=${coordinator.state.name} '
-          'attempts=${coordinator.attemptsStarted} '
-          'installed=${toolsAvailability.hasLateFamily(officeReadinessGatedToolId)}',
-    );
+    final line =
+        '$event stage=${coordinator.state.name} '
+        'attempts=${coordinator.attemptsStarted} '
+        'installed=${toolsAvailability.hasLateFamily(officeReadinessGatedToolId)}';
+    AppLog.i('office-readiness', line);
+    // logs/app.log is no longer persisted into the web sandbox envelope
+    // (diagnostic appends must not re-encode it), so the content-free
+    // beacon also goes to the console, where the Office E2E reads it.
+    // debugPrintThrottled bypasses the AppLog tee (no duplicate line).
+    debugPrintThrottled('[office-readiness] $line');
   }
 
   /// Installs the outlook.* family exactly once (per-tool contains-guard)

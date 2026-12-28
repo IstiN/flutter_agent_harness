@@ -47,6 +47,7 @@ Future<void> main(List<String> args) async {
 
 typedef FlutterWebBuild = Future<void> Function(String outputPath);
 typedef FinalRename = Directory Function(Directory staging, String outputPath);
+typedef WorkerCompile = Future<void> Function(String outputPath);
 
 Future<void> buildProductWeb({
   String? profilePath,
@@ -57,6 +58,7 @@ Future<void> buildProductWeb({
   FlutterWebBuild? builder,
   FinalRename? finalRename,
   List<String> extDirs = const [],
+  WorkerCompile? workerCompile,
 }) async {
   final build = builder ?? _flutterBuild;
   if (profilePath == null) {
@@ -119,7 +121,7 @@ Future<void> buildProductWeb({
     if (baseHref != null) {
       _stageBaseHref(staging.path, baseHref);
     }
-    await compileDriveWorker(staging.path);
+    await (workerCompile ?? compileDriveWorker)(staging.path);
     final hadOutput = output.existsSync();
     if (hadOutput) output.renameSync(backup.path);
     try {
@@ -1045,7 +1047,6 @@ String _html(String value) => value
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
 
-
 /// Compiles the Drive sync Web Worker and places it next to drive_store.js.
 Future<void> compileDriveWorker(String outputPath) async {
   final output = Directory(outputPath).absolute;
@@ -1080,7 +1081,9 @@ Future<void> compileDriveWorker(String outputPath) async {
     if (file.existsSync()) file.deleteSync();
   }
   if (!target.existsSync() || target.lengthSync() == 0) {
-    throw const FormatException('compiled Drive worker missing from web output');
+    throw const FormatException(
+      'compiled Drive worker missing from web output',
+    );
   }
   final built = target.readAsStringSync();
   if (!built.contains('importScripts(') || !built.contains('__fahDriveLoad')) {

@@ -53,7 +53,10 @@ extension AgentServiceBackgroundRuntime on AgentService {
       hostHandler: _handleBackgroundHostCall,
     );
     if (client == null) {
-      AppLog.i('perf', 'bg-runtime start failed ms=${startSw.elapsedMilliseconds}');
+      AppLog.i(
+        'perf',
+        'bg-runtime start failed ms=${startSw.elapsedMilliseconds}',
+      );
       return false;
     }
     backgroundAgentRuntime = client;
@@ -63,8 +66,8 @@ extension AgentServiceBackgroundRuntime on AgentService {
     AppLog.i(
       'perf',
       'bg-runtime started ms=${startSw.elapsedMilliseconds} '
-      'useHostEnv=$isWebMemory approval=${approval.mode.name} '
-      'pluginTools=${hostTools.length}',
+          'useHostEnv=$isWebMemory approval=${approval.mode.name} '
+          'pluginTools=${hostTools.length}',
     );
     var viewSeq = 0;
     client.views.listen((view) {
@@ -77,7 +80,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
         AppLog.i(
           'perf',
           'bg-view apply rev=${view.revision} items=${view.items.length} '
-          'running=${view.running} applyMs=$applyMs seq=$viewSeq',
+              'running=${view.running} applyMs=$applyMs seq=$viewSeq',
         );
       }
     });
@@ -115,9 +118,9 @@ extension AgentServiceBackgroundRuntime on AgentService {
     AppLog.i(
       'agent-comm',
       'bg-runtime configure ms=${sw.elapsedMilliseconds} '
-      'approval=${approval.mode.name} model=${model.id} '
-      'pluginTools=${hostTools.length}'
-      '${historyPayload != null ? ' history=${historyPayload.length}' : ''}',
+          'approval=${approval.mode.name} model=${model.id} '
+          'pluginTools=${hostTools.length}'
+          '${historyPayload != null ? ' history=${historyPayload.length}' : ''}',
     );
   }
 
@@ -153,7 +156,13 @@ extension AgentServiceBackgroundRuntime on AgentService {
   bool tryAbortBackgroundRuntime() {
     final background = backgroundAgentRuntime;
     if (background == null) return false;
-    unawaited(background.cancel());
+    // A transport that already closed (dispose/session switch) must not
+    // surface as an unhandled async error from a fire-and-forget abort.
+    unawaited(
+      background.cancel().catchError((Object e) {
+        AppLog.i('perf', 'bg-runtime cancel failed: $e');
+      }),
+    );
     return true;
   }
 
@@ -184,8 +193,8 @@ extension AgentServiceBackgroundRuntime on AgentService {
       AppLog.i(
         'agent-comm',
         'bg-turn done session=$target steer=$steer '
-        'ms=${sw.elapsedMilliseconds} items=${client.view.items.length} '
-        'persisted=$persistedAdded',
+            'ms=${sw.elapsedMilliseconds} items=${client.view.items.length} '
+            'persisted=$persistedAdded',
       );
     } on Object catch (error) {
       AppLog.i(
@@ -231,7 +240,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
       AppLog.i(
         'agent-comm',
         'bg-turn persisted session=$currentSessionId added=${added.length} '
-        'total=${agent.state.messages.length} ms=${sw.elapsedMilliseconds}',
+            'total=${agent.state.messages.length} ms=${sw.elapsedMilliseconds}',
       );
     } on Object catch (error) {
       AppLog.i(
@@ -297,7 +306,8 @@ extension AgentServiceBackgroundRuntime on AgentService {
         );
       case RuntimeHostService.interaction:
         if (call.method == hostApprovalMethod) {
-          final toolName = '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}';
+          final toolName =
+              '${call.args['toolName'] ?? call.args['title'] ?? 'tool'}';
           final tierName = call.args['tier'] as String? ?? 'exec';
           if (approval.mode == ApprovalMode.yolo) {
             AppLog.i(
@@ -351,8 +361,8 @@ extension AgentServiceBackgroundRuntime on AgentService {
           AppLog.i(
             'agent-comm',
             'approval prompted tool=$toolName tier=$tierName '
-            'mode=${beforeMode.name}->${approval.mode.name} '
-            'decision=${decision.name} ms=${sw.elapsedMilliseconds}',
+                'mode=${beforeMode.name}->${approval.mode.name} '
+                'decision=${decision.name} ms=${sw.elapsedMilliseconds}',
           );
           return RuntimeHostResult.ok(
             id: call.id,
@@ -363,10 +373,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
             },
           );
         }
-        return RuntimeHostResult.ok(
-          id: call.id,
-          result: {'deferred': true},
-        );
+        return RuntimeHostResult.ok(id: call.id, result: {'deferred': true});
       case RuntimeHostService.pluginTool:
         final sw = Stopwatch()..start();
         final name = '${call.args['tool'] ?? ''}';
@@ -398,14 +405,14 @@ extension AgentServiceBackgroundRuntime on AgentService {
         final detail = switch (name) {
           'agent_message' =>
             ' to=${args['to']} msgChars=${(args['message']?.toString() ?? '').length} '
-            'result="$preview"',
+                'result="$preview"',
           'others' => ' tool_name=${args['tool_name']}',
           _ => '',
         };
         AppLog.i(
           'agent-comm',
           'host-tool $name$detail ok=${!compactText.startsWith('error:')} '
-          'ms=${sw.elapsedMilliseconds} resynced=$resynced',
+              'ms=${sw.elapsedMilliseconds} resynced=$resynced',
         );
         return RuntimeHostResult.ok(id: call.id, result: {'text': text});
       case RuntimeHostService.fileEnv:
@@ -414,10 +421,18 @@ extension AgentServiceBackgroundRuntime on AgentService {
         final ms = sw.elapsedMilliseconds;
         if (call.method == 'exec') {
           final rawCmd = '${call.args['command'] ?? ''}';
-          final preview = rawCmd.length > 80 ? '${rawCmd.substring(0, 80)}...' : rawCmd;
-          AppLog.i('perf', 'rpc fileEnv.exec ms=$ms ok=${res.isOk} cmd="$preview"');
+          final preview = rawCmd.length > 80
+              ? '${rawCmd.substring(0, 80)}...'
+              : rawCmd;
+          AppLog.i(
+            'perf',
+            'rpc fileEnv.exec ms=$ms ok=${res.isOk} cmd="$preview"',
+          );
         } else if (ms >= 50) {
-          AppLog.i('perf', 'rpc slow fileEnv.${call.method} ms=$ms path=${call.args['path']}');
+          AppLog.i(
+            'perf',
+            'rpc slow fileEnv.${call.method} ms=$ms path=${call.args['path']}',
+          );
         }
         return res;
       case RuntimeHostService.driveProvider:

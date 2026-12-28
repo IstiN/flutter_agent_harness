@@ -161,6 +161,10 @@ void main() {
         assetsPath: assets.path,
         outputPath: output,
         builder: (path) async => _fixtureShell(Directory(path)),
+        // The fixture shell has no Drive worker entrypoint and the test
+        // runs from flutter_app/ — the real dart2js worker compile is
+        // pinned by test/scripts/build_product_web_test.dart.
+        workerCompile: (_) async {},
       ),
     );
     final script = File('$output/product_config.js').readAsStringSync();

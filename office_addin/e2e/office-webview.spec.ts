@@ -192,24 +192,6 @@ async function firstFrame(page: Page) {
   });
 }
 
-/** Decodes logs/app.log out of the persisted `sandbox` envelope record
- * (fs_store.js → IndexedDB `snapshots` store, key `sandbox`): AppLog.i
- * never reaches the browser console — it persists into the sandbox FS,
- * base64 inside the envelope's `files` list. The office-readiness beacon
- * (gh-2787 AC4 evidence) is only observable through this record. */
-async function readSandboxAppLog(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const all = (await window.__fahFsGetAll?.()) ?? {};
-    const raw = all['sandbox'];
-    if (typeof raw !== 'string') return '';
-    const envelope = JSON.parse(raw) as {
-      files?: { path: string; data: string }[];
-    };
-    const entry = envelope.files?.find((f) => f.path.endsWith('logs/app.log'));
-    return entry ? atob(entry.data) : '';
-  });
-}
-
 // NOTE: the office branch itself (FA_HOST=office → outlook.* registry) is
 // compile-time-flagged and pinned by flutter_app's office_wiring_test;
 // canvaskit cannot drive the first-run provider config that would light
@@ -265,10 +247,11 @@ test('Office.initialize readies the live pane when onReady hangs', async ({ page
   // installed. The gh-2680-class ready-without-install mismatch (a
   // missed watch / detached gate that unlocks readiness but never
   // registers the tools) would leave every beacon line `installed=false`
-  // and fail this poll. The beacon lives in the sandbox FS
-  // (logs/app.log), not the console — see readSandboxAppLog.
+  // and fail this poll. logs/app.log is excluded from the persisted
+  // sandbox envelope (diagnostic appends must not re-encode it), so the
+  // beacon is mirrored to the console and read from there.
   await expect
-    .poll(() => readSandboxAppLog(page), { timeout: 30_000 })
+    .poll(() => boot.console.join('\n'), { timeout: 30_000 })
     .toMatch(/office-readiness\] \w+ stage=ready attempts=1 installed=true/);
 });
 

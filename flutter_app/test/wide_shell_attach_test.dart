@@ -135,6 +135,10 @@ void main() {
       // fabric inbox colocated with the session (root/slug from the
       // session path), attributed as the app viewer.
       await tester.enterText(find.byType(TextField).last, 'steer: run tests');
+      // The primary button morphs voice-mode → Send once text lands
+      // (animated switcher); let the Send glyph build before tapping.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byIcon(Icons.send_rounded));
       await tester.pump(const Duration(seconds: 1));
 
