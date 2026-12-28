@@ -1,4 +1,5 @@
 ---
+rev: 399
 id: "n_0517_fc2f"
 type: "note"
 title: "On session load fa re-applies the folder's saved provider/model triple; explicit launch pins (--model/--provider/--base-url/FA_PROVIDER_*) still win via the folderModelStateApplies flag."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.6
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "provider", "restore"]
 ---
 

@@ -1,4 +1,5 @@
 ---
+rev: 624
 id: "n_0085"
 type: "note"
 title: "Root cause of the fa TUI 'Working… 646s' spinner-hang: the busy window (sendBusy(true) → await _settled → sendBusy(false)) covers the whole post-answer chain — TTSR settle, JSONL persist, and an awaited multi-pass auto-compaction plus memory extraction that run silently on the main model, while the 100ms spinner tick keeps counting truthfully."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.8
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "spinner-bug", "root-cause"]
 ---
 

@@ -36,10 +36,9 @@ String jwt(
 
 final _now = DateTime.utc(2026, 6, 1, 12);
 
-/// A bridge over an in-memory map (the localStorage stand-in). The write
-/// path stores the raw rotated pair — the JSON quoting a real web bridge
-/// applies (shared_preferences format) is the web implementation's own
-/// concern, and the read path tolerates both forms.
+/// A bridge over an in-memory map (the localStorage stand-in). gh-2719:
+/// the bridge is read-only in the storage sense — no write member exists
+/// anymore, and the A1 pull answers null unless a test overrides it.
 class _MapBridge implements HostSessionBridge {
   _MapBridge([Map<String, String>? values]) : values = values ?? {};
   final Map<String, String> values;
@@ -47,15 +46,8 @@ class _MapBridge implements HostSessionBridge {
   String? read(String key) => values[key];
 
   @override
-  void write({
-    required String accessKey,
-    required String refreshKey,
-    required String access,
-    required String refresh,
-  }) {
-    values[accessKey] = access;
-    values[refreshKey] = refresh;
-  }
+  Future<HostAccessToken?> freshAccessToken(String accessKey) async => null;
+
 }
 
 FaProductConfig _hostOnlyProduct({required Map<String, Object?> sessionAdopt}) {
@@ -80,6 +72,31 @@ const _adoptKeys = {
   'accessKey': 'flutter.ainAccess',
   'refreshKey': 'flutter.ainRefresh',
 };
+
+/// A bridge fake for the gh-2719 single-refresher contract: NO write path
+/// (the harness never mutates host storage — the bridge is read-only in
+/// the storage sense) and the A1 credential-acquisition call. Counts every
+/// [HostSessionBridge.freshAccessToken] invocation.
+class _PullBridge implements HostSessionBridge {
+  _PullBridge({this.answer, Map<String, String>? values})
+    : values = values ?? {};
+  final Map<String, String> values;
+
+  /// What [freshAccessToken] answers; null = the host has no usable token.
+  HostAccessToken? answer;
+  int freshCalls = 0;
+  Object? throwOnCall;
+
+  @override
+  String? read(String key) => values[key];
+
+  @override
+  Future<HostAccessToken?> freshAccessToken(String accessKey) async {
+    freshCalls++;
+    if (throwOnCall != null) throw throwOnCall!;
+    return answer;
+  }
+}
 
 void main() {
   setUpAll(() {});
@@ -176,10 +193,8 @@ void main() {
         'email': 'user@example.com',
         'name': 'User',
       }, now: _now);
-      final refresh = jwt({'sub': 'user-123'}, now: _now);
       final account = adoptedHostAccount(
         access: access,
-        refresh: refresh,
         clock: () => _now,
       );
       expect(account, isNotNull);
@@ -187,7 +202,11 @@ void main() {
       expect(account.login, 'user@example.com');
       expect(account.displayName, 'User');
       expect(account.accessToken, access);
-      expect(account.refreshToken, refresh);
+      // gh-2719 wallet hygiene: the refresh token is the host's credential
+      // — never validated, never stored.
+      expect(account.refreshToken, isEmpty);
+      expect(account.source, WalletAccountSource.adopted);
+      expect(account.isAdopted, isTrue);
       expect(account.accessExpiresAt, _now.add(const Duration(hours: 1)));
     });
 
@@ -195,7 +214,6 @@ void main() {
       final access = jwt({'sub': 'subject-9'}, now: _now);
       final account = adoptedHostAccount(
         access: access,
-        refresh: jwt({'sub': 'subject-9'}, now: _now),
         clock: () => _now,
       );
       expect(account, isNotNull);
@@ -208,7 +226,6 @@ void main() {
       final access = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
       final account = adoptedHostAccount(
         access: access,
-        refresh: jwt({'sub': 'u'}, now: _now),
         clock: () => _now.add(const Duration(seconds: 1)),
       );
       expect(account, isNotNull);
@@ -218,28 +235,16 @@ void main() {
       expect(account.accessToken, access);
     });
 
-    test('an expired refresh adopts nothing, even with a fresh access', () {
-      final refresh = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
+    test('gh-2719: the refresh token is NOT the harness credential — a '
+        'missing/expired/garbage host refresh never blocks adoption', () {
+      // The pre-gh-2719 gate required a decodable, unexpired refresh (it
+      // was copied and rotated by the harness). Under the single-refresher
+      // contract the host owns that token; only the ACCESS token decides
+      // adoption, so the gate does not read a refresh key at all.
+      final access = jwt({'sub': 'u'}, now: _now);
       expect(
-        adoptedHostAccount(
-          access: jwt({'sub': 'u'}, now: _now),
-          refresh: refresh,
-          clock: () => _now.add(const Duration(seconds: 1)),
-        ),
-        isNull,
-      );
-    });
-
-    test('a refresh without an exp claim adopts nothing', () {
-      final claims = {'sub': 'u'};
-      final part = base64Url.encode(utf8.encode(jsonEncode(claims)));
-      expect(
-        adoptedHostAccount(
-          access: jwt({'sub': 'u'}, now: _now),
-          refresh: 'e30.$part.sig',
-          clock: () => _now,
-        ),
-        isNull,
+        adoptedHostAccount(access: access, clock: () => _now),
+        isNotNull,
       );
     });
 
@@ -250,7 +255,6 @@ void main() {
       expect(
         adoptedHostAccount(
           access: access,
-          refresh: 'e30.$part.sig',
           clock: () => _now,
         ),
         isNull,
@@ -262,7 +266,6 @@ void main() {
         expect(
           adoptedHostAccount(
             access: access,
-            refresh: jwt({'sub': 'u'}, now: _now),
             clock: () => _now,
           ),
           isNull,
@@ -271,39 +274,10 @@ void main() {
       }
     });
 
-    test(
-      'a corrupt refresh token with a valid access token adopts nothing',
-      () {
-        // The documented contract: BOTH tokens decode. A pair whose refresh
-        // token is garbage would pass the gate here and only die at the
-        // first rotation (terminal refresh rejection → the dead-end
-        // unauthenticated banner) — so it adopts nothing up front.
-        final access = jwt({'sub': 'u'}, now: _now);
-        expect(
-          adoptedHostAccount(
-            access: access,
-            refresh: 'not-a-jwt',
-            clock: () => _now,
-          ),
-          isNull,
-        );
-        expect(
-          adoptedHostAccount(access: access, refresh: 'a.b', clock: () => _now),
-          isNull,
-        );
-      },
-    );
-
-    test('missing refresh token is rejected (refresh cycle needs it)', () {
+    test('gh-2719: a corrupt or absent refresh key never blocks adoption '
+        '(the harness never rotates, so it cannot die at a rotation)', () {
       final access = jwt({'sub': 'u'}, now: _now);
-      expect(
-        adoptedHostAccount(access: access, refresh: '', clock: () => _now),
-        isNull,
-      );
-      expect(
-        adoptedHostAccount(access: access, refresh: null, clock: () => _now),
-        isNull,
-      );
+      expect(adoptedHostAccount(access: access, clock: () => _now), isNotNull);
     });
 
     test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
@@ -313,7 +287,6 @@ void main() {
       expect(
         adoptedHostAccount(
           access: access,
-          refresh: jwt({'sub': 'user@example.com'}, now: _now),
           clock: () => _now,
         ),
         isNotNull,
@@ -325,7 +298,6 @@ void main() {
       expect(
         adoptedHostAccount(
           access: access,
-          refresh: jwt({'sub': 'bad\u0007sub'}, now: _now),
           clock: () => _now,
         ),
         isNull,
@@ -334,11 +306,9 @@ void main() {
 
     test('shared_preferences JSON-quoted values are tolerated', () {
       final access = jwt({'sub': 'u1'}, now: _now);
-      final refresh = jwt({'sub': 'u1'}, now: _now);
       // shared_preferences on web stores jsonEncode(value) — quotes included.
       final account = adoptedHostAccount(
         access: '"$access"',
-        refresh: '"$refresh"',
         clock: () => _now,
       );
       expect(account, isNotNull);
@@ -490,13 +460,10 @@ void main() {
       expect(account, isNull);
     });
 
-    test('a stored session with an EXPIRED refresh adopts nothing', () async {
+    test('gh-2719: an EXPIRED refresh key no longer blocks boot adoption '
+        '(the host owns it; freshness comes from the bridge)', () async {
       final bridge = _MapBridge({
-        'flutter.ainAccess': jwt(
-          {'sub': 'u'},
-          now: _now,
-          expiresIn: const Duration(),
-        ),
+        'flutter.ainAccess': jwt({'sub': 'u'}, now: _now),
         'flutter.ainRefresh': jwt(
           {'sub': 'u'},
           now: _now,
@@ -513,7 +480,10 @@ void main() {
         bridge: bridge,
         clock: () => _now.add(const Duration(seconds: 1)),
       );
-      expect(account, isNull);
+      // The refresh token is never consulted: a fresh access token adopts
+      // even when the host's stored refresh is expired.
+      expect(account, isNotNull);
+      expect(account!.refreshToken, isEmpty);
     });
 
     test('an existing wallet account always wins (gh-2683 e)', () async {
@@ -546,411 +516,141 @@ void main() {
     });
   });
 
-  group('adopted-account refresh lifecycle (gh-2683)', () {
-    /// The clock at every step below: the stored access token has just
-    /// expired, the stored refresh token lives another hour.
+  group('single-refresher resume (E6 — kill/restart)', () {
+    /// The clock at every step: the persisted adopted access token has
+    /// just expired; the bridge holds the fresh token the host rotated to.
     final clock = () => _now.add(const Duration(minutes: 5));
 
-    /// The expired-access/live-refresh pair from the production report,
-    /// plus the JWT-shaped pair the fake auth service rotates to (the
-    /// bridge write-back stores it, so re-adoption must accept it).
-    ({
-      String access,
-      String refresh,
-      WalletAccount account,
-      String rotatedAccess,
-      String rotatedRefresh,
-      String rotatedBody,
-    })
-    expiredPair() {
+    test('a persisted adopted account (access + expiry only) survives a '
+        'restart, and the first post-resume expiry pulls the bridge — '
+        'zero refresh POSTs', () async {
+      // Previous run: adoption persisted access + expiry, refresh empty.
       final access = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
-      final refresh = jwt({'sub': 'u'}, now: _now);
-      final account = adoptedHostAccount(
-        access: access,
-        refresh: refresh,
-        clock: clock,
-      );
-      final rotatedAccess = jwt(
-        {'sub': 'u'},
-        now: _now,
-        expiresIn: const Duration(hours: 2),
-      );
-      final rotatedRefresh = jwt(
-        {'sub': 'u'},
-        now: _now,
-        expiresIn: const Duration(days: 30),
-      );
-      return (
-        access: access,
-        refresh: refresh,
-        account: account!,
-        rotatedAccess: rotatedAccess,
-        rotatedRefresh: rotatedRefresh,
-        rotatedBody: jsonEncode({
-          'access_token': rotatedAccess,
-          'refresh_token': rotatedRefresh,
-          'expires_in': 3600,
-        }),
-      );
-    }
-
-    Future<
-      ({NetworkSessionManager manager, KeyWallet wallet, FakeHttpClient http})
-    >
-    freshManager(String rotatedBody) async {
       final wallet = await KeyWallet.load(MemoryWalletBackend());
-      final http = FakeHttpClient()..respond(200, body: rotatedBody);
-      final manager = NetworkSessionManager(
-        baseUrl: testBase,
-        wallet: wallet,
-        httpClient: http,
-        wsConnector: FakeWsConnector(),
-        clock: clock,
-      );
-      return (manager: manager, wallet: wallet, http: http);
-    }
-
-    int refreshCalls(FakeHttpClient http) => http.requests
-        .where((r) => r.url.path.endsWith('/api/auth/refresh'))
-        .length;
-
-    test('expired access + valid refresh adopts and issues exactly one '
-        'refresh (a)', () async {
-      final pair = expiredPair();
-      final ctx = await freshManager(pair.rotatedBody);
-      await ctx.manager.adoptAccount(pair.account);
-
-      await ctx.manager.restoreAccount();
-
-      expect(ctx.wallet.account!.accessToken, pair.rotatedAccess);
-      expect(ctx.wallet.account!.refreshToken, pair.rotatedRefresh);
-      expect(refreshCalls(ctx.http), 1);
-      expect(await ctx.manager.ensureFreshJwt(), pair.rotatedAccess);
-      // The second freshness check serves the rotated token — no second
-      // refresh.
-      expect(refreshCalls(ctx.http), 1);
-    });
-
-    test('rotated tokens are written back to the host keys (b)', () async {
-      final pair = expiredPair();
-      final bridge = _MapBridge({
-        'flutter.ainAccess': pair.access,
-        'flutter.ainRefresh': pair.refresh,
-      });
-      final ctx = await freshManager(pair.rotatedBody);
-      await ctx.manager.adoptAccount(
-        pair.account,
-        onRotated: (access, refresh) => bridge.write(
-          accessKey: 'flutter.ainAccess',
-          refreshKey: 'flutter.ainRefresh',
-          access: access,
-          refresh: refresh,
+      await wallet.saveAccount(
+        WalletAccount(
+          provider: 'host',
+          login: 'u@example.com',
+          displayName: '',
+          accessToken: access,
+          accessExpiresAt: clock(),
+          source: WalletAccountSource.adopted,
         ),
       );
 
-      await ctx.manager.restoreAccount();
-
-      expect(bridge.values['flutter.ainAccess'], pair.rotatedAccess);
-      expect(bridge.values['flutter.ainRefresh'], pair.rotatedRefresh);
-    });
-
-    test(
-      'a hard reload after rotation still restores, without a refresh (c)',
-      () async {
-        final pair = expiredPair();
-        final bridge = _MapBridge({
-          'flutter.ainAccess': pair.access,
-          'flutter.ainRefresh': pair.refresh,
-        });
-        final first = await freshManager(pair.rotatedBody);
-        await first.manager.adoptAccount(
-          pair.account,
-          onRotated: (access, refresh) => bridge.write(
-            accessKey: 'flutter.ainAccess',
-            refreshKey: 'flutter.ainRefresh',
-            access: access,
-            refresh: refresh,
-          ),
-        );
-        await first.manager.restoreAccount();
-
-        // Hard reload: brand-new wallet + manager, the bridge holding the
-        // rotated pair (the wallet file does not exist yet — adoption runs
-        // from the bridge again).
-        final reloadedWallet = await KeyWallet.load(MemoryWalletBackend());
-        final http = FakeHttpClient();
-        final reloaded = NetworkSessionManager(
-          baseUrl: testBase,
-          wallet: reloadedWallet,
-          httpClient: http,
-          wsConnector: FakeWsConnector(),
-          clock: clock,
-        );
-        final adopted = await maybeAdoptHostNetworkSession(
-          productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
-          sessions: reloaded,
-          bridge: bridge,
-          clock: clock,
-        );
-        expect(adopted, isNotNull);
-        expect(adopted!.accessToken, pair.rotatedAccess);
-
-        await reloaded.adoptAccount(adopted);
-        await reloaded.restoreAccount();
-
-        // The rotated access token (exp = _now+2h, clock = _now+5min) is
-        // fresh — the reload restores WITHOUT touching /api/auth/refresh.
-        expect(await reloaded.ensureFreshJwt(), pair.rotatedAccess);
-        expect(refreshCalls(http), 0);
-      },
-    );
-
-    test(
-      'no write-back is wired for a non-adopted (stock) refresh (e-guard)',
-      () async {
-        final wallet = await KeyWallet.load(MemoryWalletBackend());
-        await wallet.saveAccount(
-          WalletAccount(
-            provider: 'google',
-            login: 'u@example.com',
-            displayName: 'U',
-            accessToken: 'google-access',
-            refreshToken: 'google-refresh',
-            accessExpiresAt: _now.subtract(const Duration(days: 1)),
-          ),
-        );
-        final bridge = _MapBridge();
-        final http = FakeHttpClient()
-          ..respond(200, body: expiredPair().rotatedBody);
-        final manager = NetworkSessionManager(
-          baseUrl: testBase,
-          wallet: wallet,
-          httpClient: http,
-          wsConnector: FakeWsConnector(),
-          clock: () => _now.add(const Duration(minutes: 5)),
-        );
-
-        await manager.restoreAccount();
-
-        expect(refreshCalls(http), 1);
-        // A stock wallet refresh never writes the host session keys.
-        expect(bridge.values, isEmpty);
-      },
-    );
-  });
-
-  group('persisted adopted account (gh-2683 rework)', () {
-    /// The clock at every step: the stored access token has just expired,
-    /// the stored refresh token lives another hour.
-    final clock = () => _now.add(const Duration(minutes: 5));
-
-    /// The state a PREVIOUS run left behind: the wallet persists the
-    /// adopted account (expired access), the bridge still holds the same
-    /// pair, and the auth service rotates to a fresh JWT-shaped pair.
-    ({
-      WalletAccount account,
-      String bridgeAccess,
-      String bridgeRefresh,
-      String rotatedAccess,
-      String rotatedRefresh,
-      String rotatedBody,
-    })
-    persistedState() {
-      final access = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
-      final refresh = jwt({'sub': 'u'}, now: _now);
-      final account = adoptedHostAccount(
-        access: access,
-        refresh: refresh,
-        clock: clock,
-      )!;
-      final rotatedAccess = jwt(
-        {'sub': 'u'},
-        now: _now,
-        expiresIn: const Duration(hours: 2),
+      // New process: brand-new manager over the same wallet; the bridge
+      // answers the fresh host token (the host rotated it on its own).
+      final fresh = jwt({'sub': 'u'}, now: _now, expiresIn: Duration(hours: 2));
+      final bridge = _PullBridge(
+        answer: HostAccessToken(
+          access: fresh,
+          expiresAt: _now.add(const Duration(hours: 2)),
+        ),
       );
-      final rotatedRefresh = jwt(
-        {'sub': 'u'},
-        now: _now,
-        expiresIn: const Duration(days: 30),
-      );
-      return (
-        account: account,
-        bridgeAccess: access,
-        bridgeRefresh: refresh,
-        rotatedAccess: rotatedAccess,
-        rotatedRefresh: rotatedRefresh,
-        rotatedBody: jsonEncode({
-          'access_token': rotatedAccess,
-          'refresh_token': rotatedRefresh,
-          'expires_in': 3600,
-        }),
-      );
-    }
-
-    void Function(String access, String refresh) bridgeWriter(
-      _MapBridge bridge,
-    ) =>
-        (access, refresh) => bridge.write(
-          accessKey: 'flutter.ainAccess',
-          refreshKey: 'flutter.ainRefresh',
-          access: access,
-          refresh: refresh,
-        );
-
-    int refreshCalls(FakeHttpClient http) => http.requests
-        .where((r) => r.url.path.endsWith('/api/auth/refresh'))
-        .length;
-
-    test('restart with a persisted wallet re-attaches the write-back: the '
-        'restoring refresh updates the bridge keys (f)', () async {
-      final state = persistedState();
-      final wallet = await KeyWallet.load(MemoryWalletBackend());
-      await wallet.saveAccount(state.account);
-      final bridge = _MapBridge({
-        'flutter.ainAccess': state.bridgeAccess,
-        'flutter.ainRefresh': state.bridgeRefresh,
-      });
-      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
-      final manager = NetworkSessionManager(
-        baseUrl: testBase,
-        wallet: wallet,
-        httpClient: http,
-        wsConnector: FakeWsConnector(),
-        clock: clock,
-      );
-
-      // Boot re-attaches the sink BEFORE restoreAccount() can rotate
-      // the persisted expired pair — one refresh, written back to the
-      // host keys (the review's "restart with a persisted wallet"
-      // scenario).
-      reattachAdoptedHostSessionWriter(
-        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
-        sessions: manager,
-        bridge: bridge,
-        onRotated: bridgeWriter(bridge),
-      );
-      await manager.restoreAccount();
-
-      expect(refreshCalls(http), 1);
-      expect(wallet.account!.accessToken, state.rotatedAccess);
-      expect(bridge.values['flutter.ainAccess'], state.rotatedAccess);
-      expect(bridge.values['flutter.ainRefresh'], state.rotatedRefresh);
-    });
-
-    test('a mismatched bridge pair (stale or foreign session) never '
-        're-attaches — the wallet wins and the bridge is untouched', () async {
-      final state = persistedState();
-      final wallet = await KeyWallet.load(MemoryWalletBackend());
-      await wallet.saveAccount(state.account);
-      final staleAccess = jwt({'sub': 'other'}, now: _now);
-      final staleRefresh = jwt({'sub': 'other'}, now: _now);
-      final bridge = _MapBridge({
-        'flutter.ainAccess': staleAccess,
-        'flutter.ainRefresh': staleRefresh,
-      });
-      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
-      final manager = NetworkSessionManager(
-        baseUrl: testBase,
-        wallet: wallet,
-        httpClient: http,
-        wsConnector: FakeWsConnector(),
-        clock: clock,
-      );
-
-      reattachAdoptedHostSessionWriter(
-        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
-        sessions: manager,
-        bridge: bridge,
-        onRotated: bridgeWriter(bridge),
-      );
-      await manager.restoreAccount();
-
-      expect(refreshCalls(http), 1);
-      expect(wallet.account!.accessToken, state.rotatedAccess);
-      // Only a bridge pair that IS the wallet's session may receive the
-      // rotation — a stale/foreign pair is never overwritten.
-      expect(bridge.values['flutter.ainAccess'], staleAccess);
-      expect(bridge.values['flutter.ainRefresh'], staleRefresh);
-    });
-
-    // The production web bridge writes jsonEncode(token) — the same
-    // shared_preferences JSON quoting the read path tolerates — so the
-    // re-attach match must see through the quoted form too (format
-    // contract lock; the review's optional polish item).
-    test('a JSON-quoted stored pair (shared_preferences web format) '
-        're-attaches and the rotation writes back', () async {
-      final state = persistedState();
-      final wallet = await KeyWallet.load(MemoryWalletBackend());
-      await wallet.saveAccount(state.account);
-      final bridge = _MapBridge({
-        'flutter.ainAccess': jsonEncode(state.bridgeAccess),
-        'flutter.ainRefresh': jsonEncode(state.bridgeRefresh),
-      });
-      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
-      final manager = NetworkSessionManager(
-        baseUrl: testBase,
-        wallet: wallet,
-        httpClient: http,
-        wsConnector: FakeWsConnector(),
-        clock: clock,
-      );
-
-      reattachAdoptedHostSessionWriter(
-        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
-        sessions: manager,
-        bridge: bridge,
-        onRotated: bridgeWriter(bridge),
-      );
-      await manager.restoreAccount();
-
-      expect(refreshCalls(http), 1);
-      expect(bridge.values['flutter.ainAccess'], state.rotatedAccess);
-      expect(bridge.values['flutter.ainRefresh'], state.rotatedRefresh);
-    });
-
-    test('re-attach without a persisted account is a no-op', () async {
-      final state = persistedState();
-      final bridge = _MapBridge({
-        'flutter.ainAccess': state.bridgeAccess,
-        'flutter.ainRefresh': state.bridgeRefresh,
-      });
       final http = FakeHttpClient();
       final manager = NetworkSessionManager(
         baseUrl: testBase,
-        wallet: await KeyWallet.load(MemoryWalletBackend()),
+        wallet: wallet,
         httpClient: http,
         wsConnector: FakeWsConnector(),
         clock: clock,
+        freshHostToken: () => bridge.freshAccessToken('flutter.ainAccess'),
       );
 
-      reattachAdoptedHostSessionWriter(
-        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
-        sessions: manager,
-        bridge: bridge,
-        onRotated: bridgeWriter(bridge),
-      );
+      // Boot restore: the expired persisted token pulls through the
+      // bridge; the wallet is updated in place (access + expiry only).
       await manager.restoreAccount();
 
-      expect(manager.hasAccount, isFalse);
-      expect(refreshCalls(http), 0);
-      expect(bridge.values['flutter.ainAccess'], state.bridgeAccess);
-      expect(bridge.values['flutter.ainRefresh'], state.bridgeRefresh);
+      expect(await manager.ensureFreshJwt(), fresh);
+      expect(bridge.freshCalls, 1);
+      expect(
+        http.requests.where((r) => r.url.path.endsWith('/api/auth/refresh')),
+        isEmpty,
+      );
+      expect(wallet.account!.accessToken, fresh);
+      expect(wallet.account!.refreshToken, isEmpty);
+    });
+
+    test('REG-stock-rotation: a stock (OAuth) account still rotates exactly '
+        'as before — one refresh POST, wallet pair persisted, bridge '
+        'untouched', () async {
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      final googleAccess = jwt(
+        {'sub': 'g'},
+        now: _now,
+        expiresIn: const Duration(),
+      );
+      final googleRefresh = jwt({'sub': 'g'}, now: _now);
+      await wallet.saveAccount(
+        WalletAccount(
+          provider: 'google',
+          login: 'g@example.com',
+          displayName: 'G',
+          accessToken: googleAccess,
+          refreshToken: googleRefresh,
+          accessExpiresAt: clock(),
+        ),
+      );
+      final rotatedAccess = jwt(
+        {'sub': 'g'},
+        now: _now,
+        expiresIn: const Duration(hours: 2),
+      );
+      final http = FakeHttpClient()
+        ..respond(
+          200,
+          body: jsonEncode({
+            'access_token': rotatedAccess,
+            'refresh_token': googleRefresh,
+            'expires_in': 3600,
+          }),
+        );
+      final bridge = _PullBridge();
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: wallet,
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+        freshHostToken: () => bridge.freshAccessToken('flutter.ainAccess'),
+      );
+
+      await manager.restoreAccount();
+
+      expect(
+        http.requests.where((r) => r.url.path.endsWith('/api/auth/refresh')),
+        hasLength(1),
+        reason: 'the stock rotation contract is byte-for-byte unchanged',
+      );
+      expect(bridge.freshCalls, 0, reason: 'stock never consults the bridge');
+      expect(wallet.account!.provider, 'google');
+      expect(wallet.account!.refreshToken, isNotEmpty);
     });
   });
 
   group('maybeRepairHostNetworkSession (dead-wallet self-heal)', () {
     final clock = () => _now.add(const Duration(minutes: 5));
 
-    /// The wallet pair the auth server has terminally rejected: the access
-    /// token expired, the refresh token still declares an unexpired `exp`
-    /// (so the manager actually attempts a rotation and gets the 401).
+    /// The wallet pair the auth server has terminally rejected: a STOCK
+    /// (OAuth) account whose access token expired and whose refresh token
+    /// still declares an unexpired `exp` — so the manager actually
+    /// attempts a rotation and gets the 401. (gh-2719: an ADOPTED account
+    /// can never reach this state — it never rotates; the bridge miss is
+    /// transient instead.)
     ({String access, String refresh, WalletAccount account}) deadPair() {
       final access = jwt({'sub': 'u'}, now: _now, expiresIn: Duration.zero);
       final refresh = jwt({'sub': 'u'}, now: _now);
       return (
         access: access,
         refresh: refresh,
-        account: adoptedHostAccount(access: access, refresh: refresh, clock: clock)!,
+        account: WalletAccount(
+          provider: 'google',
+          login: 'u@example.com',
+          displayName: '',
+          accessToken: access,
+          refreshToken: refresh,
+          accessExpiresAt: clock(),
+        ),
       );
     }
 
@@ -991,6 +691,8 @@ void main() {
       );
       expect(repaired, isNotNull);
       expect(repaired!.accessToken, hostAccess);
+      // gh-2719: even the repair adopts access-only.
+      expect(repaired.refreshToken, isEmpty);
 
       await ctx.manager.dropRejectedAccount();
       expect(ctx.manager.hasAccount, isFalse);
@@ -1098,4 +800,164 @@ void main() {
       );
     });
   });
+
+  /// RED prediction (see outputs/gh-2719/rca.md): before the fix, the manager
+/// routes an adopted account's expired access token through
+/// `POST /api/auth/refresh` with the COPIED refresh token — the invariant
+/// "zero refresh calls, one bridge call" fails at
+/// `NetworkSessionManager._refreshExpiredAccount`.
+group('single-refresher contract (gh-2719)', () {
+  /// The clock at every step: the adopted access token has just expired.
+  final clock = () => _now.add(const Duration(minutes: 5));
+
+  Future<
+    ({NetworkSessionManager manager, KeyWallet wallet, _PullBridge bridge, FakeHttpClient http})
+  >
+  adoptedContext({
+    HostAccessToken? bridgeAnswer,
+    bool legacyRefreshInWallet = false,
+  }) async {
+    final wallet = await KeyWallet.load(MemoryWalletBackend());
+    final http = FakeHttpClient();
+    final bridge = _PullBridge(answer: bridgeAnswer);
+    final access = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
+    final refresh = jwt({'sub': 'u'}, now: _now);
+    final account =
+        adoptedHostAccount(access: access, clock: clock)!;
+    if (legacyRefreshInWallet) {
+      // Simulate the PRE-upgrade wallet: adoption copied the host refresh
+      // token. The manager must still never replay it after the fix.
+      await wallet.saveAccount(
+        WalletAccount(
+          provider: 'host',
+          login: account.login,
+          displayName: account.displayName,
+          accessToken: access,
+          refreshToken: refresh,
+          accessExpiresAt: clock(),
+        ),
+      );
+    } else {
+      await wallet.saveAccount(account);
+    }
+    final manager = NetworkSessionManager(
+      baseUrl: testBase,
+      wallet: wallet,
+      httpClient: http,
+      wsConnector: FakeWsConnector(),
+      clock: clock,
+      freshHostToken: () => bridge.freshAccessToken('flutter.ainAccess'),
+    );
+    return (manager: manager, wallet: wallet, bridge: bridge, http: http);
+  }
+
+  int refreshCalls(FakeHttpClient http) => http.requests
+      .where((r) => r.url.path.endsWith('/api/auth/refresh'))
+      .length;
+
+  test('IT-adopt-bridge-once: expired adopted access → one bridge call, '
+      'ZERO auth refresh POSTs, wallet gains no refresh token', () async {
+    final fresh = jwt({'sub': 'u'}, now: _now, expiresIn: Duration(hours: 2));
+    final ctx = await adoptedContext(
+      bridgeAnswer: HostAccessToken(
+        access: fresh,
+        expiresAt: _now.add(const Duration(hours: 2)),
+      ),
+    );
+
+    expect(await ctx.manager.ensureFreshJwt(), fresh);
+    expect(ctx.bridge.freshCalls, 1);
+    expect(refreshCalls(ctx.http), 0);
+    // Wallet hygiene: access + expiry only — never a refresh token.
+    final saved = ctx.wallet.account!;
+    expect(saved.refreshToken, isEmpty);
+    expect(saved.isAdopted, isTrue);
+    final payload = ctx.wallet.serialize();
+    expect(payload.contains('"refreshToken": "'), isFalse);
+    expect(payload.contains('"\\"'), isFalse);
+  });
+
+  test('legacy (pre-upgrade) wallet with a copied refresh token never '
+      'replays it — the bridge owns freshness', () async {
+    final fresh = jwt({'sub': 'u'}, now: _now, expiresIn: Duration(hours: 2));
+    final ctx = await adoptedContext(
+      bridgeAnswer: HostAccessToken(
+        access: fresh,
+        expiresAt: _now.add(const Duration(hours: 2)),
+      ),
+      legacyRefreshInWallet: true,
+    );
+
+    expect(await ctx.manager.ensureFreshJwt(), fresh);
+    expect(refreshCalls(ctx.http), 0);
+    expect(ctx.bridge.freshCalls, 1);
+  });
+
+  test('IT-adopt-401-bridge: a 401-driven token refresh pulls the bridge '
+      'once, never rotates, and the new token lands in the wallet',
+      () async {
+    final fresh = jwt({'sub': 'u'}, now: _now, expiresIn: Duration(hours: 2));
+    final ctx = await adoptedContext(
+      bridgeAnswer: HostAccessToken(
+        access: fresh,
+        expiresAt: _now.add(const Duration(hours: 2)),
+      ),
+    );
+
+    // The account-scoped 401 path calls refreshAccountJwt() (the
+    // NetworkSession retry wiring is provider-agnostic and covered by the
+    // network suite) — for an adopted account it must pull, not rotate.
+    expect(await ctx.manager.refreshAccountJwt(), fresh);
+    expect(ctx.bridge.freshCalls, 1);
+    expect(refreshCalls(ctx.http), 0);
+    expect(ctx.wallet.account!.accessToken, fresh);
+    expect(ctx.wallet.account!.refreshToken, isEmpty);
+  });
+
+  test('concurrent freshness checks share ONE bridge call (single-flight)',
+      () async {
+    final fresh = jwt({'sub': 'u'}, now: _now, expiresIn: Duration(hours: 2));
+    final ctx = await adoptedContext(
+      bridgeAnswer: HostAccessToken(
+        access: fresh,
+        expiresAt: _now.add(const Duration(hours: 2)),
+      ),
+    );
+
+    final results = await Future.wait([
+      ctx.manager.ensureFreshJwt(),
+      ctx.manager.ensureFreshJwt(),
+      ctx.manager.ensureFreshJwt(),
+    ]);
+
+    expect(results, everyElement(fresh));
+    expect(ctx.bridge.freshCalls, 1);
+    expect(refreshCalls(ctx.http), 0);
+  });
+
+  test('IT-adopt-bridge-null: bridge null → sessionExpired, '
+      'bridgeMissing, no refresh POST, still not terminally rejected',
+      () async {
+    final ctx = await adoptedContext(bridgeAnswer: null);
+
+    expect(await ctx.manager.ensureFreshJwt(), isNull);
+    expect(ctx.manager.sessionExpired, isTrue);
+    expect(ctx.manager.authFailureReason, AuthFailureReason.bridgeMissing);
+    expect(ctx.manager.sessionTerminallyRejected, isFalse);
+    expect(refreshCalls(ctx.http), 0);
+    expect(ctx.bridge.freshCalls, 1);
+  });
+
+  test('E4: bridge throw → bridgeDenied, transient (never terminal)',
+      () async {
+    final ctx = await adoptedContext(bridgeAnswer: null);
+    ctx.bridge.throwOnCall = Exception('bridge timeout');
+
+    expect(await ctx.manager.ensureFreshJwt(), isNull);
+    expect(ctx.manager.sessionExpired, isTrue);
+    expect(ctx.manager.authFailureReason, AuthFailureReason.bridgeDenied);
+    expect(ctx.manager.sessionTerminallyRejected, isFalse);
+    expect(refreshCalls(ctx.http), 0);
+  });
+});
 }

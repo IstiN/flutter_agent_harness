@@ -257,6 +257,19 @@ final class NetworkEntry {
   };
 }
 
+/// Where a wallet account's credential comes from (gh-2719): a real
+/// in-app OAuth sign-in (the harness owns the token pair and its rotation)
+/// or an adopted host session (the host owns the refresh token and the
+/// harness holds the access token + expiry only, pulling fresh ones from
+/// the host bridge — `HostSessionBridge.freshAccessToken`).
+enum WalletAccountSource {
+  /// An in-app OAuth sign-in (`google`, `github`, `microsoft`, `apple`).
+  oauth,
+
+  /// An adopted host-only-product session (`provider == 'host'`).
+  adopted,
+}
+
 /// The signed-in ai-native account stored in the wallet (issue #955
 /// iteration 3): the OAuth provider, the login (email), the display name,
 /// and the token bundle. The access/refresh tokens are device-only
@@ -264,6 +277,11 @@ final class NetworkEntry {
 /// wallet is the device's only secret store, and REG-NOLEAK covers the
 /// keys; the tokens travel solely as the `Authorization` header they are
 /// minted for).
+///
+/// gh-2719 wallet hygiene: an ADOPTED account (`source: adopted`) carries
+/// NO refresh token — the host app owns and rotates it, and the serialized
+/// wallet payload must never contain one. Only OAuth accounts carry and
+/// persist a refresh token.
 final class WalletAccount {
   /// Creates an account entry.
   const WalletAccount({
@@ -271,9 +289,10 @@ final class WalletAccount {
     required this.login,
     required this.displayName,
     required this.accessToken,
-    required this.refreshToken,
+    this.refreshToken = '',
     required this.accessExpiresAt,
     this.refreshExpiresAt,
+    this.source = WalletAccountSource.oauth,
   });
 
   /// The OAuth provider (`google`, `github`, `microsoft`, `apple`).
@@ -295,7 +314,33 @@ final class WalletAccount {
   final DateTime accessExpiresAt;
 
   /// When [refreshToken] expires (UTC); null = no server-declared limit.
+  /// Always null for an adopted account (gh-2719: refresh expiry is the
+  /// host's concern).
   final DateTime? refreshExpiresAt;
+
+  /// Where the credential comes from (gh-2719).
+  final WalletAccountSource source;
+
+  /// True when this account's credential belongs to the HOST app: an
+  /// explicitly-marked adopted account, or any legacy `provider == 'host'`
+  /// account persisted before `source` existed (the only producer of that
+  /// provider is the adoption path — such a wallet may still carry a
+  /// pre-upgrade copied refresh token, which must never be replayed).
+  bool get isAdopted =>
+      source == WalletAccountSource.adopted || provider == 'host';
+
+  /// Copies this account with a bridge-provided access token (gh-2719):
+  /// the adopted-account persistence shape — the new access token + its
+  /// expiry, refresh empty, everything else untouched.
+  WalletAccount withAccess(String access, {required DateTime expiresAt}) =>
+      WalletAccount(
+        provider: provider,
+        login: login,
+        displayName: displayName,
+        accessToken: access,
+        accessExpiresAt: expiresAt,
+        source: source,
+      );
 
   /// Copies this account with the tokens from [tokens] (after a refresh).
   WalletAccount withTokens(TokenBundle tokens) => WalletAccount(
@@ -306,6 +351,7 @@ final class WalletAccount {
     refreshToken: tokens.refreshToken,
     accessExpiresAt: tokens.expiresAt,
     refreshExpiresAt: tokens.refreshExpiresAt,
+    source: source,
   );
 
   /// Tolerant parse; returns `null` when the entry is malformed.
@@ -313,13 +359,14 @@ final class WalletAccount {
     if (json is! Map) return null;
     final provider = json['provider'];
     final accessToken = json['accessToken'];
-    final refreshToken = json['refreshToken'];
+    final refreshToken = json['refreshToken'] is String
+        ? json['refreshToken']! as String
+        : '';
     final accessExpiresAt = json['accessExpiresAt'] is String
         ? DateTime.tryParse(json['accessExpiresAt']! as String)
         : null;
     if (provider is! String ||
         accessToken is! String ||
-        refreshToken is! String ||
         accessExpiresAt == null) {
       return null;
     }
@@ -335,6 +382,9 @@ final class WalletAccount {
       refreshExpiresAt: json['refreshExpiresAt'] is String
           ? DateTime.tryParse(json['refreshExpiresAt']! as String)?.toUtc()
           : null,
+      source: json['source'] == 'adopted'
+          ? WalletAccountSource.adopted
+          : WalletAccountSource.oauth,
     );
   }
 
@@ -344,10 +394,11 @@ final class WalletAccount {
     'login': login,
     'displayName': displayName,
     'accessToken': accessToken,
-    'refreshToken': refreshToken,
+    if (refreshToken.isNotEmpty) 'refreshToken': refreshToken,
     'accessExpiresAt': accessExpiresAt.toUtc().toIso8601String(),
     if (refreshExpiresAt case final expiry?)
       'refreshExpiresAt': expiry.toUtc().toIso8601String(),
+    if (source == WalletAccountSource.adopted) 'source': 'adopted',
   };
 }
 

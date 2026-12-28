@@ -1,4 +1,5 @@
 ---
+rev: 567
 id: "n_0209"
 type: "note"
 title: "User rule: slash menus (approval/providers/models/settings/skills) must be fully usable while streaming; sendBusy is reference-counted so only the run's owner kills the spinner."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.8
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "user-preference", "streaming"]
 ---
 

@@ -26,6 +26,7 @@ import 'package:image/image.dart' as img;
 
 import '../goldens/golden_test_helper.dart';
 import 'cli_visual_harness.dart';
+
 import 'package:flutter_agent_harness/src/cli/omp_reg_normalizer.dart';
 import 'package:flutter_agent_harness/src/cli/omp_reg_scenarios.dart';
 
@@ -117,8 +118,14 @@ void main() {
     faShots = Directory.systemTemp.createTempSync('fa_reg_shots_');
     // Same git-clean sandbox convention as the omp capture.
     cwdSandbox = Directory.systemTemp.createTempSync('fa_reg_cwd_');
+    // gh-2835: the boot home sits under a lengthening parent — the
+    // [bootFa] guard explains why (the pinned 13-row boot chrome counts a
+    // session-path line that must wrap at the grid width for EVERY
+    // timestamp width; a bare /tmp home straddles that boundary).
+    final parityRoot = Directory('${Directory.systemTemp.path}/fa_reg_parity')
+      ..createSync(recursive: true);
+    tempHome = parityRoot.createTempSync('home_');
     File('${cwdSandbox!.path}/note.md').writeAsStringSync(kRegNoteContent);
-    tempHome = Directory.systemTemp.createTempSync('fa_reg_home_');
     File('${tempHome!.path}/.fah/config.yaml')
       ..createSync(recursive: true)
       ..writeAsStringSync('''
@@ -147,6 +154,13 @@ tui:
     for (final dir in dirs) {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     }
+    // The parity parent is empty once both children are gone — best-effort
+    // rmdir; a concurrent run's children keep it (harmless temp leftover).
+    try {
+      Directory('${Directory.systemTemp.path}/fa_reg_parity').deleteSync();
+    } on FileSystemException {
+      // Not empty (concurrent run) — leave the parent in place.
+    }
   });
 
   Future<CliVisualHarness> bootFa(WidgetTester tester) async {
@@ -161,6 +175,45 @@ tui:
     ))!;
     harness.attach(tester);
     await harness.pumpTerminalView();
+    // gh-2835 guard: the pinned boot chrome (13 non-empty rows) counts the
+    // WRAP continuation of the banner's session-path line — that row is on
+    // the glass only while the line exceeds the terminal grid width. The
+    // on-disk session name embeds a `toIso8601String` timestamp (`:` and
+    // `.` mapped 1:1 to `-` in _createSessionFilePath) whose width is
+    // 26 chars when the microsecond field is non-zero and 23 chars when
+    // it is 0 — Dart ALWAYS emits the `.mmm` milliseconds, so there is no
+    // shorter form — and the 23-char birth is empirically real on CI
+    // runners (the v1.0.912 ci-red), so a home whose path straddles the
+    // width can lose the wrap row and the chrome count flips to 12. The
+    // parity parent keeps the path beyond the width even for the SHORTEST
+    // (23-char) timestamp form; this guard fails loudly instead of
+    // silently straddling the boundary again (e.g. if the grid ever
+    // renders wider on a new runner/font, the reason says exactly which
+    // knob to move).
+    final minSessionPathLen =
+        tempHome!.path.length + // sessionsRoot: <home>/.fah/sessions
+        '/.fah/sessions/'.length +
+        cwdSandbox!.path.length +
+        3 + // encoded cwd: --<bare>-- (bare = cwd minus its leading slash)
+        1 + // '_' between the encoded cwd and the timestamp
+        23 + // the shortest timestamp form (micros == 0: Dart always
+        // emits `.mmm`, so the only widths are 23 and 26)
+        1 + // '_' between the timestamp and the session id
+        36 + // uuidv7 session id
+        6; // .jsonl
+    expect(
+      minSessionPathLen,
+      greaterThan(harness.terminal.viewWidth),
+      reason:
+          'gh-2835: the boot home no longer guarantees the wrapped '
+          'session-path row behind the pinned 13-row boot chrome — the '
+          'shortest timestamp form (micros == 0, 23 chars: Dart always '
+          'emits .mmm, so widths are only 23/26) yields a '
+          '$minSessionPathLen-char line that fits the '
+          '${harness.terminal.viewWidth}-column grid, so the chrome count '
+          'jitters between 12 and 13 rows (v1.0.912 ci-red). Lengthen the '
+          'fa_reg_parity parent prefix.',
+    );
     await harness.waitForBoot();
     return harness;
   }
@@ -168,9 +221,8 @@ tui:
   /// Structural boot-screen diff against the committed omp twin.
   List<String> bootDiff(String name) => structuralDiff(
     File('${faShots!.path}/$name.txt').readAsLinesSync(),
-    File(
-      '$repoRoot/test/integration/screenshots/omp_ref/$name.txt',
-    ).readAsLinesSync(),
+    File('$repoRoot/test/integration/screenshots/omp_ref/$name.txt')
+        .readAsLinesSync(),
     surfaceName: name,
     separatorGlyph: glyph,
   );
@@ -362,9 +414,8 @@ void _diffTurnChrome(
 /// out of the bottom rows fails loudly.
 void _pixelCompareBand(String faShotsDir, String name, String repoRoot) {
   final ompPng = img.decodePng(
-    File(
-      '$repoRoot/test/integration/screenshots/omp_ref/$name.png',
-    ).readAsBytesSync(),
+    File('$repoRoot/test/integration/screenshots/omp_ref/$name.png')
+        .readAsBytesSync(),
   )!;
   final faPng = img.decodePng(File('$faShotsDir/$name.png').readAsBytesSync())!;
   expect(faPng.width, ompPng.width, reason: 'render geometry drifted');

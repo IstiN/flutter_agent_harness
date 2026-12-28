@@ -1,4 +1,5 @@
 ---
+rev: 213
 id: "n_0784_a78e"
 type: "note"
 title: "Uninstalling the browser extension wipes its storage — sessions are unrecoverable after reinstall; a possible future card is session export/backup."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.6
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "storage", "sessions"]
 ---
 

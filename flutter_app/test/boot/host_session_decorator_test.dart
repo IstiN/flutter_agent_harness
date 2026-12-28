@@ -433,10 +433,5 @@ final class _Bridge implements HostSessionBridge {
   String? read(String key) => values[key];
 
   @override
-  void write({
-    required String accessKey,
-    required String refreshKey,
-    required String access,
-    required String refresh,
-  }) {}
+  Future<HostAccessToken?> freshAccessToken(String accessKey) async => null;
 }

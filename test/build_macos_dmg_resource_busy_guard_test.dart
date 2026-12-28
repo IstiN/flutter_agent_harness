@@ -38,6 +38,38 @@
 //        staging create, `cp -R` staging, UDZO convert, and output
 //        names stay byte-identical — this ticket changes failure
 //        handling only.
+//
+// gh-2838 (2026-12-26, run 51996893443 — and every build-macos run
+// since 2026-12-25 03:25 UTC): the detach tier proved insufficient.
+// All 10 create attempts died in ≤18 ms with "Resource busy" while the
+// mandated dump showed a HEALTHY image table: no `/Volumes/Fa…` mount,
+// `hdiutil info` listing only 6 system images (iOS simulator runtimes
+// + MetalToolchain cryptex, all backing files present, root-mounted),
+// no leftover `.dmg` in the workspace, and the stale-image detach
+// firing 0 times in every run since it landed. The holder of the busy
+// resource is invisible to `hdiutil info` — a leaked user-owned
+// `diskimages-helper` from an earlier half-failed attach still holding
+// this workspace's `tmp-fa*.dmg` backing path open, or an equivalent
+// DiskImages2 daemon wedge — so the retry loop re-probes an unchanged
+// wedged host and the dump lacks the one probe (the process table)
+// that would identify it.
+//
+//   AC4  The retry path escalates beyond the stale detach:
+//        `pkill -9 -u "$USER" -f "diskimages-helper.*$PWD"` — scoped to
+//        THIS runner registration's workspace because one registration
+//        runs one job at a time, so a helper whose command line
+//        references this workspace is ours or an already-finished
+//        job's on the same registration, never a sibling's on
+//        fa-m5-2/fa-m5-3 (different `_work` trees). No blanket
+//        `pkill … diskimages-helper`: that could murder a sibling
+//        run's ACTIVE helper mid-create — the detach-tier hazard
+//        (PRRT_kwDOTXdlLc7I3B_V) in process form.
+//   AC5  The final dump includes the process table
+//        (`ps aux | grep -i "diskimages-helper"`) so an
+//        invisible-to-info holder becomes visible from the log alone,
+//        and exhaustion fails with an explicit host-restart
+//        instruction — the daemon-wedge variant is not clearable from
+//        inside a job and needs the host owner.
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -192,6 +224,123 @@ void expectHdiutilBusyHardening(String script, {required String site}) {
         'dump must live on the exit-1 branch (after all retries '
         'failed), not as loose prologue.',
   );
+
+  // AC4 (gh-2838) — the retry path must escalate beyond the stale
+  // detach: after a clean `hdiutil info` table (nothing to detach),
+  // the only in-job remedy for the instant-EBUSY wedge is killing the
+  // leaked user-owned `diskimages-helper` processes scoped to THIS
+  // registration's workspace before the next attempt.
+  final killCall = RegExp(
+    r'^\s*kill_leaked_dmg_helpers\s*$',
+    multiLine: true,
+  ).firstMatch(script);
+  expect(
+    killCall,
+    isNotNull,
+    reason:
+        '$site: no leaked-helper kill tier — run 519689343 proved '
+        'the busy holder can be invisible to `hdiutil info` (leaked '
+        'diskimages-helper holding the workspace tmp-fa*.dmg path '
+        'open): the stale detach finds nothing, the retries re-probe '
+        'the same wedged host, and the job dies. Add a '
+        'kill_leaked_dmg_helpers call to the retry path '
+        '(gh-2838).',
+  );
+  final retryEcho = script.indexOf('cleaning stale mounts and retrying');
+  expect(
+    retryEcho,
+    isNot(-1),
+    reason: '$site: retry-path echo marker drifted (gh-2827 idiom)',
+  );
+  expect(
+    killCall!.start,
+    greaterThan(retryEcho),
+    reason:
+        '$site: the leaked-helper kill is not on the retry path — '
+        'it must run between attempts (after the stale detach), not '
+        'as loose prologue, so the next attempt probes a cleaned '
+        'host (gh-2838).',
+  );
+  // Sibling-safety (process form of PRRT_kwDOTXdlLc7I3B_V): every
+  // pkill touching diskimages-helper must be pinned to THIS user AND
+  // scoped to THIS registration's workspace ($PWD). A blanket
+  // `pkill … diskimages-helper` could kill a sibling run's ACTIVE
+  // helper mid-create on the shared fa-m5 host.
+  final pkillLines = script
+      .split('\n')
+      .where(
+        (line) => line.contains('pkill') && line.contains('diskimages-helper'),
+      )
+      .toList();
+  expect(
+    pkillLines,
+    isNotEmpty,
+    reason:
+        '$site: no pkill of diskimages-helper — the AC4 kill tier '
+        'calls it (gh-2838).',
+  );
+  for (final line in pkillLines) {
+    expect(
+      line.contains('-u "\$USER"'),
+      isTrue,
+      reason:
+          '$site: pkill is not user-scoped (`-u "\$USER"`) — root-owned '
+          'system helpers (iOS runtime / cryptex images) must never be '
+          'killed from a packaging job (gh-2838)',
+    );
+    expect(
+      line.contains('\$PWD'),
+      isTrue,
+      reason:
+          '$site: pkill is not workspace-scoped (`.*\$PWD`) — a '
+          'blanket kill could murder a sibling run\'s ACTIVE '
+          'diskimages-helper mid-create on the shared fa-m5 host; one '
+          'registration runs one job at a time, so scoping to this '
+          'workspace is provably sibling-safe (gh-2838)',
+    );
+  }
+
+  // AC5 (gh-2838) — the final dump must include the process table
+  // (the holder is invisible to `hdiutil info`) and exhaustion must
+  // tell the host owner what to do: the daemon-wedge variant of this
+  // class survives the kill tier and needs a host restart.
+  final psProbe = script.indexOf('ps aux | grep -i "diskimages-helper"');
+  expect(
+    psProbe,
+    isNot(-1),
+    reason:
+        '$site: the failure dump has no process table — run '
+        '519689343\'s RCA could not tell a leaked diskimages-helper '
+        'from a wedged DiskImages2 daemon because the dump lacks '
+        '`ps` (gh-2838).',
+  );
+  expect(
+    psProbe,
+    greaterThan(dumpMarker),
+    reason:
+        '$site: the ps probe runs before the failure marker — '
+        'diagnostics must live on the exit-1 branch with the rest of '
+        'the dump (gh-2838).',
+  );
+  final restartMarker = script.indexOf('::error::gh-2838');
+  expect(
+    restartMarker,
+    isNot(-1),
+    reason:
+        '$site: exhausted retries emit no host-restart instruction — '
+        'when the kill tier cannot clear the wedge (DiskImages2 '
+        'daemon variant) the only fix is restarting the Mac, and an '
+        'unattended red job must say so instead of a bare EBUSY dump '
+        '(gh-2838).',
+  );
+  expect(
+    restartMarker,
+    greaterThan(dumpMarker),
+    reason:
+        '$site: the host-restart instruction runs before the failure '
+        'marker — it belongs on the exhausted-retry branch, not in '
+        'prologue (gh-2838).',
+  );
 }
 
 void main() {
@@ -243,8 +392,8 @@ void main() {
     );
   });
 
-  test('AC3 — packaging contract untouched (volnames, -ov UDRW, staging, '
-      'convert)', () {
+  test('AC3 — packaging contract (volnames, APFS blank image + ditto '
+      'staging, UDZO convert)', () {
     final dmg = stepScript('build-macos', 'Package as DMG');
     expect(
       dmg.contains('-volname "Fa \$VERSION"'),
@@ -253,31 +402,40 @@ void main() {
           'sandboxed DMG volname drifted — release assets and '
           'mount naming are contract',
     );
-    // Anchored to the create invocation itself — a bare contains('-ov')
-    // matches any occurrence anywhere in the step (digest pickup on
-    // PRRT_kwDOTXdlLc7I3CAf's file).
+    // gh-2843: the create invocation is no longer `-srcfolder` — it is
+    // the blank-image path (`-size`, APFS, -quiet). Pin the invocation
+    // itself, not a loose substring.
     expect(
-      RegExp(r'-srcfolder "\$DMG_STAGING" \\\s*\n\s*-ov \\\s*\n\s*-format UDRW')
-          .hasMatch(dmg),
+      RegExp(
+        r'hdiutil create -size "\$\{image_mb\}m" -fs APFS \\\s*\n\s*-volname "Fa \$VERSION" -quiet "\$TMP_DMG"',
+      ).hasMatch(dmg),
       isTrue,
       reason:
-          'sandboxed create lost -ov overwrite (or UDRW staging) '
-          'inside the hdiutil create invocation',
+          'sandboxed create lost the gh-2843 blank-image invocation '
+          '(`hdiutil create -size … -fs APFS -volname … -quiet)',
     );
     expect(
-      dmg.contains('-format UDRW'),
+      dmg.contains('-srcfolder'),
+      isFalse,
+      reason:
+          'sandboxed create re-introduced -srcfolder — that is the '
+          'gh-2843 wedged path (its internal detach stalls on '
+          'CoreSimulator for ~54 s then EBUSY)',
+    );
+    expect(
+      dmg.contains('ditto "\$DMG_STAGING/" "\$DMG_MOUNT/"'),
       isTrue,
-      reason: 'sandboxed create no longer stages UDRW',
+      reason: 'sandboxed staging ditto into the mounted image drifted',
+    );
+    expect(
+      dmg.contains('hdiutil convert "\$TMP_DMG" -format UDZO -o "\$DMG_NAME"'),
+      isTrue,
+      reason: 'sandboxed UDZO convert drifted',
     );
     expect(
       dmg.contains('cp -R "\$APP_PATH"'),
       isTrue,
       reason: 'sandboxed staging copy drifted',
-    );
-    expect(
-      dmg.contains('hdiutil convert "\$TMP_DMG" -format UDZO'),
-      isTrue,
-      reason: 'sandboxed UDZO convert drifted',
     );
 
     final nosb = stepScript(
@@ -296,12 +454,20 @@ void main() {
     );
     expect(
       RegExp(
-        r'-srcfolder dmg-staging-nosandbox \\\s*\n\s*-ov \\\s*\n\s*-format UDRW',
+        r'hdiutil create -size "\$\{image_mb\}m" -fs APFS \\\s*\n\s*-volname "Fa \$VERSION \(no sandbox\)" -quiet "\$NO_DMGTMP"',
       ).hasMatch(nosb),
       isTrue,
-      reason:
-          'no-sandbox create lost -ov overwrite (or UDRW staging) '
-          'inside the hdiutil create invocation',
+      reason: 'no-sandbox create lost the gh-2843 blank-image invocation',
+    );
+    expect(
+      nosb.contains('-srcfolder'),
+      isFalse,
+      reason: 'no-sandbox create re-introduced -srcfolder (gh-2843)',
+    );
+    expect(
+      nosb.contains('ditto dmg-staging-nosandbox/ "\$NO_DMG_MOUNT/"'),
+      isTrue,
+      reason: 'no-sandbox staging ditto into the mounted image drifted',
     );
     expect(
       nosb.contains('cp -R "\$APP_PATH"'),
@@ -309,9 +475,56 @@ void main() {
       reason: 'no-sandbox staging copy drifted',
     );
     expect(
-      nosb.contains('hdiutil convert "\$NO_DMGTMP" -format UDZO'),
+      nosb.contains('hdiutil convert "\$NO_DMGTMP" -format UDZO -o "\$NO_DMG"'),
       isTrue,
       reason: 'no-sandbox UDZO convert drifted',
     );
+  });
+
+  test('AC6 — gh-2843: both create sites avoid -srcfolder and mount the '
+      'blank image at a workspace mountpoint', () {
+    for (final site in [
+      'Package as DMG',
+      'Build and package no-sandbox release',
+    ]) {
+      final script = stepScript('build-macos', site);
+      expect(
+        script.contains('-srcfolder'),
+        isFalse,
+        reason: '$site: still uses -srcfolder (gh-2843 wedge)',
+      );
+      expect(
+        script.contains('hdiutil attach -noverify -noautoopen -nobrowse'),
+        isTrue,
+        reason:
+            '$site: blank image is not attached at a mountpoint '
+            '(gh-2843 blank-image path)',
+      );
+      // The detach path must be bounded and self-healing: kill only a
+      // helper that holds THIS image (path-scoped), force-unmount as
+      // the last resort — never a blanket helper kill.
+      final helperKill = RegExp(
+        r'lsof 2>/dev/null \| awk -v p="\$PWD/\$(?:TMP_DMG|NO_DMGTMP)"',
+      );
+      expect(
+        helperKill.hasMatch(script),
+        isTrue,
+        reason:
+            '$site: detach retry does not locate the helper holding '
+            'this image by path (gh-2843)',
+      );
+      expect(
+        script.contains('diskutil unmount force'),
+        isTrue,
+        reason:
+            '$site: no force-unmount fallback after the detach retry '
+            '(gh-2843)',
+      );
+      expect(
+        script.contains('hdiutil convert'),
+        isTrue,
+        reason: '$site: convert moved out of the create helper (gh-2843)',
+      );
+    }
   });
 }

@@ -1,4 +1,5 @@
 ---
+rev: 274
 id: "n_0716_ee20"
 type: "note"
 title: "CI/CD for the Chrome extension: the Pages workflow builds it and publishes to fa1.dev, the macOS release pipeline attaches a build to the GitHub Release, and the landing page carries install instructions."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.7
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "fa1.dev", "release"]
 ---
 

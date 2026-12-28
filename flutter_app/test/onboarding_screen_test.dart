@@ -1458,12 +1458,7 @@ class _MutableHostBridge implements HostSessionBridge {
   String? read(String key) => value;
 
   @override
-  void write({
-    required String accessKey,
-    required String refreshKey,
-    required String access,
-    required String refresh,
-  }) {}
+  Future<HostAccessToken?> freshAccessToken(String accessKey) async => null;
 }
 
 FaProductConfig _hostOnlyProfile() {

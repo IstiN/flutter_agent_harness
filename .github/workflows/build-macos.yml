@@ -1066,14 +1066,80 @@ jobs:
           }
           detach_stale_dmg_volumes
 
+          # gh-2838 (run 51996893443, 2026-12-26): the stale detach
+          # above cannot clear the SECOND busy class. Every create
+          # attempt died in ≤18 ms while `hdiutil info` listed only
+          # healthy system images (all backing files present), so the
+          # holder of the busy resource is invisible to info: a leaked
+          # user-owned diskimages-helper from an earlier half-failed
+          # attach still holding this workspace's tmp-fa*.dmg backing
+          # path open (or an equivalent DiskImages2 daemon wedge).
+          # Scope the kill to THIS runner registration's workspace:
+          # one registration runs one job at a time, so a helper whose
+          # command line references this workspace belongs to this job
+          # or to an already-finished job on the SAME registration —
+          # never to a sibling run on fa-m5-2/fa-m5-3 (different _work
+          # trees). The user pin keeps root-owned system helpers (iOS
+          # runtime / cryptex images) untouched.
+          kill_leaked_dmg_helpers() {
+            pkill -9 -u "$USER" -f "diskimages-helper.*$PWD" 2>/dev/null || true
+          }
+
+          # gh-2843 (daily-publish cli leg, runs 52061793651/52062418864):
+          # `hdiutil create -srcfolder` is the WEDGED surface, not just
+          # its busy precondition. The fixture-size flavour dies in 15-20
+          # ms with "Resource busy" on this host even with a clean
+          # `hdiutil info` table, no stale /Volumes/Fa mount, no leaked
+          # helper and 89-94 GiB free: the -srcfolder code path ATTACHES
+          # the new image and then must DETACH it, and the detach stalls
+          # on CoreSimulator ("Simulators are still shutting down") for
+          # ~54 s before failing EBUSY. The detach-gate is not clearable
+          # from CI; do not use -srcfolder at all. Build the image in
+          # pieces instead: blank sized image (`-size`, proven to work in
+          # 1 s on the same host) → attach → ditto the staging folder in
+          # → detach → convert to UDZO. `hdiutil create -size` never
+          # attaches, so the wedged detach never runs on the create path.
           TMP_DMG="tmp-fa.dmg"
+          DMG_MOUNT="dmg-mnt"
           create_dmg() {
-            hdiutil create \
-              -volname "Fa $VERSION" \
-              -srcfolder "$DMG_STAGING" \
-              -ov \
-              -format UDRW \
-              "$TMP_DMG"
+            local stage_mb image_mb
+            stage_mb=$(du -sm "$DMG_STAGING" | awk '{print $1}')
+            image_mb=$((stage_mb + 16))
+            rm -rf "$DMG_MOUNT" "$TMP_DMG"
+            hdiutil create -size "${image_mb}m" -fs APFS \
+              -volname "Fa $VERSION" -quiet "$TMP_DMG" || return 1
+            mkdir -p "$DMG_MOUNT"
+            hdiutil attach -noverify -noautoopen -nobrowse \
+              -mountpoint "$DMG_MOUNT" "$TMP_DMG" >/dev/null || return 1
+            if ! ditto "$DMG_STAGING/" "$DMG_MOUNT/"; then
+              hdiutil detach "$DMG_MOUNT" -force >/dev/null 2>&1 || true
+              return 1
+            fi
+            sync
+            # Detach can stall on CoreSimulator's "still shutting down"
+            # gate (the gh-2843 wedge); kill only a helper that holds
+            # THIS image (path-scoped) and force-unmount before giving up.
+            local detached=false
+            for _ in 1 2 3; do
+              if hdiutil detach "$DMG_MOUNT" -quiet >/dev/null 2>&1; then
+                detached=true
+                break
+              fi
+              local helper
+              helper=$(lsof 2>/dev/null | awk -v p="$PWD/$TMP_DMG" '$0 ~ p {print $2}' | head -1 || true)
+              if [ -n "${helper:-}" ] && ps -p "$helper" -o comm= 2>/dev/null | grep -q diskimages-helper; then
+                echo "gh-2843: killing diskimages-helper $helper holding $PWD/$TMP_DMG"
+                kill -9 "$helper" 2>/dev/null || true
+              fi
+              sleep 1
+            done
+            if [ "$detached" != true ]; then
+              diskutil unmount force "$DMG_MOUNT" >/dev/null 2>&1 || true
+            fi
+            rmdir "$DMG_MOUNT" 2>/dev/null || true
+            # convert needs the backing file to be free; a stuck helper
+            # would re-block it (Resource temporarily unavailable).
+            hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG_NAME"
           }
 
           for attempt in 1 2 3 4 5; do
@@ -1081,20 +1147,22 @@ jobs:
               break
             fi
             if [ "$attempt" = "5" ]; then
-              echo "::error::hdiutil create failed after $attempt attempts (gh-2827) — machine state dump:"
+              echo "::error::hdiutil create failed after $attempt attempts (gh-2827/gh-2838) — machine state dump:"
               df -h . || true
               mount || true
               hdiutil info || true
+              ps aux | grep -i "diskimages-helper" | grep -v grep || true
               ls -la ./*.dmg "$DMG_STAGING" 2>/dev/null || true
+              echo "::error::gh-2838: instant-EBUSY with a clean hdiutil info table after the stale-detach + leaked-helper kill tiers = wedged DiskImages host state this job cannot clear — restart the fa-m5 Mac, then re-run the failed jobs; the published mac-less release is delivered by the next healthy train (gh-2042: never hand-attach)."
               exit 1
             fi
             sleep_seconds=$((attempt * 30))
             echo "hdiutil create failed (gh-2827 busy class), cleaning stale mounts and retrying in ${sleep_seconds}s (attempt $attempt/5)..."
             detach_stale_dmg_volumes
+            kill_leaked_dmg_helpers
             sleep "$sleep_seconds"
           done
 
-          hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG_NAME"
           rm -f "$TMP_DMG"
           rm -rf "$DMG_STAGING"
 
@@ -1320,6 +1388,7 @@ jobs:
           APP_PATH="build/macos/Build/Products/ReleaseNoSandbox/Fa.app"
           NO_DMG="fa-macos-nosandbox-${ARCH}-${VERSION}.dmg"
           NO_DMGTMP="tmp-fa-nosandbox.dmg"
+          NO_DMG_MOUNT="dmg-mnt-nosandbox"
           # Mirror of the sandboxed step's early `rm -f`: the stale
           # cleanup below detaches an attached image only when its
           # backing file is gone (PRRT_kwDOTXdlLc7I3B_V), so this
@@ -1371,32 +1440,77 @@ jobs:
                 done || true
           }
           detach_stale_dmg_volumes
+          # gh-2838 (run 51996893443, 2026-12-26): same second busy
+          # tier as the sandboxed "Package as DMG" step above — the
+          # busy holder can be invisible to `hdiutil info` (leaked
+          # user-owned diskimages-helper holding this workspace's
+          # tmp-fa*.dmg backing path open), so between retries kill
+          # the leaked helpers scoped to THIS registration's
+          # workspace (one job at a time per registration → provably
+          # sibling-safe on the shared fa-m5 pool) with the user pin
+          # keeping root-owned system helpers untouched.
+          kill_leaked_dmg_helpers() {
+            pkill -9 -u "$USER" -f "diskimages-helper.*$PWD" 2>/dev/null || true
+          }
+          # gh-2843: same fix as the sandboxed "Package as DMG" step — do
+          # not use `hdiutil create -srcfolder` (its internal attach/detach
+          # stalls on CoreSimulator's "still shutting down" gate here).
+          # Blank sized image → attach → ditto → detach → convert.
           create_dmg() {
-            hdiutil create \
-              -volname "Fa $VERSION (no sandbox)" \
-              -srcfolder dmg-staging-nosandbox \
-              -ov \
-              -format UDRW \
-              "$NO_DMGTMP"
+            local stage_mb image_mb
+            stage_mb=$(du -sm dmg-staging-nosandbox | awk '{print $1}')
+            image_mb=$((stage_mb + 16))
+            rm -rf "$NO_DMG_MOUNT" "$NO_DMGTMP"
+            hdiutil create -size "${image_mb}m" -fs APFS \
+              -volname "Fa $VERSION (no sandbox)" -quiet "$NO_DMGTMP" || return 1
+            mkdir -p "$NO_DMG_MOUNT"
+            hdiutil attach -noverify -noautoopen -nobrowse \
+              -mountpoint "$NO_DMG_MOUNT" "$NO_DMGTMP" >/dev/null || return 1
+            if ! ditto dmg-staging-nosandbox/ "$NO_DMG_MOUNT/"; then
+              hdiutil detach "$NO_DMG_MOUNT" -force >/dev/null 2>&1 || true
+              return 1
+            fi
+            sync
+            local detached=false
+            for _ in 1 2 3; do
+              if hdiutil detach "$NO_DMG_MOUNT" -quiet >/dev/null 2>&1; then
+                detached=true
+                break
+              fi
+              local helper
+              helper=$(lsof 2>/dev/null | awk -v p="$PWD/$NO_DMGTMP" '$0 ~ p {print $2}' | head -1 || true)
+              if [ -n "${helper:-}" ] && ps -p "$helper" -o comm= 2>/dev/null | grep -q diskimages-helper; then
+                echo "gh-2843: killing diskimages-helper $helper holding $PWD/$NO_DMGTMP"
+                kill -9 "$helper" 2>/dev/null || true
+              fi
+              sleep 1
+            done
+            if [ "$detached" != true ]; then
+              diskutil unmount force "$NO_DMG_MOUNT" >/dev/null 2>&1 || true
+            fi
+            rmdir "$NO_DMG_MOUNT" 2>/dev/null || true
+            hdiutil convert "$NO_DMGTMP" -format UDZO -o "$NO_DMG"
           }
           for attempt in 1 2 3 4 5; do
             if create_dmg; then
               break
             fi
             if [ "$attempt" = "5" ]; then
-              echo "::error::hdiutil create failed after $attempt attempts (gh-2827) — machine state dump:"
+              echo "::error::hdiutil create failed after $attempt attempts (gh-2827/gh-2838) — machine state dump:"
               df -h . || true
               mount || true
               hdiutil info || true
+              ps aux | grep -i "diskimages-helper" | grep -v grep || true
               ls -la ./*.dmg dmg-staging-nosandbox 2>/dev/null || true
+              echo "::error::gh-2838: instant-EBUSY with a clean hdiutil info table after the stale-detach + leaked-helper kill tiers = wedged DiskImages host state this job cannot clear — restart the fa-m5 Mac, then re-run the failed jobs; the published mac-less release is delivered by the next healthy train (gh-2042: never hand-attach)."
               exit 1
             fi
             sleep_seconds=$((attempt * 30))
             echo "hdiutil create failed (gh-2827 busy class), cleaning stale mounts and retrying in ${sleep_seconds}s (attempt $attempt/5)..."
             detach_stale_dmg_volumes
+            kill_leaked_dmg_helpers
             sleep "$sleep_seconds"
           done
-          hdiutil convert "$NO_DMGTMP" -format UDZO -o "$NO_DMG"
           rm -f "$NO_DMGTMP"
           rm -rf dmg-staging-nosandbox
           NO_ZIP="fa-macos-nosandbox-${ARCH}-${VERSION}-mac.zip"

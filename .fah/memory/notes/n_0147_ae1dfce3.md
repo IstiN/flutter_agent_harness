@@ -1,4 +1,5 @@
 ---
+rev: 596
 id: "n_0147"
 type: "note"
 title: "CancelToken в проекте создаётся только через CancelTokenSource."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.6
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "canceltoken"]
 ---
 

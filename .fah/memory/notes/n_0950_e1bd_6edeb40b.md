@@ -1,4 +1,5 @@
 ---
+rev: 36
 id: "n_0950_e1bd"
 type: "note"
 title: "User wants broken features fixed, not disabled/hidden (rejected hiding the trajectory tab as a 'fix')."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.75
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "workflow"]
 ---
 

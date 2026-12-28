@@ -1,4 +1,5 @@
 ---
+rev: 451
 id: "n_0381"
 type: "note"
 title: "Live tile context menu items: Open (open_in_new icon), Restore, Remove (delete_outline icon in red)."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.65
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "menu", "icons", "remove"]
 ---
 

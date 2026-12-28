@@ -1,4 +1,5 @@
 ---
+rev: 437
 id: "n_0469_efff"
 type: "note"
 title: "The production DAP hub is expected to be referenced as https://github.com/vabhzw17eg2qu4m9-bit/dap, with installation instructions via Go or Docker, while `test/hub/fake_hub.dart` remains a development fallback."
@@ -9,7 +10,7 @@ topics: []
 source: "agent"
 accessCount: 0
 importance: 0.72
-level: 2
+level: 3
 tags: ["#note", "#source_agent", "production-hub", "fake-hub", "references"]
 ---
 

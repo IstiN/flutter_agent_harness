@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../boot/host_session_bridge.dart';
 import 'auth_deep_link.dart';
 import 'auth_flow.dart';
 import 'auth_loopback.dart';
@@ -23,6 +24,31 @@ import 'network_session.dart';
 import 'showcase_viewer.dart';
 
 typedef ItemsNextCursor = ({List<PublicNetworkInfo> items, String? nextCursor});
+
+/// Why the manager's session ended up unusable (gh-2719): a STABLE reason
+/// the chat/network surfaces render as "войдите снова" — never as a
+/// generic "network unavailable" banner (that banner card handles
+/// connectivity). Null = no auth failure to report.
+enum AuthFailureReason {
+  /// The stored credential expired and the refresh (or the host bridge
+  /// pull) has not produced a usable token yet — transient.
+  expired,
+
+  /// The refresh credential was authoritatively rejected (400/401/403) —
+  /// terminal for stock accounts; only a fresh sign-in (or re-adoption)
+  /// revives them.
+  rejected,
+
+  /// The host bridge answered null for an adopted account: the host has
+  /// no usable session right now (sign-out, blocked storage) — transient,
+  /// the next bridge call may succeed again.
+  bridgeMissing,
+
+  /// The host bridge threw, or answered with an unusable/expired token —
+  /// transient, retried on the next request; never marks the account
+  /// terminal.
+  bridgeDenied,
+}
 
 /// Owns the [KeyWallet] and every live [NetworkSession] (issue #955):
 /// join, silent resume, leave. One manager per app run; the UI binds to it
@@ -41,6 +67,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     PendingOAuthStore? pendingStore,
     DateTime Function()? clock,
     bool accountNetworkSync = true,
+    Future<HostAccessToken?> Function()? freshHostToken,
   }) : _accountNetworkSync = accountNetworkSync,
        _baseUrl = baseUrl,
        _authBaseUrl = authBaseUrl,
@@ -52,6 +79,7 @@ final class NetworkSessionManager extends ChangeNotifier {
        _getInitialLink = getInitialLink ?? getOAuthInitialLink,
        _pendingStore = pendingStore,
        _clock = clock ?? DateTime.now,
+       _freshHostToken = freshHostToken,
        _jwt = jwtToken;
 
   final Uri _baseUrl;
@@ -64,6 +92,13 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// https://ai-native.cloud).
   final Uri? _authBaseUrl;
   final KeyWallet _wallet;
+
+  /// gh-2719 A1 seam: the host bridge credential pull for ADOPTED
+  /// accounts (`sessionAdopt` products). Null = no bridge — adopted
+  /// freshness cannot be acquired, and the first expiry lands in
+  /// `sessionExpired` + [AuthFailureReason.bridgeMissing]. Stock accounts
+  /// never consult it (byte-for-byte stock parity, I5).
+  final Future<HostAccessToken?> Function()? _freshHostToken;
   final http.Client _http;
   final WsConnector _connector;
 
@@ -98,13 +133,6 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// account reads stay offline until OAuth persists a new credential; this
   /// prevents Devices/background reconnect loops from hammering /refresh.
   WalletAccount? _refreshRejectedAccount;
-
-  /// gh-2683: the adopted host session's write-back sink. Set only by
-  /// [adoptAccount] (a no-op adoption never sets it), cleared whenever a
-  /// real OAuth sign-in or [signOut] replaces the identity — so the
-  /// rotated pair is persisted to the host keys after every refresh of
-  /// the ADOPTED account only, never for stock or re-signed-in sessions.
-  void Function(String access, String refresh)? _adoptedSessionWriter;
 
   /// The live sessions by network id.
   final Map<String, NetworkSession> sessions = {};
@@ -157,6 +185,13 @@ final class NetworkSessionManager extends ChangeNotifier {
   bool get sessionExpired => _sessionExpired;
   bool _sessionExpired = false;
 
+  /// The STABLE reason the session is unusable (gh-2719): the surfaces
+  /// render it as "войдите снова", never as a generic network banner.
+  /// Cleared by every success path (refresh, bridge pull, sign-in,
+  /// adoption) and by [signOut].
+  AuthFailureReason? get authFailureReason => _authFailureReason;
+  AuthFailureReason? _authFailureReason;
+
   /// True when the stored account's refresh pair was rejected with a
   /// TERMINAL status (400/401/403): server-side the pair is dead for good,
   /// so no amount of retrying revives it — only a fresh sign-in (or a
@@ -177,7 +212,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _jwt = null;
     _accountLogin = null;
     _sessionExpired = false;
-    _adoptedSessionWriter = null;
+    _authFailureReason = null;
     await _wallet.clearAccount();
     notifyListeners();
   }
@@ -333,12 +368,12 @@ final class NetworkSessionManager extends ChangeNotifier {
       ),
     );
     // A real OAuth credential replaces the adopted host session as the
-    // identity — its rotated tokens must no longer reach the host keys.
-    _adoptedSessionWriter = null;
+    // identity (gh-2719: the harness stops pulling from the bridge).
     _jwt = tokens.accessToken;
     _accountLogin = null;
     _refreshRejectedAccount = null;
     _sessionExpired = false;
+    _authFailureReason = null;
     notifyListeners();
     await syncAccountNetworks();
   }
@@ -356,6 +391,8 @@ final class NetworkSessionManager extends ChangeNotifier {
       'fa_network',
       wasFresh
           ? 'account restored from wallet (access token fresh)'
+          : account.isAdopted
+          ? 'account restored via the host bridge (gh-2719)'
           : 'account restored via refresh',
     );
     notifyListeners();
@@ -366,42 +403,23 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// a host-only product's boot seeds the wallet with the HOST app's
   /// persisted session (see `boot/host_session_adoption.dart`) — there is
   /// no reachable in-app sign-in on host-only channels. A no-op when a
-  /// wallet account already exists: a real sign-in always wins. The
-  /// ordinary freshness cycle ([ensureFreshJwt]) then treats the adopted
-  /// account exactly like an OAuth one — a fresh token serves reads,
-  /// an expired one rotates through `POST {authBaseUrl}/api/auth/refresh`.
+  /// wallet account already exists: a real sign-in always wins.
   ///
-  /// [onRotated] (gh-2683) is the optional host-session write-back sink:
-  /// invoked with the rotated pair after every refresh of the adopted
-  /// account, so the host's persisted session keys stay in lockstep with
-  /// the wallet across refresh-token rotation. Stock/no-adoption flows
-  /// never set it, so no bridge write ever occurs there.
-  Future<void> adoptAccount(
-    WalletAccount account, {
-    void Function(String access, String refresh)? onRotated,
-  }) async {
+  /// gh-2719 (single-refresher contract): the adopted account carries the
+  /// access token only. Its freshness is NOT rotated here — an expired or
+  /// rejected adopted token pulls a fresh one from the host bridge
+  /// ([_freshHostToken]), and the harness issues ZERO
+  /// `POST {authBaseUrl}/api/auth/refresh` calls for it (the host is the
+  /// only refresh-token owner) and never writes host storage keys.
+  Future<void> adoptAccount(WalletAccount account) async {
     if (_wallet.account != null) return;
     await _wallet.saveAccount(account);
-    _adoptedSessionWriter = onRotated;
     _jwt = account.accessToken;
     _accountLogin = null;
     _refreshRejectedAccount = null;
     _sessionExpired = false;
+    _authFailureReason = null;
     notifyListeners();
-  }
-
-  /// gh-2683 rework: re-attaches the host-session write-back sink for an
-  /// adopted account restored from a PERSISTED wallet. Boot calls this
-  /// (via `reattachAdoptedHostSessionWriter` in `boot/host_session_adoption
-  /// .dart`) when the stored bridge pair matches the wallet tokens —
-  /// without it, a restart skips adoption ("an existing account always
-  /// wins") and the next refresh would rotate the wallet only, leaving
-  /// the host's persisted pair stale (split-brain on rotation). A real
-  /// OAuth sign-in ([_completeSignIn]) and [signOut] still clear the sink.
-  void attachAdoptedSessionWriter(
-    void Function(String access, String refresh) onRotated,
-  ) {
-    _adoptedSessionWriter = onRotated;
   }
 
   /// Returns a management client only when an account JWT is usable.
@@ -453,6 +471,10 @@ final class NetworkSessionManager extends ChangeNotifier {
   }
 
   Future<String?> _refreshAccount(WalletAccount account) {
+    // gh-2719 single-refresher contract: an ADOPTED account is never
+    // rotated by the harness — its freshness is pulled from the host
+    // bridge, sharing the same single-flight guard.
+    if (account.isAdopted) return _refreshAdoptedAccount(account);
     if (_refreshRejected(account)) return Future.value(null);
     final inFlight = _jwtRefreshInFlight;
     if (inFlight != null) return inFlight;
@@ -475,6 +497,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     if (refreshExpiry != null && !refreshExpiry.isAfter(now)) {
       _refreshRejectedAccount = account;
       _sessionExpired = true;
+      _authFailureReason = AuthFailureReason.rejected;
       notifyListeners();
       return null;
     }
@@ -484,12 +507,12 @@ final class NetworkSessionManager extends ChangeNotifier {
         now: _clock(),
       );
       // Apply the single-use rotated pair BEFORE any await: a slow or
-      // failing wallet persist must not leave the live request path or the
-      // host bridge on the already-consumed refresh token.
-      _adoptedSessionWriter?.call(tokens.accessToken, tokens.refreshToken);
+      // failing wallet persist must not leave the live request path on the
+      // already-consumed refresh token.
       _jwt = tokens.accessToken;
       _refreshRejectedAccount = null;
       _sessionExpired = false;
+      _authFailureReason = null;
       notifyListeners();
       try {
         await _wallet.saveAccount(account.withTokens(tokens));
@@ -499,12 +522,92 @@ final class NetworkSessionManager extends ChangeNotifier {
       return _jwt;
     } on Object catch (e) {
       _jwt = null;
-      if (_terminalRefreshFailure(e)) _refreshRejectedAccount = account;
+      final terminal = _terminalRefreshFailure(e);
+      if (terminal) _refreshRejectedAccount = account;
       _sessionExpired = true;
+      _authFailureReason = terminal
+          ? AuthFailureReason.rejected
+          : AuthFailureReason.expired;
       AppLog.i('fa_network', 'account refresh FAILED: $e');
       notifyListeners();
       return null;
     }
+  }
+
+  /// gh-2719: the ADOPTED-account freshness path — pulls a usable access
+  /// token from the host bridge instead of rotating a copied credential.
+  /// Invariants (each test-asserted, not by convention):
+  /// - I1: zero `POST /api/auth/refresh` calls for an adopted account.
+  /// - I3: one bridge call per expiry/401 (single-flight coalesced), no
+  ///   wallet mutation of the host's keys.
+  /// - I4: bridge null/throw/expired-answer leaves host storage untouched
+  ///   and lands in `sessionExpired` + `bridgeMissing`/`bridgeDenied` —
+  ///   transient, never `_refreshRejectedAccount`, no logout storm.
+  Future<String?> _refreshAdoptedAccount(WalletAccount account) {
+    final inFlight = _jwtRefreshInFlight;
+    if (inFlight != null) return inFlight;
+    final refresh = _pullAdoptedAccessToken(account);
+    _jwtRefreshInFlight = refresh;
+    refresh.whenComplete(() {
+      if (identical(_jwtRefreshInFlight, refresh)) {
+        _jwtRefreshInFlight = null;
+      }
+    }).ignore();
+    return refresh;
+  }
+
+  Future<String?> _pullAdoptedAccessToken(WalletAccount account) async {
+    // An expired access token must never leak onto a request while its
+    // replacement is being obtained (or after that attempt fails).
+    _jwt = null;
+    final provider = _freshHostToken;
+    if (provider == null) {
+      _sessionExpired = true;
+      _authFailureReason = AuthFailureReason.bridgeMissing;
+      notifyListeners();
+      return null;
+    }
+    HostAccessToken? token;
+    var bridgeThrew = false;
+    try {
+      token = await provider();
+    } on Object catch (e) {
+      AppLog.i('fa_network', 'host bridge freshAccessToken failed: $e');
+      bridgeThrew = true;
+    }
+    final expiresAt = token?.expiresAt;
+    final usable = token != null &&
+        token.access.isNotEmpty &&
+        (expiresAt == null || expiresAt.isAfter(_clock().toUtc()));
+    if (!usable) {
+      // A miss (null) or an unusable answer: transient — the next request
+      // pulls again. The host storage stays untouched; nothing terminal.
+      _sessionExpired = true;
+      _authFailureReason = bridgeThrew
+          ? AuthFailureReason.bridgeDenied
+          : AuthFailureReason.bridgeMissing;
+      notifyListeners();
+      return null;
+    }
+    _jwt = token.access;
+    _refreshRejectedAccount = null;
+    _sessionExpired = false;
+    _authFailureReason = null;
+    notifyListeners();
+    try {
+      // Wallet hygiene (I2/AC6): the adopted account persists the access
+      // token + expiry ONLY — the refresh token field stays empty on
+      // every backend.
+      await _wallet.saveAccount(
+        account.withAccess(
+          token.access,
+          expiresAt: expiresAt ?? _clock(),
+        ),
+      );
+    } on Object catch (e) {
+      AppLog.i('fa_network', 'wallet persist after bridge pull failed: $e');
+    }
+    return _jwt;
   }
 
   bool _refreshRejected(WalletAccount account) =>
@@ -573,6 +676,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _accountLogin = login;
     _refreshRejectedAccount = null;
     _sessionExpired = false;
+    _authFailureReason = null;
     notifyListeners();
     await syncAccountNetworks();
   }
@@ -585,7 +689,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _accountLogin = null;
     _refreshRejectedAccount = null;
     _sessionExpired = false;
-    _adoptedSessionWriter = null;
+    _authFailureReason = null;
     await _wallet.clearAccount();
     notifyListeners();
   }
