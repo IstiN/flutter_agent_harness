@@ -126,29 +126,25 @@ final class PreparedMarkdownBlock {
       ],
   };
 
-  factory PreparedMarkdownBlock.fromMap(Map<String, Object?> map) =>
-      PreparedMarkdownBlock(
-        kind: _blockKindFromName(map['k']),
-        inlines: _decodeInlines(map['in']),
-        level: (map['lv'] as num?)?.toInt(),
-        code: map['c'] as String?,
-        language: map['lg'] as String?,
-        items: [
-          for (final item in (map['it'] as List?) ?? const [])
-            _decodeInlines(item),
-        ],
-        headers: [
-          for (final cell in (map['hd'] as List?) ?? const [])
-            _decodeInlines(cell),
-        ],
-        rows: [
-          for (final row in (map['rw'] as List?) ?? const [])
-            [
-              for (final cell in (row as List?) ?? const [])
-                _decodeInlines(cell),
-            ],
-        ],
-      );
+  factory PreparedMarkdownBlock.fromMap(
+    Map<String, Object?> map,
+  ) => PreparedMarkdownBlock(
+    kind: _blockKindFromName(map['k']),
+    inlines: _decodeInlines(map['in']),
+    level: (map['lv'] as num?)?.toInt(),
+    code: map['c'] as String?,
+    language: map['lg'] as String?,
+    items: [
+      for (final item in (map['it'] as List?) ?? const []) _decodeInlines(item),
+    ],
+    headers: [
+      for (final cell in (map['hd'] as List?) ?? const []) _decodeInlines(cell),
+    ],
+    rows: [
+      for (final row in (map['rw'] as List?) ?? const [])
+        [for (final cell in (row as List?) ?? const []) _decodeInlines(cell)],
+    ],
+  );
 
   static List<PreparedMarkdownInline> _decodeInlines(Object? raw) {
     if (raw is! List) return const [];
@@ -197,8 +193,12 @@ final _headingPattern = RegExp(r'^(#{1,6})\s+(.*)$');
 final _fencePattern = RegExp(r'^(`{3,}|~{3,})\s*([a-zA-Z0-9_+.#-]*)\s*$');
 final _bulletPattern = RegExp(r'^\s*[-*+]\s+(.*)$');
 final _orderedPattern = RegExp(r'^\s*\d+[.)]\s+(.*)$');
-final _rulePattern = RegExp(r'^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$');
-final _tableSepPattern = RegExp(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$');
+final _rulePattern = RegExp(
+  r'^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$',
+);
+final _tableSepPattern = RegExp(
+  r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$',
+);
 
 /// Parses [source] into a [PreparedMarkdownDocument].
 PreparedMarkdownDocument parsePreparedMarkdown(String source) {
@@ -220,7 +220,9 @@ final class IncrementalMarkdownParser {
   String _lastSource = '';
   int _cachedPrefixEnd = 0;
   List<PreparedMarkdownBlock> _cachedPrefixBlocks = const [];
-  PreparedMarkdownDocument _lastDoc = const PreparedMarkdownDocument(blocks: []);
+  PreparedMarkdownDocument _lastDoc = const PreparedMarkdownDocument(
+    blocks: [],
+  );
 
   /// Diagnostic counter: how many times the incremental prefix cache was hit.
   int incrementalHits = 0;
@@ -282,6 +284,18 @@ final class IncrementalMarkdownParser {
     }
   }
 
+  /// A blank line outside a fence that follows a non-blank line and is not
+  /// the final line ends a completed block.
+  static bool _isSafeBoundaryLine({
+    required bool inFence,
+    required bool isBlank,
+    required bool prevBlank,
+    required bool isLast,
+  }) {
+    if (inFence || !isBlank || prevBlank) return false;
+    return !isLast;
+  }
+
   static int _findLastSafeBlockBoundary(String text) {
     var inFence = false;
     var fenceChar = '';
@@ -299,15 +313,16 @@ final class IncrementalMarkdownParser {
         final marker = fenceMatch.group(1)!;
         fenceChar = marker[0];
         fenceLen = marker.length;
-      } else if (inFence &&
-          trimmed.isNotEmpty &&
-          trimmed[0] == fenceChar &&
-          trimmed.length >= fenceLen &&
-          trimmed.split('').every((c) => c == fenceChar)) {
+      } else if (inFence && _isClosingFence(trimmed, fenceChar, fenceLen)) {
         inFence = false;
       }
       final isBlank = trimmed.isEmpty;
-      if (!inFence && isBlank && !prevBlank && i < lines.length - 1) {
+      if (_isSafeBoundaryLine(
+        inFence: inFence,
+        isBlank: isBlank,
+        prevBlank: prevBlank,
+        isLast: i == lines.length - 1,
+      )) {
         lastSafe = offset + line.length + 1;
       }
       prevBlank = isBlank;
@@ -316,6 +331,15 @@ final class IncrementalMarkdownParser {
     return lastSafe;
   }
 }
+
+/// True when [trimmed] closes a fence opened with [fenceLen] copies of
+/// [fenceChar] (a closing fence is a run of only that character, at least
+/// as long as the opener).
+bool _isClosingFence(String trimmed, String fenceChar, int fenceLen) =>
+    trimmed.isNotEmpty &&
+    trimmed[0] == fenceChar &&
+    trimmed.length >= fenceLen &&
+    trimmed.split('').every((c) => c == fenceChar);
 
 List<PreparedMarkdownBlock> _parseBlocks(List<String> lines) {
   final blocks = <PreparedMarkdownBlock>[];
@@ -329,171 +353,273 @@ List<PreparedMarkdownBlock> _parseBlocks(List<String> lines) {
       i++;
       continue;
     }
+    final next = _matchBlock(lines, i, line, trimmed, blocks);
+    i = next ?? _parseParagraphBlock(lines, i, line, blocks);
+  }
 
-    // Fenced code block.
-    final fence = _fencePattern.firstMatch(trimmed);
-    if (fence != null) {
-      final marker = fence.group(1)!;
-      final lang = fence.group(2) ?? '';
-      final fenceChar = marker[0];
-      final fenceLen = marker.length;
-      final codeLines = <String>[];
-      i++;
-      while (i < lines.length) {
-        final closeTrim = lines[i].trim();
-        if (closeTrim.length >= fenceLen &&
-            closeTrim[0] == fenceChar &&
-            closeTrim.split('').every((c) => c == fenceChar)) {
-          i++;
-          break;
-        }
-        codeLines.add(lines[i]);
-        i++;
-      }
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.codeBlock,
-          code: codeLines.join('\n'),
-          language: lang.isEmpty ? null : lang,
-        ),
-      );
-      continue;
-    }
+  return blocks;
+}
 
-    // Heading.
-    final heading = _headingPattern.firstMatch(trimmed);
-    if (heading != null) {
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.heading,
-          level: heading.group(1)!.length,
-          inlines: parsePreparedInlines(heading.group(2)!.trim()),
-        ),
-      );
-      i++;
-      continue;
-    }
+/// Tries each block kind in priority order; null when the line starts a
+/// paragraph.
+int? _matchBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  var next = _tryFenceBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryHeadingBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryRuleBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryTableBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryQuoteBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryBulletBlock(lines, i, line, trimmed, blocks);
+  next ??= _tryOrderedBlock(lines, i, line, trimmed, blocks);
+  return next;
+}
 
-    // Thematic break.
-    if (_rulePattern.hasMatch(trimmed)) {
-      blocks.add(
-        const PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.thematicBreak,
-        ),
-      );
-      i++;
-      continue;
-    }
-
-    // Table (header + separator + 0..N rows).
-    if (i + 1 < lines.length &&
-        line.contains('|') &&
-        _tableSepPattern.hasMatch(lines[i + 1])) {
-      final headers = _splitTableRow(line)
-          .map(parsePreparedInlines)
-          .toList();
-      i += 2;
-      final rows = <List<List<PreparedMarkdownInline>>>[];
-      while (i < lines.length &&
-          lines[i].trim().isNotEmpty &&
-          lines[i].contains('|')) {
-        rows.add(_splitTableRow(lines[i]).map(parsePreparedInlines).toList());
-        i++;
-      }
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.table,
-          headers: headers,
-          rows: rows,
-        ),
-      );
-      continue;
-    }
-
-    // Blockquote.
-    if (trimmed.startsWith('>')) {
-      final quoteLines = <String>[];
-      while (i < lines.length && lines[i].trim().startsWith('>')) {
-        quoteLines.add(
-          lines[i].trim().replaceFirst(RegExp(r'^>\s?'), ''),
-        );
-        i++;
-      }
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.blockquote,
-          inlines: parsePreparedInlines(quoteLines.join('\n')),
-        ),
-      );
-      continue;
-    }
-
-    // Bullet list.
-    if (_bulletPattern.hasMatch(line)) {
-      final items = <List<PreparedMarkdownInline>>[];
-      while (i < lines.length) {
-        final match = _bulletPattern.firstMatch(lines[i]);
-        if (match == null) break;
-        items.add(parsePreparedInlines(match.group(1)!.trim()));
-        i++;
-      }
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.bulletList,
-          items: items,
-        ),
-      );
-      continue;
-    }
-
-    // Ordered list.
-    if (_orderedPattern.hasMatch(line)) {
-      final items = <List<PreparedMarkdownInline>>[];
-      while (i < lines.length) {
-        final match = _orderedPattern.firstMatch(lines[i]);
-        if (match == null) break;
-        items.add(parsePreparedInlines(match.group(1)!.trim()));
-        i++;
-      }
-      blocks.add(
-        PreparedMarkdownBlock(
-          kind: PreparedMarkdownBlockKind.orderedList,
-          items: items,
-        ),
-      );
-      continue;
-    }
-
-    // Paragraph (coalesces consecutive non-block lines).
-    final paraLines = <String>[line];
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryFenceBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  final fence = _fencePattern.firstMatch(trimmed);
+  if (fence != null) {
+    final marker = fence.group(1)!;
+    final lang = fence.group(2) ?? '';
+    final fenceChar = marker[0];
+    final fenceLen = marker.length;
+    final codeLines = <String>[];
     i++;
     while (i < lines.length) {
-      final next = lines[i];
-      final nextTrim = next.trim();
-      if (nextTrim.isEmpty ||
-          _fencePattern.hasMatch(nextTrim) ||
-          _headingPattern.hasMatch(nextTrim) ||
-          _rulePattern.hasMatch(nextTrim) ||
-          nextTrim.startsWith('>') ||
-          _bulletPattern.hasMatch(next) ||
-          _orderedPattern.hasMatch(next) ||
-          (i + 1 < lines.length &&
-              next.contains('|') &&
-              _tableSepPattern.hasMatch(lines[i + 1]))) {
+      final closeTrim = lines[i].trim();
+      if (_isClosingFence(closeTrim, fenceChar, fenceLen)) {
+        i++;
         break;
       }
-      paraLines.add(next);
+      codeLines.add(lines[i]);
       i++;
     }
     blocks.add(
       PreparedMarkdownBlock(
-        kind: PreparedMarkdownBlockKind.paragraph,
-        inlines: parsePreparedInlines(paraLines.join('\n')),
+        kind: PreparedMarkdownBlockKind.codeBlock,
+        code: codeLines.join('\n'),
+        language: lang.isEmpty ? null : lang,
       ),
     );
+    return i;
   }
+  return null;
+}
 
-  return blocks;
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryHeadingBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  final heading = _headingPattern.firstMatch(trimmed);
+  if (heading != null) {
+    blocks.add(
+      PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.heading,
+        level: heading.group(1)!.length,
+        inlines: parsePreparedInlines(heading.group(2)!.trim()),
+      ),
+    );
+    i++;
+    return i;
+  }
+  return null;
+}
+
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryRuleBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  if (_rulePattern.hasMatch(trimmed)) {
+    blocks.add(
+      const PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.thematicBreak,
+      ),
+    );
+    i++;
+    return i;
+  }
+  return null;
+}
+
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryTableBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  if (i + 1 < lines.length &&
+      line.contains('|') &&
+      _tableSepPattern.hasMatch(lines[i + 1])) {
+    final headers = _splitTableRow(line).map(parsePreparedInlines).toList();
+    i += 2;
+    final rows = <List<List<PreparedMarkdownInline>>>[];
+    while (i < lines.length &&
+        lines[i].trim().isNotEmpty &&
+        lines[i].contains('|')) {
+      rows.add(_splitTableRow(lines[i]).map(parsePreparedInlines).toList());
+      i++;
+    }
+    blocks.add(
+      PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.table,
+        headers: headers,
+        rows: rows,
+      ),
+    );
+    return i;
+  }
+  return null;
+}
+
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryQuoteBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  if (trimmed.startsWith('>')) {
+    final quoteLines = <String>[];
+    while (i < lines.length && lines[i].trim().startsWith('>')) {
+      quoteLines.add(lines[i].trim().replaceFirst(RegExp(r'^>\s?'), ''));
+      i++;
+    }
+    blocks.add(
+      PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.blockquote,
+        inlines: parsePreparedInlines(quoteLines.join('\n')),
+      ),
+    );
+    return i;
+  }
+  return null;
+}
+
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryBulletBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  if (_bulletPattern.hasMatch(line)) {
+    final items = <List<PreparedMarkdownInline>>[];
+    while (i < lines.length) {
+      final match = _bulletPattern.firstMatch(lines[i]);
+      if (match == null) break;
+      items.add(parsePreparedInlines(match.group(1)!.trim()));
+      i++;
+    }
+    blocks.add(
+      PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.bulletList,
+        items: items,
+      ),
+    );
+    return i;
+  }
+  return null;
+}
+
+/// Returns the index after the block starting at [i] when it matches, or
+/// null when this block kind does not start here.
+int? _tryOrderedBlock(
+  List<String> lines,
+  int i,
+  String line,
+  String trimmed,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  if (_orderedPattern.hasMatch(line)) {
+    final items = <List<PreparedMarkdownInline>>[];
+    while (i < lines.length) {
+      final match = _orderedPattern.firstMatch(lines[i]);
+      if (match == null) break;
+      items.add(parsePreparedInlines(match.group(1)!.trim()));
+      i++;
+    }
+    blocks.add(
+      PreparedMarkdownBlock(
+        kind: PreparedMarkdownBlockKind.orderedList,
+        items: items,
+      ),
+    );
+    return i;
+  }
+  return null;
+}
+
+/// True when line [i] begins a non-paragraph block (blank line, fence,
+/// heading, thematic break, blockquote, list or table), ending a paragraph.
+bool _startsNewBlock(List<String> lines, int i) {
+  final next = lines[i];
+  final nextTrim = next.trim();
+  if (nextTrim.isEmpty) return true;
+  if (_fencePattern.hasMatch(nextTrim)) return true;
+  if (_headingPattern.hasMatch(nextTrim)) return true;
+  if (_rulePattern.hasMatch(nextTrim)) return true;
+  if (nextTrim.startsWith('>')) return true;
+  if (_bulletPattern.hasMatch(next)) return true;
+  if (_orderedPattern.hasMatch(next)) return true;
+  return _startsTable(lines, i);
+}
+
+bool _startsTable(List<String> lines, int i) {
+  if (i + 1 >= lines.length) return false;
+  if (!lines[i].contains('|')) return false;
+  return _tableSepPattern.hasMatch(lines[i + 1]);
+}
+
+/// Paragraph: coalesces consecutive non-block lines. Returns the next index.
+int _parseParagraphBlock(
+  List<String> lines,
+  int i,
+  String line,
+  List<PreparedMarkdownBlock> blocks,
+) {
+  final paraLines = <String>[line];
+  i++;
+  while (i < lines.length) {
+    final next = lines[i];
+    if (_startsNewBlock(lines, i)) break;
+    paraLines.add(next);
+    i++;
+  }
+  blocks.add(
+    PreparedMarkdownBlock(
+      kind: PreparedMarkdownBlockKind.paragraph,
+      inlines: parsePreparedInlines(paraLines.join('\n')),
+    ),
+  );
+  return i;
 }
 
 List<String> _splitTableRow(String line) {
@@ -518,6 +644,60 @@ final _inlineTokenPattern = RegExp(
 
 /// Parses inline Markdown spans (bold, italic, boldItalic, code, link,
 /// strikethrough, plain text).
+/// Classifies one inline token match (code, link, boldItalic, bold,
+/// strikethrough, italic) by which capture group matched.
+PreparedMarkdownInline _inlineFromMatch(RegExpMatch match) {
+  final code = match.group(1);
+  if (code != null) {
+    return PreparedMarkdownInline(
+      kind: PreparedMarkdownInlineKind.code,
+      text: code,
+    );
+  }
+  final link = _linkInline(match);
+  if (link != null) return link;
+  return _emphasisInline(match);
+}
+
+PreparedMarkdownInline? _linkInline(RegExpMatch match) {
+  final label = match.group(2);
+  final href = match.group(3);
+  if (label == null || href == null) return null;
+  return PreparedMarkdownInline(
+    kind: PreparedMarkdownInlineKind.link,
+    text: label,
+    href: href,
+  );
+}
+
+PreparedMarkdownInline _emphasisInline(RegExpMatch match) {
+  final boldItalic = match.group(4);
+  if (boldItalic != null) {
+    return PreparedMarkdownInline(
+      kind: PreparedMarkdownInlineKind.boldItalic,
+      text: boldItalic,
+    );
+  }
+  final bold = match.group(5) ?? match.group(6);
+  if (bold != null) {
+    return PreparedMarkdownInline(
+      kind: PreparedMarkdownInlineKind.bold,
+      text: bold,
+    );
+  }
+  final strike = match.group(7);
+  if (strike != null) {
+    return PreparedMarkdownInline(
+      kind: PreparedMarkdownInlineKind.strikethrough,
+      text: strike,
+    );
+  }
+  return PreparedMarkdownInline(
+    kind: PreparedMarkdownInlineKind.italic,
+    text: (match.group(8) ?? match.group(9))!,
+  );
+}
+
 List<PreparedMarkdownInline> parsePreparedInlines(String text) {
   if (text.isEmpty) return const [];
   final spans = <PreparedMarkdownInline>[];
@@ -532,50 +712,7 @@ List<PreparedMarkdownInline> parsePreparedInlines(String text) {
         ),
       );
     }
-    if (match.group(1) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.code,
-          text: match.group(1)!,
-        ),
-      );
-    } else if (match.group(2) != null && match.group(3) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.link,
-          text: match.group(2)!,
-          href: match.group(3)!,
-        ),
-      );
-    } else if (match.group(4) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.boldItalic,
-          text: match.group(4)!,
-        ),
-      );
-    } else if (match.group(5) != null || match.group(6) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.bold,
-          text: (match.group(5) ?? match.group(6))!,
-        ),
-      );
-    } else if (match.group(7) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.strikethrough,
-          text: match.group(7)!,
-        ),
-      );
-    } else if (match.group(8) != null || match.group(9) != null) {
-      spans.add(
-        PreparedMarkdownInline(
-          kind: PreparedMarkdownInlineKind.italic,
-          text: (match.group(8) ?? match.group(9))!,
-        ),
-      );
-    }
+    spans.add(_inlineFromMatch(match));
     cursor = match.end;
   }
 

@@ -163,7 +163,8 @@ final class AgentTranscriptItem {
       role: _roleFromName(map['role']),
       text: map['text'] as String? ?? '',
       status: status,
-      statusBadge: map['statusBadge'] as String? ?? agentViewStatusBadge(status),
+      statusBadge:
+          map['statusBadge'] as String? ?? agentViewStatusBadge(status),
       timestampMs: (map['timestampMs'] as num?)?.toInt() ?? 0,
       timestampLabel: map['timestampLabel'] as String? ?? '',
       toolName: map['toolName'] as String?,
@@ -473,7 +474,8 @@ final class AgentViewDelta {
             )
           : null,
       pendingInteractions: List.unmodifiable([
-        for (final pending in (header['pendingInteractions'] as List?) ?? const [])
+        for (final pending
+            in (header['pendingInteractions'] as List?) ?? const [])
           AgentPendingInteractionView.fromMap(
             (pending as Map).cast<String, Object?>(),
           ),
@@ -563,199 +565,287 @@ final class AgentViewProjector {
   void applyEvent(AgentEvent event) {
     switch (event) {
       case AgentStartEvent():
-        running = true;
-        errorText = null;
-      case MessageStartEvent(:final message):
-        // User prompts and tool results are emitted as start + end pairs;
-        // project them once, on end.
-        if (message is! AssistantMessage) break;
-        _openAssistant = null;
-        streaming = true;
-        _applyMessage(message, finished: false);
-      case MessageUpdateEvent(:final message):
-        _applyMessage(message, finished: false);
-        streaming = true;
-      case MessageEndEvent(:final message):
-        _applyMessage(message, finished: true);
-        if (message is AssistantMessage) {
-          streaming = false;
-          _openAssistant = null;
-          if (message.stopReason == StopReason.error) {
-            errorText = message.errorMessage ?? 'The model request failed';
-          }
-        }
+        _onAgentStart(event);
+      case MessageStartEvent():
+        _onMessageStart(event);
+      case MessageUpdateEvent():
+        _onMessageUpdate(event);
+      case MessageEndEvent():
+        _onMessageEnd(event);
       case ToolExecutionStartEvent():
-        final args = event.args.cast<String, Object?>();
-        final view = AgentActiveToolView(
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          summary: formatAgentToolSummary(event.toolName, args),
-          statusBadge: agentViewStatusBadge(AgentViewStatus.running),
-          startedAtMs: event.timestamp.millisecondsSinceEpoch,
-        );
-        _activeTools[event.toolCallId] = view;
-        _activeTool = view;
-        _upsertToolRow(
-          event.toolCallId,
-          event.toolName,
-          args,
-          AgentViewStatus.running,
-          event.timestamp,
-        );
-      case ToolExecutionUpdateEvent(:final partialResult):
-        final index = _toolRows[event.toolCallId];
-        if (index != null) {
-          _items[index] = _items[index].copyWith(
-            detail: _preview(_blocksText(partialResult.content)),
-          );
-        }
+        _onToolStart(event);
+      case ToolExecutionUpdateEvent():
+        _onToolUpdate(event);
       case ToolExecutionEndEvent():
-        _activeTools.remove(event.toolCallId);
-        _activeTool = _activeTools.values.isEmpty
-            ? null
-            : _activeTools.values.last;
-        final index = _toolRows[event.toolCallId];
-        if (index != null) {
-          _items[index] = _items[index].copyWith(
-            status: event.isError
-                ? AgentViewStatus.error
-                : AgentViewStatus.done,
-            detail: _preview(_blocksText(event.result.content)),
-          );
-        }
+        _onToolEnd(event);
       case AgentEndEvent():
-        streaming = false;
+        _onAgentEnd(event);
       case AgentSettledEvent():
-        running = false;
-        streaming = false;
-        _activeTools.clear();
-        _activeTool = null;
-        for (var i = 0; i < _items.length; i++) {
-          final item = _items[i];
-          if (item.role == AgentViewRole.tool &&
-              (item.status == AgentViewStatus.running ||
-                  item.status == AgentViewStatus.pending)) {
-            _items[i] = item.copyWith(status: AgentViewStatus.cancelled);
-          }
-        }
+        _onAgentSettled(event);
       default:
         break;
     }
   }
 
+  void _onAgentStart(AgentStartEvent event) {
+    running = true;
+    errorText = null;
+  }
+
+  void _onMessageStart(MessageStartEvent event) {
+    // User prompts and tool results are emitted as start + end pairs;
+    // project them once, on end.
+    if (event.message is! AssistantMessage) return;
+    _openAssistant = null;
+    streaming = true;
+    _applyMessage(event.message, finished: false);
+  }
+
+  void _onMessageUpdate(MessageUpdateEvent event) {
+    _applyMessage(event.message, finished: false);
+    streaming = true;
+  }
+
+  void _onMessageEnd(MessageEndEvent event) {
+    _applyMessage(event.message, finished: true);
+    final message = event.message;
+    if (message is AssistantMessage) {
+      streaming = false;
+      _openAssistant = null;
+      if (message.stopReason == StopReason.error) {
+        errorText = message.errorMessage ?? 'The model request failed';
+      }
+    }
+  }
+
+  void _onToolStart(ToolExecutionStartEvent event) {
+    final args = event.args.cast<String, Object?>();
+    final view = AgentActiveToolView(
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      summary: formatAgentToolSummary(event.toolName, args),
+      statusBadge: agentViewStatusBadge(AgentViewStatus.running),
+      startedAtMs: event.timestamp.millisecondsSinceEpoch,
+    );
+    _activeTools[event.toolCallId] = view;
+    _activeTool = view;
+    _upsertToolRow(
+      event.toolCallId,
+      event.toolName,
+      args,
+      AgentViewStatus.running,
+      event.timestamp,
+    );
+  }
+
+  void _onToolUpdate(ToolExecutionUpdateEvent event) {
+    final index = _toolRows[event.toolCallId];
+    if (index != null) {
+      _items[index] = _items[index].copyWith(
+        detail: _preview(_blocksText(event.partialResult.content)),
+      );
+    }
+  }
+
+  void _onToolEnd(ToolExecutionEndEvent event) {
+    _activeTools.remove(event.toolCallId);
+    _activeTool = _activeTools.values.isEmpty ? null : _activeTools.values.last;
+    final index = _toolRows[event.toolCallId];
+    if (index != null) {
+      _items[index] = _items[index].copyWith(
+        status: event.isError ? AgentViewStatus.error : AgentViewStatus.done,
+        detail: _preview(_blocksText(event.result.content)),
+      );
+    }
+  }
+
+  void _onAgentEnd(AgentEndEvent event) {
+    streaming = false;
+  }
+
+  void _onAgentSettled(AgentSettledEvent event) {
+    running = false;
+    streaming = false;
+    _activeTools.clear();
+    _activeTool = null;
+    for (var i = 0; i < _items.length; i++) {
+      final item = _items[i];
+      if (item.role == AgentViewRole.tool &&
+          (item.status == AgentViewStatus.running ||
+              item.status == AgentViewStatus.pending)) {
+        _items[i] = item.copyWith(status: AgentViewStatus.cancelled);
+      }
+    }
+  }
+
   void _applyMessage(Message message, {required bool finished}) {
     if (message is UserMessage) {
-      _items.add(
+      _applyUserMessage(message);
+    } else if (message is AssistantMessage) {
+      _applyAssistantMessage(message, finished: finished);
+    } else if (message is ToolResultMessage) {
+      _applyToolResultMessage(message);
+    }
+  }
+
+  void _applyUserMessage(UserMessage message) {
+    _items.add(
+      _row(
+        id: 'user-${++_seq}',
+        role: AgentViewRole.user,
+        text: _userText(message.content),
+        status: AgentViewStatus.done,
+        time: message.timestamp,
+      ),
+    );
+    return;
+  }
+
+  void _applyAssistantMessage(
+    AssistantMessage message, {
+    required bool finished,
+  }) {
+    var id = _assistantRows[message] ?? _openAssistant;
+    id ??= 'assistant-${++_seq}';
+    _assistantRows[message] = id;
+    if (!finished) _openAssistant = id;
+    final parts = _splitAssistantContent(message);
+    final thinking = parts.thinking;
+    final text = parts.text;
+    final calls = parts.calls;
+    final status = _assistantStatus(message, finished: finished);
+    if (thinking.isNotEmpty) {
+      _replaceOrAdd(
+        '$id-thinking',
         _row(
-          id: 'user-${++_seq}',
-          role: AgentViewRole.user,
-          text: _userText(message.content),
-          status: AgentViewStatus.done,
+          id: '$id-thinking',
+          role: AgentViewRole.thinking,
+          text: thinking.toString(),
+          status: status,
           time: message.timestamp,
         ),
       );
-      return;
     }
-    if (message is AssistantMessage) {
-      var id = _assistantRows[message] ?? _openAssistant;
-      id ??= 'assistant-${++_seq}';
-      _assistantRows[message] = id;
-      if (!finished) _openAssistant = id;
-      final thinking = StringBuffer();
-      final text = StringBuffer();
-      final calls = <ToolCall>[];
-      for (final block in message.content) {
-        if (block is TextContent) {
-          text.write(block.text);
-        } else if (block is ThinkingContent) {
-          if (!block.redacted) thinking.write(block.thinking);
-        } else if (block is ToolCall) {
-          calls.add(block);
-        }
+    _projectAssistantText(
+      id,
+      message,
+      text: text,
+      thinking: thinking,
+      calls: calls,
+      status: status,
+      finished: finished,
+    );
+    _settleThinkingRow(id, status, finished: finished);
+    _projectAssistantToolCalls(calls, message.timestamp);
+    return;
+  }
+
+  void _applyToolResultMessage(ToolResultMessage message) {
+    final index = _toolRows[message.toolCallId];
+    final detail = _preview(_blocksText(message.content));
+    if (index != null) {
+      _items[index] = _items[index].copyWith(
+        status: message.isError ? AgentViewStatus.error : AgentViewStatus.done,
+        detail: detail,
+      );
+    } else {
+      _upsertToolRow(
+        message.toolCallId,
+        message.toolName,
+        const {},
+        message.isError ? AgentViewStatus.error : AgentViewStatus.done,
+        message.timestamp,
+        detail: detail,
+      );
+    }
+  }
+
+  static ({StringBuffer thinking, StringBuffer text, List<ToolCall> calls})
+  _splitAssistantContent(AssistantMessage message) {
+    final thinking = StringBuffer();
+    final text = StringBuffer();
+    final calls = <ToolCall>[];
+    for (final block in message.content) {
+      if (block is TextContent) {
+        text.write(block.text);
+      } else if (block is ThinkingContent) {
+        if (!block.redacted) thinking.write(block.thinking);
+      } else if (block is ToolCall) {
+        calls.add(block);
       }
-      final status = !finished
-          ? AgentViewStatus.streaming
-          : message.stopReason == StopReason.error
-          ? AgentViewStatus.error
-          : message.stopReason == StopReason.aborted
-          ? AgentViewStatus.cancelled
-          : AgentViewStatus.done;
-      if (thinking.isNotEmpty) {
+    }
+    return (thinking: thinking, text: text, calls: calls);
+  }
+
+  static AgentViewStatus _assistantStatus(
+    AssistantMessage message, {
+    required bool finished,
+  }) {
+    if (!finished) return AgentViewStatus.streaming;
+    if (message.stopReason == StopReason.error) return AgentViewStatus.error;
+    if (message.stopReason == StopReason.aborted) {
+      return AgentViewStatus.cancelled;
+    }
+    return AgentViewStatus.done;
+  }
+
+  void _projectAssistantText(
+    String id,
+    AssistantMessage message, {
+    required StringBuffer text,
+    required StringBuffer thinking,
+    required List<ToolCall> calls,
+    required AgentViewStatus status,
+    required bool finished,
+  }) {
+    final textIndex = _items.indexWhere((item) => item.id == id);
+    if (text.isNotEmpty ||
+        textIndex >= 0 ||
+        (finished && calls.isEmpty && thinking.isEmpty)) {
+      if (text.isNotEmpty || textIndex >= 0 || calls.isEmpty) {
         _replaceOrAdd(
-          '$id-thinking',
+          id,
           _row(
-            id: '$id-thinking',
-            role: AgentViewRole.thinking,
-            text: thinking.toString(),
+            id: id,
+            role: AgentViewRole.assistant,
+            text: text.isNotEmpty
+                ? text.toString()
+                : textIndex >= 0
+                ? _items[textIndex].text
+                : (message.errorMessage ?? ''),
             status: status,
             time: message.timestamp,
           ),
         );
       }
-      final textIndex = _items.indexWhere((item) => item.id == id);
-      if (text.isNotEmpty ||
-          textIndex >= 0 ||
-          (finished && calls.isEmpty && thinking.isEmpty)) {
-        if (text.isNotEmpty || textIndex >= 0 || calls.isEmpty) {
-          _replaceOrAdd(
-            id,
-            _row(
-              id: id,
-              role: AgentViewRole.assistant,
-              text: text.isNotEmpty
-                  ? text.toString()
-                  : textIndex >= 0
-                  ? _items[textIndex].text
-                  : (message.errorMessage ?? ''),
-              status: status,
-              time: message.timestamp,
-            ),
-          );
-        }
-      }
-      if (finished) {
-        final thinkingIndex = _items.indexWhere(
-          (item) => item.id == '$id-thinking',
-        );
-        if (thinkingIndex >= 0 &&
-            _items[thinkingIndex].status == AgentViewStatus.streaming) {
-          _items[thinkingIndex] = _items[thinkingIndex].copyWith(
-            status: status,
-          );
-        }
-      }
-      for (final call in calls) {
-        if (call.id.isEmpty) continue;
-        if (!_toolRows.containsKey(call.id)) {
-          _upsertToolRow(
-            call.id,
-            call.name,
-            call.arguments.cast<String, Object?>(),
-            AgentViewStatus.pending,
-            message.timestamp,
-          );
-        }
-      }
-      return;
     }
-    if (message is ToolResultMessage) {
-      final index = _toolRows[message.toolCallId];
-      final detail = _preview(_blocksText(message.content));
-      if (index != null) {
-        _items[index] = _items[index].copyWith(
-          status: message.isError
-              ? AgentViewStatus.error
-              : AgentViewStatus.done,
-          detail: detail,
-        );
-      } else {
+  }
+
+  void _settleThinkingRow(
+    String id,
+    AgentViewStatus status, {
+    required bool finished,
+  }) {
+    if (!finished) return;
+    final thinkingIndex = _items.indexWhere(
+      (item) => item.id == '$id-thinking',
+    );
+    if (thinkingIndex >= 0 &&
+        _items[thinkingIndex].status == AgentViewStatus.streaming) {
+      _items[thinkingIndex] = _items[thinkingIndex].copyWith(status: status);
+    }
+  }
+
+  void _projectAssistantToolCalls(List<ToolCall> calls, DateTime timestamp) {
+    for (final call in calls) {
+      if (call.id.isEmpty) continue;
+      if (!_toolRows.containsKey(call.id)) {
         _upsertToolRow(
-          message.toolCallId,
-          message.toolName,
-          const {},
-          message.isError ? AgentViewStatus.error : AgentViewStatus.done,
-          message.timestamp,
-          detail: detail,
+          call.id,
+          call.name,
+          call.arguments.cast<String, Object?>(),
+          AgentViewStatus.pending,
+          timestamp,
         );
       }
     }

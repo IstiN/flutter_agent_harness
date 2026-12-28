@@ -32,6 +32,46 @@ extension on DriveSyncEngine {
     );
   }
 
+  /// An append-derived head is materialized from the local sandbox file.
+  /// Size equality alone is NOT proof that the remote holds this content:
+  /// another client may have appended a different suffix of equal length.
+  /// Download and hash the remote bytes against the full local hash.
+  /// Returns the completed resolution when the remote already holds the
+  /// full local content, otherwise null.
+  Future<_DriveAutoResolution?> _reconcileAppendByContent(
+    DriveMountScope scope,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    RemoteDriveItem item,
+  ) async {
+    final suffix = snapshot.pending.first.appendOffset != null;
+    if (operation.delete || !suffix || item.size != operation.bytes.length) {
+      return null;
+    }
+    final match = await _remoteHoldsFullContent(scope, operation);
+    print(
+      '[fah][drive] append conflict reconcile ${operation.path.absolute}: '
+      'remoteSize=${item.size} localSize=${operation.bytes.length} '
+      'contentMatch=${match ?? 'unknown'}',
+    );
+    if (!(match ?? false)) return null;
+    return (
+      snapshot: await _autoCompleteWithoutRevision(
+        snapshot,
+        operation,
+        RemoteDriveItem(
+          path: item.path,
+          revision: item.revision,
+          sha256: operation.sha256,
+          size: item.size,
+          modifiedAt: item.modifiedAt,
+        ),
+        resolution: 'identical content already on Drive',
+      ),
+      resolved: true,
+    );
+  }
+
   Future<_DriveAutoResolution> _autoResolveHead(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -71,32 +111,13 @@ extension on DriveSyncEngine {
     // Size equality alone is NOT proof that the remote holds this content:
     // another client may have appended a different suffix of equal length.
     // Download and hash the remote bytes against the full local hash.
-    final suffix = snapshot.pending.first.appendOffset != null;
-    if (!operation.delete && suffix && item.size == operation.bytes.length) {
-      final match = await _remoteHoldsFullContent(scope, operation);
-      print(
-        '[fah][drive] append conflict reconcile ${path.absolute}: '
-        'remoteSize=${item.size} localSize=${operation.bytes.length} '
-        'contentMatch=${match ?? 'unknown'}',
-      );
-      if (match ?? false) {
-        return (
-          snapshot: await _autoCompleteWithoutRevision(
-            snapshot,
-            operation,
-            RemoteDriveItem(
-              path: item.path,
-              revision: item.revision,
-              sha256: operation.sha256,
-              size: item.size,
-              modifiedAt: item.modifiedAt,
-            ),
-            resolution: 'identical content already on Drive',
-          ),
-          resolved: true,
-        );
-      }
-    }
+    final reconciled = await _reconcileAppendByContent(
+      scope,
+      snapshot,
+      operation,
+      item,
+    );
+    if (reconciled != null) return reconciled;
     if (item.revision == operation.baseRevision) {
       return _retryUnchangedRemoteBase(snapshot, operation, current);
     }

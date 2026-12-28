@@ -339,114 +339,191 @@ final class FileEnvHostHandler {
 
   final ExecutionEnv env;
 
-  Future<RuntimeHostResult> handle(RuntimeHostCall call) async {
-    final a = call.args;
-    final path = a['path'] as String? ?? '';
-    Map<String, Object?> wrap<T>(
-      Result<T, FileError> r,
-      Object? Function(T) f,
-    ) {
-      if (r.isOk) return {'ok': f(r.valueOrNull as T)};
-      final e = r.errorOrNull!;
-      return {
-        'error': {'code': e.code.name, 'message': e.message},
-      };
-    }
+  static Map<String, Object?> _wrapFileResult<T>(
+    Result<T, FileError> r,
+    Object? Function(T) f,
+  ) {
+    if (r.isOk) return {'ok': f(r.valueOrNull as T)};
+    final e = r.errorOrNull!;
+    return {
+      'error': {'code': e.code.name, 'message': e.message},
+    };
+  }
 
-    switch (call.method) {
-      case 'readBinaryFile':
-        final r = await env.readBinaryFile(path);
-        return RuntimeHostResult.ok(
-          id: call.id,
-          result: wrap(r, (bytes) => encodeBytes(bytes)),
-        );
-      case 'writeBinaryFile':
-        final r = await env.writeBinaryFile(path, decodeBytes(a['bytes']));
-        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (_) => null));
-      case 'exists':
-        final r = await env.exists(path);
-        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (v) => v));
-      case 'remove':
-        final r = await env.remove(
-          path,
-          recursive: a['recursive'] == true,
-          force: a['force'] == true,
-        );
-        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (_) => null));
-      case 'createDir':
-        final r = await env.createDir(path, recursive: a['recursive'] != false);
-        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (_) => null));
-      case 'fileInfo':
-        final r = await env.fileInfo(path);
-        return RuntimeHostResult.ok(
-          id: call.id,
-          result: wrap(
-            r,
-            (info) => {
+  late final Map<
+    String,
+    Future<RuntimeHostResult> Function(RuntimeHostCall call, String path)
+  >
+  _fileHandlers = {
+    'readBinaryFile': _fileReadBinaryFile,
+    'writeBinaryFile': _fileWriteBinaryFile,
+    'exists': _fileExists,
+    'remove': _fileRemove,
+    'createDir': _fileCreateDir,
+    'fileInfo': _fileFileInfo,
+    'listDir': _fileListDir,
+    'appendFile': _fileAppendFile,
+    'exec': _fileExec,
+  };
+
+  Future<RuntimeHostResult> handle(RuntimeHostCall call) async {
+    final path = call.args['path'] as String? ?? '';
+    final handler = _fileHandlers[call.method];
+    if (handler == null) {
+      return RuntimeHostResult.failure(
+        id: call.id,
+        error: RuntimeError(
+          code: 'unsupported',
+          message: 'unknown file method ${call.method}',
+        ),
+      );
+    }
+    return handler(call, path);
+  }
+
+  Future<RuntimeHostResult> _fileReadBinaryFile(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.readBinaryFile(path);
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (bytes) => encodeBytes(bytes)),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileWriteBinaryFile(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.writeBinaryFile(path, decodeBytes(call.args['bytes']));
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (_) => null),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileExists(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.exists(path);
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (v) => v),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileRemove(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.remove(
+      path,
+      recursive: call.args['recursive'] == true,
+      force: call.args['force'] == true,
+    );
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (_) => null),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileCreateDir(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.createDir(
+      path,
+      recursive: call.args['recursive'] != false,
+    );
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (_) => null),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileFileInfo(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.fileInfo(path);
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(
+        r,
+        (info) => {
+          'name': info.name,
+          'path': info.path,
+          'kind': info.kind.name,
+          'size': info.size,
+          'mtimeMs': info.mtimeMs,
+        },
+      ),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileListDir(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.listDir(path);
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(
+        r,
+        (items) => [
+          for (final info in items)
+            {
               'name': info.name,
               'path': info.path,
               'kind': info.kind.name,
               'size': info.size,
               'mtimeMs': info.mtimeMs,
             },
-          ),
-        );
-      case 'listDir':
-        final r = await env.listDir(path);
-        return RuntimeHostResult.ok(
-          id: call.id,
-          result: wrap(
-            r,
-            (items) => [
-              for (final info in items)
-                {
-                  'name': info.name,
-                  'path': info.path,
-                  'kind': info.kind.name,
-                  'size': info.size,
-                  'mtimeMs': info.mtimeMs,
-                },
-            ],
-          ),
-        );
-      case 'appendFile':
-        final r = await env.appendFile(path, a['content'] as String? ?? '');
-        return RuntimeHostResult.ok(id: call.id, result: wrap(r, (_) => null));
-      case 'exec':
-        final cmd = a['command'] as String? ?? '';
-        final timeoutMs = (a['timeoutMs'] as num?)?.toInt();
-        final r = await env.exec(
-          cmd,
-          options: timeoutMs != null
-              ? ShellExecOptions(timeout: Duration(milliseconds: timeoutMs))
-              : null,
-        );
-        return switch (r) {
-          Ok(:final value) => RuntimeHostResult.ok(
-            id: call.id,
-            result: {
-              'ok': {
-                'exitCode': value.exitCode,
-                'stdout': value.stdout,
-                'stderr': value.stderr,
-              },
-            },
-          ),
-          Err(:final error) => RuntimeHostResult.ok(
-            id: call.id,
-            result: {
-              'error': {'code': error.code.name, 'message': error.message},
-            },
-          ),
-        };
-    }
-    return RuntimeHostResult.failure(
-      id: call.id,
-      error: RuntimeError(
-        code: 'unsupported',
-        message: 'unknown file method ${call.method}',
+        ],
       ),
     );
+  }
+
+  Future<RuntimeHostResult> _fileAppendFile(
+    RuntimeHostCall call,
+    String path,
+  ) async {
+    final r = await env.appendFile(path, call.args['content'] as String? ?? '');
+    return RuntimeHostResult.ok(
+      id: call.id,
+      result: _wrapFileResult(r, (_) => null),
+    );
+  }
+
+  Future<RuntimeHostResult> _fileExec(RuntimeHostCall call, String path) async {
+    final cmd = call.args['command'] as String? ?? '';
+    final timeoutMs = (call.args['timeoutMs'] as num?)?.toInt();
+    final r = await env.exec(
+      cmd,
+      options: timeoutMs != null
+          ? ShellExecOptions(timeout: Duration(milliseconds: timeoutMs))
+          : null,
+    );
+    return switch (r) {
+      Ok(:final value) => RuntimeHostResult.ok(
+        id: call.id,
+        result: {
+          'ok': {
+            'exitCode': value.exitCode,
+            'stdout': value.stdout,
+            'stderr': value.stderr,
+          },
+        },
+      ),
+      Err(:final error) => RuntimeHostResult.ok(
+        id: call.id,
+        result: {
+          'error': {'code': error.code.name, 'message': error.message},
+        },
+      ),
+    };
   }
 }
 
@@ -720,10 +797,8 @@ final class RpcExecutionEnv implements ExecutionEnv {
       writeBinaryFile(path, Uint8List.fromList(utf8.encode(content)));
 
   @override
-  Future<Result<void, FileError>> appendFile(
-    String path,
-    String content,
-  ) => _call('appendFile', {'path': path, 'content': content}, (_) {});
+  Future<Result<void, FileError>> appendFile(String path, String content) =>
+      _call('appendFile', {'path': path, 'content': content}, (_) {});
 
   @override
   Future<Result<bool, FileError>> exists(String path) =>
@@ -820,7 +895,8 @@ final class RpcExecutionEnv implements ExecutionEnv {
         ),
       );
     }
-    final ok = (result.result['ok'] as Map?)?.cast<String, Object?>() ?? const {};
+    final ok =
+        (result.result['ok'] as Map?)?.cast<String, Object?>() ?? const {};
     return Ok(
       ShellExecResult(
         exitCode: (ok['exitCode'] as num?)?.toInt() ?? 0,
@@ -854,99 +930,44 @@ final class DriveWorkerRuntime {
     });
   }
 
+  late final Map<
+    String,
+    Future<RuntimeResponse> Function(RuntimeRequest request)
+  >
+  _driveHandlers = {
+    'drive.enqueueUpload': _handleEnqueueUpload,
+    'drive.enqueueDelete': _handleEnqueueDelete,
+    'drive.markTooLarge': _handleMarkTooLarge,
+    'drive.refencePending': _handleRefencePending,
+    'drive.flush': _handleFlush,
+    'drive.pull': _handlePull,
+    'drive.hydrate': _handleHydrate,
+    'drive.evictToBudget': _handleEvictToBudget,
+    'drive.resolveConflictKeepLocal': _handleResolveKeepLocal,
+    'drive.resolveConflictAcceptRemote': _handleResolveAcceptRemote,
+    'drive.snapshot': _handleSnapshot,
+    'drive.noteLocalMutation': _handleNoteLocalMutation,
+    'drive.ping': _handlePing,
+  };
+
   Future<RuntimeResponse> handle(RuntimeRequest request) async {
     _ensureListener();
-    final p = request.params;
     try {
-      final DriveMountScope? scope = p['scope'] == null
-          ? null
-          : decodeScope(p['scope']);
-      final CloudIdentity? identity = p['identity'] == null
-          ? null
-          : decodeIdentity(p['identity']);
-      DrivePath path() => DrivePath.parse(p['path']! as String);
-      DriveWorkspaceSnapshot snapshot;
-      switch (request.method) {
-        case 'drive.enqueueUpload':
-          snapshot = await engine.enqueueUpload(
-            scope!,
-            identity!,
-            path(),
-            decodeBytes(p['bytes']),
-            writeLocal: p['writeLocal'] != false,
-          );
-        case 'drive.enqueueDelete':
-          snapshot = await engine.enqueueDelete(
-            scope!,
-            identity!,
-            path(),
-            removeLocal: p['removeLocal'] != false,
-          );
-        case 'drive.markTooLarge':
-          snapshot = await engine.markTooLarge(
-            scope!,
-            identity!,
-            path(),
-            (p['size']! as num).toInt(),
-          );
-        case 'drive.refencePending':
-          snapshot = await engine.refencePending(scope!, identity!);
-        case 'drive.flush':
-          snapshot = await engine.flush(
-            scope!,
-            identity!,
-            respectRetryAt: p['respectRetryAt'] == true,
-          );
-        case 'drive.pull':
-          snapshot = await engine.pull(
-            scope!,
-            identity!,
-            forceReconcile: p['forceReconcile'] == true,
-          );
-        case 'drive.hydrate':
-          snapshot = await engine.hydrate(scope!, identity!, path());
-        case 'drive.evictToBudget':
-          snapshot = await engine.evictToBudget(
-            scope!,
-            identity!,
-            (p['budgetBytes']! as num).toInt(),
-          );
-        case 'drive.resolveConflictKeepLocal':
-          snapshot = await engine.resolveConflictKeepLocal(
-            scope!,
-            identity!,
-            path(),
-          );
-        case 'drive.resolveConflictAcceptRemote':
-          snapshot = await engine.resolveConflictAcceptRemote(
-            scope!,
-            identity!,
-            path(),
-          );
-        case 'drive.snapshot':
-          final loaded = await engine.store.load(p['scopeKey']! as String);
-          return RuntimeResponse.ok(
-            id: request.id,
-            result: {'snapshot': encodeDriveSnapshot(loaded)},
-          );
-        case 'drive.noteLocalMutation':
-          engine.noteLocalMutation(path());
-          return RuntimeResponse.ok(id: request.id);
-        case 'drive.ping':
-          return RuntimeResponse.ok(id: request.id, result: {'pong': true});
-        default:
-          return RuntimeResponse.failure(
-            id: request.id,
-            error: RuntimeError(
-              code: 'unsupported',
-              message: 'unknown runtime method ${request.method}',
-            ),
-          );
+      // Decode eagerly, before the method lookup, so a malformed scope or
+      // identity is rejected the same way for every method.
+      _scopeOf(request.params);
+      _identityOf(request.params);
+      final handler = _driveHandlers[request.method];
+      if (handler == null) {
+        return RuntimeResponse.failure(
+          id: request.id,
+          error: RuntimeError(
+            code: 'unsupported',
+            message: 'unknown runtime method ${request.method}',
+          ),
+        );
       }
-      return RuntimeResponse.ok(
-        id: request.id,
-        result: {'snapshot': encodeDriveSnapshot(snapshot)},
-      );
+      return await handler(request);
     } on DriveProviderException catch (e) {
       return RuntimeResponse.failure(
         id: request.id,
@@ -973,5 +994,149 @@ final class DriveWorkerRuntime {
         ),
       );
     }
+  }
+
+  // Scope/identity are decoded per call, as before: a malformed scope on any
+  // method (including ping) is still rejected as an invalid argument.
+  static DriveMountScope? _scopeOf(Map<String, Object?> p) =>
+      p['scope'] == null ? null : decodeScope(p['scope']);
+
+  static CloudIdentity? _identityOf(Map<String, Object?> p) =>
+      p['identity'] == null ? null : decodeIdentity(p['identity']);
+
+  static DrivePath _pathOf(Map<String, Object?> p) =>
+      DrivePath.parse(p['path']! as String);
+
+  static RuntimeResponse _snapshotResponse(
+    RuntimeRequest request,
+    DriveWorkspaceSnapshot snapshot,
+  ) => RuntimeResponse.ok(
+    id: request.id,
+    result: {'snapshot': encodeDriveSnapshot(snapshot)},
+  );
+
+  Future<RuntimeResponse> _handleEnqueueUpload(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.enqueueUpload(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+      decodeBytes(p['bytes']),
+      writeLocal: p['writeLocal'] != false,
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleEnqueueDelete(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.enqueueDelete(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+      removeLocal: p['removeLocal'] != false,
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleMarkTooLarge(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.markTooLarge(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+      (p['size']! as num).toInt(),
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleRefencePending(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.refencePending(_scopeOf(p)!, _identityOf(p)!);
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleFlush(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.flush(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      respectRetryAt: p['respectRetryAt'] == true,
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handlePull(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.pull(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      forceReconcile: p['forceReconcile'] == true,
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleHydrate(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.hydrate(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleEvictToBudget(RuntimeRequest request) async {
+    final p = request.params;
+    final snapshot = await engine.evictToBudget(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      (p['budgetBytes']! as num).toInt(),
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleResolveKeepLocal(
+    RuntimeRequest request,
+  ) async {
+    final p = request.params;
+    final snapshot = await engine.resolveConflictKeepLocal(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleResolveAcceptRemote(
+    RuntimeRequest request,
+  ) async {
+    final p = request.params;
+    final snapshot = await engine.resolveConflictAcceptRemote(
+      _scopeOf(p)!,
+      _identityOf(p)!,
+      _pathOf(p),
+    );
+    return _snapshotResponse(request, snapshot);
+  }
+
+  Future<RuntimeResponse> _handleSnapshot(RuntimeRequest request) async {
+    final p = request.params;
+    final loaded = await engine.store.load(p['scopeKey']! as String);
+    return RuntimeResponse.ok(
+      id: request.id,
+      result: {'snapshot': encodeDriveSnapshot(loaded)},
+    );
+  }
+
+  Future<RuntimeResponse> _handleNoteLocalMutation(
+    RuntimeRequest request,
+  ) async {
+    final p = request.params;
+    engine.noteLocalMutation(_pathOf(p));
+    return RuntimeResponse.ok(id: request.id);
+  }
+
+  Future<RuntimeResponse> _handlePing(RuntimeRequest request) async {
+    return RuntimeResponse.ok(id: request.id, result: {'pong': true});
   }
 }

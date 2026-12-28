@@ -222,6 +222,26 @@ final class DriveSyncEngine implements DriveEngineApi {
     DriveWorkspaceSnapshot desired,
     DriveWorkspaceSnapshot latest,
   ) {
+    final files = _rebaseFiles(base, desired, latest);
+    final pending = _rebasePending(base, desired, latest);
+    final cursor = desired.cursor != base.cursor && latest.cursor == base.cursor
+        ? desired.cursor
+        : latest.cursor;
+    return latest.copyWith(
+      files: files,
+      pending: pending,
+      cursor: cursor,
+      nextLocalRevision: desired.nextLocalRevision > latest.nextLocalRevision
+          ? desired.nextLocalRevision
+          : latest.nextLocalRevision,
+    );
+  }
+
+  static Map<String, DriveFileState> _rebaseFiles(
+    DriveWorkspaceSnapshot base,
+    DriveWorkspaceSnapshot desired,
+    DriveWorkspaceSnapshot latest,
+  ) {
     final files = {...latest.files};
     final keys = {...base.files.keys, ...desired.files.keys};
     for (final key in keys) {
@@ -238,34 +258,54 @@ final class DriveSyncEngine implements DriveEngineApi {
         continue;
       }
       if (d == null || l == null) continue; // latest removal/insert wins
-      final latestPending = latest.pending.any((op) => op.path.absolute == key);
-      final latestLocalNewer =
-          l.localRevision > (b?.localRevision ?? 0) || l.dirty || latestPending;
-      if (latestLocalNewer) {
-        final remoteMoved =
-            d.remoteRevision != (b?.remoteRevision ?? l.remoteRevision);
-        files[key] = l.copyWith(
-          remoteRevision: d.remoteRevision,
-          remoteSha256: d.remoteSha256,
-          remoteSize: d.remoteSize,
-          status: remoteMoved && d.remoteRevision != l.remoteRevision
-              ? DriveSyncStatus.conflict
-              : l.status,
-          dirty: true,
-        );
-      } else if (l.contentLocal &&
-          !d.contentLocal &&
-          l.remoteRevision == d.remoteRevision) {
-        files[key] = l;
-      } else {
-        files[key] = d.copyWith(
-          localRevision: l.localRevision > d.localRevision
-              ? l.localRevision
-              : d.localRevision,
-        );
-      }
+      files[key] = _rebaseConflictedFile(latest, key, b, d, l);
     }
 
+    return files;
+  }
+
+  /// Rebases one path whose operation changed it and whose latest value
+  /// diverged from [b] as well (both sides changed the same path).
+  static DriveFileState _rebaseConflictedFile(
+    DriveWorkspaceSnapshot latest,
+    String key,
+    DriveFileState? b,
+    DriveFileState d,
+    DriveFileState l,
+  ) {
+    final latestPending = latest.pending.any((op) => op.path.absolute == key);
+    final latestLocalNewer =
+        l.localRevision > (b?.localRevision ?? 0) || l.dirty || latestPending;
+    if (latestLocalNewer) {
+      final remoteMoved =
+          d.remoteRevision != (b?.remoteRevision ?? l.remoteRevision);
+      return l.copyWith(
+        remoteRevision: d.remoteRevision,
+        remoteSha256: d.remoteSha256,
+        remoteSize: d.remoteSize,
+        status: remoteMoved && d.remoteRevision != l.remoteRevision
+            ? DriveSyncStatus.conflict
+            : l.status,
+        dirty: true,
+      );
+    }
+    if (l.contentLocal &&
+        !d.contentLocal &&
+        l.remoteRevision == d.remoteRevision) {
+      return l;
+    }
+    return d.copyWith(
+      localRevision: l.localRevision > d.localRevision
+          ? l.localRevision
+          : d.localRevision,
+    );
+  }
+
+  static List<DriveOperationRecord> _rebasePending(
+    DriveWorkspaceSnapshot base,
+    DriveWorkspaceSnapshot desired,
+    DriveWorkspaceSnapshot latest,
+  ) {
     final pending = [...latest.pending];
     final baseById = {for (final op in base.pending) op.operationId: op};
     final desiredById = {for (final op in desired.pending) op.operationId: op};
@@ -300,17 +340,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       return ia.compareTo(ib);
     });
 
-    final cursor = desired.cursor != base.cursor && latest.cursor == base.cursor
-        ? desired.cursor
-        : latest.cursor;
-    return latest.copyWith(
-      files: files,
-      pending: pending,
-      cursor: cursor,
-      nextLocalRevision: desired.nextLocalRevision > latest.nextLocalRevision
-          ? desired.nextLocalRevision
-          : latest.nextLocalRevision,
-    );
+    return pending;
   }
 
   @override
@@ -650,33 +680,19 @@ final class DriveSyncEngine implements DriveEngineApi {
         );
       }
       final file = snapshot.files[operation.path.absolute];
-      if (opIndex == 0) {
-        final conflict = await _resolveFlushConflict(
-          scope,
-          identity,
-          snapshot,
-          file,
-        );
-        if (conflict != null) {
-          snapshot = conflict.snapshot;
-          if (!conflict.retry) {
-            if (!respectRetryAt) return snapshot;
-            attemptedFailedPaths.add(operation.path.absolute);
-            continue;
-          }
-          continue;
-        }
-      } else if (file?.status == DriveSyncStatus.conflict) {
-        attemptedFailedPaths.add(operation.path.absolute);
-        continue;
-      }
-      final identical = await _completeIdenticalFlush(
+      final pre = await _flushPrecheck(
+        scope,
+        identity,
         snapshot,
         operation,
         file,
+        opIndex: opIndex,
+        respectRetryAt: respectRetryAt,
+        attemptedFailedPaths: attemptedFailedPaths,
       );
-      if (identical != null) {
-        snapshot = identical;
+      if (pre != null) {
+        if (pre.stop) return pre.snapshot;
+        snapshot = pre.snapshot;
         continue;
       }
       final baseRevision = file?.remoteRevision ?? operation.baseRevision;
@@ -691,34 +707,19 @@ final class DriveSyncEngine implements DriveEngineApi {
       // parked op would block every later upload in the FIFO outbox forever.
       result = _normalizeAbsentDeleteResult(result, operation, baseRevision);
       if (!result.isOk) {
-        if (opIndex == 0) {
-          final retry = await _retryPreconditionFlush(
-            scope,
-            identity,
-            snapshot,
-            result.error!,
-          );
-          if (retry != null) {
-            snapshot = retry.snapshot;
-            if (!retry.resolved) {
-              if (!respectRetryAt) return snapshot;
-              attemptedFailedPaths.add(operation.path.absolute);
-              continue;
-            }
-            continue;
-          }
-        }
-        snapshot = await _recordFlushFailure(
+        final failed = await _flushFailureStep(
           scope,
+          identity,
           snapshot,
           operation,
           baseRevision,
           result.error!,
+          opIndex: opIndex,
+          respectRetryAt: respectRetryAt,
+          attemptedFailedPaths: attemptedFailedPaths,
         );
-        if (!respectRetryAt) return snapshot;
-        final updatedFile = snapshot.files[operation.path.absolute];
-        if (!_isPausedForRetry(updatedFile, now())) return snapshot;
-        attemptedFailedPaths.add(operation.path.absolute);
+        if (failed.stop) return failed.snapshot;
+        snapshot = failed.snapshot;
         continue;
       }
 
@@ -733,6 +734,86 @@ final class DriveSyncEngine implements DriveEngineApi {
       }
     }
     return snapshot;
+  }
+
+  /// Conflict / identical-content checks before sending [operation].
+  /// Returns null when the operation should be sent; otherwise the next
+  /// snapshot and whether the flush pass must stop.
+  Future<({DriveWorkspaceSnapshot snapshot, bool stop})?> _flushPrecheck(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    DriveFileState? file, {
+    required int opIndex,
+    required bool respectRetryAt,
+    required Set<String> attemptedFailedPaths,
+  }) async {
+    if (opIndex == 0) {
+      final conflict = await _resolveFlushConflict(
+        scope,
+        identity,
+        snapshot,
+        file,
+      );
+      if (conflict != null) {
+        if (conflict.retry) {
+          return (snapshot: conflict.snapshot, stop: false);
+        }
+        if (!respectRetryAt) return (snapshot: conflict.snapshot, stop: true);
+        attemptedFailedPaths.add(operation.path.absolute);
+        return (snapshot: conflict.snapshot, stop: false);
+      }
+    } else if (file?.status == DriveSyncStatus.conflict) {
+      attemptedFailedPaths.add(operation.path.absolute);
+      return (snapshot: snapshot, stop: false);
+    }
+    final identical = await _completeIdenticalFlush(snapshot, operation, file);
+    if (identical != null) return (snapshot: identical, stop: false);
+    return null;
+  }
+
+  /// Handles a failed send of [operation]: precondition retry, failure
+  /// recording, and whether a backed-off pass may continue.
+  Future<({DriveWorkspaceSnapshot snapshot, bool stop})> _flushFailureStep(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    String? baseRevision,
+    DriveProviderException error, {
+    required int opIndex,
+    required bool respectRetryAt,
+    required Set<String> attemptedFailedPaths,
+  }) async {
+    if (opIndex == 0) {
+      final retry = await _retryPreconditionFlush(
+        scope,
+        identity,
+        snapshot,
+        error,
+      );
+      if (retry != null) {
+        if (retry.resolved) return (snapshot: retry.snapshot, stop: false);
+        if (!respectRetryAt) return (snapshot: retry.snapshot, stop: true);
+        attemptedFailedPaths.add(operation.path.absolute);
+        return (snapshot: retry.snapshot, stop: false);
+      }
+    }
+    final recorded = await _recordFlushFailure(
+      scope,
+      snapshot,
+      operation,
+      baseRevision,
+      error,
+    );
+    if (!respectRetryAt) return (snapshot: recorded, stop: true);
+    final updatedFile = recorded.files[operation.path.absolute];
+    if (!_isPausedForRetry(updatedFile, now())) {
+      return (snapshot: recorded, stop: true);
+    }
+    attemptedFailedPaths.add(operation.path.absolute);
+    return (snapshot: recorded, stop: false);
   }
 
   Future<_FlushConflictResolution?> _resolveFlushConflict(
@@ -1389,6 +1470,57 @@ final class DriveSyncEngine implements DriveEngineApi {
     return changed;
   }
 
+  /// True when the sandbox bytes of [path] must not be overwritten by a pull
+  /// that started from [before]: a local write/delete/rename landed after the
+  /// pull started, a newer local capture (higher localRevision) landed
+  /// meanwhile, or the local file size moved away from the snapshot size
+  /// without a pending operation. A pending operation alone is NOT a reason
+  /// to skip: pull repairs a stale sandbox copy from the durable outbox
+  /// through this channel.
+  Future<bool> _shouldPreserveLocalOnPull(
+    DriveWorkspaceSnapshot before,
+    DrivePath path,
+    Map<String, int> generations,
+  ) async {
+    // A local write/delete/rename landed after this pull started: the
+    // local bytes are newer than anything this pull downloaded.
+    if (_generationOf(path.absolute) != (generations[path.absolute] ?? 0)) {
+      print(
+        '[fah][drive] pull: preserve local mutation ${path.absolute} '
+        '— skip remote write',
+      );
+      return true;
+    }
+    final latest = await _loadLocked(before.scopeKey);
+    final latestRow = latest.files[path.absolute];
+    final beforeRow = before.files[path.absolute];
+    // A newer local capture (higher localRevision) landed meanwhile.
+    if (latestRow != null &&
+        latestRow.localRevision > (beforeRow?.localRevision ?? 0)) {
+      print(
+        '[fah][drive] pull: preserve newer local revision ${path.absolute} '
+        '— skip remote write',
+      );
+      return true;
+    }
+    final old = before.files[path.absolute];
+    final hasPending = before.pending.any(
+      (op) => op.path.absolute == path.absolute,
+    );
+    if (old?.size != null && !hasPending) {
+      final info = await env.fileInfo(path.absolute);
+      final localSize = info.valueOrNull?.size;
+      if (localSize != null && localSize != old!.size) {
+        print(
+          '[fah][drive] pull: preserve local newer ${path.absolute} '
+          '(local=$localSize snapshot=${old.size}) — skip remote write',
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _applyPullMutations(
     DriveWorkspaceSnapshot before,
     List<DrivePullMutation> mutations,
@@ -1399,43 +1531,8 @@ final class DriveSyncEngine implements DriveEngineApi {
       if (index++ > 0 && index % 16 == 0) {
         await Future<void>.delayed(Duration.zero);
       }
-      // A local write/delete/rename landed after this pull started: the
-      // local bytes are newer than anything this pull downloaded.
-      if (_generationOf(path.absolute) != (generations[path.absolute] ?? 0)) {
-        print(
-          '[fah][drive] pull: preserve local mutation ${path.absolute} '
-          '— skip remote write',
-        );
+      if (await _shouldPreserveLocalOnPull(before, path, generations)) {
         continue;
-      }
-      final latest = await _loadLocked(before.scopeKey);
-      final latestRow = latest.files[path.absolute];
-      final beforeRow = before.files[path.absolute];
-      // A newer local capture (higher localRevision) landed meanwhile. A
-      // pending operation alone is NOT a reason to skip: pull repairs a
-      // stale sandbox copy from the durable outbox through this channel.
-      if (latestRow != null &&
-          latestRow.localRevision > (beforeRow?.localRevision ?? 0)) {
-        print(
-          '[fah][drive] pull: preserve newer local revision ${path.absolute} '
-          '— skip remote write',
-        );
-        continue;
-      }
-      final old = before.files[path.absolute];
-      final hasPending = before.pending.any(
-        (op) => op.path.absolute == path.absolute,
-      );
-      if (old?.size != null && !hasPending) {
-        final info = await env.fileInfo(path.absolute);
-        final localSize = info.valueOrNull?.size;
-        if (localSize != null && localSize != old!.size) {
-          print(
-            '[fah][drive] pull: preserve local newer ${path.absolute} '
-            '(local=$localSize snapshot=${old.size}) — skip remote write',
-          );
-          continue;
-        }
       }
       if (bytes == null) {
         (await env.remove(path.absolute, force: true)).getOrThrow();

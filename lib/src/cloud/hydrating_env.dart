@@ -147,29 +147,39 @@ final class HydratingEnv extends ForwardingFs
   /// scope decision) into the single `/drive` namespace.
   static String _posix(String path) => path.replaceAll('\\', '/');
 
+  /// True for the virtual `/project` tree and its host form under
+  /// [container]; neither belongs to the Drive-mounted container tree.
+  static bool _isProjectPath(String effective, String container) {
+    if (_isSelfOrChild(effective, '/project')) return true;
+    final projectHost = container.endsWith('/')
+        ? '${container}project'
+        : '$container/project';
+    return _isSelfOrChild(effective, projectHost);
+  }
+
+  static bool _isSelfOrChild(String path, String root) =>
+      path == root || path.startsWith('$root/');
+
+  /// An absolute POSIX path outside the container is treated as virtual
+  /// when [uncontainedAbsoluteIsVirtual] is set; Windows drive paths are not.
+  bool _isUncontainedVirtual(String effective) {
+    if (!uncontainedAbsoluteIsVirtual) return false;
+    if (!effective.startsWith('/')) return false;
+    return !RegExp(r'^[a-zA-Z]:/').hasMatch(effective);
+  }
+
   String? _nativeRelative(String path) {
     final root = containerRoot;
     if (root == null) return null;
     final effective = _posix(_effectivePath(path));
     final container = _posix(root);
-    if (effective == '/project' || effective.startsWith('/project/')) {
-      return null;
-    }
-    final projectHost = container.endsWith('/')
-        ? '${container}project'
-        : '$container/project';
-    if (effective == projectHost || effective.startsWith('$projectHost/')) {
-      return null;
-    }
+    if (_isProjectPath(effective, container)) return null;
     if (effective == container) return '';
     final prefix = container.endsWith('/') ? container : '$container/';
     if (effective.startsWith(prefix)) {
       return effective.substring(prefix.length);
     }
-    final windowsDrive = RegExp(r'^[a-zA-Z]:/').hasMatch(effective);
-    if (uncontainedAbsoluteIsVirtual &&
-        effective.startsWith('/') &&
-        !windowsDrive) {
+    if (_isUncontainedVirtual(effective)) {
       return effective.replaceFirst(RegExp(r'^/+'), '');
     }
     return null;
@@ -496,34 +506,7 @@ final class HydratingEnv extends ForwardingFs
         ),
       );
     } on DriveProviderException catch (error) {
-      // Ephemeral agent inbox files are consumed and deleted locally before
-      // cloud replication settles; avoid spamming console on expected 404s.
-      final sandboxPath = _sandboxPath(path);
-      if (error.kind.name == 'notFound') {
-        _missingCloudPaths.add(path.absolute);
-      }
-      final isEphemeralInboxNotFound =
-          error.kind.name == 'notFound' &&
-          sandboxPath.contains('/messages/') &&
-          sandboxPath.contains('/inbox/');
-      if (isEphemeralInboxNotFound) {
-        // Remove the stale 0-byte local placeholder so future peek()/drain()
-        // calls do not repeatedly stall waiting on dead Drive 404s.
-        try {
-          await delegate.remove(sandboxPath, force: true);
-        } on Object {
-          // Best-effort cleanup.
-        }
-      } else {
-        // The exact reason a session cannot be read — without this a chat
-        // silently drops out of the list («session_list_skip») and the other
-        // device shows one chat fewer.
-        // ignore: avoid_print
-        print(
-          '[fah][drive] hydrate failed for $sandboxPath: '
-          '${error.kind.name} — ${error.message}',
-        );
-      }
+      await _noteHydrateProviderFailure(path, error);
       return Err(
         FileError(
           FileErrorCode.unknown,
@@ -531,6 +514,43 @@ final class HydratingEnv extends ForwardingFs
           path: _sandboxPath(path),
           cause: error,
         ),
+      );
+    }
+  }
+
+  /// Records a provider failure while hydrating [path]: caches remote
+  /// notFound, quietly drops stale ephemeral inbox placeholders, and logs
+  /// every other failure.
+  Future<void> _noteHydrateProviderFailure(
+    DrivePath path,
+    DriveProviderException error,
+  ) async {
+    // Ephemeral agent inbox files are consumed and deleted locally before
+    // cloud replication settles; avoid spamming console on expected 404s.
+    final sandboxPath = _sandboxPath(path);
+    if (error.kind.name == 'notFound') {
+      _missingCloudPaths.add(path.absolute);
+    }
+    final isEphemeralInboxNotFound =
+        error.kind.name == 'notFound' &&
+        sandboxPath.contains('/messages/') &&
+        sandboxPath.contains('/inbox/');
+    if (isEphemeralInboxNotFound) {
+      // Remove the stale 0-byte local placeholder so future peek()/drain()
+      // calls do not repeatedly stall waiting on dead Drive 404s.
+      try {
+        await delegate.remove(sandboxPath, force: true);
+      } on Object {
+        // Best-effort cleanup.
+      }
+    } else {
+      // The exact reason a session cannot be read — without this a chat
+      // silently drops out of the list («session_list_skip») and the other
+      // device shows one chat fewer.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] hydrate failed for $sandboxPath: '
+        '${error.kind.name} — ${error.message}',
       );
     }
   }

@@ -839,6 +839,19 @@ final class _OpenAICompletionsSession {
   /// same non-empty name and its partial arguments are empty or a prefix of
   /// the incoming arguments. Merging into it keeps the stuttered frame from
   /// spawning a second block that would execute the same call twice.
+  /// A re-send keeps the stream index of the call it repeats; a different
+  /// index is a different call even when the name matches.
+  static bool _resentIndexDiffers(
+    Map<String, dynamic> toolCall,
+    ToolCallStreamingBlock last,
+  ) {
+    final incomingIndex = toolCall['index'] is int
+        ? toolCall['index'] as int
+        : null;
+    if (incomingIndex == null || last.streamIndex == null) return false;
+    return incomingIndex != last.streamIndex;
+  }
+
   ToolCallStreamingBlock? _matchResentToolCallBlock(
     Map<String, dynamic> toolCall,
   ) {
@@ -857,12 +870,7 @@ final class _OpenAICompletionsSession {
     if (last == null || last.name.isEmpty || last.name != decoded) {
       return null;
     }
-    final incomingIndex = toolCall['index'] is int ? toolCall['index'] as int : null;
-    if (incomingIndex != null &&
-        last.streamIndex != null &&
-        incomingIndex != last.streamIndex) {
-      return null;
-    }
+    if (_resentIndexDiffers(toolCall, last)) return null;
     final existing = last.partialArgs.toString();
     // A relay re-send can repeat the tool header with a fresh id and an
     // empty arguments fragment after the real arguments already arrived.

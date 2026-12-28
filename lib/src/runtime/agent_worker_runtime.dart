@@ -128,7 +128,9 @@ final class ScriptedRuntimeProvider {
       stream
         ..push(StartEvent(partial: _message(const [])))
         ..push(ToolCallStartEvent(contentIndex: 0, partial: _message(const [])))
-        ..push(ToolCallEndEvent(contentIndex: 0, toolCall: call, partial: partial))
+        ..push(
+          ToolCallEndEvent(contentIndex: 0, toolCall: call, partial: partial),
+        )
         ..push(DoneEvent(reason: StopReason.toolUse, message: partial))
         ..end(partial);
       return;
@@ -151,10 +153,9 @@ final class ScriptedRuntimeProvider {
 
     for (final chunk in chunks) {
       if (cancelToken?.isCancelled == true) {
-        final aborted = _message(
-          [TextContent(text: partialText.toString())],
-          stopReason: StopReason.aborted,
-        );
+        final aborted = _message([
+          TextContent(text: partialText.toString()),
+        ], stopReason: StopReason.aborted);
         stream
           ..push(ErrorEvent(reason: StopReason.aborted, error: aborted))
           ..end(aborted);
@@ -222,11 +223,8 @@ StreamFunction runtimeStreamFunctionFor(Map<String, Object?> config) {
 StreamFunction scriptedRuntimeStreamFunction(Map<String, Object?> config) =>
     ScriptedRuntimeProvider(config).call;
 
-ApprovalMode _approvalModeFromName(Object? raw) =>
-    ApprovalMode.values.firstWhere(
-      (mode) => mode.name == raw,
-      orElse: () => ApprovalMode.yolo,
-    );
+ApprovalMode _approvalModeFromName(Object? raw) => ApprovalMode.values
+    .firstWhere((mode) => mode.name == raw, orElse: () => ApprovalMode.yolo);
 
 final class _RuntimeSession {
   _RuntimeSession(this.id, this.agent, this.approval, {this.store})
@@ -247,7 +245,8 @@ final class _RuntimeSession {
 }
 
 final class _PendingInteraction {
-  _PendingInteraction(this.view) : completer = Completer<Map<String, Object?>>();
+  _PendingInteraction(this.view)
+    : completer = Completer<Map<String, Object?>>();
 
   final AgentPendingInteractionView view;
   final Completer<Map<String, Object?>> completer;
@@ -276,8 +275,7 @@ final class AgentWorkerRuntime {
            '$name',
        },
        _alwaysAllowedTools = {
-         for (final name
-             in (config['alwaysAllowedTools'] as List?) ?? const [])
+         for (final name in (config['alwaysAllowedTools'] as List?) ?? const [])
            '$name',
        },
        _autoCompact = config['autoCompact'] == true,
@@ -368,9 +366,7 @@ final class AgentWorkerRuntime {
     final hostSearchUrl = m['hostSearchUrl'] as String?;
     final hostFetchUrl = m['hostFetchUrl'] as String?;
     final hostBearerToken = m['hostBearerToken'] as String?;
-    if (hostSearchUrl == null &&
-        hostFetchUrl == null &&
-        m['enabled'] != true) {
+    if (hostSearchUrl == null && hostFetchUrl == null && m['enabled'] != true) {
       return null;
     }
     return WebSearchConfig(
@@ -402,7 +398,9 @@ final class AgentWorkerRuntime {
           description: 'Runs a shell command in the sandbox.',
           parameters: const {
             'type': 'object',
-            'properties': {'command': {'type': 'string'}},
+            'properties': {
+              'command': {'type': 'string'},
+            },
             'required': ['command'],
           },
           tier: ApprovalTier.exec,
@@ -424,7 +422,9 @@ final class AgentWorkerRuntime {
 
     // Structured ask tool over host-RPC.
     registry.register(
-      askTool(callback: (questions, {cancelToken}) => _runAskViaHost(questions)),
+      askTool(
+        callback: (questions, {cancelToken}) => _runAskViaHost(questions),
+      ),
     );
 
     // Optional echo tool (kept for tests / smoke checks).
@@ -505,11 +505,7 @@ final class AgentWorkerRuntime {
             final result = await _host(
               RuntimeHostService.pluginTool,
               hostPluginToolMethod,
-              {
-                'tool': name,
-                'args': args,
-                'kind': ?kind,
-              },
+              {'tool': name, 'args': args, 'kind': ?kind},
             );
             if (!result.isOk) {
               throw StateError(result.error?.message ?? 'host tool failed');
@@ -594,7 +590,9 @@ final class AgentWorkerRuntime {
           ],
         },
     ];
-    final firstQuestion = questions.isNotEmpty ? questions.first.question : 'Question';
+    final firstQuestion = questions.isNotEmpty
+        ? questions.first.question
+        : 'Question';
     final response = await requestInteraction(
       kind: 'ask',
       title: firstQuestion,
@@ -833,311 +831,424 @@ final class AgentWorkerRuntime {
     }
   }
 
+  late final Map<
+    String,
+    Future<Map<String, Object?>> Function(Map<String, Object?> params)
+  >
+  _methodHandlers = {
+    runtimePingMethod: _handlePing,
+    agentToolsMethod: _handleTools,
+    agentPromptMethod: _handlePrompt,
+    agentSteerMethod: _handleSteer,
+    agentCancelMethod: _handleCancel,
+    agentNewSessionMethod: _handleNewSession,
+    agentSwitchSessionMethod: _handleSwitchSession,
+    agentListSessionsMethod: _handleListSessions,
+    agentDeleteSessionMethod: _handleDeleteSession,
+    agentCompactMethod: _handleCompact,
+    agentApproveMethod: _handleApprove,
+    agentAskResponseMethod: _handleAskResponse,
+    agentSnapshotMethod: _handleSnapshot,
+    agentConfigureMethod: _handleConfigure,
+    agentDriveStatusMethod: _handleDriveStatus,
+    agentShellMethod: _handleShell,
+    agentFsReadMethod: _handleFsRead,
+    agentFsWriteMethod: _handleFsWrite,
+    agentFsDeleteMethod: _handleFsDelete,
+    agentFsListMethod: _handleFsList,
+  };
+
   Future<Map<String, Object?>> _dispatch(
     String method,
     Map<String, Object?> params,
   ) async {
-    switch (method) {
-      case runtimePingMethod:
-        return {
-          'ok': true,
-          'protocol': runtimeProtocolVersion,
-          'sessions': _sessions.keys.toList(),
-          'ownsSandbox': env != null,
-          'ownsShell': shell != null || env != null,
-          'ownsDrive': _drive != null,
-          'persistsSessions': _sessionRepo != null,
-          'toolCount': registeredToolNames.length,
-        };
-      case agentToolsMethod:
-        return {'tools': registeredToolNames};
-      case agentPromptMethod:
-        final session = _sessionFor(params);
-        final text = '${params['text'] ?? ''}';
-        if (session.agent.state.isStreaming) {
-          session.agent.steer(UserMessage.text(text));
-          return {'accepted': 'steer', 'sessionId': session.id};
-        }
-        await _ensurePersistedStore(session);
-        final beforeCount = session.agent.state.messages.length;
-        await session.agent.prompt(text);
-        await session.agent.waitForIdle();
-        await session._persistTail;
-        if (_autoCompact) {
-          await _maybeAutoCompact(session);
-        }
-        if (identical(session, _current)) _coalescer.flush();
-        final produced = session.agent.state.messages.length > beforeCount
-            ? [
-                for (final msg in session.agent.state.messages.skip(beforeCount))
-                  msg.toJson(),
-              ]
-            : const <Map<String, Object?>>[];
-        return {
-          'accepted': 'prompt',
-          'sessionId': session.id,
-          'view': _viewOf(session).toMap(),
-          'newMessages': produced,
-        };
-      case agentSteerMethod:
-        final session = _sessionFor(params);
-        session.agent.steer(UserMessage.text('${params['text'] ?? ''}'));
-        return {'accepted': 'steer', 'sessionId': session.id};
-      case agentCancelMethod:
-        final session = _sessionFor(params);
-        session.agent.abort();
-        for (final pending in List.of(_pending.values)) {
-          if (!pending.completer.isCompleted) {
-            pending.completer.complete({
-              'approved': false,
-              'decision': 'deny',
-              'cancelled': true,
-            });
-          }
-        }
-        return {'cancelled': true, 'sessionId': session.id};
-      case agentNewSessionMethod:
-        final requested = params['sessionId'];
-        final id = requested is String && requested.isNotEmpty
-            ? requested
-            : 'session-${++_sessionSeq}';
-        if (!_sessions.containsKey(id)) {
-          Session? store;
-          final repo = _sessionRepo;
-          if (repo != null) {
-            store = await repo.create(
-              JsonlSessionCreateOptions(cwd: env?.cwd ?? '/', id: id),
-            );
-          }
-          _sessions[id] = _createSession(id, store: store);
-        }
-        _currentId = id;
-        _refreshSessions();
-        _coalescer.flush();
-        return {'sessionId': id, 'view': _viewOf(_current).toMap()};
-      case agentSwitchSessionMethod:
-        final id = params['sessionId'];
-        if (id is! String || id.isEmpty) {
-          throw _RuntimeRequestError('invalid', 'sessionId is required');
-        }
-        if (!_sessions.containsKey(id)) {
-          final loaded = await _tryLoadPersistedSession(id);
-          if (!loaded) {
-            throw _RuntimeRequestError('not_found', 'unknown session: $id');
-          }
-        }
-        _currentId = id;
-        _refreshSessions();
-        _coalescer.flush();
-        return {'sessionId': id, 'view': _viewOf(_current).toMap()};
-      case agentListSessionsMethod:
-        return await _listSessions();
-      case agentDeleteSessionMethod:
-        final id = params['sessionId'];
-        if (id is! String || id.isEmpty) {
-          throw _RuntimeRequestError('invalid', 'sessionId is required');
-        }
-        return await _deleteSession(id);
-      case agentCompactMethod:
-        final session = _sessionFor(params);
-        return await _compactSession(
-          session,
-          customInstructions: params['customInstructions'] as String?,
-          keepRecentTokens: (params['keepRecentTokens'] as num?)?.toInt(),
-        );
-      case agentApproveMethod:
-        final id = '${params['id'] ?? ''}';
-        final pending = _pending[id];
-        if (pending == null) {
-          throw _RuntimeRequestError('not_found', 'no pending approval: $id');
-        }
-        if (!pending.completer.isCompleted) {
-          pending.completer.complete({
-            'approved': params['approved'] == true,
-            if (params['decision'] != null) 'decision': params['decision'],
-          });
-        }
-        return {'resolved': true, 'id': id};
-      case agentAskResponseMethod:
-        final id = '${params['id'] ?? ''}';
-        final pending = _pending[id];
-        if (pending == null) {
-          throw _RuntimeRequestError('not_found', 'no pending ask: $id');
-        }
-        if (!pending.completer.isCompleted) {
-          pending.completer.complete({
-            if (params.containsKey('answer')) 'answer': params['answer'],
-            if (params.containsKey('answers')) 'answers': params['answers'],
-            if (params['cancelled'] == true) 'cancelled': true,
-          });
-        }
-        return {'resolved': true, 'id': id};
-      case agentSnapshotMethod:
-        return {'view': _viewOf(_current).toMap()};
-      case agentConfigureMethod:
-        final kind = params['providerKind'];
-        if (kind is String && kind.isNotEmpty) {
-          _streamFunction = runtimeStreamFunctionFor(params);
-          for (final session in _sessions.values) {
-            session.agent.streamFunction = _streamFunction;
-          }
-        }
-        final model = modelFromRuntimeConfig(params);
-        if (model != null) {
-          _model = model;
-          for (final session in _sessions.values) {
-            session.agent.state.model = model;
-          }
-        }
-        if (params['systemPrompt'] is String) {
-          final prompt = params['systemPrompt']! as String;
-          _config['systemPrompt'] = prompt;
-          for (final session in _sessions.values) {
-            session.agent.state.systemPrompt = prompt;
-          }
-        }
-        if (params['approvalMode'] is String) {
-          _approvalMode = _approvalModeFromName(params['approvalMode']);
-          for (final session in _sessions.values) {
-            session.approval.mode = _approvalMode;
-          }
-        }
-        if (params['alwaysAllowedTools'] is List) {
-          for (final raw in params['alwaysAllowedTools']! as List) {
-            final name = '$raw';
-            if (name.isEmpty) continue;
-            _alwaysAllowedTools.add(name);
-            for (final session in _sessions.values) {
-              session.approval.allowAlways(name);
-            }
-          }
-        }
-        var toolsChanged = false;
-        if (params.containsKey('pluginTools')) {
-          _config['pluginTools'] = params['pluginTools'];
-          toolsChanged = true;
-        }
-        if (params.containsKey('jsExtensionTools')) {
-          _config['jsExtensionTools'] = params['jsExtensionTools'];
-          toolsChanged = true;
-        }
-        if (params.containsKey('webSearch')) {
-          _config['webSearch'] = params['webSearch'];
-          toolsChanged = true;
-        }
-        if (toolsChanged) {
-          _rebuildToolRegistry();
-          final all = _allTools();
-          for (final session in _sessions.values) {
-            session.agent.state.tools = all;
-          }
-        }
-        if (params['history'] is List) {
-          final target = _sessionFor(params);
-          if (!target.agent.state.isStreaming) {
-            final loaded = <Message>[];
-            for (final raw in params['history']! as List) {
-              if (raw is Map) {
-                try {
-                  loaded.add(messageFromJson(raw.cast<String, dynamic>()));
-                } on FormatException {
-                  // Ignore malformed entries.
-                }
-              }
-            }
-            target.agent.state.messages = loaded;
-            target.projector.loadMessages(loaded);
-            if (identical(target, _current)) {
-              _coalescer.schedule();
-            }
-          }
-        }
-        return {
-          'configured': true,
-          'model': _model.id,
-          'tools': registeredToolNames,
-        };
-      case agentDriveStatusMethod:
-        _driveStatus = AgentDriveStatusView.fromMap(params);
-        _refreshSessions();
-        _coalescer.schedule();
-        return {'ok': true};
-      case agentShellMethod:
-        final runner = shell ?? env;
-        if (runner == null) {
-          throw _RuntimeRequestError('unsupported', 'no shell in this runtime');
-        }
-        final result = await runner.exec('${params['command'] ?? ''}');
-        return switch (result) {
-          Ok(:final value) => {
-            'exitCode': value.exitCode,
-            'stdout': value.stdout,
-            'stderr': value.stderr,
-          },
-          Err(:final error) => {
-            'exitCode': -1,
-            'stdout': '',
-            'stderr': '$error',
-          },
-        };
-      case agentFsReadMethod:
-        final sandbox = env;
-        if (sandbox == null) {
-          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
-        }
-        final path = '${params['path'] ?? ''}';
-        final result = await sandbox.readTextFile(path);
-        return switch (result) {
-          Ok(:final value) => {'path': path, 'content': value},
-          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
-        };
-      case agentFsWriteMethod:
-        final sandbox = env;
-        if (sandbox == null) {
-          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
-        }
-        final path = '${params['path'] ?? ''}';
-        final content = '${params['content'] ?? ''}';
-        final result = await sandbox.writeFile(path, content);
-        return switch (result) {
-          Ok() => {'path': path, 'ok': true},
-          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
-        };
-      case agentFsDeleteMethod:
-        final sandbox = env;
-        if (sandbox == null) {
-          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
-        }
-        final path = '${params['path'] ?? ''}';
-        final result = await sandbox.remove(path);
-        return switch (result) {
-          Ok() => {'path': path, 'ok': true},
-          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
-        };
-      case agentFsListMethod:
-        final sandbox = env;
-        if (sandbox == null) {
-          throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
-        }
-        final path = '${params['path'] ?? '.'}';
-        final result = await sandbox.listDir(path);
-        return switch (result) {
-          Ok(:final value) => {
-            'path': path,
-            'entries': [
-              for (final e in value)
-                {
-                  'name': e.name,
-                  'path': e.path,
-                  'isDirectory': e.kind == FileKind.directory,
-                  'isFile': e.kind == FileKind.file,
-                },
-            ],
-          },
-          Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
-        };
+    final handler = _methodHandlers[method];
+    if (handler == null) {
+      throw _RuntimeRequestError('unsupported', 'unknown method: $method');
     }
-    throw _RuntimeRequestError('unsupported', 'unknown method: $method');
+    return handler(params);
+  }
+
+  Future<Map<String, Object?>> _handlePing(Map<String, Object?> params) async {
+    return {
+      'ok': true,
+      'protocol': runtimeProtocolVersion,
+      'sessions': _sessions.keys.toList(),
+      'ownsSandbox': env != null,
+      'ownsShell': shell != null || env != null,
+      'ownsDrive': _drive != null,
+      'persistsSessions': _sessionRepo != null,
+      'toolCount': registeredToolNames.length,
+    };
+  }
+
+  Future<Map<String, Object?>> _handleTools(Map<String, Object?> params) async {
+    return {'tools': registeredToolNames};
+  }
+
+  Future<Map<String, Object?>> _handlePrompt(
+    Map<String, Object?> params,
+  ) async {
+    final session = _sessionFor(params);
+    final text = '${params['text'] ?? ''}';
+    if (session.agent.state.isStreaming) {
+      session.agent.steer(UserMessage.text(text));
+      return {'accepted': 'steer', 'sessionId': session.id};
+    }
+    await _ensurePersistedStore(session);
+    final beforeCount = session.agent.state.messages.length;
+    await session.agent.prompt(text);
+    await session.agent.waitForIdle();
+    await session._persistTail;
+    if (_autoCompact) {
+      await _maybeAutoCompact(session);
+    }
+    if (identical(session, _current)) _coalescer.flush();
+    final produced = session.agent.state.messages.length > beforeCount
+        ? [
+            for (final msg in session.agent.state.messages.skip(beforeCount))
+              msg.toJson(),
+          ]
+        : const <Map<String, Object?>>[];
+    return {
+      'accepted': 'prompt',
+      'sessionId': session.id,
+      'view': _viewOf(session).toMap(),
+      'newMessages': produced,
+    };
+  }
+
+  Future<Map<String, Object?>> _handleSteer(Map<String, Object?> params) async {
+    final session = _sessionFor(params);
+    session.agent.steer(UserMessage.text('${params['text'] ?? ''}'));
+    return {'accepted': 'steer', 'sessionId': session.id};
+  }
+
+  Future<Map<String, Object?>> _handleCancel(
+    Map<String, Object?> params,
+  ) async {
+    final session = _sessionFor(params);
+    session.agent.abort();
+    for (final pending in List.of(_pending.values)) {
+      if (!pending.completer.isCompleted) {
+        pending.completer.complete({
+          'approved': false,
+          'decision': 'deny',
+          'cancelled': true,
+        });
+      }
+    }
+    return {'cancelled': true, 'sessionId': session.id};
+  }
+
+  Future<Map<String, Object?>> _handleNewSession(
+    Map<String, Object?> params,
+  ) async {
+    final requested = params['sessionId'];
+    final id = requested is String && requested.isNotEmpty
+        ? requested
+        : 'session-${++_sessionSeq}';
+    if (!_sessions.containsKey(id)) {
+      Session? store;
+      final repo = _sessionRepo;
+      if (repo != null) {
+        store = await repo.create(
+          JsonlSessionCreateOptions(cwd: env?.cwd ?? '/', id: id),
+        );
+      }
+      _sessions[id] = _createSession(id, store: store);
+    }
+    _currentId = id;
+    _refreshSessions();
+    _coalescer.flush();
+    return {'sessionId': id, 'view': _viewOf(_current).toMap()};
+  }
+
+  Future<Map<String, Object?>> _handleSwitchSession(
+    Map<String, Object?> params,
+  ) async {
+    final id = params['sessionId'];
+    if (id is! String || id.isEmpty) {
+      throw _RuntimeRequestError('invalid', 'sessionId is required');
+    }
+    if (!_sessions.containsKey(id)) {
+      final loaded = await _tryLoadPersistedSession(id);
+      if (!loaded) {
+        throw _RuntimeRequestError('not_found', 'unknown session: $id');
+      }
+    }
+    _currentId = id;
+    _refreshSessions();
+    _coalescer.flush();
+    return {'sessionId': id, 'view': _viewOf(_current).toMap()};
+  }
+
+  Future<Map<String, Object?>> _handleListSessions(
+    Map<String, Object?> params,
+  ) async {
+    return await _listSessions();
+  }
+
+  Future<Map<String, Object?>> _handleDeleteSession(
+    Map<String, Object?> params,
+  ) async {
+    final id = params['sessionId'];
+    if (id is! String || id.isEmpty) {
+      throw _RuntimeRequestError('invalid', 'sessionId is required');
+    }
+    return await _deleteSession(id);
+  }
+
+  Future<Map<String, Object?>> _handleCompact(
+    Map<String, Object?> params,
+  ) async {
+    final session = _sessionFor(params);
+    return await _compactSession(
+      session,
+      customInstructions: params['customInstructions'] as String?,
+      keepRecentTokens: (params['keepRecentTokens'] as num?)?.toInt(),
+    );
+  }
+
+  Future<Map<String, Object?>> _handleApprove(
+    Map<String, Object?> params,
+  ) async {
+    final id = '${params['id'] ?? ''}';
+    final pending = _pending[id];
+    if (pending == null) {
+      throw _RuntimeRequestError('not_found', 'no pending approval: $id');
+    }
+    if (!pending.completer.isCompleted) {
+      pending.completer.complete({
+        'approved': params['approved'] == true,
+        if (params['decision'] != null) 'decision': params['decision'],
+      });
+    }
+    return {'resolved': true, 'id': id};
+  }
+
+  Future<Map<String, Object?>> _handleAskResponse(
+    Map<String, Object?> params,
+  ) async {
+    final id = '${params['id'] ?? ''}';
+    final pending = _pending[id];
+    if (pending == null) {
+      throw _RuntimeRequestError('not_found', 'no pending ask: $id');
+    }
+    if (!pending.completer.isCompleted) {
+      pending.completer.complete({
+        if (params.containsKey('answer')) 'answer': params['answer'],
+        if (params.containsKey('answers')) 'answers': params['answers'],
+        if (params['cancelled'] == true) 'cancelled': true,
+      });
+    }
+    return {'resolved': true, 'id': id};
+  }
+
+  Future<Map<String, Object?>> _handleSnapshot(
+    Map<String, Object?> params,
+  ) async {
+    return {'view': _viewOf(_current).toMap()};
+  }
+
+  Future<Map<String, Object?>> _handleConfigure(
+    Map<String, Object?> params,
+  ) async {
+    _configureProviderAndModel(params);
+    _configureApprovals(params);
+    _configureTools(params);
+    _configureHistory(params);
+    return {
+      'configured': true,
+      'model': _model.id,
+      'tools': registeredToolNames,
+    };
+  }
+
+  void _configureProviderAndModel(Map<String, Object?> params) {
+    final kind = params['providerKind'];
+    if (kind is String && kind.isNotEmpty) {
+      _streamFunction = runtimeStreamFunctionFor(params);
+      for (final session in _sessions.values) {
+        session.agent.streamFunction = _streamFunction;
+      }
+    }
+    final model = modelFromRuntimeConfig(params);
+    if (model != null) {
+      _model = model;
+      for (final session in _sessions.values) {
+        session.agent.state.model = model;
+      }
+    }
+    if (params['systemPrompt'] is String) {
+      final prompt = params['systemPrompt']! as String;
+      _config['systemPrompt'] = prompt;
+      for (final session in _sessions.values) {
+        session.agent.state.systemPrompt = prompt;
+      }
+    }
+  }
+
+  void _configureApprovals(Map<String, Object?> params) {
+    if (params['approvalMode'] is String) {
+      _approvalMode = _approvalModeFromName(params['approvalMode']);
+      for (final session in _sessions.values) {
+        session.approval.mode = _approvalMode;
+      }
+    }
+    if (params['alwaysAllowedTools'] is List) {
+      for (final raw in params['alwaysAllowedTools']! as List) {
+        final name = '$raw';
+        if (name.isEmpty) continue;
+        _alwaysAllowedTools.add(name);
+        for (final session in _sessions.values) {
+          session.approval.allowAlways(name);
+        }
+      }
+    }
+  }
+
+  void _configureTools(Map<String, Object?> params) {
+    var toolsChanged = false;
+    if (params.containsKey('pluginTools')) {
+      _config['pluginTools'] = params['pluginTools'];
+      toolsChanged = true;
+    }
+    if (params.containsKey('jsExtensionTools')) {
+      _config['jsExtensionTools'] = params['jsExtensionTools'];
+      toolsChanged = true;
+    }
+    if (params.containsKey('webSearch')) {
+      _config['webSearch'] = params['webSearch'];
+      toolsChanged = true;
+    }
+    if (toolsChanged) {
+      _rebuildToolRegistry();
+      final all = _allTools();
+      for (final session in _sessions.values) {
+        session.agent.state.tools = all;
+      }
+    }
+  }
+
+  void _configureHistory(Map<String, Object?> params) {
+    if (params['history'] is List) {
+      final target = _sessionFor(params);
+      if (!target.agent.state.isStreaming) {
+        final loaded = <Message>[];
+        for (final raw in params['history']! as List) {
+          if (raw is Map) {
+            try {
+              loaded.add(messageFromJson(raw.cast<String, dynamic>()));
+            } on FormatException {
+              // Ignore malformed entries.
+            }
+          }
+        }
+        target.agent.state.messages = loaded;
+        target.projector.loadMessages(loaded);
+        if (identical(target, _current)) {
+          _coalescer.schedule();
+        }
+      }
+    }
+  }
+
+  Future<Map<String, Object?>> _handleDriveStatus(
+    Map<String, Object?> params,
+  ) async {
+    _driveStatus = AgentDriveStatusView.fromMap(params);
+    _refreshSessions();
+    _coalescer.schedule();
+    return {'ok': true};
+  }
+
+  Future<Map<String, Object?>> _handleShell(Map<String, Object?> params) async {
+    final runner = shell ?? env;
+    if (runner == null) {
+      throw _RuntimeRequestError('unsupported', 'no shell in this runtime');
+    }
+    final result = await runner.exec('${params['command'] ?? ''}');
+    return switch (result) {
+      Ok(:final value) => {
+        'exitCode': value.exitCode,
+        'stdout': value.stdout,
+        'stderr': value.stderr,
+      },
+      Err(:final error) => {'exitCode': -1, 'stdout': '', 'stderr': '$error'},
+    };
+  }
+
+  Future<Map<String, Object?>> _handleFsRead(
+    Map<String, Object?> params,
+  ) async {
+    final sandbox = env;
+    if (sandbox == null) {
+      throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+    }
+    final path = '${params['path'] ?? ''}';
+    final result = await sandbox.readTextFile(path);
+    return switch (result) {
+      Ok(:final value) => {'path': path, 'content': value},
+      Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+    };
+  }
+
+  Future<Map<String, Object?>> _handleFsWrite(
+    Map<String, Object?> params,
+  ) async {
+    final sandbox = env;
+    if (sandbox == null) {
+      throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+    }
+    final path = '${params['path'] ?? ''}';
+    final content = '${params['content'] ?? ''}';
+    final result = await sandbox.writeFile(path, content);
+    return switch (result) {
+      Ok() => {'path': path, 'ok': true},
+      Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+    };
+  }
+
+  Future<Map<String, Object?>> _handleFsDelete(
+    Map<String, Object?> params,
+  ) async {
+    final sandbox = env;
+    if (sandbox == null) {
+      throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+    }
+    final path = '${params['path'] ?? ''}';
+    final result = await sandbox.remove(path);
+    return switch (result) {
+      Ok() => {'path': path, 'ok': true},
+      Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+    };
+  }
+
+  Future<Map<String, Object?>> _handleFsList(
+    Map<String, Object?> params,
+  ) async {
+    final sandbox = env;
+    if (sandbox == null) {
+      throw _RuntimeRequestError('unsupported', 'no sandbox in runtime');
+    }
+    final path = '${params['path'] ?? '.'}';
+    final result = await sandbox.listDir(path);
+    return switch (result) {
+      Ok(:final value) => {
+        'path': path,
+        'entries': [
+          for (final e in value)
+            {
+              'name': e.name,
+              'path': e.path,
+              'isDirectory': e.kind == FileKind.directory,
+              'isFile': e.kind == FileKind.file,
+            },
+        ],
+      },
+      Err(:final error) => throw _RuntimeRequestError('fs', '$error'),
+    };
   }
 
   Future<bool> _tryLoadPersistedSession(String id) async {
@@ -1190,10 +1301,7 @@ final class AgentWorkerRuntime {
         },
       );
     }
-    return {
-      'activeSessionId': _currentId,
-      'sessions': seen.values.toList(),
-    };
+    return {'activeSessionId': _currentId, 'sessions': seen.values.toList()};
   }
 
   Future<Map<String, Object?>> _deleteSession(String id) async {
