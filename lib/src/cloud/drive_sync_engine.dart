@@ -79,15 +79,12 @@ final class DriveSyncEngine implements DriveEngineApi {
   final DriveUtcNow now;
   final DriveOperationId operationId;
 
-  /// Short in-process mutex around snapshot load/merge/CAS-save only.
-  /// Network I/O never runs while this mutex is held, so a sandbox write
-  /// that records its upload waits at most for another short store access,
-  /// never for a long flush/pull/hydrate download.
+  /// Store mutex: snapshot load/merge/CAS-save only, never held across
+  /// network I/O, so a sandbox write waits at most for another store access.
   Future<void> _storeTail = Future<void>.value();
 
-  /// Flush/pull lane: keeps flush and pull (and explicit conflict
-  /// resolution) ordered relative to each other exactly as the old single
-  /// queue did, WITHOUT holding the store mutex across their network calls.
+  /// Flush/pull lane: orders flush, pull and conflict resolution as the old
+  /// single queue did, without holding the store mutex across network calls.
   /// Hydration and outbox capture never enter this lane.
   Future<void> _syncLaneTail = Future<void>.value();
 
@@ -122,10 +119,8 @@ final class DriveSyncEngine implements DriveEngineApi {
     }
   }
 
-  /// Per-path count of local sandbox mutations observed since engine start
-  /// (user writes/deletes/renames noted by [HydratingEnv], plus outbox
-  /// captures). A pull records the generation before its network phase and
-  /// skips a sandbox byte write when the generation moved meanwhile.
+  /// Per-path local sandbox mutation count since engine start. A pull skips
+  /// its sandbox byte write when the generation moved during its network phase.
   final _localMutationGeneration = <String, int>{};
 
   /// Records that the local sandbox bytes of [path] (drive namespace) just
@@ -174,12 +169,9 @@ final class DriveSyncEngine implements DriveEngineApi {
   Future<DriveWorkspaceSnapshot> _loadLocked(String scopeKey) =>
       _withStoreLock(() => store.load(scopeKey));
 
-  /// Saves [desired], which was derived from [base], under the store mutex.
-  ///
-  /// When another writer (a concurrent enqueue, hydration, or another tab)
-  /// saved since [base] was loaded, the change from [base] to [desired] is
-  /// rebased onto the latest snapshot instead of failing with
-  /// [DriveStoreConcurrencyException] or overwriting the concurrent change.
+  /// Saves [desired] (derived from [base]) under the store mutex. If another
+  /// writer saved since [base] was loaded, the change is rebased onto the
+  /// latest snapshot instead of failing or overwriting that writer.
   Future<DriveWorkspaceSnapshot> _commitDerived(
     DriveWorkspaceSnapshot base,
     DriveWorkspaceSnapshot desired,
@@ -222,10 +214,9 @@ final class DriveSyncEngine implements DriveEngineApi {
       a.bytes.length == b.bytes.length;
 
   /// Three-way merge of a snapshot change. Rows/operations the operation did
-  /// not change keep the latest value. When both sides changed the same
-  /// path, a newer local edit in [latest] wins for local fields and the
-  /// operation's remote metadata is carried over; a hydration that landed in
-  /// [latest] is never reverted to a placeholder of the same revision.
+  /// not change keep the latest value. When both sides changed the same path,
+  /// a newer local edit in [latest] wins for local fields, the operation's
+  /// remote metadata is carried over, and a landed hydration is never reverted.
   static DriveWorkspaceSnapshot _rebaseSnapshot(
     DriveWorkspaceSnapshot base,
     DriveWorkspaceSnapshot desired,
@@ -347,18 +338,12 @@ final class DriveSyncEngine implements DriveEngineApi {
     final revision = snapshot.nextLocalRevision;
     final previous = snapshot.files[path.absolute];
     // gh-2631 R5.2: an append storm must not enqueue N full-content
-    // operations. A second pending UPLOAD for the same path replaces the
-    // last one — same idempotency key (never sent remote, so reuse is
-    // safe), latest bytes/sha/fingerprint, latest local revision. Older
-    // same-path uploads deeper in the queue and pending deletes are
-    // untouched (a delete must replay before the re-created upload).
+    // operations. A second pending UPLOAD for the same path replaces the last
+    // one (same never-sent idempotency key, latest bytes/sha/revision).
     final pending = [...snapshot.pending];
     // gh-2631 review (PRRT_…DtS2): coalescing must never cross a pending
-    // delete — replacing an upload that sits BEFORE a same-path delete
-    // would move the new upload ahead of it and the replay would
-    // tombstone the re-created file. Search only the segment after the
-    // last same-path pending delete; an upload before that delete stays
-    // untouched and the new upload is appended (replay order intact).
+    // delete (replay would tombstone the re-created file), so search only
+    // the segment after the last same-path pending delete.
     final lastDelete = pending.lastIndexWhere(
       (candidate) =>
           candidate.delete && candidate.path.absolute == path.absolute,
@@ -526,10 +511,8 @@ final class DriveSyncEngine implements DriveEngineApi {
   }
 
   /// gh-2618 AC8/E5: re-fences queued operations after a same-account
-  /// re-authentication (sign-out → sign-in advances the auth fence). Only
-  /// reachable for the same tenant+subject namespace (the store is
-  /// namespaced by them), so a different account never sees another
-  /// account's queue.
+  /// re-authentication (sign-out → sign-in advances the auth fence). The
+  /// store is namespaced by tenant+subject, so another account never sees it.
   @override
   Future<DriveWorkspaceSnapshot> refencePending(
     DriveMountScope scope,
@@ -704,9 +687,8 @@ final class DriveSyncEngine implements DriveEngineApi {
         file: file,
         baseRevision: baseRevision,
       );
-      // Deleting an already-absent remote item is the desired end state,
-      // not a retryable failure. Parking this op blocks every later upload
-      // in the FIFO outbox forever (observed on the owner's second device).
+      // Deleting an already-absent remote item is the desired end state; a
+      // parked op would block every later upload in the FIFO outbox forever.
       result = _normalizeAbsentDeleteResult(result, operation, baseRevision);
       if (!result.isOk) {
         if (opIndex == 0) {
@@ -800,9 +782,8 @@ final class DriveSyncEngine implements DriveEngineApi {
     DriveOperationRecord operation,
     String? baseRevision,
   ) {
-    // Deleting an already-absent remote item is the desired end state,
-    // not a retryable failure. Parking this op blocks every later upload
-    // in the FIFO outbox forever (observed on the owner's second device).
+    // Deleting an already-absent remote item is the desired end state; a
+    // parked op would block every later upload in the FIFO outbox forever.
     if (result.isOk ||
         !operation.delete ||
         result.error!.kind != DriveErrorKind.notFound) {
@@ -947,8 +928,7 @@ final class DriveSyncEngine implements DriveEngineApi {
       );
       // A provider that ignores operation_id (older platform) can COMMIT
       // the suffix and lose the response — the retry then meets a stale
-      // base_revision 409. The committed revision is observed by size:
-      // the remote now holds the full local content.
+      // base_revision 409. Reconciled by size, then by content hash.
       if (appended.isOk) return appended;
       if (appended.error?.kind == DriveErrorKind.preconditionFailed &&
           await _appendAlreadyCommitted(scope, operation)) {
@@ -1086,6 +1066,9 @@ final class DriveSyncEngine implements DriveEngineApi {
 
   /// True when the remote file already holds the operation's whole local
   /// content — a suffix append that committed but whose response was lost.
+  /// Size equality is only a cheap pre-filter: another client may have
+  /// appended a DIFFERENT suffix of equal length, so the remote bytes are
+  /// downloaded and hashed against the full local content hash.
   Future<bool> _appendAlreadyCommitted(
     DriveMountScope scope,
     DriveOperationRecord operation,
@@ -1093,7 +1076,27 @@ final class DriveSyncEngine implements DriveEngineApi {
     final remote = await provider.get(scope, operation.path);
     final item = remote.valueOrNull;
     if (!remote.isOk || item == null) return false;
-    return item.size == (operation.appendOffset ?? 0) + operation.bytes.length;
+    final expected = (operation.appendOffset ?? 0) + operation.bytes.length;
+    if (item.size != expected) return false;
+    final match = await _remoteHoldsFullContent(scope, operation);
+    print(
+      '[fah][drive] append 409 reconcile ${operation.path.absolute}: '
+      'remoteSize=${item.size} expectedSize=$expected '
+      'contentMatch=${match ?? 'unknown'}',
+    );
+    return match ?? false;
+  }
+
+  /// Whether the remote bytes hash to [DriveOperationRecord.sha256] (the
+  /// full post-append local content). Null when the download failed.
+  Future<bool?> _remoteHoldsFullContent(
+    DriveMountScope scope,
+    DriveOperationRecord operation,
+  ) async {
+    final downloaded = await provider.download(scope, operation.path);
+    final download = downloaded.valueOrNull;
+    if (!downloaded.isOk || download == null) return null;
+    return await cryptoSha256Async(download.bytes) == operation.sha256;
   }
 
   Future<DriveWorkspaceSnapshot> _applyFlushSuccess({
@@ -1134,13 +1137,10 @@ final class DriveSyncEngine implements DriveEngineApi {
     );
   }
 
-  /// Records a failed flush operation on its entry and persists the
-  /// snapshot. Typed arms: a conditional-write mismatch becomes an
-  /// explicit conflict (kept queued, resolved by the user); an over-cap
-  /// upload rejection fences the entry `tooLargeForDrive` and DROPS the
-  /// pending operation — never retried, local bytes kept (AC6 / owner
-  /// major 4b); everything else records the retry state (the next flush
-  /// retries it).
+  /// Records a failed flush operation on its entry and persists the snapshot.
+  /// A conditional-write mismatch becomes an explicit conflict (kept queued);
+  /// an over-cap rejection fences `tooLargeForDrive` and DROPS the pending
+  /// operation, local bytes kept (AC6); everything else records retry state.
   Future<DriveWorkspaceSnapshot> _recordFlushFailure(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,
@@ -1180,8 +1180,8 @@ final class DriveSyncEngine implements DriveEngineApi {
           else
             op,
       ];
-      files[operation.path.absolute] =
-          (current ?? _emptyFile(operation.path)).copyWith(
+      files[operation.path.absolute] = (current ?? _emptyFile(operation.path))
+          .copyWith(
             status: DriveSyncStatus.syncing,
             dirty: true,
             providerDetails: null,
@@ -1468,15 +1468,11 @@ final class DriveSyncEngine implements DriveEngineApi {
     }
   }
 
-  /// Thread PRRT_…6NPw: the no-`changes` fallback (a full listing) carries
-  /// no tombstones, so a synced row ([DriveFileState.remoteRevision] set)
-  /// missing from the listing is remotely deleted. Each such row runs
-  /// through the same deleted fence the `changes` path uses — clean
-  /// placeholder → drop, dirty → conflict, hydrated → deferred remove —
-  /// keeping lazy pull aligned with the drive namespace until ain #217
-  /// ships `changes`. Local-only rows (never synced) are skipped: absence
-  /// from a listing says nothing about a file the drive has never seen.
-  /// Metadata-only — the sweep never downloads.
+  /// Thread PRRT_…6NPw: the no-`changes` fallback (a full listing) carries no
+  /// tombstones, so a synced row missing from it is remotely deleted and runs
+  /// through the same deleted fence as the `changes` path (clean placeholder
+  /// → drop, dirty → conflict, hydrated → deferred remove). Local-only rows
+  /// are skipped. Metadata-only — the sweep never downloads.
   Future<List<DrivePullUpdate>> _sweepFullListing(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,

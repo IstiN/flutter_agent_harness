@@ -67,31 +67,35 @@ extension on DriveSyncEngine {
         resolved: true,
       );
     }
-    // An append-derived head is materialized from the local sandbox file,
-    // whose hash cannot equal the full remote content hash; only a
-    // provider whose get() echoes the posted sha passes the check above.
-    // Size identity is the only remaining proof that the remote revision
-    // already holds exactly this local content (a lost append response).
+    // An append-derived head is materialized from the local sandbox file.
+    // Size equality alone is NOT proof that the remote holds this content:
+    // another client may have appended a different suffix of equal length.
+    // Download and hash the remote bytes against the full local hash.
     final suffix = snapshot.pending.first.appendOffset != null;
-    if (!operation.delete &&
-        suffix &&
-        item.size == (operation.appendOffset ?? 0) + operation.bytes.length) {
-      final localSha = cryptoSha256(operation.bytes);
-      return (
-        snapshot: await _autoCompleteWithoutRevision(
-          snapshot,
-          operation,
-          RemoteDriveItem(
-            path: item.path,
-            revision: item.revision,
-            sha256: localSha,
-            size: item.size,
-            modifiedAt: item.modifiedAt,
-          ),
-          resolution: 'identical content already on Drive',
-        ),
-        resolved: true,
+    if (!operation.delete && suffix && item.size == operation.bytes.length) {
+      final match = await _remoteHoldsFullContent(scope, operation);
+      print(
+        '[fah][drive] append conflict reconcile ${path.absolute}: '
+        'remoteSize=${item.size} localSize=${operation.bytes.length} '
+        'contentMatch=${match ?? 'unknown'}',
       );
+      if (match ?? false) {
+        return (
+          snapshot: await _autoCompleteWithoutRevision(
+            snapshot,
+            operation,
+            RemoteDriveItem(
+              path: item.path,
+              revision: item.revision,
+              sha256: operation.sha256,
+              size: item.size,
+              modifiedAt: item.modifiedAt,
+            ),
+            resolution: 'identical content already on Drive',
+          ),
+          resolved: true,
+        );
+      }
     }
     if (item.revision == operation.baseRevision) {
       return _retryUnchangedRemoteBase(snapshot, operation, current);

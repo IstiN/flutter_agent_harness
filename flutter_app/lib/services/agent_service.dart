@@ -40,6 +40,7 @@ import 'agent_service_background.dart';
 import 'agent_service_config.dart';
 import 'agent_service_deltas.dart';
 import 'agent_service_background_runtime.dart';
+import 'agent_service_transcript.dart';
 import 'agent_service_prompt.dart';
 import 'agent_service_runs.dart';
 import 'agent_service_subagents.dart';

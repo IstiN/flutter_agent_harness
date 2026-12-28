@@ -1181,6 +1181,77 @@ void main() {
     expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
   });
 
+  test(
+    'equal-length different suffixes from two clients are never dropped',
+    () async {
+      for (final auto in [false, true]) {
+        final session = DrivePath.parse('/drive/sessions/race-$auto.jsonl');
+        final remote = FakeRemoteDriveProvider();
+        DriveSyncEngine mk(String prefix) {
+          var ids = 0;
+          return DriveSyncEngine(
+            provider: remote,
+            store: MemoryDriveSyncStore(),
+            env: MemoryExecutionEnv(),
+            autoResolve: auto,
+            operationId: () => 'op-race-$prefix-$auto-${++ids}',
+          );
+        }
+
+        // B wrote and flushed the base, so B captures its next edit as a
+        // suffix operation. A pulled the base and uploads its edit whole.
+        final b = mk('b');
+        final a = mk('a');
+        final base = _session('race', [
+          (id: 'root', parent: null, text: 'base'),
+        ]);
+        await b.enqueueUpload(scope, identity, session, base);
+        await b.flush(scope, identity);
+        await a.pull(scope, identity);
+        final fromA = _session('race', [
+          (id: 'root', parent: null, text: 'base'),
+          (id: 'a', parent: 'root', text: 'from-a'),
+        ]);
+        await a.enqueueUpload(scope, identity, session, fromA);
+        await a.flush(scope, identity);
+        final fromB = _session('race', [
+          (id: 'root', parent: null, text: 'base'),
+          (id: 'b', parent: 'root', text: 'from-b'),
+        ]);
+        expect(fromA.length, fromB.length);
+        final queued = await b.enqueueUpload(scope, identity, session, fromB);
+        expect(queued.pending.single.appendOffset, base.length);
+
+        final after = await b.flush(scope, identity);
+        final remoteText = remote.textAt(scope, session);
+        final localB = utf8.decode(
+          (await b.env.readBinaryFile(session.absolute)).getOrThrow(),
+        );
+        if (auto) {
+          // Session merge keeps both clients' records on Drive.
+          expect(remoteText, contains('from-a'), reason: 'auto=$auto');
+          expect(remoteText, contains('from-b'), reason: 'auto=$auto');
+          expect(after.pending, isEmpty);
+        } else {
+          // Without auto-resolution the conflict stays parked with B's
+          // suffix still queued — nothing is completed as "identical".
+          expect(remoteText, contains('from-a'));
+          expect(remoteText, isNot(contains('from-b')));
+          expect(
+            after.pending,
+            isNotEmpty,
+            reason: 'B suffix must stay queued',
+          );
+          expect(
+            after.files[session.absolute]!.status,
+            DriveSyncStatus.conflict,
+          );
+          expect(localB, contains('from-b'));
+        }
+      }
+    },
+  );
+
   test('failed append falls back to full upload instead of looping', () async {
     final remote = FakeRemoteDriveProvider();
     var ids = 0;
@@ -1210,10 +1281,15 @@ void main() {
     expect(snapshot.files[session.absolute]!.status, DriveSyncStatus.synced);
   });
 
-  test('cryptoSha256Async matches cryptoSha256 across multiple chunks', () async {
-    final big = Uint8List.fromList(List<int>.generate(600 * 1024, (i) => i & 0xff));
-    expect(await cryptoSha256Async(big), cryptoSha256(big));
-  });
+  test(
+    'cryptoSha256Async matches cryptoSha256 across multiple chunks',
+    () async {
+      final big = Uint8List.fromList(
+        List<int>.generate(600 * 1024, (i) => i & 0xff),
+      );
+      expect(await cryptoSha256Async(big), cryptoSha256(big));
+    },
+  );
 
   test(
     'quotaExceeded and 409 upload_in_progress back off without whole-file fallback or starving other files',
@@ -1304,7 +1380,10 @@ void main() {
       final afterConflict = await engine.flush(scope, identity);
       expect(afterConflict.pending, hasLength(1));
       expect(afterConflict.pending.single.operationId, isNot(originalId));
-      expect(afterConflict.files[file.absolute]!.status, DriveSyncStatus.syncing);
+      expect(
+        afterConflict.files[file.absolute]!.status,
+        DriveSyncStatus.syncing,
+      );
       expect(afterConflict.files[file.absolute]!.retryAt, isNull);
 
       remote.forcedError = null;
@@ -1502,6 +1581,7 @@ final class FakeRemoteDriveProvider
   DriveProviderException? forcedError;
   bool failConflictBackups = false;
   DriveProviderException? appendError;
+
   /// Commits the suffix but drops the response: the retry meets the stale
   /// base_revision (preconditionFailed) after the content is already there.
   bool loseNextAppendResponse = false;
