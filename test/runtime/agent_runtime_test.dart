@@ -459,4 +459,65 @@ void main() {
     expect(approvalPrompts, 1);
     runtime.close();
   });
+
+  test('prompt returns newMessages and configure(history) seeds prior session messages', () async {
+    final runtime = AgentWorkerRuntime(
+      emit: (_) {},
+      config: const {
+        'persistSessions': false,
+        'turns': [
+          {'text': 'second reply'},
+        ],
+      },
+    );
+
+    final priorUser = UserMessage.text('earlier question');
+    final priorAssistant = AssistantMessage(
+      content: const [TextContent(text: 'earlier answer')],
+      api: 'openai-completions',
+      provider: 'test',
+      model: 'test-model',
+      usage: Usage.zero,
+      stopReason: StopReason.stop,
+      timestamp: DateTime.utc(2026, 12, 28, 9, 0),
+    );
+    final cfgRes = await runtime.handle(
+      RuntimeRequest(
+        id: 1,
+        method: agentConfigureMethod,
+        params: {
+          'history': [priorUser.toJson(), priorAssistant.toJson()],
+        },
+      ),
+    );
+    expect(cfgRes.isOk, isTrue);
+
+    final promptRes = await runtime.handle(
+      const RuntimeRequest(
+        id: 2,
+        method: agentPromptMethod,
+        params: {'text': 'follow up'},
+      ),
+    );
+    expect(promptRes.isOk, isTrue);
+    final rawNew = promptRes.result['newMessages'] as List<Object?>;
+    final decoded = [
+      for (final m in rawNew)
+        messageFromJson((m! as Map).cast<String, dynamic>()),
+    ];
+    expect(decoded, hasLength(2));
+    expect(decoded.first, isA<UserMessage>());
+    expect(decoded.last, isA<AssistantMessage>());
+
+    final view = AgentViewModel.fromMap(
+      (promptRes.result['view']! as Map).cast<String, Object?>(),
+    );
+    expect(view.items.map((i) => i.text).toList(), [
+      'earlier question',
+      'earlier answer',
+      'follow up',
+      'second reply',
+    ]);
+    runtime.close();
+  });
 }

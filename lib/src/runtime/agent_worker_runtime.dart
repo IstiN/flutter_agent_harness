@@ -848,6 +848,7 @@ final class AgentWorkerRuntime {
           return {'accepted': 'steer', 'sessionId': session.id};
         }
         await _ensurePersistedStore(session);
+        final beforeCount = session.agent.state.messages.length;
         await session.agent.prompt(text);
         await session.agent.waitForIdle();
         await session._persistTail;
@@ -855,10 +856,17 @@ final class AgentWorkerRuntime {
           await _maybeAutoCompact(session);
         }
         if (identical(session, _current)) _coalescer.flush();
+        final produced = session.agent.state.messages.length > beforeCount
+            ? [
+                for (final msg in session.agent.state.messages.skip(beforeCount))
+                  msg.toJson(),
+              ]
+            : const <Map<String, Object?>>[];
         return {
           'accepted': 'prompt',
           'sessionId': session.id,
           'view': _viewOf(session).toMap(),
+          'newMessages': produced,
         };
       case agentSteerMethod:
         final session = _sessionFor(params);
@@ -1001,6 +1009,26 @@ final class AgentWorkerRuntime {
           final all = _allTools();
           for (final session in _sessions.values) {
             session.agent.state.tools = all;
+          }
+        }
+        if (params['history'] is List) {
+          final target = _sessionFor(params);
+          if (!target.agent.state.isStreaming) {
+            final loaded = <Message>[];
+            for (final raw in params['history']! as List) {
+              if (raw is Map) {
+                try {
+                  loaded.add(messageFromJson(raw.cast<String, dynamic>()));
+                } on FormatException {
+                  // Ignore malformed entries.
+                }
+              }
+            }
+            target.agent.state.messages = loaded;
+            target.projector.loadMessages(loaded);
+            if (identical(target, _current)) {
+              _coalescer.schedule();
+            }
           }
         }
         return {

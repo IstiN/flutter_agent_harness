@@ -112,13 +112,25 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// Session files under the app's sessions root (see `sessions_root.dart`
   /// + `JsonlSessionRepo`: `/sessions/<encoded-cwd>/<ts>_<id>.jsonl`).
   /// Keep in sync with that layout.
-  static final _sessionPathPattern = RegExp(r'^/sessions/.+\.jsonl$');
+  static final _sessionPathPattern = RegExp(r'^(/drive)?/sessions/.+\.jsonl$');
 
   static bool _isSessionPath(String path) => _sessionPathPattern.hasMatch(path);
 
   static bool _isDiagnosticLogPath(String path) {
     final normalized = path.replaceAll('\\', '/');
     return normalized.endsWith('/logs/app.log') || normalized == 'logs/app.log';
+  }
+
+  /// Ephemeral liveness markers written periodically by the messaging fabric
+  /// (every few seconds during live voice/inbox loops). Persisting them into
+  /// the monolithic non-session envelope forced a full-tree base64 + JSON
+  /// rewrite of the entire sandbox on every heartbeat tick.
+  static bool _isEphemeralPresencePath(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    return normalized.endsWith('/.heartbeat') ||
+        normalized.endsWith('/.presence') ||
+        normalized == '.heartbeat' ||
+        normalized == '.presence';
   }
 
   /// True when a mutation at [path] touches session data: the session
@@ -129,7 +141,8 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       _isSessionPath(path) ||
       path == '/' ||
       path.isEmpty ||
-      path == '/sessions';
+      path == '/sessions' ||
+      path == '/drive/sessions';
 
   /// Maps a store key back to its session path, or null when the key is
   /// not a session record (validated against the session path shape so a
@@ -468,7 +481,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       } else {
         _contentRevision.remove(path);
       }
-      if (!_isSessionPath(path)) envelopeParts.add('f:$path:$sha');
+      if (!_isSessionPath(path) && !_isEphemeralPresencePath(path)) {
+        envelopeParts.add('f:$path:$sha');
+      }
     }
     envelopeParts.sort();
     final envelopeFingerprint = envelopeParts.join('\n');
@@ -487,8 +502,9 @@ base class PersistentWebExecutionEnv extends ForwardingFs
           _isSessionPath(path) &&
           _contentSha[path] == shas[i] &&
           _knownSessionKeys.contains(sessionKey);
+      final ephemeralPresence = _isEphemeralPresencePath(path);
       final unchangedEnvelopeFile = !_isSessionPath(path) && envelopeUnchanged;
-      if (unchangedSession || unchangedEnvelopeFile) {
+      if (unchangedSession || unchangedEnvelopeFile || ephemeralPresence) {
         debugReusedEncodings++;
         continue;
       }
@@ -509,6 +525,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
       print(
         '[perf] sandbox persist full count=$_fullPersists '
         'files=${treeFiles.length} bytes=$snapshotBytes '
+        'encoded=${pendingBytes.length} skippedEnv=$envelopeUnchanged '
         'encodeMs=${encodeWatch.elapsedMilliseconds}',
       );
     }
@@ -616,7 +633,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
     // STT sends, drive traces). A full-tree snapshot + IndexedDB rewrite
     // for each burst hitched scrolling. The in-memory ring buffer is the
     // copy the settings screen exports.
-    if (_isDiagnosticLogPath(path)) return;
+    if (_isDiagnosticLogPath(path) || _isEphemeralPresencePath(path)) return;
     if (_isSessionPath(path) && !_envelopeIsV1) {
       _dirtySessionPaths.add(path);
       _schedulePersist(session: true, fullSnapshot: false);

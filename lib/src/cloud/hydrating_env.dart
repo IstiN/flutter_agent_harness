@@ -499,7 +499,15 @@ final class HydratingEnv extends ForwardingFs
           error.kind.name == 'notFound' &&
           sandboxPath.contains('/messages/') &&
           sandboxPath.contains('/inbox/');
-      if (!isEphemeralInboxNotFound) {
+      if (isEphemeralInboxNotFound) {
+        // Remove the stale 0-byte local placeholder so future peek()/drain()
+        // calls do not repeatedly stall waiting on dead Drive 404s.
+        try {
+          await delegate.remove(sandboxPath, force: true);
+        } on Object {
+          // Best-effort cleanup.
+        }
+      } else {
         // The exact reason a session cannot be read — without this a chat
         // silently drops out of the list («session_list_skip») and the other
         // device shows one chat fewer.

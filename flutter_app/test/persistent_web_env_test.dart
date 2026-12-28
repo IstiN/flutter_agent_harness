@@ -1007,6 +1007,72 @@ void main() {
         restored.dispose();
       },
     );
+
+    test(
+      'ephemeral .heartbeat/.presence writes do not trigger persist or dirty envelope',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile('/drive/media.txt', 'hello')).getOrThrow();
+        (await env.writeFile('/drive/sessions/----/messages/s1_voice/manifest.json', '{}')).getOrThrow();
+        await env.flush();
+        final savesAfterInit = store.saveCount;
+        final encodedAfterInit = env.debugEncodedFiles;
+
+        (await env.writeFile(
+          '/drive/sessions/----/messages/s1_voice/.heartbeat',
+          '2026-12-28T09:18:00Z',
+        )).getOrThrow();
+        (await env.writeFile(
+          '/drive/sessions/----/messages/s1_voice/.presence',
+          'online',
+        )).getOrThrow();
+        expect(env.hasPendingChanges, isFalse);
+
+        await env.exec('true');
+        await env.flush();
+        expect(store.saveCount, savesAfterInit);
+        expect(env.debugEncodedFiles, encodedAfterInit);
+        env.dispose();
+      },
+    );
+
+    test(
+      'Drive-mounted /drive/sessions/*.jsonl writes use per-session record without rewriting envelope',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile('/drive/media.txt', 'big-static-payload')).getOrThrow();
+        await env.flush();
+        final encodedAfterInit = env.debugEncodedFiles;
+        final skippedBefore = env.debugSkippedEnvelopeWrites;
+
+        (await env.appendFile(
+          '/drive/sessions/----/s1.jsonl',
+          '{"turn":1}\n',
+        )).getOrThrow();
+        await env.flush();
+
+        expect(
+          store.records.containsKey(sessionKeyOf('/drive/sessions/----/s1.jsonl')),
+          isTrue,
+        );
+        expect(
+          env.debugEncodedFiles,
+          encodedAfterInit,
+          reason: 'Drive session append must not re-encode the non-session envelope',
+        );
+        expect(env.debugSkippedEnvelopeWrites, greaterThanOrEqualTo(skippedBefore));
+
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile('/drive/sessions/----/s1.jsonl')).getOrThrow(),
+          '{"turn":1}\n',
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
   });
 }
 

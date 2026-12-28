@@ -265,6 +265,12 @@ class VoiceChatSubagent {
   static const String subagentId = 'voice';
 
   Timer? _inboxTimer;
+  StreamSubscription<SubagentEvent>? _managerEventsSub;
+  var _pumpingInbox = false;
+  DateTime? _lastHeartbeatTouchAt;
+  static const Duration _heartbeatTouchInterval = Duration(seconds: 15);
+  final List<UserMessage> _steeredAgentMail = <UserMessage>[];
+  final List<UserMessage> _deferredAgentMail = <UserMessage>[];
   var _started = false;
   Future<bool> Function(ShellJobEntry job)? _installedSettleHandler;
   Session? _voiceSession;
@@ -393,6 +399,18 @@ class VoiceChatSubagent {
         debugPrint('voice mailbox registration failed: $error');
       }
       debugPrint('subagent $subagentId registered in session');
+      // Instant wake on local main->voice mail (0 ms instead of waiting for
+      // the 1 s poll timer).
+      _managerEventsSub?.cancel();
+      _managerEventsSub = manager.events.listen((event) {
+        if (event.handle.id == subagentId && event.message != null) {
+          debugPrint(
+            '[voice] inbox wake event from=${event.message!.fromId} '
+            'chars=${event.message!.text.length}',
+          );
+          unawaited(_pumpInbox());
+        }
+      });
       _inboxTimer = Timer.periodic(
         const Duration(seconds: 1),
         (_) => unawaited(_pumpInbox()),
@@ -403,23 +421,39 @@ class VoiceChatSubagent {
   }
 
   Future<void> _pumpInbox() async {
-    final manager = service.subagentManager;
-    if (manager == null || agent.state.isStreaming) return;
+    if (_pumpingInbox) return;
+    final manager = service.subagentManager as SubagentManager?;
+    if (manager == null) return;
+    if (agent.state.isStreaming) {
+      return;
+    }
+    _pumpingInbox = true;
     try {
       final mailbox = manager.mailboxOf(subagentId);
-      // Keep this voice agent's liveness fresh in agent_directory so peers
-      // (the main agent or another session's voice agent) see it as live.
-      unawaited(
-        manager.messaging
-                ?.touch(mailbox, busy: agent.state.isStreaming)
-                .catchError((Object _) {}) ??
-            Future<void>.value(),
-      );
+      // Throttle liveness heartbeats (every 15 s, well inside the 60 s busy
+      // window) instead of writing .heartbeat on every 1 s poll tick.
+      final now = DateTime.now();
+      if (_lastHeartbeatTouchAt == null ||
+          now.difference(_lastHeartbeatTouchAt!) >= _heartbeatTouchInterval) {
+        _lastHeartbeatTouchAt = now;
+        unawaited(
+          manager.messaging
+                  ?.touch(mailbox, busy: agent.state.isStreaming)
+                  .catchError((Object _) {}) ??
+              Future<void>.value(),
+        );
+      }
+      final sw = Stopwatch()..start();
       final mail = await manager.drainMessages(subagentId);
       if (mail.isEmpty) return;
+      final senders = mail.map((m) => m.fromId).join(',');
+      debugPrint(
+        '[voice] inbox drained count=${mail.length} from=$senders '
+        'ms=${sw.elapsedMilliseconds} streaming=${agent.state.isStreaming}',
+      );
       final text = mail
-          .map((m) => 'from ${m.fromId}: ${m.text.trim()}')
-          .where((line) => line.isNotEmpty)
+          .map((SubagentMessage m) => 'from ${m.fromId}: ${m.text.trim()}')
+          .where((String line) => line.isNotEmpty)
           .join('\n');
       if (text.isEmpty) return;
       _submit(
@@ -433,6 +467,8 @@ class VoiceChatSubagent {
       );
     } on Object catch (error) {
       debugPrint('voice inbox pump failed: $error');
+    } finally {
+      _pumpingInbox = false;
     }
   }
 
@@ -675,13 +711,23 @@ class VoiceChatSubagent {
     agent.state.systemPrompt = _systemPrompt();
     if (agent.state.isStreaming) {
       if (!interrupt) {
+        // Track steered agent/system mail so a user barge-in aborting the
+        // current speech rescues it instead of silently dropping main's reply.
+        _steeredAgentMail.add(message);
+        debugPrint(
+          '[voice] inbox steered while streaming pending=${_steeredAgentMail.length}',
+        );
         agent.steer(message);
         return;
       }
       // A user utterance cuts the in-flight request immediately: cancel
-      // the LLM/tool run, drop stale queued turns, then start the user turn
-      // as soon as the aborted run settles (so it never speaks the old
-      // answer first).
+      // the LLM/tool run, drop stale queued turns (rescuing any steered
+      // agent mail), then start the user turn as soon as the aborted run
+      // settles (so it never speaks the old answer first).
+      if (_steeredAgentMail.isNotEmpty) {
+        _deferredAgentMail.addAll(_steeredAgentMail);
+        _steeredAgentMail.clear();
+      }
       final seq = ++_userInterruptSeq;
       agent.abort();
       agent.clearSteeringQueue();
@@ -716,8 +762,22 @@ class VoiceChatSubagent {
     } on Object catch (error) {
       debugPrint('voice subagent run failed: $error');
     } finally {
+      _steeredAgentMail.clear();
       await flushSession();
       _cachedMainContext = null;
+      // If an [agent message] arrived while streaming and was cleared by a
+      // user barge-in, re-deliver it now that the voice agent is idle.
+      if (_deferredAgentMail.isNotEmpty && !agent.state.isStreaming) {
+        final next = _deferredAgentMail.removeAt(0);
+        debugPrint(
+          '[voice] delivering deferred agent mail remaining=${_deferredAgentMail.length}',
+        );
+        unawaited(_run(next));
+      } else if (!agent.state.isStreaming) {
+        // Check inbox right after a turn settles so mail that arrived during
+        // speech does not wait for the next 1 s tick.
+        unawaited(_pumpInbox());
+      }
     }
   }
 
@@ -894,6 +954,10 @@ class VoiceChatSubagent {
   void dispose() {
     _inboxTimer?.cancel();
     _inboxTimer = null;
+    _managerEventsSub?.cancel();
+    _managerEventsSub = null;
+    _steeredAgentMail.clear();
+    _deferredAgentMail.clear();
     if (identical(
       service.shellJobOwnerSettleHandler,
       _installedSettleHandler,

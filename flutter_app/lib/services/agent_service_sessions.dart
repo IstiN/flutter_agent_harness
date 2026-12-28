@@ -20,6 +20,7 @@ import 'cli_session_presence.dart';
 import 'package:fa/services/project_mount_env.dart';
 
 import 'agent_service.dart';
+import 'agent_service_background_runtime.dart';
 import 'agent_service_transcript.dart';
 
 typedef SessionStopwatchPair = (Session, Stopwatch);
@@ -592,6 +593,9 @@ extension AgentServiceSessions on AgentService {
       ..clear()
       ..addAll(rebuilt);
     notify();
+    if (backgroundAgentRuntime != null) {
+      unawaited(syncBackgroundRuntimeConfig(syncHistory: true));
+    }
     return true;
   }
 

@@ -830,6 +830,12 @@ void main() {
           ? listed.valueOrNull!.map((e) => e.name).toList()
           : <String>[];
       expect(names, isNot(contains('ghost.json')));
+      // Dead local placeholder was unlinked from inner delegate too.
+      expect(
+        (await inner.exists('/sessions/messages/voice/inbox/ghost.json'))
+            .valueOrNull,
+        isFalse,
+      );
     },
   );
 }

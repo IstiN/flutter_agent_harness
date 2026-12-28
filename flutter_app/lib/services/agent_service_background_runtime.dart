@@ -55,7 +55,9 @@ extension AgentServiceBackgroundRuntime on AgentService {
       return false;
     }
     backgroundAgentRuntime = client;
-    await syncBackgroundRuntimeConfig();
+    await syncBackgroundRuntimeConfig(
+      syncHistory: agent.state.messages.isNotEmpty,
+    );
     AppLog.i(
       'perf',
       'bg-runtime started ms=${startSw.elapsedMilliseconds} '
@@ -82,7 +84,7 @@ extension AgentServiceBackgroundRuntime on AgentService {
 
   /// Propagates provider/model/key/systemPrompt/approvalMode changes to the
   /// running background runtime (called on boot and on [reconfigure]).
-  Future<void> syncBackgroundRuntimeConfig() async {
+  Future<void> syncBackgroundRuntimeConfig({bool syncHistory = false}) async {
     final client = backgroundAgentRuntime;
     if (client == null) return;
     final kind = providerKindValue;
@@ -90,19 +92,24 @@ extension AgentServiceBackgroundRuntime on AgentService {
     final model = agent.state.model;
     final sw = Stopwatch()..start();
     final hostTools = _hostPluginToolsPayload();
+    final historyPayload = syncHistory
+        ? [for (final msg in agent.state.messages) msg.toJson()]
+        : null;
     await client.configure({
       'providerKind': kind,
       'apiKey': activeApiKey,
       'systemPrompt': agent.state.systemPrompt,
       'approvalMode': approval.mode.name,
       if (hostTools.isNotEmpty) 'pluginTools': hostTools,
+      'history': ?historyPayload,
       'model': _runtimeModelMap(model),
     });
     AppLog.i(
       'agent-comm',
       'bg-runtime configure ms=${sw.elapsedMilliseconds} '
       'approval=${approval.mode.name} model=${model.id} '
-      'pluginTools=${hostTools.length}',
+      'pluginTools=${hostTools.length}'
+      '${historyPayload != null ? ' history=${historyPayload.length}' : ''}',
     );
   }
 
@@ -128,16 +135,22 @@ extension AgentServiceBackgroundRuntime on AgentService {
       'bg-turn start session=$target steer=$steer chars=${text.length}',
     );
     try {
+      Map<String, Object?>? promptResult;
       if (steer && sessionId == null) {
         await client.steer(text);
       } else {
         if (sessionId == null) isStreaming = true;
-        await client.prompt(text, sessionId: sessionId);
+        promptResult = await client.prompt(text, sessionId: sessionId);
+      }
+      var persistedAdded = 0;
+      if (sessionId == null && promptResult != null) {
+        persistedAdded = await _persistBackgroundTurnMessages(promptResult);
       }
       AppLog.i(
         'agent-comm',
         'bg-turn done session=$target steer=$steer '
-        'ms=${sw.elapsedMilliseconds} items=${client.view.items.length}',
+        'ms=${sw.elapsedMilliseconds} items=${client.view.items.length} '
+        'persisted=$persistedAdded',
       );
     } on Object catch (error) {
       AppLog.i(
@@ -157,6 +170,43 @@ extension AgentServiceBackgroundRuntime on AgentService {
   /// Runs a voice subagent turn inside the shared background runtime under a
   /// dedicated `voice` session so voice turns, main agent turns, and Drive
   /// sync never touch or block the Flutter UI thread.
+  /// Copies the messages produced by a background-runtime turn onto the
+  /// host [agent.state.messages] and flushes them through [persist] so the
+  /// session JSONL (and Drive sync) always retain background-executed turns.
+  Future<int> _persistBackgroundTurnMessages(
+    Map<String, Object?> promptResult,
+  ) async {
+    final raw = promptResult['newMessages'];
+    if (raw is! List || raw.isEmpty) return 0;
+    final added = <Message>[];
+    for (final entry in raw) {
+      if (entry is Map) {
+        try {
+          added.add(messageFromJson(entry.cast<String, dynamic>()));
+        } on FormatException catch (error) {
+          AppLog.i('agent-comm', 'bg-turn decode message skipped: $error');
+        }
+      }
+    }
+    if (added.isEmpty) return 0;
+    final sw = Stopwatch()..start();
+    agent.state.messages = [...agent.state.messages, ...added];
+    try {
+      await persist();
+      AppLog.i(
+        'agent-comm',
+        'bg-turn persisted session=$currentSessionId added=${added.length} '
+        'total=${agent.state.messages.length} ms=${sw.elapsedMilliseconds}',
+      );
+    } on Object catch (error) {
+      AppLog.i(
+        'agent-comm',
+        'bg-turn persist failed session=$currentSessionId err=$error',
+      );
+    }
+    return added.length;
+  }
+
   Future<String?> runVoiceTurnInBackgroundRuntime(String text) async {
     final client = backgroundAgentRuntime;
     if (client == null) return null;
@@ -298,19 +348,26 @@ extension AgentServiceBackgroundRuntime on AgentService {
         if (resynced) {
           await syncBackgroundRuntimeConfig();
         }
+        final text = result.content
+            .whereType<TextContent>()
+            .map((b) => b.text)
+            .join('\n');
+        final compactText = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final preview = compactText.length > 120
+            ? '${compactText.substring(0, 120)}…'
+            : compactText;
         final detail = switch (name) {
-          'agent_message' => ' to=${args['to']}',
+          'agent_message' =>
+            ' to=${args['to']} msgChars=${(args['message']?.toString() ?? '').length} '
+            'result="$preview"',
           'others' => ' tool_name=${args['tool_name']}',
           _ => '',
         };
         AppLog.i(
           'agent-comm',
-          'host-tool $name$detail ms=${sw.elapsedMilliseconds} resynced=$resynced',
+          'host-tool $name$detail ok=${!compactText.startsWith('error:')} '
+          'ms=${sw.elapsedMilliseconds} resynced=$resynced',
         );
-        final text = result.content
-            .whereType<TextContent>()
-            .map((b) => b.text)
-            .join('\n');
         return RuntimeHostResult.ok(id: call.id, result: {'text': text});
       case RuntimeHostService.fileEnv:
         final sw = Stopwatch()..start();

@@ -649,4 +649,43 @@ void main() {
     expect(sub.agent.state.model.id, 'main-model');
     sub.dispose();
   });
+
+  test('main->voice enqueueMessage wakes voice immediately via manager.events', () async {
+    final env = MemoryExecutionEnv();
+    final messaging = FileMessagingRepository(
+      env: env,
+      root: '/sessions/----/messages',
+    );
+    final manager = SubagentManager(
+      parentSessionId: 'sess-1',
+      messaging: messaging,
+    )..mailboxPrefix = 'sess-1';
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    )..subagentManagerValue = manager;
+    final sub = VoiceChatSubagent(service: service);
+    sub.agent.streamFunction = _textStream('got main reply');
+    await sub.start();
+
+    await manager.enqueueMessage(
+      'voice',
+      SubagentMessage(
+        fromId: 'main',
+        text: 'slept 10.0s',
+        sentAt: DateTime.utc(2026, 12, 28, 9, 18, 42).toIso8601String(),
+      ),
+    );
+    // Allow microtasks + event-driven wake to run (well under the 1 s timer).
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await sub.agent.waitForIdle();
+
+    final seen = sub.agent.state.messages
+        .whereType<UserMessage>()
+        .map((m) => m.content.toString())
+        .join('\n');
+    expect(seen, contains('slept 10.0s'));
+    sub.dispose();
+  });
 }
