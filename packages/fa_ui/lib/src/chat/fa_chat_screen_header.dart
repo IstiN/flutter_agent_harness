@@ -61,9 +61,9 @@ extension _FaChatScreenHeader on _FaChatScreenState {
               headerActions,
               isWide: isWide,
               showBack:
-                  !isWide &&
                   !FaDuoControlRail.isActive(context) &&
-                  Navigator.canPop(context),
+                  (widget.onBack != null ||
+                      (!isWide && Navigator.canPop(context))),
             ),
           ),
         ),
@@ -251,9 +251,10 @@ extension _FaChatScreenHeader on _FaChatScreenState {
                     child: _glassHeaderAction(
                       IconTheme.merge(
                         data: const IconThemeData(size: 18),
-                        child: const BackButton(
-                          key: ValueKey('faChatHeaderBack'),
-                          style: ButtonStyle(
+                        child: BackButton(
+                          key: const ValueKey('faChatHeaderBack'),
+                          onPressed: widget.onBack,
+                          style: const ButtonStyle(
                             visualDensity: VisualDensity.compact,
                           ),
                         ),
@@ -329,9 +330,12 @@ extension _FaChatScreenHeader on _FaChatScreenState {
             _glassHeaderAction(
               IconTheme.merge(
                 data: const IconThemeData(size: 18),
-                child: const BackButton(
-                  key: ValueKey('faChatHeaderBack'),
-                  style: ButtonStyle(visualDensity: VisualDensity.compact),
+                child: BackButton(
+                  key: const ValueKey('faChatHeaderBack'),
+                  onPressed: widget.onBack,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
               ),
             ),

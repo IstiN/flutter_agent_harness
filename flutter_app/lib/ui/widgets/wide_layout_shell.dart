@@ -376,6 +376,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Internal: shared across the wide_layout_shell facade files.
   bool sidebarCollapsed = false;
 
+  /// Originating session id remembered when opening a `voice-*` session via
+  /// [openSessionById], used as a fallback parent for the header back button
+  /// if header metadata lacks an explicit `parent`.
+  String? voiceReturnSessionId;
+
   /// The chats-list state saved when a Duo app presentation auto-collapsed
   /// the sidebar (null = no auto-collapse in flight). A manual toggle during
   /// the presentation clears it, so closing never fights the user's latest

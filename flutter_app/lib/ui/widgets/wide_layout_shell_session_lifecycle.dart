@@ -135,27 +135,40 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
   }
 
   /// The parent session id when the ACTIVE session is a persisted
-  /// subagent, else null (subagent sessions owner pass). The persisted
-  /// listing is the SAME source the chat projection derives `parentId`
-  /// from, so the close flow and the projection always agree.
-  String? get _activeSubagentParentId {
+  /// subagent or voice-call child session, else null. Internal: shared
+  /// across the wide_layout_shell facade files.
+  String? get activeSubagentParentId {
     final activeId = widget.manager.active?.id;
     if (activeId == null) return null;
     final metadata = persistedSessions
         .where((session) => session.id == activeId)
         .firstOrNull;
-    if (metadata == null || !isSubagentSession(metadata)) return null;
-    return subagentParentId(metadata);
+    if (metadata != null && isSubagentSession(metadata)) {
+      final parent = subagentParentId(metadata);
+      if (parent != null) return parent;
+    }
+    final entry = chatController.localEntryFor(activeId);
+    if ((entry?.isSubagent ?? false) && entry?.parentId != null) {
+      return entry!.parentId;
+    }
+    if (activeId.startsWith('voice-') &&
+        voiceReturnSessionId != null &&
+        voiceReturnSessionId != activeId) {
+      return voiceReturnSessionId;
+    }
+    return null;
   }
 
-  /// The subagent chat's close (the narrow chat route's back): return to
-  /// the PARENT session's chat — the active session switches in place and
-  /// the still-open chat route rebuilds with the parent's transcript. A
-  /// parent that is no longer openable (absent/ghost) leaves the pop to
-  /// behave normally.
-  Future<void> _revealSubagentParent() async {
-    final parentId = _activeSubagentParentId;
+  /// Returns from a voice/subagent child session to its parent main
+  /// session. Internal: shared across the wide_layout_shell facade files.
+  Future<void> revealSubagentParent() async {
+    final parentId = activeSubagentParentId;
     if (parentId == null) return;
+    debugPrint(
+      '[voice] back to parent session: '
+      '${widget.manager.active?.id} -> $parentId',
+    );
+    voiceReturnSessionId = null;
     final live = widget.manager.sessions
         .where((session) => session.id == parentId)
         .firstOrNull;
@@ -200,12 +213,12 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
                 // rebuild: the predicate re-evaluates on every manager
                 // notification (active-session switches), so once the
                 // parent takes over, back pops normally.
-                final interceptBack = _activeSubagentParentId != null;
+                final interceptBack = activeSubagentParentId != null;
                 return PopScope(
                   canPop: !interceptBack,
                   onPopInvokedWithResult: (didPop, result) {
                     if (didPop) return;
-                    unawaited(_revealSubagentParent());
+                    unawaited(revealSubagentParent());
                   },
                   child: buildChatArea(
                     FahColors.of(routeContext),

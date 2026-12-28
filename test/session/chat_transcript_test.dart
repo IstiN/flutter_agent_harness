@@ -262,4 +262,43 @@ void main() {
       isTrue,
     );
   });
+
+  test('UT-9: buildChatTranscriptRows and projectPathForChat carry record timestamps',
+      () async {
+    final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+    final (_, ids) = await sessionWithHistory(session);
+    final branch = await session.getBranch();
+    final recordTimestamps = {
+      for (final record in branch) record.id: record.timestamp,
+    };
+
+    final builtRows = await session.buildChatTranscriptRows();
+    expect(builtRows, isNotEmpty);
+    expect(builtRows.every((row) => row.timestamp != null), isTrue);
+
+    final projectedRows = await session.projectPathForChat(branch);
+    expect(projectedRows, hasLength(builtRows.length));
+    expect(projectedRows.every((row) => row.timestamp != null), isTrue);
+    expect(projectedRows.first.timestamp, recordTimestamps[ids.first]);
+
+    await session.appendCompactCheckpoint(
+      firstRecordId: ids[0],
+      lastRecordId: ids[4],
+      text: 'arc summary',
+      coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
+      flattenedRecordIds: const [],
+    );
+    final structuredRows = await session.buildChatTranscriptRows();
+    expect(
+      structuredRows.where((row) => row.timestamp != null),
+      isNotEmpty,
+    );
+    final structuredProjected = await session.projectPathForChat(
+      await session.getBranch(),
+    );
+    expect(
+      structuredProjected.where((row) => row.timestamp != null),
+      isNotEmpty,
+    );
+  });
 }

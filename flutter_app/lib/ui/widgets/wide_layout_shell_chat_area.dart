@@ -19,6 +19,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_session_lifecycle.dart';
 import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_session_info.dart';
@@ -110,6 +111,7 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
   /// The active local session's chat screen with the wide shell's project
   /// identity, model chip and quick-apps toggle.
   Widget _buildChatScreen(FahColors colors, FlutterManagedSession active) {
+    final parentSessionId = activeSubagentParentId;
     return ChatScreen(
       // A session switch must replace the transcript view state, not reuse
       // the previous session's synced rows/scroll while the new service
@@ -157,6 +159,9 @@ extension WideLayoutShellChatArea on WideLayoutShellState {
       onModelChipTap: () => openModelPicker(active),
       chipMenuLabel: active.service.modelId,
       onAppsToggle: _quickAppsToggle(),
+      onBack: parentSessionId == null
+          ? null
+          : () => unawaited(revealSubagentParent()),
     );
   }
 

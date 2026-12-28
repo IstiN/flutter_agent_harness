@@ -21,6 +21,13 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
   /// same row-open flow the chat list uses; refreshes the listing first
   /// because a freshly created voice session may not be projected yet.
   Future<void> openSessionById(String sessionId) async {
+    final currentId = widget.manager.active?.id;
+    if (sessionId.startsWith('voice-') &&
+        currentId != null &&
+        currentId != sessionId &&
+        !currentId.startsWith('voice-')) {
+      voiceReturnSessionId = currentId;
+    }
     await reloadPersistedSessions();
     if (!mounted) return;
     await _openSessionRow(sessionId);

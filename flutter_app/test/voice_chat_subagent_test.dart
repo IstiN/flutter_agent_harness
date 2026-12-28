@@ -740,4 +740,122 @@ void main() {
     expect(seen, contains('slept 10.0s'));
     sub.dispose();
   });
+
+  test('mergeVoiceCallRows interleaves voice calls chronologically by timestamp', () {
+    final t1 = DateTime.utc(2026, 12, 28, 10, 0);
+    final t2 = DateTime.utc(2026, 12, 28, 10, 5);
+    final t3 = DateTime.utc(2026, 12, 28, 10, 10);
+    final t4 = DateTime.utc(2026, 12, 28, 10, 15);
+    final t5 = DateTime.utc(2026, 12, 28, 10, 20);
+
+    final rows = [
+      FaChatMessage(role: 'user', content: 'msg-1', timestamp: t1),
+      FaChatMessage(role: 'assistant', content: 'msg-2', timestamp: t3),
+      FaChatMessage(role: 'system', content: 'no-ts'),
+      FaChatMessage(role: 'user', content: 'msg-3', timestamp: t5),
+    ];
+    // Intentionally pass voice calls out of order plus one without timestamp.
+    final calls = [
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-2',
+        duration: const Duration(seconds: 20),
+        transcript: const [],
+        timestamp: t4,
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-0',
+        duration: const Duration(seconds: 5),
+        transcript: const [],
+        timestamp: DateTime.utc(2026, 12, 28, 9, 55),
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-1',
+        duration: const Duration(seconds: 10),
+        transcript: const [],
+        timestamp: t2,
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-no-ts',
+        duration: const Duration(seconds: 1),
+        transcript: const [],
+      ),
+    ];
+
+    final merged = AgentServiceInbox.mergeVoiceCallRows(rows, calls);
+    expect(
+      merged.map((m) => m.content).toList(),
+      ['call-0', 'msg-1', 'call-1', 'msg-2', 'no-ts', 'call-2', 'msg-3', 'call-no-ts'],
+    );
+    expect(AgentServiceInbox.mergeVoiceCallRows(rows, const []), same(rows));
+    expect(
+      AgentServiceInbox.mergeVoiceCallRows(const [], calls)
+          .map((m) => m.content)
+          .toList(),
+      ['call-0', 'call-1', 'call-2', 'call-no-ts'],
+    );
+  });
+
+  test('rebuilt and reloaded session interleaves voice calls between messages instead of grouping at the end', () async {
+    final env = MemoryExecutionEnv();
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    );
+    final session = await service.repo.create(
+      JsonlSessionCreateOptions(cwd: '/sessions'),
+    );
+    service.session = session;
+
+    await session.appendMessage(UserMessage.text('first text'));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.recordVoiceCall(
+      title: 'first call',
+      duration: const Duration(seconds: 12),
+      transcript: const [(role: 'user', text: 'hi')],
+      sessionId: 'voice-1',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await session.appendMessage(UserMessage.text('second text'));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.recordVoiceCall(
+      title: 'second call',
+      duration: const Duration(seconds: 25),
+      transcript: const [(role: 'user', text: 'hello again')],
+      sessionId: 'voice-2',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await session.appendMessage(UserMessage.text('third text'));
+
+    await service.rebuildTranscriptFromSession();
+    expect(
+      service.messages.map((m) => '${m.role}:${m.content}').toList(),
+      [
+        'user:first text',
+        'voiceCall:first call',
+        'user:second text',
+        'voiceCall:second call',
+        'user:third text',
+      ],
+    );
+
+    // Reload from persisted metadata into a fresh AgentService (loadSession path).
+    final meta = await session.getMetadata();
+    final reloaded = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    );
+    await reloaded.loadSession(meta);
+    expect(
+      reloaded.messages.map((m) => '${m.role}:${m.content}').toList(),
+      [
+        'user:first text',
+        'voiceCall:first call',
+        'user:second text',
+        'voiceCall:second call',
+        'user:third text',
+      ],
+    );
+  });
 }

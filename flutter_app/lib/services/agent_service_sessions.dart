@@ -554,9 +554,8 @@ extension AgentServiceSessions on AgentService {
   ) async {
     await dynamicMessages.forgetAll();
     if (gen != loadGeneration) return false;
-    final widgetMarkers = await dynamicMessages.adoptBranch(
-      await session.getBranch(),
-    );
+    final branch = await session.getBranch();
+    final widgetMarkers = await dynamicMessages.adoptBranch(branch);
     if (gen != loadGeneration) return false;
     // gh-2554: the transcript builds from the presentation rows — the
     // same projection contextMessages walked, so the widget-marker
@@ -567,8 +566,16 @@ extension AgentServiceSessions on AgentService {
     // load), a persist flush or a session switch-back must not silently
     // un-reveal what the user opened (the compaction-path rebuild in
     // agent_service_transcript.dart applies the same splice).
-    final rebuilt = spliceRevealedHistory(
-      chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
+    // Interleave persisted voice-call cards chronologically BEFORE anchoring
+    // dynamic-widget markers so markerIndex matches the final list positions.
+    final rebuilt = List.of(
+      await appendVoiceCallRows(
+        session,
+        spliceRevealedHistory(
+          chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
+        ),
+        branch: branch,
+      ),
     );
     for (final (index, marker) in widgetMarkers) {
       final widgetId = marker.data?.toString() ?? '';
@@ -586,9 +593,6 @@ extension AgentServiceSessions on AgentService {
       rebuilt.insert(at, marker);
       dynamicMessages.byId(widgetId)?.markerIndex = at;
     }
-    // Voice-call history cards ride the end of the restored transcript
-    // (their custom records carry no message index).
-    rebuilt.addAll(await voiceCallRowsFromSession(session));
     messages
       ..clear()
       ..addAll(rebuilt);

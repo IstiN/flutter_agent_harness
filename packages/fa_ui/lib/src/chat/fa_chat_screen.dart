@@ -150,6 +150,7 @@ class FaChatScreen extends StatefulWidget {
     this.modelChip,
     this.onModelChipTap,
     this.chipMenuLabel,
+    this.onBack,
   });
 
   /// Test seam that holds one service's snapshot/diff immediately before
@@ -272,6 +273,12 @@ class FaChatScreen extends StatefulWidget {
 
   /// The ⋮-menu row label for the demoted model chip (the model id).
   final String? chipMenuLabel;
+
+  /// Optional explicit back action for the header's top-left back button
+  /// (e.g. returning from a voice/subagent child session to its parent main
+  /// session on wide layouts). When non-null, the back button is shown at
+  /// every width and invokes this callback instead of popping the Navigator.
+  final VoidCallback? onBack;
 
   @override
   State<FaChatScreen> createState() => _FaChatScreenState();
@@ -1318,7 +1325,9 @@ class _FaChatScreenState extends State<FaChatScreen>
                     _buildDuoFloatingRail(
                       headerActions,
                       slotMounted ? filesPanelWidth * reveal : 0,
-                      showBack: !isWide && Navigator.canPop(context),
+                      showBack:
+                          widget.onBack != null ||
+                          (!isWide && Navigator.canPop(context)),
                     ),
                 ],
               );

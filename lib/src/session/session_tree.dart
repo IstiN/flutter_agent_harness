@@ -926,7 +926,13 @@ final class Session {
     ) {
       final seq = seqs.seqOf(record.id);
       for (final message in projected) {
-        rows.add(ChatTranscriptRow(message, presentation: presentation));
+        rows.add(
+          ChatTranscriptRow(
+            message,
+            presentation: presentation,
+            timestamp: record.timestamp,
+          ),
+        );
         aligned.add(seq);
       }
     }
@@ -943,8 +949,13 @@ final class Session {
         projectEntry: projectEntry,
         onMessage: (record, _) =>
             aligned.add(record == null ? null : seqs.seqOf(record.id)),
-        onChatRow: (record, message, presentation) =>
-            rows.add(ChatTranscriptRow(message, presentation: presentation)),
+        onChatRow: (record, message, presentation) => rows.add(
+          ChatTranscriptRow(
+            message,
+            presentation: presentation,
+            timestamp: record?.timestamp,
+          ),
+        ),
       );
     } else {
       for (final entry in path) {
@@ -1020,6 +1031,7 @@ final class Session {
             ChatTranscriptRow(
               message,
               presentation: _classicPresentation(entry),
+              timestamp: entry.timestamp,
             ),
       ];
     }
@@ -1028,8 +1040,13 @@ final class Session {
       path: kept,
       seqs: seqs,
       projectEntry: (record) => _entryToMessages(record, seqs: seqs),
-      onChatRow: (record, message, presentation) =>
-          rows.add(ChatTranscriptRow(message, presentation: presentation)),
+      onChatRow: (record, message, presentation) => rows.add(
+        ChatTranscriptRow(
+          message,
+          presentation: presentation,
+          timestamp: record?.timestamp,
+        ),
+      ),
     );
     return rows;
   }
