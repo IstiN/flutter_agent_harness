@@ -349,13 +349,33 @@ if [ "$adopt_if_matching" -eq 1 ]; then
 fi
 
 if [ "$adopted" -eq 0 ]; then
-  dispatch
+  # gh-2848: the dispatch RESPONSE is the primary correlation source.
+  # gh ≥2.x requests return_run_details and prints the created run's URL
+  # (…/actions/runs/<id>) when the endpoint returns details — OUR run by
+  # construction, so no run-list index, title window or newest-match
+  # heuristic is needed. The 2026-12-29 play leg (daily run 52456479460)
+  # sat out its whole 600s appear window because GitHub's run-list index
+  # served the correlation query WITHOUT the run it had just created (the
+  # sibling leg's run, dispatched 1s earlier, indexed in ~11s) — the leg
+  # died on correlation alone while its child was already running. The
+  # list-based window correlation (find_run_id) stays as the FALLBACK for
+  # endpoints that still answer 204 with no details (#343 semantics
+  # unchanged there).
+  dispatch_out="$(dispatch)"
+  printf '%s\n' "$dispatch_out"
+  dispatched_url="$(printf '%s\n' "$dispatch_out" \
+    | sed -n 's#^.*/actions/runs/\([0-9][0-9]*\)$#\1#p' | tail -1)"
   dispatch_done=1
-  epoch=$(date +%s)
-  dispatch_floor=$((epoch - 30))
-  if ! run_id=$(wait_for_run "$dispatch_floor"); then
-    echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s)" >&2
-    exit 1
+  if [ -n "$dispatched_url" ] && [ "$dispatched_url" -gt 0 ] 2>/dev/null; then
+    run_id="$dispatched_url"
+    echo "correlated from the dispatch response — run $run_id (gh-2848: no run-list dependency)"
+  else
+    epoch=$(date +%s)
+    dispatch_floor=$((epoch - 30))
+    if ! run_id=$(wait_for_run "$dispatch_floor"); then
+      echo "::error::dispatched $workflow run never appeared (no workflow_dispatch run${title:+ titled \"$title\"} in the trailing window after $((appear_attempts * appear_poll))s; dispatch response carried no run URL — gh-2848 index-lag class, the run-list never served the run)" >&2
+      exit 1
+    fi
   fi
   echo "watching $workflow run $run_id${title:+ (\"$title\")} — https://github.com/$repo/actions/runs/$run_id — read-only wait, no stall timer, no re-dispatch (gh-1903)"
   if [ -n "$out_run_id" ]; then printf '%s\n' "$run_id" > "$out_run_id"; fi

@@ -115,7 +115,17 @@ apply_jq() {
 }
 
 case "\$cmd" in
-  workflow) : ;;
+  workflow)
+    case "\$sub" in
+      run)
+        # gh ≥2.x sends return_run_details and prints the created run's
+        # URL when the dispatch endpoint returns run details; the fixture
+        # models that response body (absent = a legacy endpoint that
+        # answered 204 with no details — the fallback correlation path).
+        [ -f "\$GH_STUB_DIR/workflow-run-url.txt" ] \\
+          && cat "\$GH_STUB_DIR/workflow-run-url.txt"
+        true ;;
+    esac ;;
   run)
     case "\$sub" in
       list)
@@ -609,6 +619,45 @@ void main() {
       // to touch.
       expect(dw.log.where((l) => l.contains('run cancel')), isEmpty);
     });
+
+    test(
+      'gh-2848: correlates from the dispatch response when the run-list '
+      'index never serves the run',
+      () {
+        // 2026-12-29 daily run 52456479460, play leg: the child existed
+        // from t+2s — `gh workflow run` received its URL in the dispatch
+        // response (`return_run_details`) — but the run-list index served
+        // the correlation query WITHOUT the run for the whole 600s appear
+        // window (the sibling leg's run, dispatched 1s earlier, indexed
+        // in ~11s), and the leg died on correlation alone. The dispatch
+        // response id is our run by construction: the watcher must latch
+        // it directly instead of depending on the list.
+        final dw = runDw(
+          'dispatch-response-url',
+          [
+            'build-mobile.yml',
+            '--title',
+            playTitle,
+            '-f',
+            'android_content=all',
+          ],
+          {
+            // The run-list NEVER serves the run — the gh-2848 index lag,
+            // held for the entire window.
+            'runs.json': '[]',
+            // …but the dispatch response carried the created run's URL.
+            'workflow-run-url.txt':
+                'https://github.com/OWNER/REPO/actions/runs/888\n',
+            'view-888.txt': 'completed success\n',
+          },
+        );
+        expect(dw.exitCode, 0, reason: dw.out);
+        expect(dw.runIdFile, '888');
+        expect(dw.out, contains('watching build-mobile.yml run 888'));
+        expect(dispatches(dw).length, 1);
+        expect(dw.log.where((l) => l.contains('run cancel')), isEmpty);
+      },
+    );
 
     test(
       'a completed non-success conclusion fails the leg, no re-dispatch',
