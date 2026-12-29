@@ -64,6 +64,7 @@ import 'image_registry.dart';
 import 'message_cap.dart' show MessageCapPolicy;
 import 'misuse_breaker.dart';
 import 'loop_guard.dart';
+import 'poll_guard.dart';
 import 'stuck_tool.dart';
 import 'foreground_call_budget.dart';
 import 'tool_pairing.dart';
@@ -443,6 +444,8 @@ final class AgentLoopConfig {
     this.identicalCallNoticeThreshold = defaultIdenticalCallNoticeThreshold,
     this.identicalCallAbortThreshold = defaultIdenticalCallAbortThreshold,
     this.identicalCallExemptTools = const <String>{},
+    this.antiPollNoticeThreshold = defaultAntiPollNoticeThreshold,
+    this.antiPollAbortThreshold = defaultAntiPollAbortThreshold,
   });
 
   /// The model to call each turn.
@@ -668,6 +671,27 @@ final class AgentLoopConfig {
   /// the tool's contract (watch commands, polling probes).
   final Set<String> identicalCallExemptTools;
 
+  /// The anti-poll guard (gh-2495): the sibling of the identical-call
+  /// guard for the poll loop whose calls are all DISTINCT — a `bash`
+  /// sleep/echo no-op tick plus `bash_job` status/output reads whose job
+  /// ids VARY every cycle (factory run 46186528757: 201 ticks, 214 job
+  /// reads, ids sh-1…sh-213 — byte-identical streak detection never
+  /// fires). After [antiPollNoticeThreshold] (default 3) consecutive
+  /// unchanged poll cycles — same poll shape, no new substantive output
+  /// between cycles — ONE enveloped `<system-notice>` rides the next
+  /// request ("end your turn — the headless drain will wake you"); at
+  /// [antiPollAbortThreshold] (default 6, 0 disables) the run ends with
+  /// an honest `StopReason.error`. A cycle with new output, a turn with
+  /// any substantive call, a text answer, and a user/steering message
+  /// all reset the streak. [antiPollNoticeThreshold] ≤ 0 disables the
+  /// guard entirely — behavior byte-identical to the pre-gh-2495 loop.
+  final int antiPollNoticeThreshold;
+
+  /// See [antiPollNoticeThreshold]. Defaults to 6 (three more unchanged
+  /// poll cycles after the notice were ignored); 0 or negative disables
+  /// the abort (the notice still fires).
+  final int antiPollAbortThreshold;
+
   /// Stuck-call supervision (gh-1054): liveness heartbeats for long-running
   /// tool calls plus the autonomous cancel/retry/convert follow-up.
   /// `null` = unsupervised (byte-identical legacy behavior).
@@ -815,6 +839,8 @@ final class AgentLoopConfig {
       identicalCallNoticeThreshold: identicalCallNoticeThreshold,
       identicalCallAbortThreshold: identicalCallAbortThreshold,
       identicalCallExemptTools: identicalCallExemptTools,
+      antiPollNoticeThreshold: antiPollNoticeThreshold,
+      antiPollAbortThreshold: antiPollAbortThreshold,
     );
   }
 }
@@ -951,6 +977,17 @@ Future<List<Message>> _runAgentLoop({
         )
       : null;
 
+  // gh-2495: the anti-poll guard — the DISTINCT sibling rule for poll
+  // cycles whose calls are all different (varying job ids). One streak
+  // state per run; `antiPollNoticeThreshold <= 0` keeps a null guard and
+  // the loop body runs byte-identical to the pre-gh-2495 shape.
+  final pollGuard = config.antiPollNoticeThreshold > 0
+      ? AntiPollLoopGuard(
+          noticeThreshold: config.antiPollNoticeThreshold,
+          abortThreshold: config.antiPollAbortThreshold,
+        )
+      : null;
+
   await _emitRunStart(prompts, emit);
 
   var firstTurn = true;
@@ -1031,6 +1068,7 @@ Future<List<Message>> _runAgentLoop({
         pendingMessages,
         currentConfig,
         loopGuard,
+        pollGuard,
         emit,
         currentContext,
         newMessages,
@@ -1085,17 +1123,30 @@ Future<List<Message>> _runAgentLoop({
       final toolResults = toolPhase.results;
       hasMoreToolCalls = toolPhase.hasMore;
 
-      // gh-2461: the identical-call loop guard verdict — after the tool
-      // phase so the verdict is OUTCOME-aware (turns whose every call
-      // failed are the tool-misuse breaker's domain, issue #862, and never
-      // advance the streak). An abort ends the run BEFORE TurnEnd and
-      // before the next provider call — the 8th identical call executed
-      // once, the 9th never happens; an armed notice rides after this
-      // turn's tool results (see [_applyIdenticalCallVerdict]).
-      final guardStop = await _applyIdenticalCallVerdict(
-        loopGuard: loopGuard,
-        message: message,
-        toolResults: toolResults,
+      // gh-2461 + gh-2495: the loop-guard verdicts — after the tool
+      // phase so the verdicts are OUTCOME-aware (turns whose every call
+      // failed are the tool-misuse breaker's domain, issue #862, and
+      // never advance either streak). The guards are DISTINCT rule sets
+      // with DISTINCT streaks, and the anti-poll guard is the
+      // COMPLEMENT of the identical-call guard: it folds only the turns
+      // the identical verdict leaves undelivered, so a single call can
+      // never earn two notices (gh-2495, no double-fire by
+      // construction). An abort ends the run BEFORE TurnEnd and before
+      // the next provider call — the 6th unchanged poll cycle executed
+      // once, the 7th provider call never happens; an armed notice rides
+      // after this turn's tool results (see [_applyLoopGuardVerdict]).
+      final identicalVerdict = loopGuard?.acceptTurn(
+        message,
+        turnSucceeded: toolResults.any((result) => !result.isError),
+      );
+      final pollVerdict =
+          (identicalVerdict?.action ?? IdenticalCallAction.none) ==
+              IdenticalCallAction.none
+          ? pollGuard?.acceptTurn(message, results: toolResults)
+          : null;
+      final guardStop = await _applyLoopGuardVerdict(
+        identicalVerdict: identicalVerdict,
+        pollVerdict: pollVerdict,
         currentContext: currentContext,
         config: currentConfig,
         strippedLedgers: strippedLedgers,
@@ -1257,13 +1308,20 @@ Future<List<Message>> _injectTurnBoundaryMessages(
   List<Message> pendingMessages,
   AgentLoopConfig config,
   IdenticalCallLoopGuard? loopGuard,
+  AntiPollLoopGuard? pollGuard,
   AgentEventSink emit,
   Context currentContext,
   List<Message> newMessages, {
   required bool steeringArrived,
 }) async {
   final pendingNotices = config.takePendingNotices?.call() ?? const <Message>[];
-  if (steeringArrived) loopGuard?.resetStreak();
+  // gh-2461 + gh-2495: a user/steering message ends the unattended
+  // stretch — BOTH guard streaks reset (the anti-poll streak is its own
+  // streak state and carries the same doctrine).
+  if (steeringArrived) {
+    loopGuard?.resetStreak();
+    pollGuard?.resetStreak();
+  }
   if (pendingNotices.isNotEmpty) {
     pendingMessages = [...pendingMessages, ...pendingNotices];
   }
@@ -1276,14 +1334,19 @@ Future<List<Message>> _injectTurnBoundaryMessages(
   return const [];
 }
 
-/// gh-2461: folds the assistant [message] into the identical-call guard
-/// (outcome-aware: a turn whose every call failed is the tool-misuse
-/// breaker's jurisdiction, issue #862 — it never advances the streak) and
-/// applies the verdict.
+/// gh-2461 + gh-2495: applies the loop guards' verdicts for one turn.
+/// The guards are folded at the call site (outcome-aware: a turn whose
+/// every call failed is the tool-misuse breaker's jurisdiction, issue
+/// #862 — it never advances either streak); the anti-poll guard folds
+/// only turns the identical verdict leaves undelivered (the complement
+/// rule). This applier delivers ONE verdict per turn — a single call can
+/// never earn two notices (gh-2495: distinct rule sets, single
+/// delivery).
 ///
 /// - `abortRun`: the honest terminal lands via [finishWithoutStream] —
-///   the 8th identical call executed once, the 9th never happens. The
-///   run's final messages come back (the abort arm never returns null).
+///   the 8th identical call (or 6th unchanged poll cycle) executed once,
+///   the next one never happens. The run's final messages come back (the
+///   abort arm never returns null).
 /// - `injectNotice`: the armed notice rides AFTER this turn's tool
 ///   results — as a synthetic user message at the context tail it is the
 ///   model-visible LAST line on the next request (the gh-1603
@@ -1291,49 +1354,57 @@ Future<List<Message>> _injectTurnBoundaryMessages(
 ///   transcript and session record, a truthful record of what the model
 ///   was told).
 /// - `none`: the run continues — returns null.
-Future<List<Message>?> _applyIdenticalCallVerdict({
-  required IdenticalCallLoopGuard? loopGuard,
-  required AssistantMessage message,
-  required List<ToolResultMessage> toolResults,
+Future<List<Message>?> _applyLoopGuardVerdict({
+  required IdenticalCallVerdict? identicalVerdict,
+  required PollGuardVerdict? pollVerdict,
   required Context currentContext,
   required AgentLoopConfig config,
   required List<StrippedLedger> strippedLedgers,
   required List<Message> newMessages,
   required AgentEventSink emit,
 }) async {
-  if (loopGuard == null) return null;
-  final verdict = loopGuard.acceptTurn(
-    message,
-    turnSucceeded: toolResults.any((result) => !result.isError),
-  );
-  switch (verdict.action) {
+  // One delivery per turn (gh-2495): the poll verdict is only non-null
+  // when the identical verdict was `none` — the tie is decided upstream.
+  final identical = identicalVerdict?.action ?? IdenticalCallAction.none;
+  final String text;
+  final bool abort;
+  switch (identical) {
     case IdenticalCallAction.abortRun:
-      final stop = await finishWithoutStream(
-        currentContext,
-        emit,
-        terminalMessage(config.model, StopReason.error, verdict.text),
-      );
-      newMessages.add(stop);
-      return await _terminalRunMessages(
-            stop,
-            newMessages,
-            currentContext.messages,
-            strippedLedgers,
-            config.finalizeGate,
-            emit,
-          ) ??
-          newMessages;
+      text = identicalVerdict!.text;
+      abort = true;
     case IdenticalCallAction.injectNotice:
-      await injectPendingMessages(
-        [UserMessage.text(verdict.text)],
-        emit,
-        currentContext,
-        newMessages,
-      );
-      return null;
+      text = identicalVerdict!.text;
+      abort = false;
     case IdenticalCallAction.none:
-      return null;
+      final poll = pollVerdict?.action ?? PollGuardAction.none;
+      if (poll == PollGuardAction.none) return null;
+      text = pollVerdict!.text;
+      abort = poll == PollGuardAction.abortRun;
   }
+  if (abort) {
+    final stop = await finishWithoutStream(
+      currentContext,
+      emit,
+      terminalMessage(config.model, StopReason.error, text),
+    );
+    newMessages.add(stop);
+    return await _terminalRunMessages(
+          stop,
+          newMessages,
+          currentContext.messages,
+          strippedLedgers,
+          config.finalizeGate,
+          emit,
+        ) ??
+        newMessages;
+  }
+  await injectPendingMessages(
+    [UserMessage.text(text)],
+    emit,
+    currentContext,
+    newMessages,
+  );
+  return null;
 }
 
 /// Executes the assistant [message]'s tool calls (or fails them all when the
