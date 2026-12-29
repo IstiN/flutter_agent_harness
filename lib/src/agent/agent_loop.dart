@@ -144,12 +144,11 @@ bool isContextWindowExhaustedError(String? errorMessage) =>
 /// stream with [StopReason.error] or [StopReason.aborted]. The loop is
 /// defensive anyway: a throw or a stream that closes without a terminal
 /// event is converted into an error [AssistantMessage].
-typedef StreamFunction =
-    AssistantMessageEventStream Function(
-      Model model,
-      Context context, {
-      CancelToken? cancelToken,
-    });
+typedef StreamFunction = AssistantMessageEventStream Function(
+  Model model,
+  Context context, {
+  CancelToken? cancelToken,
+});
 
 /// How tool calls from a single assistant message are executed.
 ///
@@ -201,12 +200,11 @@ typedef ToolUpdateCallback = void Function(ToolExecutionResult partialResult);
 /// result (pi's "throw on failure instead of encoding errors in `content`").
 /// [cancelToken] should abort in-flight work promptly; [onUpdate] streams
 /// partial results.
-typedef ToolExecutor =
-    Future<ToolExecutionResult> Function(
-      ToolCall toolCall,
-      CancelToken? cancelToken,
-      ToolUpdateCallback? onUpdate,
-    );
+typedef ToolExecutor = Future<ToolExecutionResult> Function(
+  ToolCall toolCall,
+  CancelToken? cancelToken,
+  ToolUpdateCallback? onUpdate,
+);
 
 /// Sink receiving every event the loop emits (pi's `AgentEventSink`).
 ///
@@ -254,11 +252,10 @@ final class BeforeToolCallResult {
 ///
 /// The hook receives the run's [CancelToken] and is responsible for honoring
 /// it. A throw is converted into an error tool result (pi semantics).
-typedef BeforeToolCallHook =
-    FutureOr<BeforeToolCallResult?> Function(
-      BeforeToolCallContext context,
-      CancelToken? cancelToken,
-    );
+typedef BeforeToolCallHook = FutureOr<BeforeToolCallResult?> Function(
+  BeforeToolCallContext context,
+  CancelToken? cancelToken,
+);
 
 /// Context passed to [AfterToolCallHook].
 ///
@@ -310,11 +307,10 @@ final class AfterToolCallResult {
 /// the tool-result message events are emitted (pi's `afterToolCall`).
 ///
 /// A throw turns the result into an error tool result (pi semantics).
-typedef AfterToolCallHook =
-    FutureOr<AfterToolCallResult?> Function(
-      AfterToolCallContext context,
-      CancelToken? cancelToken,
-    );
+typedef AfterToolCallHook = FutureOr<AfterToolCallResult?> Function(
+  AfterToolCallContext context,
+  CancelToken? cancelToken,
+);
 
 /// Context passed to [PrepareNextTurnHook] after a turn fully completes.
 ///
@@ -359,8 +355,9 @@ final class AgentLoopTurnUpdate {
 ///
 /// Return an [AgentLoopTurnUpdate] to replace the context and/or model for
 /// the next turn in this run; return `null` to keep the current ones.
-typedef PrepareNextTurnHook =
-    FutureOr<AgentLoopTurnUpdate?> Function(NextTurnContext context);
+typedef PrepareNextTurnHook = FutureOr<AgentLoopTurnUpdate?> Function(
+  NextTurnContext context,
+);
 
 /// Emergency over-window relief (issue #387): called by the loop's
 /// over-window guard when a request is about to be refused (gross mid-turn
@@ -369,19 +366,19 @@ typedef PrepareNextTurnHook =
 /// remains (the loop then surfaces the verbatim guard error). The argument
 /// is the loop's live transcript; the returned list REPLACES it for the
 /// rest of the run.
-typedef OverWindowRelief =
-    Future<List<Message>?> Function(List<Message> overWindowMessages);
+typedef OverWindowRelief = Future<List<Message>?> Function(
+  List<Message> overWindowMessages,
+);
 
 /// Rewrites the message list sent to the provider before each call (pi's
 /// `transformContext`). The transcript itself is never modified.
 ///
 /// Contract (pi): must not throw; return a safe fallback instead. A throw
 /// propagates out of the loop and fails the run.
-typedef TransformContextHook =
-    FutureOr<List<Message>> Function(
-      List<Message> messages,
-      CancelToken? cancelToken,
-    );
+typedef TransformContextHook = FutureOr<List<Message>> Function(
+  List<Message> messages,
+  CancelToken? cancelToken,
+);
 
 /// Returns queued messages to inject into the conversation.
 ///
@@ -966,27 +963,13 @@ Future<List<Message>> _runAgentLoop({
   // prompt starts from zero consecutive failures.
   config.toolMisuseBreaker?.beginRun();
 
-  // gh-2461: the identical-call loop guard — one streak state per run.
-  // `identicalCallNoticeThreshold <= 0` keeps a null guard: the loop body
-  // then runs byte-identical to the pre-gh-2461 shape.
-  final loopGuard = config.identicalCallNoticeThreshold > 0
-      ? IdenticalCallLoopGuard(
-          noticeThreshold: config.identicalCallNoticeThreshold,
-          abortThreshold: config.identicalCallAbortThreshold,
-          exemptTools: config.identicalCallExemptTools,
-        )
-      : null;
-
-  // gh-2495: the anti-poll guard — the DISTINCT sibling rule for poll
-  // cycles whose calls are all different (varying job ids). One streak
-  // state per run; `antiPollNoticeThreshold <= 0` keeps a null guard and
-  // the loop body runs byte-identical to the pre-gh-2495 shape.
-  final pollGuard = config.antiPollNoticeThreshold > 0
-      ? AntiPollLoopGuard(
-          noticeThreshold: config.antiPollNoticeThreshold,
-          abortThreshold: config.antiPollAbortThreshold,
-        )
-      : null;
+  // gh-2461 + gh-2495: the loop guards — one streak state per run each.
+  // `*NoticeThreshold <= 0` keeps a null guard: the loop body then runs
+  // byte-identical to the pre-guard shape (construction details live in
+  // [_identicalCallGuardOf] / [_antiPollGuardOf] — the CRAP ratchet
+  // owns the loop body's decision budget).
+  final loopGuard = _identicalCallGuardOf(config);
+  final pollGuard = _antiPollGuardOf(config);
 
   await _emitRunStart(prompts, emit);
 
@@ -1139,11 +1122,12 @@ Future<List<Message>> _runAgentLoop({
         message,
         turnSucceeded: toolResults.any((result) => !result.isError),
       );
-      final pollVerdict =
-          (identicalVerdict?.action ?? IdenticalCallAction.none) ==
-              IdenticalCallAction.none
-          ? pollGuard?.acceptTurn(message, results: toolResults)
-          : null;
+      final pollVerdict = _foldAntiPollVerdict(
+        pollGuard,
+        identicalVerdict,
+        message,
+        toolResults,
+      );
       final guardStop = await _applyLoopGuardVerdict(
         identicalVerdict: identicalVerdict,
         pollVerdict: pollVerdict,
@@ -1332,6 +1316,49 @@ Future<List<Message>> _injectTurnBoundaryMessages(
     newMessages,
   );
   return const [];
+}
+
+/// gh-2461: the identical-call guard for one run, or `null` when
+/// [AgentLoopConfig.identicalCallNoticeThreshold] disables it (`<= 0`) —
+/// the loop body then runs byte-identical to the pre-gh-2461 shape.
+IdenticalCallLoopGuard? _identicalCallGuardOf(AgentLoopConfig config) {
+  if (config.identicalCallNoticeThreshold <= 0) return null;
+  return IdenticalCallLoopGuard(
+    noticeThreshold: config.identicalCallNoticeThreshold,
+    abortThreshold: config.identicalCallAbortThreshold,
+    exemptTools: config.identicalCallExemptTools,
+  );
+}
+
+/// gh-2495: the anti-poll guard for one run — the DISTINCT sibling rule
+/// for poll cycles whose calls are all different (varying job ids) — or
+/// `null` when [AgentLoopConfig.antiPollNoticeThreshold] disables it
+/// (`<= 0`): the loop body then runs byte-identical to the pre-gh-2495
+/// shape.
+AntiPollLoopGuard? _antiPollGuardOf(AgentLoopConfig config) {
+  if (config.antiPollNoticeThreshold <= 0) return null;
+  return AntiPollLoopGuard(
+    noticeThreshold: config.antiPollNoticeThreshold,
+    abortThreshold: config.antiPollAbortThreshold,
+  );
+}
+
+/// gh-2495: the anti-poll guard folds only the turns the identical-call
+/// verdict leaves undelivered — the COMPLEMENT rule, so a single call
+/// can never earn two notices (by construction, not by tie-breaking).
+/// Returns `null` when the turn is not the poll guard's to fold.
+PollGuardVerdict? _foldAntiPollVerdict(
+  AntiPollLoopGuard? pollGuard,
+  IdenticalCallVerdict? identicalVerdict,
+  AssistantMessage message,
+  List<ToolResultMessage> toolResults,
+) {
+  if (pollGuard == null) return null;
+  if ((identicalVerdict?.action ?? IdenticalCallAction.none) !=
+      IdenticalCallAction.none) {
+    return null;
+  }
+  return pollGuard.acceptTurn(message, results: toolResults);
 }
 
 /// gh-2461 + gh-2495: applies the loop guards' verdicts for one turn.
