@@ -67,7 +67,7 @@ void main() {
     });
   });
 
-  group('HostSessionBridge is read-only in the storage sense (gh-2719)', () {
+  group('HostSessionBridge keeps the gh-2683 wallet write-back gone', () {
     test('no implementation declares the removed write member', () {
       for (final path in [
         'lib/boot/host_session_bridge.dart',

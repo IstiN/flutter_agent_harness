@@ -3,6 +3,13 @@ type: fix
 scope: auth
 ---
 
+- fix(auth): the web host bridge now refreshes an expired host access
+  token itself (`HostSessionRefresher`: read `flutter.ainRefresh` → POST
+  `{authEndpoint}/api/auth/refresh` → rotated pair written back under the
+  host's own keys, one re-read retry when another tab rotated first) — the
+  AIN cabinet page is not loaded while the agent shell runs, so after
+  gh-2719 nothing refreshed the 24h access token and the shell hit a 401
+  dead end. No refresh-token copy is kept in the harness wallet.
 - fix(auth): a host-only product's ADOPTED host session whose access token
   the host bridge cannot refresh now blocks the shell with the host
   sign-in gate (falling back to the product's `signInUrl`) instead of dead
