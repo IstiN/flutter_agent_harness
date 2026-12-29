@@ -49,45 +49,7 @@
       "runId": "50428167060"
     }
   ],
-  "issue-2761": [
-    {
-      "leg": "rework",
-      "at": "2026-12-15T19:07:44Z",
-      "prompt": 181059,
-      "completion": 8743,
-      "total": 189802,
-      "cacheRead": 1604608,
-      "requests": 21,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49617440996"
-    }
-  ],
   "issue-2771": [
-    {
-      "leg": "review",
-      "at": "2026-12-15T19:33:08Z",
-      "prompt": 238387,
-      "completion": 8738,
-      "total": 247125,
-      "cacheRead": 1990784,
-      "requests": 18,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49621271822"
-    },
-    {
-      "leg": "review",
-      "at": "2026-12-15T20:25:59Z",
-      "prompt": 531834,
-      "completion": 5433,
-      "total": 537267,
-      "cacheRead": 1291904,
-      "requests": 14,
-      "source": "",
-      "model": "glm-5.3-flash",
-      "runId": "49621275870"
-    },
     {
       "leg": "rework",
       "at": "2026-12-15T22:13:34Z",
@@ -99,32 +61,6 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "49654874569"
-    }
-  ],
-  "pr-2762": [
-    {
-      "leg": "rework",
-      "at": "2026-12-15T19:47:25Z",
-      "prompt": 196915,
-      "completion": 34327,
-      "total": 231242,
-      "cacheRead": 4824448,
-      "requests": 82,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49624303528"
-    },
-    {
-      "leg": "rework",
-      "at": "2026-12-15T20:26:46Z",
-      "prompt": 215131,
-      "completion": 7913,
-      "total": 223044,
-      "cacheRead": 1441984,
-      "requests": 16,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49633282387"
     }
   ],
   "issue-2774": [
@@ -2003,6 +1939,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52578115481"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-29T20:27:33Z",
+      "prompt": 86667,
+      "completion": 28074,
+      "total": 114741,
+      "cacheRead": 4011904,
+      "requests": 71,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52600190833"
     }
   ]
 }
