@@ -74,6 +74,22 @@ def file_has_tag(path: str, tag: str) -> bool:
     # the integration manifest (review #963): the file has no integration
     # tag and the shard step runs zero tests from it.
     code = "\n".join(re.sub(r"//.*", "", line) for line in head.splitlines())
+    # gh-2848 rework: the same phantom class lives in STRING LITERALS.
+    # test/ci_2773_hostile_shard_manifest_test.dart builds its temp
+    # package with `writeAsStringSync('''@Tags(['integration']) …''')` —
+    # the fixture content is an integration-tagged sample file — and the
+    # literal phantom-tagged the file itself into the integration shard
+    # (run 52480114133 shard 0/3): it contributes zero tests under
+    # `--tags integration`, and a #2331 loader ws-drop on it is then
+    # unrecoverable — the bounded rerun runs zero matching tests and dart
+    # test exits 79 ("No tests match"). A real @Tags annotation is code,
+    # never string content, so dropping the triple-quoted spans before
+    # the match can only remove phantom hits: a real annotation between
+    # two spans survives the non-greedy pairing, and single-quote strings
+    # keep today's behavior (the `'integration'` inside @Tags([...])
+    # brackets IS real code).
+    code = re.sub(r"'''[\s\S]*?'''", "", code)
+    code = re.sub(r'"""[\s\S]*?"""', "", code)
     return re.search(r"@Tags\s*\(\s*\[[^\]]*['\"]" + re.escape(tag) + r"['\"]", code) is not None
 
 
