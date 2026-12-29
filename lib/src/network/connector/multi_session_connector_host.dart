@@ -700,6 +700,11 @@ final class MultiSessionConnectorHost {
       if (await _wakeCatalogSession(mail, route)) {
         throw StateError('network DM wake requested; original left unacked');
       }
+      // gh-2533: a resolver refusal (unknown alias, folded-match ambiguity,
+      // subagent row) is never silent — the sender otherwise retried blind
+      // on a generic queued receipt. A target that resolves but is simply
+      // not listening stays warning-free: the queued receipt is honest.
+      _warnDmRefusal(mail, envelope);
       await sendDeviceDmReply(
         connector: connector,
         keys: _dmKeys,
@@ -733,6 +738,25 @@ final class MultiSessionConnectorHost {
       keys: _dmKeys,
       route: route,
       reply: deviceDmAcceptedReceipt,
+    );
+  }
+
+  /// gh-2533: the sender-visible refusal notice. When the catalog resolver
+  /// refused the DM's target, one `::warning` through the host's [onLog]
+  /// seam carries the concrete reason — unknown alias vs `matches=N`
+  /// ambiguity vs a subagent-only row — so the sender learns WHY nobody
+  /// woke instead of retrying blind. A resolved-but-not-listening target
+  /// (refusal null) keeps the plain queued receipt.
+  void _warnDmRefusal(InboundMail mail, NetworkEnvelope envelope) {
+    final resolution = resolveDmCatalogTargetWithReason(
+      catalog: _catalogEntries,
+      sessionId: mail.sessionId,
+      agentName: mail.sessionId == null ? dmAddressedAgentName(envelope) : null,
+    );
+    final refusal = resolution.refusal;
+    if (refusal == null) return;
+    onLog?.call(
+      '::warning device DM ${mail.msgId} queued undelivered: $refusal',
     );
   }
 
