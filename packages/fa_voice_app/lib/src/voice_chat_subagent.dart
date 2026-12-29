@@ -54,16 +54,23 @@ class VoiceChatSubagent {
       if (manager != null) _voiceAgentMessageTool(manager),
       if (voiceStreamControl != null) _voiceStreamTool(),
     ];
+    final registry = ToolRegistry(tools);
+    _registry = registry;
     agent = Agent(
       model: _capModel(leg.model),
       systemPrompt: _systemPrompt(),
       streamFunction: leg.stream,
-      toolRegistry: ToolRegistry(tools),
+      toolRegistry: registry,
       maxEmptyRetries: 1,
       contextWindowCap: contextWindowCap,
       // A voice turn that stalls must surface an error, not spin forever.
       runIdleTimeout: const Duration(seconds: 25),
     );
+    // Deferred tools (issue #2416): the voice child owns its own registry,
+    // so a direct call to a deferred tool name (e.g. `aiin_tools`) must
+    // resolve through the host's availability gate and land in THIS
+    // registry — the main agent's `missingToolResolver` is not inherited.
+    agent.missingToolResolver = _resolveDeferredTool;
     agent.transformContext = _trimContext;
     // Tool calls still pass the SAME approval gate as the main session (a
     // voice request can never bypass approval) and redact secret-shaped
@@ -98,11 +105,31 @@ class VoiceChatSubagent {
   /// true when a live peer received it; false falls back to the mailbox.
   final Future<bool> Function(String to, String message)? peerMessageSender;
 
+  /// The voice agent's own tool registry (kept so deferred mounts can
+  /// register into it after construction).
+  late final ToolRegistry _registry;
+
+  /// Mounts a deferred tool for the voice child: the host gate resolves it
+  /// (same resolver the main agent uses) and the tool is registered into
+  /// THIS agent's registry + schema, so the next turn can call it natively.
+  Future<AgentTool?> _resolveDeferredTool(String name) async {
+    final resolved = await service.resolveDeferredToolForCall(name);
+    if (resolved is! AgentTool) return null;
+    _registerVoiceTool(resolved);
+    return resolved;
+  }
+
+  void _registerVoiceTool(AgentTool tool) {
+    _registry.register(tool);
+    agent.state.tools = _registry.tools;
+  }
+
   /// Voice mode must never block on a synchronous shell call: the main
   /// agent's `bash` tool is wrapped so it always starts a detached job
   /// (`background: true`, returns the job id immediately) and its schema
   /// hides the foreground choice. Other tools pass through unchanged.
   AgentTool _voiceSafeTool(AgentTool tool) {
+    if (tool.name == othersToolName) return _voiceDeferredTools(tool);
     if (tool.name != 'bash') return tool;
     final parameters = Map<String, dynamic>.from(tool.parameters);
     final properties = parameters['properties'];
@@ -128,6 +155,21 @@ class VoiceChatSubagent {
       ),
     );
   }
+
+  /// The main agent's `others` loader mounts deferred tools into the MAIN
+  /// registry only — the voice child keeps its own snapshot registry, so a
+  /// voice `others(tool_name: "ain_tools")` answered "Loaded … (now in the
+  /// schema)" while the voice model never received the tool (observed in
+  /// the AIN voice call 2026-12-29: three `others` calls in a row, then
+  /// "`aiin_tools` is already loaded."). This wrapper resolves the tool
+  /// through the same host gate and registers it in the VOICE registry as
+  /// well; listing (no tool_name) and unknown names still go to the
+  /// original loader.
+  AgentTool _voiceDeferredTools(AgentTool tool) => voiceDeferredToolsTool(
+    source: tool,
+    resolve: _resolveDeferredTool,
+    register: _registerVoiceTool,
+  );
 
   Model _capModel(Model model) => model.contextWindow > contextWindowCap
       ? model.copyWith(contextWindow: contextWindowCap)
@@ -975,3 +1017,37 @@ class VoiceChatSubagent {
 
 /// System prompt of the live voice-chat subagent.
 
+/// Wraps the main agent's `others` loader for the voice child (deferred
+/// tools, issue #2416): when [resolve] answers a tool for the requested
+/// name, the tool is ALSO handed to [register] (the voice child's own
+/// registry + schema) so the voice model can call it natively — the main
+/// agent's loader only mounts into the main registry. Listing (no
+/// `tool_name`) and unknown names fall through to [source].
+AgentTool voiceDeferredToolsTool({
+  required AgentTool source,
+  required Future<AgentTool?> Function(String name) resolve,
+  required void Function(AgentTool tool) register,
+}) {
+  return AgentTool(
+    name: source.name,
+    label: source.label,
+    tier: source.tier,
+    description: source.description,
+    parameters: source.parameters,
+    execute: (arguments, cancelToken, onUpdate) async {
+      final requested = arguments['tool_name'];
+      if (requested is String && requested.trim().isNotEmpty) {
+        final name = requested.trim();
+        final resolved = await resolve(name);
+        if (resolved != null) {
+          register(resolved);
+          return ToolExecutionResult.text(
+            'Loaded `$name` (now in the schema):\n'
+            '${resolved.description}\n${jsonEncode(resolved.parameters)}',
+          );
+        }
+      }
+      return source.execute(arguments, cancelToken, onUpdate);
+    },
+  );
+}

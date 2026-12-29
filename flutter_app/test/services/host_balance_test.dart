@@ -111,6 +111,74 @@ void main() {
       controller.dispose();
     });
 
+    test('uses the session token source: no token → no request, a token → '
+        'Bearer header (gh-2719 follow-up)', () async {
+      var calls = 0;
+      String? token;
+      late http.Request captured;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        ensureToken: () async => token,
+        client: MockClient((request) async {
+          calls++;
+          captured = request;
+          return http.Response('{"balance_byn":"1.25"}', 200);
+        }),
+      );
+      await controller.refresh();
+      expect(calls, 0);
+      expect(controller.error, isNull);
+      token = 'jwt-fresh';
+      await controller.refresh();
+      expect(calls, 1);
+      expect(captured.headers['Authorization'], 'Bearer jwt-fresh');
+      expect(controller.amountByn, 1.25);
+      controller.dispose();
+    });
+
+    test('a 401 forces one credential re-read and retries once', () async {
+      final seen = <String>[];
+      var refreshCalls = 0;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        ensureToken: () async => 'jwt-stale',
+        refreshToken: () async {
+          refreshCalls++;
+          return 'jwt-fresh';
+        },
+        client: MockClient((request) async {
+          seen.add(request.headers['Authorization'] ?? '');
+          return seen.length == 1
+              ? http.Response('{"error":"invalid token"}', 401)
+              : http.Response('{"balance_byn":"2.5"}', 200);
+        }),
+      );
+      await controller.refresh();
+      expect(refreshCalls, 1);
+      expect(seen, ['Bearer jwt-stale', 'Bearer jwt-fresh']);
+      expect(controller.amountByn, 2.5);
+      expect(controller.error, isNull);
+      controller.dispose();
+    });
+
+    test('a 401 with no fresh credential keeps the HTTP error', () async {
+      var calls = 0;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        ensureToken: () async => 'jwt-stale',
+        refreshToken: () async => null,
+        client: MockClient((request) async {
+          calls++;
+          return http.Response('{"error":"invalid token"}', 401);
+        }),
+      );
+      await controller.refresh();
+      expect(calls, 1);
+      expect(controller.error, 'HTTP 401');
+      expect(controller.amountByn, isNull);
+      controller.dispose();
+    });
+
     test('transport failure is contained', () async {
       final controller = HostBalanceController(
         endpointOverride: endpoint,

@@ -617,6 +617,9 @@ final class MediaGateway {
     } else {
       payload['voice'] = voice ?? '';
     }
+    if (isAiinVoiceHost(endpoint.baseUrl)) {
+      payload['stress_mode'] = aiinBlueTtsStressMode;
+    }
     final request =
         http.Request('POST', Uri.parse('${endpoint.baseUrl}/audio/speech'))
           ..headers.addAll({
@@ -937,6 +940,8 @@ final class MediaGateway {
         ...?parameters,
         'model': model ?? endpoint.modelId,
         'input': text,
+        if (isAiinVoiceHost(endpoint.baseUrl))
+          'stress_mode': aiinBlueTtsStressMode,
       };
       if (managed) {
         // Leave voice empty for the managed alias: server-side default.

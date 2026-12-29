@@ -721,7 +721,38 @@ void stageBrandedShell({
   }
   assets.required('favicon').copySync('${root.path}/favicon.png');
   assets.required('splash').copySync('${root.path}/splash.png');
+  _dropServiceWorkerRegistration(root);
   _namespaceServiceWorker(root, namespace, 'fa-product:${config.productId}:');
+}
+
+/// Drops the deprecated `serviceWorkerSettings` block from the generated
+/// `flutter_bootstrap.js`.
+///
+/// Flutter 3.50's default (`--pwa-strategy=offline-first`) still asks the
+/// loader to register `flutter_service_worker.js` on every load, while the
+/// worker it generates is a KILL SWITCH: `activate` unregisters itself and
+/// calls `client.navigate(client.url)` on every window. Each reload
+/// registers it again, so the page boot-loops until the unregistration
+/// finally wins (AIN HAR 2026-12-28: 13 navigations in 3.6 s per open).
+/// The kill switch only exists to evict an OLD caching worker, and a
+/// browser re-checks an already-registered worker on its own — so removing
+/// the registration keeps that repair path and ends the reload loop.
+void _dropServiceWorkerRegistration(Directory root) {
+  final file = File('${root.path}/flutter_bootstrap.js');
+  if (!file.existsSync()) return;
+  final source = file.readAsStringSync();
+  if (!source.contains('serviceWorkerSettings')) return;
+  final stripped = source.replaceFirst(
+    RegExp(r'serviceWorkerSettings:\s*\{\s*'
+        r'serviceWorkerVersion:\s*"[^"]*"[^}]*\}\s*,?\s*'),
+    '',
+  );
+  if (stripped == source) {
+    throw const FormatException(
+      'unrecognized Flutter bootstrap service-worker block',
+    );
+  }
+  file.writeAsStringSync(stripped);
 }
 
 void _stageBaseHref(String stagingPath, String baseHref) {

@@ -2271,6 +2271,63 @@ void main() {
       expect(plain.containsKey('panels'), isFalse);
     });
   });
+
+  group('flutter bootstrap service-worker registration (reload loop)', () {
+    const bootstrapWithWorker = '''if (!window._flutter) {
+  window._flutter = {};
+}
+_flutter.buildConfig = {};
+
+_flutter.loader.load({
+  serviceWorkerSettings: {
+    serviceWorkerVersion: "2270069268" /* Flutter's service worker is deprecated and will be removed in a future Flutter release. */
+  }
+});
+''';
+
+    Future<String> buildWithBootstrap(String output, String bootstrap) async {
+      await buildCachedProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async {
+          final shell = _fixtureShell(Directory(path));
+          File(
+            '${shell.path}/flutter_bootstrap.js',
+          ).writeAsStringSync(bootstrap);
+        },
+      );
+      return File('$output/flutter_bootstrap.js').readAsStringSync();
+    }
+
+    test('the branded shell stops re-registering the kill-switch worker', () async {
+      final bootstrap = await buildWithBootstrap(
+        '${temp.path}/web-sw',
+        bootstrapWithWorker,
+      );
+      expect(bootstrap, isNot(contains('serviceWorkerSettings')));
+      expect(bootstrap, contains('_flutter.loader.load({'));
+      expect(bootstrap, contains('_flutter.buildConfig'));
+    });
+
+    test('an unrecognized service-worker block fails the build', () async {
+      await expectLater(
+        buildWithBootstrap(
+          '${temp.path}/web-sw-bad',
+          '_flutter.loader.load({ serviceWorkerSettings: { ops } });\n',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('a bootstrap without the block is left untouched', () async {
+      const plain = '_flutter.loader.load();\n';
+      expect(
+        await buildWithBootstrap('${temp.path}/web-sw-plain', plain),
+        plain,
+      );
+    });
+  });
 }
 
 /// Byte-stability snapshot (AC3): the branded drive-less profile script

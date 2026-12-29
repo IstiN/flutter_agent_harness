@@ -103,6 +103,9 @@ void main() {
         agent.state.systemPrompt,
         contains('Always speak in short sentences.'),
       );
+      expect(agent.state.systemPrompt, contains('зам+ок'));
+      expect(agent.state.systemPrompt, contains('мук+а'));
+      expect(agent.state.systemPrompt, contains('Дж+онатан'));
       expect(agent.state.systemPrompt, startsWith('base prompt'));
 
       await mode.stop();
