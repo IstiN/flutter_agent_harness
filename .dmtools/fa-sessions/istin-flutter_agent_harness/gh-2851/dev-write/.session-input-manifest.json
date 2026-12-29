@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-29T20:59:44.939Z",
+  "ticketKey": "gh-2851",
+  "headSha": "5c4643f3cb2a99609e77ba3bf051ec61b561c77f",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:d0107c47827ce2a8",
+      "size": 2611
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b2d46baf88156589",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:81a3757efe8f4926",
+      "size": 9128
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:588bf905b987e31b",
+      "size": 3900
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:103b206067606fb5",
+      "size": 510
+    },
+    "request.md": {
+      "hash": "fnv1a64:d6a812b41b7c1c0a",
+      "size": 31248
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:5a0bf5d2ebc1ac1a",
+      "size": 812
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:57b24f07c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:3d124ec3f52975dd",
+      "size": 31554
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:d6a812b41b7c1c0a",
+      "size": 31248
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KMCbF",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cli/tui_live_progress.dart:54",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: C1 control code units pass `sanitizeLiveText` — the live region can still drive the terminal**\n\n`_stripControl` keeps every code unit `>= 0x7f`:\n\n```dart\nreturn code >= 0x20 || code == 0x0a || code >= 0x7f;\n```\n\nThat keeps the whole **C1 control block (U+0080–U+009F)**, which contains the 8-bit\nequivalents of the very sequences you strip: **U+009B = CSI**, U+008D = RI,\nU+0084 = IND, U+0085 = NEL, U+0090 = DCS. Verified this run:\n`sanitizeLiveText('\\u009b2J\\u009bH\\u0085\\u008dend')` returns all of\n`\\u009b2J\\u009bH\\u0085\\u008d` intact — a clear-screen + cursor-home CSI pair and\nline controls that reach the region rows and are written to the tty **verbatim**\n(`fa_tui_rows.dart` clip → renderer `_output.write(next)`; nothing downstream\nfilters C1 — `dart_tui`'s tokenizer keys only on `\\x1b`).\n\nModel-influenced thinking deltas and streamed tool args flow through this\nregion, so a crafted U+009B in model output is a terminal-state-change channel —\nexactly what this file's header claims is impossible (\"the region can never\nbecome a terminal-injection … channel\") and what **ticket.md:186 (AC7)**\nrequires: *\"escape/control sequences and prompt-injection payloads render\ninertly (no terminal control injection …)\"*. On C1-honoring terminals (xterm\nwith 8-bit control mode, several legacy/VT configurations) it is not inert.\n\nFix is one line — drop the C1 range with DEL:\n\n```dart\nreturn (code >= 0xA0 || code == 0x0a) || (code >= 0x20 && code < 0x7f);\n```\n\nand pin it with a test like the existing OSC/CSI cases\n(`sanitizeLiveText('\\u009b2Jrest')` → `rest`)."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KMCdt",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cli/approval_commands.dart:1524",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: prepare rows paint and are consumed only under TUI chrome — `tui.classic` shows `Preparing <tool>` for the entire tool execution**\n\nThe paint side gates on `useTui` alone (here, and at the `ToolCallDeltaEvent`\ndispatch), but the consumption side is inside the\n`if (useTui && tuiChromeEnabled)` branch of `_onToolExecutionStart`:\n\n```dart\nif (useTui && tuiChromeEnabled) {\n  io.writeln(tuiToolCard(...));\n  // gh-2851 AC4: the prepare row consumed — the running card above is\n  // the only artifact for this call now.\n  tuiPreparingRows.remove(toolCallId);\n  _pushLiveProgress();\n  return;\n}\n```\n\nWith `tuiChromeEnabled == false` (the documented `tui.classic` kill switch —\n`tui_chrome.dart:41`, \"the config key lands with the config-story sibling\";\nthe classic REG guard tests run this path today) every other chrome painter is\nchrome-gated, so the thinking preview correctly disappears — but the prepare\nrows keep painting and are **never consumed at execution start**. The region\nthen shows `Preparing write · path` for the whole `write`/`bash` execution —\nthe exact inverted-honesty shape AC4 forbids (\"the row never implies the tool\nis running\"; the row is consumed at the call's execution start). It lingers\nuntil the next message edge clears it.\n\nFix: move `tuiPreparingRows.remove(toolCallId); _pushLiveProgress();` out of\nthe chrome branch (it is a no-op when the map is empty), and gate\n`_onToolPrepareEvent` on `useTui && tuiChromeEnabled` like\n`_onThinkingDelta`'s preview branch — then classic mode renders no live\nregion and chrome mode keeps today's behavior."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-29:d8ab03e2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-29",
+      "updatedAt": "2026-12-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: C1 control code units pass `sanitizeLiveText` — the live region can still drive the terminal**\n\n`_stripControl` keeps every code unit `>= 0x7f`:\n\n```dart\nreturn code >= 0x20 || code == 0x0a || code >= 0x7f;\n```\n\nThat keeps the whole **C1 control block (U+0080–U+009F)**, which contains the 8-bit\nequivalents of the very sequences you strip: **U+009B = CSI**, U+008D = RI,\nU+0084 = IND, U+0085 = NEL, U+0090 = DCS. Verified this run:\n`sanitizeLiveText('\\u009b2J\\u009bH\\u0085\\u008dend')` returns all of\n`\\u009b2J\\u009bH\\u0085\\u008d` intact — a clear-screen + cursor-home CSI pair and\nline controls that reach the region rows and are written to the tty **verbatim**\n(`fa_tui_rows.dart` clip → renderer `_output.write(next)`; nothing downstream\nfilters C1 — `dart_tui`'s tokenizer keys only on `\\x1b`).\n\nModel-influenced thinking deltas and streamed tool args flow through this\nregion, so a crafted U+009B in model output is a terminal-state-change channel —\nexactly what this file's header claims is impossible (\"the region can never\nbecome a terminal-injection … channel\") and what **ticket.md:186 (AC7)**\nrequires: *\"escape/control sequences and prompt-injection payloads render\ninertly (no terminal control injection …)\"*. On C1-honoring terminals (xterm\nwith 8-bit control mode, several legacy/VT configurations) it is not inert.\n\nFix is one line — drop the C1 range with DEL:\n\n```dart\nreturn (code >= 0xA0 || code == 0x0a) || (code >= 0x20 && code < 0x7f);\n```\n\nand pin it with a test like the existing OSC/CSI cases\n(`sanitizeLiveText('\\u009b2Jrest')` → `rest`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-29:87bbd5fd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-29",
+      "updatedAt": "2026-12-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: prepare rows paint and are consumed only under TUI chrome — `tui.classic` shows `Preparing <tool>` for the entire tool execution**\n\nThe paint side gates on `useTui` alone (here, and at the `ToolCallDeltaEvent`\ndispatch), but the consumption side is inside the\n`if (useTui && tuiChromeEnabled)` branch of `_onToolExecutionStart`:\n\n```dart\nif (useTui && tuiChromeEnabled) {\n  io.writeln(tuiToolCard(...));\n  // gh-2851 AC4: the prepare row consumed — the running card above is\n  // the only artifact for this call now.\n  tuiPreparingRows.remove(toolCallId);\n  _pushLiveProgress();\n  return;\n}\n```\n\nWith `tuiChromeEnabled == false` (the documented `tui.classic` kill switch —\n`tui_chrome.dart:41`, \"the config key lands with the config-story sibling\";\nthe classic REG guard tests run this path today) every other chrome painter is\nchrome-gated, so the thinking preview correctly disappears — but the prepare\nrows keep painting and are **never consumed at execution start**. The region\nthen shows `Preparing write · path` for the whole `write`/`bash` execution —\nthe exact inverted-honesty shape AC4 forbids (\"the row never implies the tool\nis running\"; the row is consumed at the call's execution start). It lingers\nuntil the next message edge clears it.\n\nFix: move `tuiPreparingRows.remove(toolCallId); _pushLiveProgress();` out of\nthe chrome branch (it is a no-op when the map is empty), and gate\n`_onToolPrepareEvent` on `useTui && tuiChromeEnabled` like\n`_onThinkingDelta`'s preview branch — then classic mode renders no live\nregion and chrome mode keeps today's behavior."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-29:cbc55096",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-29",
+      "updatedAt": "2026-12-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel c7b73d72adcb9a619b9c55f5f1f4a9a43febb290 — stale base at 2026-12-29T19:07:53.049Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-29:52f9d4a1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-29",
+      "updatedAt": "2026-12-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — BLOCK\n\n**Summary**: The gh-2851 live progress region is well-built (32 new tests green, analyzer clean, AC1–AC5/AC8 wired), but `sanitizeLiveText` lets C1 control code units reach the terminal through the new region — an AC7 terminal-injection gap — and the `Preparing` row lifecycle breaks under the `tui.classic` chrome kill switch.\n\n**Key Issues**:\n1. 🚨 `tui_live_progress.dart:54` — `_stripControl` keeps `>= 0x7f`: U+009B CSI / U+008D RI / U+0085 NEL pass into region rows verbatim (ticket.md:186, AC7).\n2. ⚠️ `approval_commands.dart:1524` — prepare rows paint on `useTui` alone but are consumed only inside `useTui && tuiChromeEnabled`: `tui.classic` shows `Preparing <tool>` during the whole tool execution.\n\n**Digest**: `fa_tui_rows.dart:268` tail lines keep push-time wrap on resize · `approval_commands.dart:1806` whitespace-only thinking paints a header-only row (E1 letter) · same line: a secret split across deltas is unmasked in the live tail (pre-existing per-delta limitation) · `approval_commands.dart:1848` `_boundedPreviewTail` can split a surrogate/`[REDACTED:` marker · `agent_cli.dart:1565` doc cites nonexistent `[previewTailChars]` · `fa_tui_busy.dart:100` `DateTime.now()` vs the new `nowFn` seam on the same stamp · ticket's goldens have no repo infrastructure (frame ITs are the substitute).\n\n**Next Steps**:\n1. Drop the C1 range in `_stripControl` (one line) + pin with a `\\u009b` test.\n2. Move the prepare-row consumption out of the chrome branch; gate `_onToolPrepareEvent` on `useTui && tuiChromeEnabled`.\n3. Re-run `test/cli/*tui_live_progress*`, `tui_replay_test.dart`, `fa_tui_sticky_scroll_test.dart`."
+    }
+  ]
+}
