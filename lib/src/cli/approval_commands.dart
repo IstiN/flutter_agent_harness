@@ -1507,6 +1507,12 @@ extension ApprovalCommands on AgentCli {
     // call and speak up when it runs long. TUI mode is skipped inside —
     // its waiting row already covers it.
     waiting.toolCallStarted(toolCallId, toolName, detail);
+    // gh-2851 AC4: the prepare row is consumed by the call's execution
+    // start on EVERY face — the row never implies the tool is running.
+    // In tui.classic nothing painted it, so this is a no-op that keeps
+    // the map empty (chrome-independent hygiene).
+    tuiPreparingRows.remove(toolCallId);
+    _pushLiveProgress();
     // TUI chrome (issue #807): the phase-tinted card replaces the compact
     // row — omp's card grammar keeps fa's detail extraction. The TUI
     // transcript grammar is a non-goal for gh-1931 (AC2): the running card
@@ -1519,10 +1525,6 @@ extension ApprovalCommands on AgentCli {
           _rowWidth,
         ).join('\n'),
       );
-      // gh-2851 AC4: the prepare row consumed — the running card above is
-      // the only artifact for this call now.
-      tuiPreparingRows.remove(toolCallId);
-      _pushLiveProgress();
       return;
     }
     // gh-1931 (AC1/AC3): line mode and headless render ONE row per call —
@@ -1599,8 +1601,12 @@ extension ApprovalCommands on AgentCli {
     if (assistantMessageEvent is ToolCallDeltaEvent) {
       // gh-2851 AC4: the args start streaming — first delta paints the
       // prepare row (also the degenerate-stream path when no Start event
-      // came), later deltas refresh the bounded partial detail.
-      if (useTui) _onToolPrepareEvent(assistantMessageEvent);
+      // came), later deltas refresh the bounded partial detail. Chrome-
+      // gated like the thinking preview branch: tui.classic renders no
+      // live region (AC6).
+      if (useTui && tuiChromeEnabled) {
+        _onToolPrepareEvent(assistantMessageEvent);
+      }
       return;
     }
     if (assistantMessageEvent is TextDeltaEvent) {
@@ -1622,7 +1628,9 @@ extension ApprovalCommands on AgentCli {
     // it before the call rows (no-op when no window is open).
     _closeThinkingWindow();
     _onToolCallGate(assistantMessageEvent);
-    if (useTui) _onToolPrepareEvent(assistantMessageEvent);
+    // Chrome-gated with the delta dispatch above: tui.classic renders
+    // no live region (AC6).
+    if (useTui && tuiChromeEnabled) _onToolPrepareEvent(assistantMessageEvent);
   }
 
   /// The TUI tool-prepare path (gh-2851 AC4): one `Preparing` row per

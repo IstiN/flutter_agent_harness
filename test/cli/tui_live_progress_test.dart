@@ -44,6 +44,23 @@ void main() {
       expect(clean.contains('\x1b'), isFalse);
       expect(clean.contains('file://'), isFalse);
     });
+
+    test('strips the C1 control block (8-bit CSI/RI/NEL/DCS) and DEL — the '
+        'region can never drive the terminal (AC7)', () {
+      // U+009B is the 8-bit CSI introducer, U+0090 DCS, U+0085 NEL,
+      // U+008D RI — the C1 twins of the very sequences stripped above;
+      // DEL carries no payload either.
+      final clean = sanitizeLiveText('\u009b2J\u009bH\u0085\u008dend\u007f!');
+      expect(clean, '2JHend!');
+      expect(
+        clean.codeUnits.any(
+          (code) =>
+              (code < 0x20 && code != 0x0a) || (code >= 0x7f && code < 0xa0),
+        ),
+        isFalse,
+        reason: 'no C0 (but \\n), DEL, or C1 unit survives into a region row',
+      );
+    });
   });
 
   group('clampPreviewLines', () {

@@ -51,7 +51,11 @@ String _stripEscPairs(String text) => text.replaceAll(_escPairPattern, '');
 
 String _stripControl(String text) => text.split('').where((ch) {
   final code = ch.codeUnitAt(0);
-  return code >= 0x20 || code == 0x0a || code >= 0x7f;
+  // C1 (U+0080–U+009F) is the 8-bit twin block of the C0 controls —
+  // U+009B CSI, U+0090 DCS, U+0085 NEL, U+008D RI — and DEL carries no
+  // payload; both blocks are stripped so the region can never drive the
+  // terminal (AC7).
+  return code == 0x0a || (code >= 0x20 && code < 0x7f) || code >= 0xa0;
 }).join();
 
 /// The Thinking preview block for one frame: the `Thinking Ns · X chars`

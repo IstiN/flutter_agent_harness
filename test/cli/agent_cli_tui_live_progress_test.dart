@@ -28,6 +28,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/cli/fa_tui.dart' show FaTuiModel;
+import 'package:flutter_agent_harness/src/cli/tui_chrome.dart'
+    show tuiChromeEnabled;
 import 'package:flutter_agent_harness/src/cli/tui_repl.dart'
     show TuiProgramHooks;
 import 'package:test/test.dart';
@@ -480,6 +482,67 @@ void main() {
     } finally {
       await _abort(run, keys);
       expect(cli, isNotNull);
+    }
+  }, timeout: const Timeout(Duration(seconds: 120)));
+
+  test('AC4/AC6: tui.classic (chrome kill switch) paints no live region — '
+      'no Preparing row while the model streams, none lingers after the '
+      'tool runs', () async {
+    addTearDown(() => tuiChromeEnabled = true);
+    tuiChromeEnabled = false;
+    final turn = _ScriptedTurn();
+    final after = FakeStreamFunction([textTurn('all done')]);
+    var firstCall = true;
+    final (cli, run, keys, _, live) = await _boot((
+      model,
+      context, {
+      cancelToken,
+    }) {
+      if (firstCall) {
+        firstCall = false;
+        return turn.call(model, context, cancelToken: cancelToken);
+      }
+      return after.call(model, context, cancelToken: cancelToken);
+    });
+    addTearDown(keys.close);
+    try {
+      keys.add(utf8.encode('hi'));
+      keys.add([0x0d]);
+      await waitForIt(
+        () => turn.thinkingOpened.isCompleted,
+        reason: 'the thinking stream opened',
+      );
+      String screen() => _normalize(live()!.view().content);
+      turn.gateThinking.complete();
+      await waitForIt(
+        () => turn.prepareOpened.isCompleted,
+        reason: 'the tool-call block completed',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(
+        screen().contains('Preparing'),
+        isFalse,
+        reason:
+            'classic paints no prepare row — the live region is '
+            'chrome-only (AC6)',
+      );
+      expect(
+        screen().contains('Thinking '),
+        isFalse,
+        reason: 'classic paints no preview header either',
+      );
+      turn.gatePrepare.complete();
+      await waitForIt(
+        () => screen().contains('all done'),
+        reason: 'the second turn settled',
+      );
+      expect(
+        screen().contains('Preparing'),
+        isFalse,
+        reason: 'no prepare line ever reaches the classic screen (AC4)',
+      );
+    } finally {
+      await _abort(run, keys);
     }
   }, timeout: const Timeout(Duration(seconds: 120)));
 }
