@@ -25,3 +25,9 @@ scope: auth
   generated worker is a self-unregistering kill switch whose `activate`
   navigates every window, so registering it on each load boot-looped the
   page (13 navigations in 3.6 s in the AIN HAR 2026-12-28).
+- fix(voice): the voice subagent could not use deferred JSR custom tools
+  (`aiin_tools`): its copied `others` loader mounted the tool into the MAIN
+  agent's registry only, so the voice model got "Loaded … (now in the
+  schema)" three times and gave up. The voice child now resolves deferred
+  tools through the host gate into its OWN registry + schema and wires
+  `missingToolResolver`.

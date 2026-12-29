@@ -49,6 +49,13 @@ final class VoiceHostAdapter {
     Future<bool> Function(ShellJobEntry job)? value,
   ) => service.shellJobOwnerSettleHandler = value;
 
+  /// Resolves a deferred tool (issue #2416) for the voice child: the tool
+  /// mounts live in the main availability gate and is returned so the voice
+  /// subagent can register it in ITS own registry too (`aiin_tools` stuck
+  /// on "already loaded" without this).
+  Future<AgentTool?> resolveDeferredToolForCall(String name) =>
+      service.toolsAvailability.resolveDeferredToolForCall(name);
+
   Future<OpenedVoiceChildSession?> openOrCreateVoiceChildSession({
     required String modelId,
   }) => service.openOrCreateVoiceChildSession(modelId: modelId);

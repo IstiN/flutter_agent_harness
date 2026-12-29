@@ -858,4 +858,54 @@ void main() {
       ],
     );
   });
+
+  test(
+    'voice others wrapper mounts the deferred tool into the voice schema '
+    'too (AIN voice call 2026-12-29: ain_tools stuck on "already loaded")',
+    () async {
+      final source = othersTool(
+        description: 'Deferred tools (not loaded): aiin_tools',
+        discoverableDocs: () => const {'aiin_tools': 'AIN account and model API'},
+        onMount: (_) => 'MAIN MOUNTED',
+      );
+      final ain = AgentTool(
+        name: 'aiin_tools',
+        description: 'AIN account and model API',
+        parameters: const {'type': 'object'},
+        execute: (arguments, cancelToken, onUpdate) async =>
+            ToolExecutionResult.text('ok'),
+      );
+      final registered = <AgentTool>[];
+      final wrapped = voiceDeferredToolsTool(
+        source: source,
+        resolve: (name) async => name == 'aiin_tools' ? ain : null,
+        register: registered.add,
+      );
+
+      final result = await wrapped.execute(
+        {'tool_name': 'aiin_tools'},
+        null,
+        null,
+      );
+
+      expect(registered.single.name, 'aiin_tools');
+      expect(
+        result.content.whereType<TextContent>().single.text,
+        contains('Loaded `aiin_tools` (now in the schema)'),
+      );
+      // Listing and unknown names still go to the main loader.
+      final listing = await wrapped.execute(const {}, null, null);
+      expect(
+        listing.content.whereType<TextContent>().single.text,
+        contains('Deferred tools'),
+      );
+      final unknown = await wrapped.execute(
+        {'tool_name': 'nope'},
+        null,
+        null,
+      );
+      expect(unknown.content.whereType<TextContent>().single.text, 'MAIN MOUNTED');
+      expect(registered, hasLength(1));
+    },
+  );
 }
