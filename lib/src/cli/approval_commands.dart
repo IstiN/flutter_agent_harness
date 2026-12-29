@@ -3,11 +3,15 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:meta/meta.dart';
+
 import 'agent_event_handler.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
 import 'status_line_git_probe.dart';
+import 'tui_live_progress.dart' show thinkingPreviewLines, preparingToolRow;
 import 'tui_status_line.dart' show StatusLineSnapshot, formatTokenRate;
 import '../probable_overflow.dart' show isProbableOverflowError;
 import '../agent/agent_loop.dart';
@@ -1444,6 +1448,12 @@ extension ApprovalCommands on AgentCli {
     if (message is! AssistantMessage) return;
     if (start) {
       assistantPrefixPrinted = false;
+      // gh-2851 E15: a fresh message clears any leftover prepare rows —
+      // a call whose execution never started must not haunt the region.
+      if (useTui && tuiPreparingRows.isNotEmpty) {
+        tuiPreparingRows.clear();
+        _pushLiveProgress();
+      }
       // gh-1762: fresh per-message estimate baseline for the meter's
       // end-of-message top-up.
       meter.startMessage();
@@ -1452,6 +1462,13 @@ extension ApprovalCommands on AgentCli {
       // it lands BEFORE the new message's content (positional).
       _flushPostToolText();
       return;
+    }
+    // gh-2851 E15: the model phase is over — leftovers clear here (a
+    // tool call whose execution never started, e.g. a provider error,
+    // leaves nothing behind).
+    if (useTui && tuiPreparingRows.isNotEmpty) {
+      tuiPreparingRows.clear();
+      _pushLiveProgress();
     }
     // gh-1762: providers that arrive whole (no deltas — several
     // OpenAI-compat paths) still yield a live rate: the unobserved
@@ -1490,6 +1507,12 @@ extension ApprovalCommands on AgentCli {
     // call and speak up when it runs long. TUI mode is skipped inside —
     // its waiting row already covers it.
     waiting.toolCallStarted(toolCallId, toolName, detail);
+    // gh-2851 AC4: the prepare row is consumed by the call's execution
+    // start on EVERY face — the row never implies the tool is running.
+    // In tui.classic nothing painted it, so this is a no-op that keeps
+    // the map empty (chrome-independent hygiene).
+    tuiPreparingRows.remove(toolCallId);
+    _pushLiveProgress();
     // TUI chrome (issue #807): the phase-tinted card replaces the compact
     // row — omp's card grammar keeps fa's detail extraction. The TUI
     // transcript grammar is a non-goal for gh-1931 (AC2): the running card
@@ -1552,24 +1575,38 @@ extension ApprovalCommands on AgentCli {
   String redactRendered(String text) =>
       config.redactionPipeline?.redact(text) ?? text;
 
-  void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {
-    // gh-1762: the meter counts every delta as it arrives — text,
-    // thinking, and tool-call argument fragments alike — regardless of
-    // what the surface renders (a buffered or unstreamed-thinking face
-    // still prints on the model's side). O(1) per chunk.
-    final deltaChars = switch (assistantMessageEvent) {
+  /// gh-1762: the meter counts every delta as it arrives — text,
+  /// thinking, and tool-call argument fragments alike — regardless of
+  /// what the surface renders (a buffered or unstreamed-thinking face
+  /// still prints on the model's side). O(1) per chunk. Split out of
+  /// [_onMessageUpdate] so the dispatcher stays under the CRAP ratchet
+  /// (crap4dart.yaml 12.0).
+  int _deltaChars(AssistantMessageEvent assistantMessageEvent) {
+    return switch (assistantMessageEvent) {
       TextDeltaEvent(:final delta) => delta.length,
       ThinkingDeltaEvent(:final delta) => delta.length,
       ToolCallDeltaEvent(:final delta) => delta.length,
       _ => 0,
     };
+  }
+
+  void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {
+    final deltaChars = _deltaChars(assistantMessageEvent);
     if (deltaChars > 0) meter.observeDelta(deltaChars);
     if (assistantMessageEvent is ToolCallStartEvent ||
         assistantMessageEvent is ToolCallEndEvent) {
-      // gh-1933 AC4: the stream moved past the thinking block — collapse
-      // it before the call rows (no-op when no window is open).
-      _closeThinkingWindow();
-      _onToolCallGate(assistantMessageEvent);
+      _onToolCallBoundary(assistantMessageEvent);
+      return;
+    }
+    if (assistantMessageEvent is ToolCallDeltaEvent) {
+      // gh-2851 AC4: the args start streaming — first delta paints the
+      // prepare row (also the degenerate-stream path when no Start event
+      // came), later deltas refresh the bounded partial detail. Chrome-
+      // gated like the thinking preview branch: tui.classic renders no
+      // live region (AC6).
+      if (useTui && tuiChromeEnabled) {
+        _onToolPrepareEvent(assistantMessageEvent);
+      }
       return;
     }
     if (assistantMessageEvent is TextDeltaEvent) {
@@ -1579,6 +1616,96 @@ extension ApprovalCommands on AgentCli {
     if (assistantMessageEvent is ThinkingDeltaEvent && streamsThinking) {
       _onThinkingDelta(assistantMessageEvent);
     }
+  }
+
+  /// The tool-call boundary path (gh-1933 AC4 + gh-2851 AC4): a Start or
+  /// End event closes the thinking window (the collapse lands before the
+  /// call rows), feeds the approval gate, and paints/consumes the live
+  /// `Preparing` row on the TUI. Split out of [_onMessageUpdate] so the
+  /// dispatcher stays under the CRAP ratchet (crap4dart.yaml 12.0).
+  void _onToolCallBoundary(AssistantMessageEvent assistantMessageEvent) {
+    // gh-1933 AC4: the stream moved past the thinking block — collapse
+    // it before the call rows (no-op when no window is open).
+    _closeThinkingWindow();
+    _onToolCallGate(assistantMessageEvent);
+    // Chrome-gated with the delta dispatch above: tui.classic renders
+    // no live region (AC6).
+    if (useTui && tuiChromeEnabled) _onToolPrepareEvent(assistantMessageEvent);
+  }
+
+  /// The TUI tool-prepare path (gh-2851 AC4): one `Preparing` row per
+  /// in-flight model-phase call, from the
+  /// `ToolCallStartEvent` / first `ToolCallDeltaEvent` (degenerate
+  /// stream) through `ToolCallEndEvent` (args complete — detail
+  /// re-derived), until
+  /// the call's execution start consumes the row (the running card takes
+  /// over). Purely informational — approvals and execution semantics are
+  /// untouched, and the row never implies the tool is running. The
+  /// `Preparing <tool>` name stays bracket-free in this doc on purpose
+  /// (the analyzer's HTML-in-doc lint); see `preparingToolRow` for the
+  /// row grammar.
+  void _onToolPrepareEvent(AssistantMessageEvent assistantMessageEvent) {
+    final (ToolCall? call, bool complete) = switch (assistantMessageEvent) {
+      ToolCallStartEvent(:final contentIndex, :final partial) => (
+        _callBlockAt(partial, contentIndex),
+        false,
+      ),
+      ToolCallDeltaEvent(:final contentIndex, :final partial) => (
+        _callBlockAt(partial, contentIndex),
+        false,
+      ),
+      ToolCallEndEvent(:final toolCall) => (toolCall, true),
+      _ => (null, false),
+    };
+    final toolCall = call;
+    if (toolCall == null || toolCall.name.isEmpty) return;
+    final args = complete || toolCall.arguments.isNotEmpty
+        ? toolCall.arguments
+        : _parsePartialArgs(toolCall.partialArguments);
+    final detail = args.isEmpty
+        ? ''
+        : toolRowDetail(
+            toolCall.name,
+            args,
+            cwd: env.cwd,
+            home: config.homeDir,
+          );
+    tuiPreparingRows[toolCall.id] = preparingToolRow(toolCall.name, detail);
+    _pushLiveProgress();
+  }
+
+  /// The streamed tool-call block at [contentIndex] of the partial
+  /// message, or null (index out of range, not a toolCall block).
+  ToolCall? _callBlockAt(AssistantMessage partial, int contentIndex) {
+    if (contentIndex < 0 || contentIndex >= partial.content.length) {
+      return null;
+    }
+    final block = partial.content[contentIndex];
+    return block is ToolCall ? block : null;
+  }
+
+  /// Tolerant parse of the streamed partial arguments for the prepare
+  /// row's detail (gh-2851 AC4/E6): a parseable prefix yields its detail,
+  /// anything else (invalid JSON, oversized buffer) yields empty — the row
+  /// degrades to the generic `Preparing <tool>…` form. Bounded: the args
+  /// are never executed, and the parse is skipped past the cap.
+  Map<String, dynamic> _parsePartialArgs(String? partialArguments) {
+    const parseCap = 8192;
+    if (partialArguments == null ||
+        partialArguments.isEmpty ||
+        partialArguments.length > parseCap) {
+      return const {};
+    }
+    try {
+      final decoded = jsonDecode(partialArguments);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) {
+        return decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } on FormatException {
+      // The prefix is not valid JSON yet — keep streaming.
+    }
+    return const {};
   }
 
   /// The AC3 hold open/close (gh-1433, non-TUI): every tool-call block
@@ -1671,15 +1798,62 @@ extension ApprovalCommands on AgentCli {
   /// other faces keep today's byte shape.
   void _onThinkingDelta(ThinkingDeltaEvent assistantMessageEvent) {
     if (useTui && tuiChromeEnabled) {
+      final delta = redactRendered(assistantMessageEvent.delta);
       final window = thinkingWindow ??= (
         startedAt: DateTime.now(),
         buffer: StringBuffer(),
+        tail: '',
       );
-      window.buffer.write(redactRendered(assistantMessageEvent.delta));
+      window.buffer.write(delta);
+      // gh-2851 AC1: the bounded live preview — keep only the tail source
+      // (the full buffer stays the collapse row's source), wrap to the
+      // live width, push the region. The tail is built from the ALREADY
+      // redacted delta (AC7: the region is a render surface too). Bounded
+      // cadence: the wrap cost is O(tail), never O(buffer) per delta.
+      thinkingWindow = (
+        startedAt: window.startedAt,
+        buffer: window.buffer,
+        tail: _boundedPreviewTail(window.tail + delta),
+      );
+      _pushLiveProgress();
       return;
     }
     io.write(style.dim(redactRendered(assistantMessageEvent.delta)));
     streamedThinking = true;
+  }
+
+  /// The preview region push (gh-2851): composes the thinking zone (window
+  /// stamp + char count + wrapped tail) with the in-flight prepare rows.
+  /// No controller (TUI booting, tests) — nothing to push.
+  void _pushLiveProgress() {
+    final controller = useTui ? tuiController : null;
+    if (controller == null) return;
+    final window = thinkingWindow;
+    final lines = window == null
+        ? const <String>[]
+        : thinkingPreviewLines(
+            tailText: window.tail,
+            charCount: window.buffer.length,
+            elapsedSeconds: DateTime.now()
+                .difference(window.startedAt)
+                .inSeconds,
+            width: _rowWidth,
+            withHeader: false,
+          );
+    controller.setLiveProgress(
+      thinkingStartedAtMs: window?.startedAt.millisecondsSinceEpoch ?? -1,
+      thinkingChars: window?.buffer.length ?? 0,
+      thinkingLines: lines,
+      preparingLines: tuiPreparingRows.values.toList(),
+    );
+  }
+
+  /// The bounded preview tail source (gh-2851 AC1): the last
+  /// 800 chars — three wrapped lines at any sane width fit with slack for
+  /// the wrap itself.
+  String _boundedPreviewTail(String text) {
+    const keep = 800;
+    return text.length <= keep ? text : text.substring(text.length - keep);
   }
 
   /// Closes the open thinking window, emitting the collapsed
@@ -1699,6 +1873,10 @@ extension ApprovalCommands on AgentCli {
     for (final row in rows) {
       io.writeln(style.dim(redactRendered(row)));
     }
+    // gh-2851 AC2: the live preview retracts in the same breath — the
+    // region's thinking zone clears (the collapse row above is the only
+    // thinking artifact in the transcript).
+    _pushLiveProgress();
   }
 
   /// The E1 whitespace hold: whitespace-only deltas before the first real
