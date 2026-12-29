@@ -597,6 +597,63 @@ void main() {
     expect(recent.single.sessionId, 'voice-child-1');
   });
 
+  test('recordVoiceCall materialises a voice-only main session so its id and '
+      'its per-session voice settings survive the next launch', () async {
+    final env = MemoryExecutionEnv();
+    final mediaModels = MediaModelsStore.inMemory();
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+      mediaModelsStore: mediaModels,
+    );
+    // A voice-only chat: the host allocated the session id eagerly (see
+    // `initialize`) but the user never typed, so no JSONL exists yet — and
+    // the panel stores the picked voice under exactly this id.
+    service.sessionId = 'voice-main-1';
+    await mediaModels.setVoiceSessionSettings(
+      'voice-main-1',
+      const VoiceSessionSettings(voice: 'maya'),
+    );
+    expect(await service.repo.list(), isEmpty);
+
+    await service.recordVoiceCall(
+      title: 'про голос',
+      duration: const Duration(seconds: 12),
+      transcript: const [
+        (role: 'user', text: 'привет'),
+        (role: 'assistant', text: 'да'),
+      ],
+      sessionId: 'voice-child-1',
+      targetSessionId: 'voice-main-1',
+    );
+
+    // The card must land on disk: without a session file the next boot has
+    // no row to resume, allocates a FRESH id and the voice settings keyed by
+    // the old id are orphaned (the panel falls back to the global 'auto').
+    final metas = await service.repo.list();
+    expect(metas.map((m) => m.id), contains('voice-main-1'));
+    expect(service.sessionId, 'voice-main-1');
+
+    // A relaunched service resumes that same id and still sees the card.
+    final relaunched = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+      mediaModelsStore: mediaModels,
+    );
+    relaunched.session = await relaunched.repo.open(metas.single);
+    relaunched.sessionId = 'voice-main-1';
+    expect(
+      (await relaunched.recentVoiceCallSessions()).single.sessionId,
+      'voice-child-1',
+    );
+    expect(
+      mediaModels.voiceSessionSettings(relaunched.sessionId)!.voice,
+      'maya',
+    );
+  });
+
   test('recordVoiceCall flushes PersistentWebExecutionEnv so call survives immediate reload', () async {
     final store = InMemoryFsSnapshotStore();
     // Use a long debounce so an unflushed write would be lost on reload.

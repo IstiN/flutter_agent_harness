@@ -465,6 +465,15 @@ extension AgentServiceInbox on AgentService {
       ),
     );
     notify();
+    // A voice-only chat never typed a message, so the originating session
+    // has no JSONL yet (`initialize` allocates the id eagerly, the file
+    // materialises on the first persist). Materialise it HERE, before the
+    // card: without a session file the card would be dropped AND the id
+    // would not be resumable — the next launch allocates a FRESH id and
+    // every per-session voice setting keyed by the old one (the voice the
+    // user picked in the Voice Chat panel) is orphaned, so the panel falls
+    // back to the global `audioTts` voice ('auto' on the host profile).
+    await materialiseSessionIfNeeded();
     final s = session;
     if (s == null) return;
     debugPrint(

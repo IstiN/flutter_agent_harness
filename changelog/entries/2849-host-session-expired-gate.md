@@ -38,3 +38,8 @@ scope: auth
   that row, so the launcher's auto-update healer saw an empty catalog-named
   dir ("failed install") and re-installed the widget. Tombstoned rows are
   now skipped when the cloud listing is built.
+- fix(voice): a voice-only chat now materialises its main session before
+  the voice-call card is appended (`recordVoiceCall`). Without the session
+  file the next launch allocated a fresh session id, so every per-session
+  voice setting (the voice picked in the Voice Chat panel) was orphaned and
+  the panel fell back to the host profile's `auto` voice.
