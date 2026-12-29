@@ -2015,6 +2015,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52626434442"
+    },
+    {
+      "leg": "dev",
+      "at": "2026-12-29T23:04:31Z",
+      "prompt": 294357,
+      "completion": 4477,
+      "total": 298834,
+      "cacheRead": 1510144,
+      "requests": 19,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52626462190"
     }
   ],
   "issue-2495": [
