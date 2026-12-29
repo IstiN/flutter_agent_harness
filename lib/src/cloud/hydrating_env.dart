@@ -424,11 +424,23 @@ final class HydratingEnv extends ForwardingFs
     final snapshot = await _snapshot();
     if (snapshot == null) return false;
     final prefix = '${path.absolute}/';
-    for (final key in snapshot.files.keys) {
-      if (key.startsWith(prefix)) return true;
+    for (final entry in snapshot.files.entries) {
+      if (!entry.key.startsWith(prefix)) continue;
+      if (_isTombstonedRow(entry.value)) continue;
+      return true;
     }
     return false;
   }
+
+  /// True when the snapshot row records a DELETION, not a live object: a
+  /// local delete flush and a remote tombstone both keep the row (`synced`,
+  /// not dirty) and only clear `remoteSha256`. Such a row is bookkeeping —
+  /// never evidence that the path (or its parent directory) exists.
+  static bool _isTombstonedRow(DriveFileState state) =>
+      state.status == DriveSyncStatus.synced &&
+      !state.dirty &&
+      state.contentLocal &&
+      state.remoteSha256 == null;
 
   Future<bool> _isPendingDelete(DrivePath path) async {
     final snapshot = await _snapshot();
@@ -643,7 +655,8 @@ final class HydratingEnv extends ForwardingFs
     for (final entry in snapshot.files.entries) {
       if (!entry.key.startsWith(prefix) ||
           pendingDeletes.contains(entry.key) ||
-          _missingCloudPaths.contains(entry.key)) {
+          _missingCloudPaths.contains(entry.key) ||
+          _isTombstonedRow(entry.value)) {
         continue;
       }
       cloudOnly = true;

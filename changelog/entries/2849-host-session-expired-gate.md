@@ -31,3 +31,10 @@ scope: auth
   schema)" three times and gave up. The voice child now resolves deferred
   tools through the host gate into its OWN registry + schema and wires
   `missingToolResolver`.
+- fix(drive): a removed widget app no longer comes back. A local delete
+  flush and a remote tombstone both keep a synced snapshot row with
+  `contentLocal: true` and a cleared `remoteSha256`; `HydratingEnv.listDir`
+  and `_hasCloudDescendant` still synthesised the deleted app directory from
+  that row, so the launcher's auto-update healer saw an empty catalog-named
+  dir ("failed install") and re-installed the widget. Tombstoned rows are
+  now skipped when the cloud listing is built.
