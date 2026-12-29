@@ -181,6 +181,7 @@ extension AgentCliReplBoot on AgentCli {
   FaTuiController createTuiController() {
     late final FaTuiController controller;
     controller = FaTuiController(
+      providerLivenessSeconds: config.waiting.toolLivenessSeconds,
       mouseCapture: config.tuiMouseCapture,
       syncOutput: config.tuiSyncOutput,
       sttyRunner: config.sttyRunner,

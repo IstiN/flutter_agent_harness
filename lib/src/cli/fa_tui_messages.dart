@@ -9,7 +9,6 @@ import 'tui_repl.dart' show MenuItem;
 import 'sigint_action.dart';
 import 'subagent_board.dart';
 
-
 /// Message carrying host output into the TUI.
 final class OutputMsg extends Msg {
   OutputMsg(this.text, {this.newline = false});
@@ -174,6 +173,39 @@ final class SubagentBoardMsg extends Msg {
 
   /// Pre-rendered rows (possibly empty — hides the region).
   final List<SubagentBoardRow> rows;
+}
+
+/// Host push of the TUI live progress region (gh-2851): the bounded
+/// Thinking preview block (header stamp + rolling tail lines) and the
+/// in-flight tool-call prepare rows — the run's semantic progress above
+/// the busy row, the job-board mechanism (#429). All lines arrive
+/// PRE-RENDERED and sanitized by the host (`tui_live_progress.dart`
+/// helpers over `redactRendered` output); a negative [thinkingStartedAtMs]
+/// hides the thinking zone, an empty [preparingLines] hides the prepare
+/// zone. The region clears when the busy bracket closes (model-side) — a
+/// stale preview can never leak into an idle session.
+final class TuiProgressMsg extends Msg {
+  const TuiProgressMsg({
+    this.thinkingStartedAtMs = -1,
+    this.thinkingChars = 0,
+    this.thinkingLines = const [],
+    this.preparingLines = const [],
+  });
+
+  /// The thinking window's start (epoch ms) for the MODEL-SIDE header
+  /// elapsed — the header ticks at render time, so `Thinking 61s` advances
+  /// during a provider silence with no host push. Negative hides the zone.
+  final int thinkingStartedAtMs;
+
+  /// The thinking window's accumulated char count (the honest header unit,
+  /// gh-2851 open question 5).
+  final int thinkingChars;
+
+  /// The rolling tail lines (already wrapped to the live width).
+  final List<String> thinkingLines;
+
+  /// One `Preparing <tool> [· detail]` row per in-flight model-phase call.
+  final List<String> preparingLines;
 }
 
 /// Host push of the run-liveness state (issue #514): the wedge watchdog's

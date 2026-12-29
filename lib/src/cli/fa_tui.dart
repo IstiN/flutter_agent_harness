@@ -270,6 +270,11 @@ final class FaTuiModel extends Model {
     this.scheduledNextDueMs = -1,
     this.jobBoardLines = const [],
     this.subagentBoardRows = const [],
+    this.progressThinkingStartedAtMs = -1,
+    this.progressThinkingChars = 0,
+    this.progressThinkingLines = const [],
+    this.progressPreparingLines = const [],
+    this.providerLivenessSeconds = 60,
     this.waitingJobs = const [],
     this.waitingTimers = const [],
     this.waitingLostJobs = 0,
@@ -441,6 +446,27 @@ final class FaTuiModel extends Model {
   /// per subagent (state, name, age, cost), pre-rendered by the host's
   /// TaskBoardRegion. Empty hides the region (quiet zero — AC4).
   final List<SubagentBoardRow> subagentBoardRows;
+
+  /// The live progress region's thinking-zone stamp (gh-2851): the open
+  /// thinking window's start (epoch ms; negative hides the zone) and
+  /// accumulated char count. The header elapsed renders from the stamp at
+  /// frame time, so it advances during a provider silence.
+  final int progressThinkingStartedAtMs;
+  final int progressThinkingChars;
+
+  /// The live progress region's rolling tail lines (gh-2851 AC1) and
+  /// in-flight tool prepare rows (AC4) — host-sanitized, pre-rendered.
+  final List<String> progressThinkingLines;
+
+  /// One `Preparing <tool>` row per model-phase tool call, cleared per
+  /// call at its execution start (the running card takes over).
+  final List<String> progressPreparingLines;
+
+  /// The provider-silence threshold for the live region's
+  /// `waiting for provider… Ns` line (gh-2851 AC5): seconds without a real
+  /// message while busy; 0 disables; wired from
+  /// `waiting.toolLivenessSeconds` by the host.
+  final int providerLivenessSeconds;
 
   /// The visible-waiting row state (issue #450): purposes of the running
   /// background jobs and the armed self-wake timers (due epoch ms +
@@ -633,6 +659,11 @@ final class FaTuiModel extends Model {
     int? scheduledNextDueMs,
     List<String>? jobBoardLines,
     List<SubagentBoardRow>? subagentBoardRows,
+    int? progressThinkingStartedAtMs,
+    int? progressThinkingChars,
+    List<String>? progressThinkingLines,
+    List<String>? progressPreparingLines,
+    int? providerLivenessSeconds,
     List<String>? waitingJobs,
     List<WaitingTimer>? waitingTimers,
     int? waitingLostJobs,
@@ -700,6 +731,16 @@ final class FaTuiModel extends Model {
       scheduledNextDueMs: scheduledNextDueMs ?? this.scheduledNextDueMs,
       jobBoardLines: jobBoardLines ?? this.jobBoardLines,
       subagentBoardRows: subagentBoardRows ?? this.subagentBoardRows,
+      progressThinkingStartedAtMs:
+          progressThinkingStartedAtMs ?? this.progressThinkingStartedAtMs,
+      progressThinkingChars:
+          progressThinkingChars ?? this.progressThinkingChars,
+      progressThinkingLines:
+          progressThinkingLines ?? this.progressThinkingLines,
+      progressPreparingLines:
+          progressPreparingLines ?? this.progressPreparingLines,
+      providerLivenessSeconds:
+          providerLivenessSeconds ?? this.providerLivenessSeconds,
       waitingJobs: waitingJobs ?? this.waitingJobs,
       waitingTimers: waitingTimers ?? this.waitingTimers,
       waitingLostJobs: waitingLostJobs ?? this.waitingLostJobs,
@@ -747,14 +788,17 @@ final class FaTuiModel extends Model {
   ModelCmdPair update(Msg msg) {
     // Activity heartbeat for the busy row: any real message while busy
     // (stream deltas, tool rows, key input) proves the stretch is alive;
-    // only spinner ticks and busy bookkeeping are excluded.
+    // only spinner ticks and busy bookkeeping are excluded. The stamp
+    // reads the model's clock seam (nowFn) — the gh-2851 silence
+    // liveness renders from this stamp, and pinned-clock tests must see
+    // the same value the renderer sees.
     final FaTuiModel self =
         (busy &&
             msg is! SpinnerTickMsg &&
             msg is! BusyMsg &&
             msg is! RunStalledMsg &&
             msg is! ScheduledTickMsg)
-        ? copyWith(busyLastEventMs: DateTime.now().millisecondsSinceEpoch)
+        ? copyWith(busyLastEventMs: nowFn().millisecondsSinceEpoch)
         : this;
     return self.updateWithHeartbeat(msg);
   }
@@ -1421,12 +1465,18 @@ final class FaTuiController {
   FaTuiController({
     required this.callbacks,
     required this.isExited,
+    this.providerLivenessSeconds = 60,
     this.programHooks,
     this.mouseCapture = true,
     this.syncOutput,
     this.sttyRunner,
     SigintPolicy? sigintPolicy,
   }) : sigintPolicy = sigintPolicy ?? SigintPolicy();
+
+  /// The provider-silence threshold for the live progress region's
+  /// `waiting for provider… Ns` line (gh-2851 AC5): wired from
+  /// `waiting.toolLivenessSeconds` by the host; 0 disables the line.
+  final int providerLivenessSeconds;
 
   final FaTuiCallbacks callbacks;
   final bool Function() isExited;
@@ -1468,6 +1518,7 @@ final class FaTuiController {
       isExited: isExited,
       mouseCapture: mouseCapture,
       forceSyncUpdates: syncOutput == true,
+      providerLivenessSeconds: providerLivenessSeconds,
       sigintPolicy: sigintPolicy,
     );
     model.onResized = (width, height) {
@@ -1496,11 +1547,16 @@ final class FaTuiController {
       // capability report at the program's public message gate; force-on
       // is FaTuiModel.init's synthetic report; null = auto (DECRQM).
       // Both work identically against hosted dart_tui and the vendored
-      // fork — no fork-only ProgramOptions.
-      if (syncOutput == false)
-        withFilter(
-          (_, msg) => msg is ModeReportMsg && msg.mode == 2026 ? null : msg,
-        ),
+      // fork — no fork-only ProgramOptions. The same (single) filter slot
+      // feeds the [TuiProgramHooks.onModel] live-model seam (gh-2851) —
+      // a passthrough otherwise, so auto/null behave unchanged.
+      if (syncOutput == false || programHooks?.onModel != null)
+        withFilter((model, msg) {
+          if (programHooks?.onModel != null) programHooks!.onModel!(model);
+          return syncOutput == false && msg is ModeReportMsg && msg.mode == 2026
+              ? null
+              : msg;
+        }),
       ..._programHookOptions(programHooks),
     ],
   );
@@ -1658,6 +1714,29 @@ final class FaTuiController {
   /// list hides the region (everything settled).
   void setJobBoard(List<String> lines) {
     send(JobBoardMsg(List.unmodifiable(lines)));
+  }
+
+  /// Pushes the TUI live progress region (gh-2851): the bounded Thinking
+  /// preview block and the in-flight prepare rows, plus the thinking
+  /// window's start stamp + char count for the model-side header. The host
+  /// pre-renders and sanitizes every line (`tui_live_progress.dart` over
+  /// `redactRendered`); pass a negative [thinkingStartedAtMs] to close the
+  /// thinking zone (the collapsed `> Thought for Ns` row goes through the
+  /// transcript as before — the region is a view, never persisted).
+  void setLiveProgress({
+    int thinkingStartedAtMs = -1,
+    int thinkingChars = 0,
+    List<String> thinkingLines = const [],
+    List<String> preparingLines = const [],
+  }) {
+    send(
+      TuiProgressMsg(
+        thinkingStartedAtMs: thinkingStartedAtMs,
+        thinkingChars: thinkingChars,
+        thinkingLines: List.unmodifiable(thinkingLines),
+        preparingLines: List.unmodifiable(preparingLines),
+      ),
+    );
   }
 
   /// Pushes the subagent status board's live region (gh-1415): one compact

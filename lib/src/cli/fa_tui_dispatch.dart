@@ -36,6 +36,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (msg is ScheduledTickMsg) return _handleScheduledTick();
     if (msg is JobBoardMsg) return _handleJobBoard(msg);
     if (msg is SubagentBoardMsg) return handleSubagentBoard(msg);
+    if (msg is TuiProgressMsg) return handleProgressMsg(msg);
     if (msg is WaitingStatusMsg) return handleWaitingStatus(msg);
     return null;
   }
@@ -65,6 +66,22 @@ extension FaTuiModelDispatch on FaTuiModel {
   UiUpdate _handleJobBoard(JobBoardMsg msg) =>
       (copyWith(jobBoardLines: msg.lines), null);
 
+  /// The live progress region (gh-2851): structured host push — thinking
+  /// stamp/chars/tail plus the prepare rows. A negative stamp closes the
+  /// thinking zone; the zone never renders while idle (the busy-off clear
+  /// plus this gate keep a straggler push from resurrecting the region).
+  /// The message itself counts as real stream activity: the update()
+  /// heartbeat refreshes `busyLastEventMs` before dispatching here.
+  UiUpdate handleProgressMsg(TuiProgressMsg msg) => (
+    copyWith(
+      progressThinkingStartedAtMs: msg.thinkingStartedAtMs,
+      progressThinkingChars: msg.thinkingChars,
+      progressThinkingLines: msg.thinkingLines,
+      progressPreparingLines: msg.preparingLines,
+    ),
+    null,
+  );
+
   /// True while any countdown is on screen (issue #115 scheduled row, and
   /// the waiting row's timer countdown — issue #450): the shared
   /// minute-boundary tick chain repaints both.
@@ -80,10 +97,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (!next._hasCountdown) {
       return (next, null);
     }
-    return (
-      next.copyWith(scheduledTickPending: true),
-      scheduleScheduledTick(),
-    );
+    return (next.copyWith(scheduledTickPending: true), scheduleScheduledTick());
   }
 
   /// Internal: shared across the fa_tui facade files.

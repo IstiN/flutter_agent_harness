@@ -1,4 +1,3 @@
-
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
@@ -7,13 +6,10 @@ import 'tui_prompt.dart';
 import 'tui_status_line.dart'
     show StatusLineRoleKey, kStatusLineRoles, statusLineStyle;
 import 'tui_theme.dart';
-import 'tui_text_width.dart'
-    show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'tui_text_width.dart' show tuiFitWidth, tuiPadRight, tuiTextWidth;
 import 'sigint_action.dart';
 
-
 import 'fa_tui.dart';
-
 
 /// The optional sections' wanted row counts
 /// ([FaTuiModel._optionalSectionWants]): one carrier per frame-plan pass
@@ -29,6 +25,7 @@ class _SectionWants {
     required this.chips,
     required this.queue,
     required this.sticky,
+    required this.progress,
   });
 
   final int subagents;
@@ -38,6 +35,7 @@ class _SectionWants {
   final int chips;
   final int queue;
   final int sticky;
+  final int progress;
 }
 
 /// FaTuiModel's composer layout — split out of `fa_tui.dart` to keep it
@@ -122,6 +120,7 @@ extension TuiComposerLayout on FaTuiModel {
     chips: attachments.isEmpty ? 0 : attachments.length + 1,
     queue: queue.isEmpty ? 0 : queue.length + 2,
     sticky: stickyArmed ? formattedStickyRows(width).length : 0,
+    progress: progressRegionLines().length,
   );
 
   /// The queue block's progressive yield: the hint row drops first, then
@@ -162,6 +161,7 @@ extension TuiComposerLayout on FaTuiModel {
         inputVisible;
     final wants = _optionalSectionWants(width);
     final optionalWanted =
+        wants.progress +
         wants.subagents +
         wants.board +
         wants.waiting +
@@ -183,6 +183,11 @@ extension TuiComposerLayout on FaTuiModel {
       return take;
     }
 
+    // gh-2851: the live progress region consumes FIRST — it is the run's
+    // semantic progress (thinking preview / prepare rows / provider
+    // liveness) and the one optional section a mid-run frame must never
+    // yield away; it is also bounded (≤ ~7 rows).
+    final progress = section(wants.progress);
     final subagents = section(wants.subagents);
     final board = section(wants.board);
     final waiting = section(wants.waiting);
@@ -238,6 +243,7 @@ extension TuiComposerLayout on FaTuiModel {
     }
     consumable -= sticky;
     return FramePlan(
+      progress: progress,
       subagents: subagents,
       board: board,
       waiting: waiting,
@@ -490,7 +496,9 @@ extension TuiComposerLayout on FaTuiModel {
         // the border-colored `╰─ ` cue on the first, a plain indent on
         // the continuations (omp `gutter.continuation`).
         b.write(
-          i == 0 ? faTuiBorderMuted(faTuiComposerGutter) : ' ' * activeGutterWidth,
+          i == 0
+              ? faTuiBorderMuted(faTuiComposerGutter)
+              : ' ' * activeGutterWidth,
         );
       }
       b.write(visible[i]);
@@ -622,6 +630,7 @@ extension TuiComposerLayout on FaTuiModel {
 @internal
 final class FramePlan {
   const FramePlan({
+    required this.progress,
     required this.subagents,
     required this.board,
     required this.waiting,
@@ -646,6 +655,10 @@ final class FramePlan {
   final bool queueHint;
   final int sticky;
   final int history;
+
+  /// The live progress region's visible rows (gh-2851): consumed FIRST in
+  /// the optional budget — the run's semantic progress never yields away.
+  final int progress;
 
   /// The visible wrapped-input rows (issue #503): the input zone yields
   /// through a cursor window instead of overrunning the glass; [input]

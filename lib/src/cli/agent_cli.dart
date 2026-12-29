@@ -1573,8 +1573,21 @@ class AgentCli {
   /// row — the deltas buffer here, the window opens at the first thinking
   /// delta and closes (emitting the row, duration = the streamed window)
   /// at the first answer/tool-call delta or message end. Null = closed.
+  /// `tail` is the bounded preview source (gh-2851 AC1): the last
+  /// [previewTailChars] chars of the buffer, kept alongside so the live
+  /// region never re-wraps a growing buffer (bounded cadence, no
+  /// quadratic render).
   @internal
-  ({DateTime startedAt, StringBuffer buffer})? thinkingWindow;
+  ({DateTime startedAt, StringBuffer buffer, String tail})? thinkingWindow;
+
+  /// One `Preparing <tool> [· detail]` row per in-flight model-phase tool
+  /// call (tool-call id → row), pushed into the TUI live progress region
+  /// (gh-2851 AC4). TUI-only: entries land at ToolCallStart / first
+  /// ToolCallDelta, re-render at ToolCallEnd (args complete), and are
+  /// consumed at the call's execution start (the running card takes
+  /// over); message lifecycle edges clear leftovers.
+  @internal
+  final Map<String, String> tuiPreparingRows = {};
 
   /// The AC3 post-tool_use narration holds (gh-1433): once the current
   /// message streams a tool-call block, its later text deltas are

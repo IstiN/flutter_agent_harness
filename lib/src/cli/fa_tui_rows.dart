@@ -13,8 +13,8 @@ import 'tui_hit_regions.dart';
 import 'tui_theme.dart';
 import 'model_picker_table.dart' show modelPickerFooterHint;
 import 'tui_repl.dart' show MenuItem, stripAnsi;
-import 'tui_text_width.dart'
-    show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'tui_text_width.dart' show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'tui_live_progress.dart' show formatCharCount;
 import '../messaging/scheduled_messages.dart' show ScheduledMessageQueue;
 import 'tui_key_hints.dart';
 
@@ -240,6 +240,47 @@ extension TuiRowRenderers on FaTuiModel {
     return 1;
   }
 
+  /// The live progress region (gh-2851): the run's semantic progress as
+  /// model-rendered rows — the `Thinking Ns · X chars` header (elapsed
+  /// from the window stamp AT RENDER TIME, so it advances during a
+  /// provider silence with no host push), the rolling tail lines, the
+  /// prepare rows, and the `waiting for provider… Ns` liveness line after
+  /// [providerLivenessSeconds] of no real message (busyLastEventMs stale;
+  /// 0 disables). Run-scoped: an idle model renders nothing even if a
+  /// straggler push landed (E15). Host-side sanitization (`sanitizeLiveText`
+  /// + `redactRendered`) already applied to every line; only the dim style
+  /// is added here — model output can never carry escape bytes into the
+  /// frame through this region.
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String> progressRegionLines() {
+    if (!busy) return const [];
+    final nowMs = nowFn().millisecondsSinceEpoch;
+    final rows = <String>[];
+    final startedAt = progressThinkingStartedAtMs;
+    if (startedAt >= 0) {
+      final elapsed = ((nowMs - startedAt) / 1000).floor().clamp(0, 1 << 30);
+      rows.add(
+        faTuiDim(
+          'Thinking ${elapsed}s · ${formatCharCount(progressThinkingChars)}',
+        ),
+      );
+      for (final line in progressThinkingLines) {
+        rows.add(faTuiDim(line));
+      }
+    }
+    for (final line in progressPreparingLines) {
+      rows.add(faTuiDim(line));
+    }
+    if (providerLivenessSeconds > 0 && busyLastEventMs >= 0) {
+      final silence = ((nowMs - busyLastEventMs) / 1000).floor();
+      if (silence >= providerLivenessSeconds) {
+        rows.add(faTuiDim('waiting for provider… ${silence}s'));
+      }
+    }
+    return rows;
+  }
+
   /// The busy indicator line (one row): plain-text label + honesty
   /// suffixes in FIXED cells (issue #365). gh-1446 strips ALL motion from
   /// the row — the kaomoji face (#1374) and the spinner glyph retire, the
@@ -301,6 +342,7 @@ extension TuiRowRenderers on FaTuiModel {
     row = _writeJobBoard(b, row, plan);
     row = _writeWaitingRows(b, row, plan);
     row = writeSubagentBoard(b, row, plan);
+    row = _writeProgressRegion(b, row, plan);
     row = _writeBusyRow(b, row);
     row = _writeQueueRows(b, row, plan);
     row = _writeAttachmentChips(b, row, plan);
@@ -328,6 +370,30 @@ extension TuiRowRenderers on FaTuiModel {
       row++;
     }
     return row;
+  }
+
+  /// The live progress region's rows (gh-2851): exactly [plan.progress]
+  /// of them — the count the budget paid for (single-source with
+  /// `framePlanFor`). When the plan clips a non-empty region (a squeezed
+  /// frame), the tail rows keep the region and one explicit `… +N more`
+  /// row reports the hidden count — never a silent drop.
+  int _writeProgressRegion(StringBuffer b, int row, FramePlan plan) {
+    final lines = progressRegionLines();
+    if (plan.progress >= lines.length) {
+      for (final line in lines) {
+        b.writeln(clipToWidth(line));
+        row++;
+      }
+      return row;
+    }
+    if (plan.progress <= 0) return row;
+    final visible = plan.progress - 1;
+    for (final line in lines.sublist(lines.length - visible)) {
+      b.writeln(clipToWidth(line));
+      row++;
+    }
+    b.writeln(faTuiDim(clipToWidth('… +${lines.length - visible} more')));
+    return row + 1;
   }
 
   /// The board rows one frame paints — exactly [plan.board] of them, the

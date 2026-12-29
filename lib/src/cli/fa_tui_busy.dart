@@ -8,7 +8,6 @@ import 'dart:async';
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
-
 import 'fa_tui.dart';
 
 extension FaTuiModelBusy on FaTuiModel {
@@ -74,6 +73,24 @@ extension FaTuiModelBusy on FaTuiModel {
   /// phase, so the next run starts as plain "Working…".
   UiUpdate _applyBusyTransition(BusyMsg msg) {
     _logBusyTransition(msg);
+    // gh-2851 E15: the live progress region is run-scoped — a busy
+    // bracket closing drops it wholesale so no preview/prepare line
+    // survives into the idle session (the host clears its own state;
+    // this is the model-side backstop). Kept as a single conditional so
+    // the transition stays under the CRAP ratchet (crap4dart.yaml 12.0).
+    final (
+      progressStartMs,
+      progressChars,
+      progressLines,
+      preparingLines,
+    ) = msg.busy
+        ? (
+            progressThinkingStartedAtMs,
+            progressThinkingChars,
+            progressThinkingLines,
+            progressPreparingLines,
+          )
+        : (-1, 0, const <String>[], const <String>[]);
     return (
       copyWith(
         busy: msg.busy,
@@ -81,6 +98,10 @@ extension FaTuiModelBusy on FaTuiModel {
         busyPhase: '',
         busySource: msg.busy ? (msg.source ?? '') : '',
         busyLastEventMs: msg.busy ? DateTime.now().millisecondsSinceEpoch : -1,
+        progressThinkingStartedAtMs: progressStartMs,
+        progressThinkingChars: progressChars,
+        progressThinkingLines: progressLines,
+        progressPreparingLines: preparingLines,
         // A new bracket always starts unstalled: the host pushes the
         // stall state per-episode, so a stale `Stalled…` must never
         // leak into the next run (issue #514).
