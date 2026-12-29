@@ -275,6 +275,14 @@ final class SubagentServices {
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
 
+  /// The file-spill writer (gh-2855): the host writes the full redacted
+  /// report under `.fah/deliverables/<sessionId>/` and answers the
+  /// ABSOLUTE path for the parent notice; null on hosts with no
+  /// filesystem (the agent:// artifact fallback stays truthful — AC4).
+  /// Wire with `writeDeliverableFile(env, sessionId, outputId, content)`.
+  final Future<String?> Function(String content, String outputId)?
+  deliverableFileWriter;
+
   /// Per-turn child usage sink (gh-2632 rework): rides the task
   /// executor's billing path so the host folds every child assistant
   /// turn's raw usage into the leg's `token usage:` meter — the exit
@@ -320,6 +328,7 @@ final class SubagentServices {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.deliverableFileWriter,
     this.onChildTurnUsage,
     this.childSessionFactory,
     this.resolveChildSessionPath,
@@ -1273,6 +1282,7 @@ _WiredTaskSurface? _wireTaskSurface({
     replyAutoSpill: bundle.replyAutoSpill,
     deliverableArtifactSink: bundle.deliverableArtifactSink,
     deliverableArtifactSource: bundle.deliverableArtifactSource,
+    deliverableFileWriter: bundle.deliverableFileWriter,
     // gh-2632 rework: every child assistant turn folds into the leg's
     // `token usage:` meter — the exit line covers the whole run.
     onChildTurnUsage: bundle.onChildTurnUsage,

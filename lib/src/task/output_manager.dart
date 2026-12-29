@@ -136,6 +136,7 @@ final class AgentArtifactMeta {
     this.reportId,
     required this.chars,
     this.bytes,
+    this.filePath,
   });
 
   /// Whether the artifact is the complete report or salvaged partial text.
@@ -154,6 +155,10 @@ final class AgentArtifactMeta {
   /// marker). Null only in legacy positions where callers have not been
   /// migrated; the capture always supplies it.
   final int? bytes;
+
+  /// ABSOLUTE path of the on-disk full report (gh-2855); null when no
+  /// file was written (no-FS host, failed write, legacy metadata).
+  final String? filePath;
 }
 
 /// Thrown when an `agent://` URL cannot be resolved (port of omp's

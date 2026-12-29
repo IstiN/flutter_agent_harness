@@ -111,16 +111,16 @@ _toolsRig({
   return (manager: manager, store: store, tools: tools);
 }
 
-void main() {
+void main() async {
   group('kill switch — auto-spill is the default, chunking the fallback', () {
-    test('spill is enabled by default', () {
+    test('spill is enabled by default', () async {
       final rig = _rig();
       expect(rig.capture.spillEnabled, isTrue);
     });
 
-    test('a disabled switch stops the reply spill entirely', () {
+    test('a disabled switch stops the reply spill entirely', () async {
       final rig = _rig(cap: 100, autoSpill: () => false);
-      final record = rig.capture.deliverReply('kid', 'x' * 500);
+      final record = await rig.capture.deliverReply('kid', 'x' * 500);
       expect(record, isNull);
       expect(rig.store.availableIds, isEmpty);
       expect(
@@ -129,9 +129,9 @@ void main() {
       );
     });
 
-    test('a disabled switch stops the agent_message spill too', () {
+    test('a disabled switch stops the agent_message spill too', () async {
       final rig = _rig(cap: 100, autoSpill: () => false);
-      final record = rig.capture.deliverAgentMessage(
+      final record = await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'y' * 500,
@@ -140,16 +140,21 @@ void main() {
       expect(rig.store.availableIds, isEmpty);
     });
 
-    test('the chunk protocol keeps working under the kill switch', () {
+    test('the chunk protocol keeps working under the kill switch', () async {
       final rig = _rig(cap: 100, autoSpill: () => false);
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'part',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverReply('kid', 'm', reportId: 'r1', reportParts: 1);
+      await rig.capture.deliverReply(
+        'kid',
+        'm',
+        reportId: 'r1',
+        reportParts: 1,
+      );
       final kinds = rig.manager['kid']!.deliverables.map((r) => r.kind);
       expect(kinds, contains(DeliverableRecordKind.chunk));
       expect(kinds, contains(DeliverableRecordKind.manifest));
@@ -157,7 +162,7 @@ void main() {
     });
 
     test('the spill-reach gate answers under its public name (gh-1956 '
-        'review: barrel-exported API, no post-release rename)', () {
+        'review: barrel-exported API, no post-release rename)', () async {
       final rig = _rig();
       // Same-session handle: an agent:// pointer can reach it.
       expect(rig.capture.spillAppliesTo('kid'), isTrue);
@@ -244,32 +249,35 @@ void main() {
   });
 
   group('natural excerpt boundary (edge case)', () {
-    test('the excerpt ends at a paragraph boundary when one is in window', () {
-      final rig = _rig(cap: 200);
-      final body = '${'a' * 105}\n\n${'q' * 300}';
-      final record = rig.capture.deliverReply('kid', body)!;
-      final envelope = rig.capture.envelopeText(record);
-      expect(envelope.length, lessThanOrEqualTo(200));
-      // The cut lands at the blank-line paragraph break: the first
-      // section in full, never a partial next-paragraph fragment.
-      expect(envelope, startsWith('${'a' * 105}\n'));
-      expect(envelope, isNot(contains('qq')));
-    });
+    test(
+      'the excerpt ends at a paragraph boundary when one is in window',
+      () async {
+        final rig = _rig(cap: 200);
+        final body = '${'a' * 105}\n\n${'q' * 300}';
+        final record = ((await rig.capture.deliverReply('kid', body)))!;
+        final envelope = rig.capture.envelopeText(record);
+        expect(envelope.length, lessThanOrEqualTo(200));
+        // The cut lands at the blank-line paragraph break: the first
+        // section in full, never a partial next-paragraph fragment.
+        expect(envelope, startsWith('${'a' * 105}\n'));
+        expect(envelope, isNot(contains('qq')));
+      },
+    );
 
-    test('the excerpt ends at a line boundary as the fallback', () {
+    test('the excerpt ends at a line boundary as the fallback', () async {
       final rig = _rig(cap: 200);
       final body = '${'a' * 130}\n${'z' * 300}';
-      final record = rig.capture.deliverReply('kid', body)!;
+      final record = ((await rig.capture.deliverReply('kid', body)))!;
       final envelope = rig.capture.envelopeText(record);
       expect(envelope, startsWith('a' * 100));
       expect(envelope, contains('${'a' * 130}…'));
       expect(envelope, isNot(contains('zz')));
     });
 
-    test('no boundary in window keeps the bounded raw cut', () {
+    test('no boundary in window keeps the bounded raw cut', () async {
       final rig = _rig(cap: 200);
       final body = '${'a' * 10}\n${'b' * 400}';
-      final record = rig.capture.deliverReply('kid', body)!;
+      final record = ((await rig.capture.deliverReply('kid', body)))!;
       final envelope = rig.capture.envelopeText(record);
       expect(envelope.length, lessThanOrEqualTo(200));
       expect(envelope, contains('bbb'));
@@ -278,33 +286,36 @@ void main() {
   });
 
   group('byte counts (AC1/AC4)', () {
-    test('the stored artifact is byte-identical to the reply body', () {
+    test('the stored artifact is byte-identical to the reply body', () async {
       final rig = _rig(cap: 100);
       final body = 'plain ascii body ' * 40;
-      final record = rig.capture.deliverReply('kid', body)!;
+      final record = ((await rig.capture.deliverReply('kid', body)))!;
       expect(utf8.encode(rig.store.get(record.outputId!)!), utf8.encode(body));
     });
 
-    test('multi-byte content counts UTF-8 bytes, never splits a rune', () {
-      final rig = _rig(cap: 120);
-      final body = '漢字テスト' * 60; // 3 bytes per rune, far over the cap.
-      final record = rig.capture.deliverReply('kid', body)!;
-      final stored = rig.store.get(record.outputId!)!;
-      expect(record.bytes, utf8.encode(stored).length);
-      expect(record.chars, stored.length);
-      expect(record.bytes, greaterThan(record.chars));
-      // The excerpt stays rune-clean.
-      final envelope = rig.capture.envelopeText(record);
-      for (var i = 0; i < envelope.length; i++) {
-        final unit = envelope.codeUnitAt(i);
-        final isLoneLow = unit >= 0xDC00 && unit <= 0xDFFF;
-        final prevHigh =
-            i > 0 &&
-            envelope.codeUnitAt(i - 1) >= 0xD800 &&
-            envelope.codeUnitAt(i - 1) <= 0xDBFF;
-        expect(isLoneLow && !prevHigh, isFalse);
-      }
-    });
+    test(
+      'multi-byte content counts UTF-8 bytes, never splits a rune',
+      () async {
+        final rig = _rig(cap: 120);
+        final body = '漢字テスト' * 60; // 3 bytes per rune, far over the cap.
+        final record = ((await rig.capture.deliverReply('kid', body)))!;
+        final stored = rig.store.get(record.outputId!)!;
+        expect(record.bytes, utf8.encode(stored).length);
+        expect(record.chars, stored.length);
+        expect(record.bytes, greaterThan(record.chars));
+        // The excerpt stays rune-clean.
+        final envelope = rig.capture.envelopeText(record);
+        for (var i = 0; i < envelope.length; i++) {
+          final unit = envelope.codeUnitAt(i);
+          final isLoneLow = unit >= 0xDC00 && unit <= 0xDFFF;
+          final prevHigh =
+              i > 0 &&
+              envelope.codeUnitAt(i - 1) >= 0xD800 &&
+              envelope.codeUnitAt(i - 1) <= 0xDBFF;
+          expect(isLoneLow && !prevHigh, isFalse);
+        }
+      },
+    );
 
     test('the child ack names the ref with the byte count', () async {
       final rig = _toolsRig(cap: 100);
@@ -318,9 +329,9 @@ void main() {
       expect(_text(result), contains('${record.bytes} bytes'));
     });
 
-    test('the envelope status line and render carry the byte count', () {
+    test('the envelope status line and render carry the byte count', () async {
       final rig = _rig(cap: 200);
-      final record = rig.capture.deliverReply('kid', 'x' * 250)!;
+      final record = ((await rig.capture.deliverReply('kid', 'x' * 250)))!;
       final envelope = rig.capture.envelopeText(record);
       expect(envelope, contains('${record.bytes} bytes'));
       expect(
@@ -332,7 +343,7 @@ void main() {
 
     test('a legacy external constructor without bytes still compiles and '
         'renders chars-only (gh-1956 review: barrel-exported type, the '
-        'package is published)', () {
+        'package is published)', () async {
       // Out-of-repo callers built DeliverableRecord.artifact(...) before
       // gh-1956; the new field must not break their compile.
       final record = DeliverableRecord.artifact(
@@ -348,7 +359,7 @@ void main() {
       );
       // The harness-owned spill path still carries the byte count.
       final rig = _rig(cap: 200);
-      final spilled = rig.capture.deliverReply('kid', 'x' * 250)!;
+      final spilled = ((await rig.capture.deliverReply('kid', 'x' * 250)))!;
       expect(spilled.bytes, isNotNull);
       expect(
         spilled.render(),
@@ -363,9 +374,9 @@ void main() {
       ('threshold stays verbatim', 100, false),
       ('threshold+1 spills', 101, true),
     ]) {
-      test(label, () {
+      test(label, () async {
         final rig = _rig(cap: 100);
-        final record = rig.capture.deliverReply('kid', 'a' * len);
+        final record = await rig.capture.deliverReply('kid', 'a' * len);
         if (spills) {
           expect(record, isNotNull);
           expect(
@@ -389,7 +400,7 @@ void main() {
           cap: 100,
           persistArtifact: (row) async => rows.add(row),
         );
-        final record = rig.capture.deliverReply('kid', 'r' * 500)!;
+        final record = (await rig.capture.deliverReply('kid', 'r' * 500))!;
         await Future<void>.delayed(Duration.zero);
         expect(rows, hasLength(1));
         expect(rows.single['id'], record.outputId);
@@ -401,7 +412,9 @@ void main() {
     );
 
     test('the pointer resolves from a fresh store after restore', () async {
-      final record = _rig(cap: 100).capture.deliverReply('kid', 'r' * 500)!;
+      final record = (await _rig(
+        cap: 100,
+      ).capture.deliverReply('kid', 'r' * 500))!;
       // Simulated restart: a fresh store + capture fed by the persisted
       // rows — the parent-side read path resolves the full text.
       final restoredRows = <Map<String, dynamic>>[
@@ -426,7 +439,9 @@ void main() {
     test(
       'a restored id stays reserved — a new reply gets a new artifact',
       () async {
-        final old = _rig(cap: 100).capture.deliverReply('kid', 'old' * 200)!;
+        final old = (await _rig(
+          cap: 100,
+        ).capture.deliverReply('kid', 'old' * 200))!;
         final rig = _rig(
           cap: 100,
           restoreArtifacts: () async => [
@@ -440,7 +455,7 @@ void main() {
           ],
         );
         await rig.capture.ensureRestored();
-        final fresh = rig.capture.deliverReply('kid', 'new' * 200)!;
+        final fresh = (await rig.capture.deliverReply('kid', 'new' * 200))!;
         // Distinct artifact, no interleaving with the immutable old one.
         expect(fresh.outputId, isNot(old.outputId));
         expect(rig.store.get(old.outputId!), 'old' * 200);
@@ -464,7 +479,7 @@ void main() {
           ],
         );
         // Live spill FIRST: allocate + put under the plain id.
-        final live = rig.capture.deliverReply('kid', 'live' * 100)!;
+        final live = (await rig.capture.deliverReply('kid', 'live' * 100))!;
         await rig.capture.ensureRestored();
         expect(live.outputId, 'kid-report');
         expect(rig.store.get('kid-report'), 'live' * 100);
@@ -477,7 +492,7 @@ void main() {
         restoreArtifacts: () async => throw StateError('disk gone'),
       );
       await rig.capture.ensureRestored();
-      final record = rig.capture.deliverReply('kid', 'x' * 500);
+      final record = await rig.capture.deliverReply('kid', 'x' * 500);
       expect(record, isNotNull);
       expect(rig.store.get(record!.outputId!), 'x' * 500);
     });
@@ -536,7 +551,7 @@ void main() {
             cap: 100,
             persistArtifact: (row) async => throw StateError('disk full'),
           );
-          final record = rig.capture.deliverReply('kid', 'x' * 500)!;
+          final record = (await rig.capture.deliverReply('kid', 'x' * 500))!;
           await Future<void>.delayed(Duration.zero);
           // AC3 stands (in-session delivery is uncorrupted), but the loss
           // is no longer silent: one diagnosable line names the failure.
@@ -559,7 +574,7 @@ void main() {
           cap: 100,
           persistArtifact: (row) async => throw StateError('disk full'),
         );
-        final record = rig.capture.deliverReply('kid', 'x' * 500)!;
+        final record = (await rig.capture.deliverReply('kid', 'x' * 500))!;
         await Future<void>.delayed(Duration.zero);
         expect(rig.store.get(record.outputId!), 'x' * 500);
       } finally {
@@ -572,27 +587,30 @@ void main() {
         cap: 100,
         persistArtifact: (row) async => throw StateError('disk full'),
       );
-      final record = rig.capture.deliverReply('kid', 'x' * 500)!;
+      final record = (await rig.capture.deliverReply('kid', 'x' * 500))!;
       // In-session delivery still works; only durability was lost.
       expect(rig.store.get(record.outputId!), 'x' * 500);
     });
 
-    test('concurrent replies from two children spill distinct artifacts', () {
-      final first = _rig(cap: 100, childId: 'kid1');
-      final second = _rig(cap: 100, childId: 'kid2');
-      final a = first.capture.deliverReply('kid1', 'a' * 500)!;
-      final b = second.capture.deliverReply('kid2', 'b' * 500)!;
-      expect(a.outputId, isNot(b.outputId));
-      expect(first.store.get(a.outputId!), 'a' * 500);
-      expect(second.store.get(b.outputId!), 'b' * 500);
-      // No interleaving: each store holds exactly its own artifact.
-      expect(first.store.availableIds, [a.outputId]);
-      expect(second.store.availableIds, [b.outputId]);
-    });
+    test(
+      'concurrent replies from two children spill distinct artifacts',
+      () async {
+        final first = _rig(cap: 100, childId: 'kid1');
+        final second = _rig(cap: 100, childId: 'kid2');
+        final a = (await first.capture.deliverReply('kid1', 'a' * 500))!;
+        final b = (await second.capture.deliverReply('kid2', 'b' * 500))!;
+        expect(a.outputId, isNot(b.outputId));
+        expect(first.store.get(a.outputId!), 'a' * 500);
+        expect(second.store.get(b.outputId!), 'b' * 500);
+        // No interleaving: each store holds exactly its own artifact.
+        expect(first.store.availableIds, [a.outputId]);
+        expect(second.store.availableIds, [b.outputId]);
+      },
+    );
   });
 
   group('child contract prompt — auto-spill default, chunking fallback', () {
-    test('the spill-on contract advertises automatic spill', () {
+    test('the spill-on contract advertises automatic spill', () async {
       final text = deliverableChunkContract(8000);
       expect(text, contains('8000'));
       expect(text, contains('spill'));
@@ -601,12 +619,15 @@ void main() {
       expect(text, contains('report_id'));
     });
 
-    test('the pure-chunk contract (kill switch) mandates manual chunking', () {
-      final text = deliverableChunkContract(8000, autoSpill: false);
-      expect(text, contains('8000'));
-      expect(text, contains('Split a long report'));
-      expect(text, isNot(contains('spill')));
-      expect(text, contains('report_id'));
-    });
+    test(
+      'the pure-chunk contract (kill switch) mandates manual chunking',
+      () async {
+        final text = deliverableChunkContract(8000, autoSpill: false);
+        expect(text, contains('8000'));
+        expect(text, contains('Split a long report'));
+        expect(text, isNot(contains('spill')));
+        expect(text, contains('report_id'));
+      },
+    );
   });
 }

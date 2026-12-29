@@ -131,6 +131,7 @@ final class TaskExecutor {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.deliverableFileWriter,
     this.onChildTurnUsage,
   });
 
@@ -157,6 +158,13 @@ final class TaskExecutor {
   /// host before the first post-resume delivery.
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
+
+  /// The file-spill writer (gh-2855): writes the full redacted report to
+  /// the canonical `.fah/deliverables/<sessionId>/` path and answers the
+  /// ABSOLUTE path, or null on failure / a host with no filesystem. Null
+  /// keeps the pure in-memory `agent://` delivery (AC4 degradation).
+  final Future<String?> Function(String content, String outputId)?
+  deliverableFileWriter;
 
   /// Per-turn child usage sink (gh-2632 rework): every child assistant
   /// turn reaches it exactly once, with the raw per-turn usage record
@@ -189,6 +197,7 @@ final class TaskExecutor {
       autoSpill: replyAutoSpill,
       persistArtifact: deliverableArtifactSink,
       restoreArtifacts: deliverableArtifactSource,
+      fileWriter: deliverableFileWriter,
     );
   }
 
@@ -500,7 +509,10 @@ final class TaskExecutor {
       // registry snapshots per resume.
       pendingReply = manager.peekPendingReply(id);
       if (pendingReply != null) {
-        _capture?.persistCarriedReply(id, pendingReply);
+        // gh-2855: the persist is async (the file spill ride) — the acked
+        // reply clears only AFTER the artifact (and its file path) is
+        // recorded, so a throwing redactor leaves the reply for the retry.
+        await _capture?.persistCarriedReply(id, pendingReply);
         manager.clearPendingReply(id);
       }
       await _updateSubagentStatus(

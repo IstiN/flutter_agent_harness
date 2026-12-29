@@ -145,6 +145,17 @@ extension AgentServiceHostBuilder on AgentService {
       // restart, read back through the same raw scan.
       deliverableArtifactSink: _persistDeliverableArtifact,
       deliverableArtifactSource: _loadDeliverableArtifacts,
+      // gh-2855: oversized reports spill to a REAL file under
+      // `.fah/deliverables/<sessionId>/` and the parent notice names the
+      // absolute path. The same lazy env accessor the media tools ride;
+      // null session id (pre-open spill) degrades truthfully to the
+      // agent:// artifact fallback (AC4).
+      deliverableFileWriter: (content, outputId) => writeDeliverableFile(
+        coreToolEnvValue ?? env,
+        session?.cachedId,
+        outputId,
+        content,
+      ),
       deliverableRedactor: _deliverableRedactor,
       // gh-1948: a running child's real session path (its registry handle
       // carries the placeholder until the first transcript flush).
