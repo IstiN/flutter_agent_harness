@@ -21,13 +21,28 @@ class HostBalanceController extends ChangeNotifier {
     http.Client? client,
     @visibleForTesting Uri? endpointOverride,
     @visibleForTesting Map<String, String> Function(Uri uri)? headersOverride,
+    Future<String?> Function()? ensureToken,
+    Future<String?> Function()? refreshToken,
   }) : _client = client ?? http.Client(),
        _endpointOverride = endpointOverride,
-       _headersOverride = headersOverride;
+       _headersOverride = headersOverride,
+       _ensureToken = ensureToken,
+       _refreshToken = refreshToken;
 
   final http.Client _client;
   final Uri? _endpointOverride;
   final Map<String, String> Function(Uri uri)? _headersOverride;
+
+  /// The session-aware credential source (the shell hands in
+  /// `NetworkSessionManager.ensureFreshJwt`): the ONE path that serves a
+  /// usable adopted access token and flips the manager into `sessionExpired`
+  /// when the host bridge has none. Null = legacy storage read below.
+  final Future<String?> Function()? _ensureToken;
+
+  /// A forced re-read of the credential after a 401
+  /// (`NetworkSessionManager.refreshAccountJwt`): the host may have rotated
+  /// the pair since the token was cached. Null = no retry.
+  final Future<String?> Function()? _refreshToken;
 
   double? _amountByn;
   bool _loading = false;
@@ -80,46 +95,82 @@ class HostBalanceController extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final config = loadInjectedProductConfig();
-      final headers =
-          _headersOverride?.call(uri) ??
-          withAdoptedHostSessionAuth(
-            productConfig: config,
-            requestUrl: uri,
-            headers: const {'Accept': 'application/json'},
-            // Product chrome (not a JSR app): the adopted session is
-            // used natively, exactly like the JSR keys:true bridge.
-            allowed: true,
-          );
+      final headers = await _headersFor(uri);
       // Signed-out / no adopted host session: never poll the balance
       // endpoint anonymously (it would 401 on every auto-refresh tick).
-      if (_headersOverride == null &&
-          !headers.keys.any((key) => key.toLowerCase() == 'authorization')) {
+      if (_headersOverride == null && !_hasAuthorization(headers)) {
         _amountByn = null;
         _error = null;
         _loading = false;
         notifyListeners();
         return;
       }
-      final response = await _client
-          .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode != 200) {
-        _error = 'HTTP ${response.statusCode}';
-        _amountByn = null;
-      } else {
-        final decoded = jsonDecode(response.body);
-        _amountByn = decoded is Map<String, Object?>
-            ? parseAmountByn(decoded)
-            : null;
-        if (_amountByn == null) _error = 'unparsable balance payload';
+      var response = await _fetch(uri, headers);
+      if (response.statusCode == 401) {
+        final retried = await _retryAfter401(uri);
+        if (retried != null) response = retried;
       }
+      _apply(response);
     } on Object catch (error) {
       _error = '$error';
       _amountByn = null;
     }
     _loading = false;
     notifyListeners();
+  }
+
+  /// Request headers for one refresh: an explicit test override, the
+  /// session-aware [ensureToken] source, or the adapter's legacy storage
+  /// read when the shell wired no session manager.
+  Future<Map<String, String>> _headersFor(Uri uri) async {
+    final override = _headersOverride;
+    if (override != null) return override(uri);
+    final ensure = _ensureToken;
+    if (ensure != null) return _bearerHeaders(await ensure());
+    return withAdoptedHostSessionAuth(
+      productConfig: loadInjectedProductConfig(),
+      requestUrl: uri,
+      headers: const {'Accept': 'application/json'},
+      // Product chrome (not a JSR app): the adopted session is
+      // used natively, exactly like the JSR keys:true bridge.
+      allowed: true,
+    );
+  }
+
+  /// `Accept` + `Authorization` for a non-empty token; empty map = no
+  /// credential (the request is skipped, never sent anonymously).
+  static Map<String, String> _bearerHeaders(String? token) =>
+      token == null || token.isEmpty
+      ? const {}
+      : {'Accept': 'application/json', 'Authorization': 'Bearer $token'};
+
+  static bool _hasAuthorization(Map<String, String> headers) =>
+      headers.keys.any((key) => key.toLowerCase() == 'authorization');
+
+  Future<http.Response> _fetch(Uri uri, Map<String, String> headers) =>
+      _client.get(uri, headers: headers).timeout(const Duration(seconds: 15));
+
+  /// One forced credential re-read after a 401 (the host may have rotated
+  /// the pair): null = no forced-refresh seam or still no usable token.
+  Future<http.Response?> _retryAfter401(Uri uri) async {
+    final refresh = _refreshToken;
+    if (refresh == null) return null;
+    final headers = _bearerHeaders(await refresh());
+    if (headers.isEmpty) return null;
+    return _fetch(uri, headers);
+  }
+
+  void _apply(http.Response response) {
+    if (response.statusCode != 200) {
+      _error = 'HTTP ${response.statusCode}';
+      _amountByn = null;
+      return;
+    }
+    final decoded = jsonDecode(response.body);
+    _amountByn = decoded is Map<String, Object?>
+        ? parseAmountByn(decoded)
+        : null;
+    if (_amountByn == null) _error = 'unparsable balance payload';
   }
 
   /// Keeps the rail balance fresh while the shell is mounted (the host

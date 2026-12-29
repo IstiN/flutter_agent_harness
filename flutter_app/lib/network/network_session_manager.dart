@@ -200,6 +200,16 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// failures where the pair is still valid.
   bool get sessionTerminallyRejected => _refreshRejectedAccount != null;
 
+  /// True when an ADOPTED host session is unusable right now: the host
+  /// bridge had no fresh access token (expired, host signed out) so the
+  /// wallet account expired. The harness never rotates the host's refresh
+  /// token (gh-2719 single-refresher contract), so unlike a stock account
+  /// this is NOT a transient blip the app heals by itself — only the host
+  /// app can restore the session. Host-only surfaces use it to show the
+  /// host sign-in gate instead of dead 401s with no way back.
+  bool get adoptedSessionExpired =>
+      _sessionExpired && _wallet.account?.isAdopted == true;
+
   /// Drops a terminally rejected wallet account (the dead pair) so the boot
   /// adoption can seed the host app's fresh pair: host-only products have
   /// no reachable in-app sign-in, so a dead wallet would otherwise be a

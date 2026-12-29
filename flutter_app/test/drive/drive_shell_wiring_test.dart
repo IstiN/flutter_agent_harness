@@ -105,6 +105,32 @@ Future<NetworkSessionManager> _refreshRejectedManager({
   return manager;
 }
 
+/// gh-2719 follow-up: an ADOPTED host session whose access token expired and
+/// whose host bridge has nothing fresh to hand back — the real AIN state on
+/// 2026-12-29 (a 24h access token, the cabinet app not opened since).
+Future<NetworkSessionManager> _adoptedExpiredManager() async {
+  final wallet = await KeyWallet.load(MemoryWalletBackend());
+  final manager = NetworkSessionManager(
+    baseUrl: Uri.parse('https://example.com'),
+    wallet: wallet,
+    httpClient: FakeHttpClient(),
+    wsConnector: FakeWsConnector(),
+    clock: () => DateTime.utc(2026, 2, 12),
+  );
+  await manager.adoptAccount(
+    WalletAccount(
+      provider: 'host',
+      login: 'a@b.dev',
+      displayName: 'Alice',
+      accessToken: 'jwt-expired',
+      refreshToken: '',
+      accessExpiresAt: DateTime.utc(2026, 2, 11),
+    ),
+  );
+  expect(await manager.ensureFreshJwt(), isNull);
+  return manager;
+}
+
 /// Pumps the wide shell for a drive-enabled product whose provider comes
 /// from [extensionId] (default: the built-in reference `example-drive`,
 /// registered into the app bridge at build time). Selects the Drive rail
@@ -545,6 +571,54 @@ void main() {
     );
     expect(find.byKey(const ValueKey('hostSessionExpiredGate')), findsNothing);
   });
+
+  testWidgets(
+    'an adopted host session the bridge cannot refresh blocks the shell '
+    'for host OAuth (gh-2719 follow-up)',
+    (tester) async {
+      final launcher = _RecordingUrlLauncher();
+      final previousLauncher = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = launcher;
+      addTearDown(() => UrlLauncherPlatform.instance = previousLauncher);
+      final manager = await _adoptedExpiredManager();
+      expect(manager.sessionExpired, isTrue);
+      expect(manager.sessionTerminallyRejected, isFalse);
+      expect(manager.adoptedSessionExpired, isTrue);
+      final product = FaProductConfig.fromJson(<String, Object?>{
+        'productId': 'host-gate',
+        'displayName': 'AIIN',
+        'channels': 'host-only',
+        'apiEndpoint': 'https://api.aiin.by/v1',
+        'authEndpoint': 'https://auth.aiin.by/authorize',
+        'featureFlags': ['drive'],
+        'signInUrl': 'https://www.aiin.by/app/?return=%2Fagent%2F',
+        'hostConnection': {
+          'baseUrl': 'https://api.aiin.by/v1',
+          'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+          'defaultModel': 'aiin/aiin_flash',
+        },
+        'drive': {'provider': 'jsr', 'extensionId': 'example-drive'},
+      });
+
+      await pumpDriveShell(
+        tester,
+        productConfig: product,
+        networkSessions: manager,
+      );
+
+      expect(
+        find.byKey(const ValueKey('hostSessionExpiredGate')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('hostSessionExpiredSignIn')));
+      await tester.pump();
+      expect(launcher.launches, hasLength(1));
+      expect(
+        launcher.launches.single.$1,
+        'https://www.aiin.by/app/?return=%2Fagent%2F',
+      );
+    },
+  );
 
   testWidgets('a settled pull never replaces an explicit young empty chat', (
     tester,

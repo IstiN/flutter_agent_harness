@@ -436,7 +436,23 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Live host balance behind the rail `balance` entry (see
   /// [ProductRailBalanceRow]); the refresh no-ops when the profile declares
   /// no host connection, and stock profiles declare no entry at all.
-  final HostBalanceController hostBalance = HostBalanceController();
+  ///
+  /// gh-2719 follow-up: the token comes from the session manager
+  /// ([NetworkSessionManager.ensureFreshJwt], which pulls the host bridge
+  /// when the adopted access token expired) instead of re-reading raw host
+  /// storage. That keeps the rail off the 401-every-30s loop against an
+  /// expired token and lets a 401 trigger one forced re-read.
+  late final HostBalanceController hostBalance = _buildHostBalance();
+
+  HostBalanceController _buildHostBalance() {
+    final sessions = widget.networkSessions;
+    if (sessions == null) return HostBalanceController();
+    return HostBalanceController(
+      ensureToken: sessions.ensureFreshJwt,
+      refreshToken: sessions.refreshAccountJwt,
+    );
+  }
+
   final TextEditingController activitySearchController =
       TextEditingController();
 
@@ -1701,8 +1717,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   Widget _withHostSessionGate(Widget scaffold) {
     final product = ProductConfigScope.of(context);
-    if (!product.hostOnlyChannels ||
-        widget.networkSessions?.sessionTerminallyRejected != true) {
+    // Host-only products have NO reachable in-app sign-in: a session the
+    // app cannot heal itself (terminal refresh rejection, or — gh-2719
+    // follow-up — an ADOPTED host session the bridge could not refresh)
+    // is a dead end that used to render as 401s with no way back. The
+    // host sign-in hand-off is the only recovery; a transient stock
+    // failure keeps the shell usable.
+    final sessions = widget.networkSessions;
+    final hostSignInRequired =
+        sessions?.sessionTerminallyRejected == true ||
+        sessions?.adoptedSessionExpired == true;
+    if (!product.hostOnlyChannels || !hostSignInRequired) {
       return scaffold;
     }
     return Stack(

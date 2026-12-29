@@ -275,6 +275,7 @@ void main() {
 
         expect(jwt, 'jwt-new');
         expect(bridgeCalls, 1);
+        expect(manager.adoptedSessionExpired, isFalse);
         expect(
           httpClient.requests
               .where((r) => r.url.path.endsWith('/api/auth/refresh')),
@@ -303,11 +304,41 @@ void main() {
         expect(manager.sessionExpired, isTrue);
         expect(manager.authFailureReason, AuthFailureReason.bridgeMissing);
         expect(manager.sessionTerminallyRejected, isFalse);
+        // gh-2719 follow-up: the host-only gate keys on this — a bridge
+        // miss on an ADOPTED account is a dead end the app cannot heal.
+        expect(manager.adoptedSessionExpired, isTrue);
         expect(
           httpClient.requests
               .where((r) => r.url.path.endsWith('/api/auth/refresh')),
           isEmpty,
         );
+      },
+    );
+
+    test(
+      'gh-2719 follow-up: a stock account that merely failed to refresh is '
+      'NOT adoptedSessionExpired (transient, the in-app retry still owns it)',
+      () async {
+        final wallet = await KeyWallet.load(MemoryWalletBackend());
+        await wallet.saveAccount(
+          WalletAccount(
+            provider: 'google',
+            login: 'user@example.com',
+            displayName: 'User',
+            accessToken: 'jwt-expired',
+            refreshToken: 'refresh-token',
+            accessExpiresAt: DateTime.utc(2020, 1, 1),
+          ),
+        );
+        final manager = _manager(
+          wallet: wallet,
+          httpClient: FakeHttpClient()..respond(500, body: '{}'),
+        );
+
+        expect(await manager.ensureFreshJwt(), isNull);
+
+        expect(manager.sessionExpired, isTrue);
+        expect(manager.adoptedSessionExpired, isFalse);
       },
     );
   });
