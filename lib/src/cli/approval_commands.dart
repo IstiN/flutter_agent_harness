@@ -4,7 +4,9 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:meta/meta.dart';
+
 import 'agent_event_handler.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
@@ -1571,25 +1573,27 @@ extension ApprovalCommands on AgentCli {
   String redactRendered(String text) =>
       config.redactionPipeline?.redact(text) ?? text;
 
-  void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {
-    // gh-1762: the meter counts every delta as it arrives — text,
-    // thinking, and tool-call argument fragments alike — regardless of
-    // what the surface renders (a buffered or unstreamed-thinking face
-    // still prints on the model's side). O(1) per chunk.
-    final deltaChars = switch (assistantMessageEvent) {
+  /// gh-1762: the meter counts every delta as it arrives — text,
+  /// thinking, and tool-call argument fragments alike — regardless of
+  /// what the surface renders (a buffered or unstreamed-thinking face
+  /// still prints on the model's side). O(1) per chunk. Split out of
+  /// [_onMessageUpdate] so the dispatcher stays under the CRAP ratchet
+  /// (crap4dart.yaml 12.0).
+  int _deltaChars(AssistantMessageEvent assistantMessageEvent) {
+    return switch (assistantMessageEvent) {
       TextDeltaEvent(:final delta) => delta.length,
       ThinkingDeltaEvent(:final delta) => delta.length,
       ToolCallDeltaEvent(:final delta) => delta.length,
       _ => 0,
     };
+  }
+
+  void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {
+    final deltaChars = _deltaChars(assistantMessageEvent);
     if (deltaChars > 0) meter.observeDelta(deltaChars);
     if (assistantMessageEvent is ToolCallStartEvent ||
         assistantMessageEvent is ToolCallEndEvent) {
-      // gh-1933 AC4: the stream moved past the thinking block — collapse
-      // it before the call rows (no-op when no window is open).
-      _closeThinkingWindow();
-      _onToolCallGate(assistantMessageEvent);
-      if (useTui) _onToolPrepareEvent(assistantMessageEvent);
+      _onToolCallBoundary(assistantMessageEvent);
       return;
     }
     if (assistantMessageEvent is ToolCallDeltaEvent) {
@@ -1606,6 +1610,19 @@ extension ApprovalCommands on AgentCli {
     if (assistantMessageEvent is ThinkingDeltaEvent && streamsThinking) {
       _onThinkingDelta(assistantMessageEvent);
     }
+  }
+
+  /// The tool-call boundary path (gh-1933 AC4 + gh-2851 AC4): a Start or
+  /// End event closes the thinking window (the collapse lands before the
+  /// call rows), feeds the approval gate, and paints/consumes the live
+  /// `Preparing` row on the TUI. Split out of [_onMessageUpdate] so the
+  /// dispatcher stays under the CRAP ratchet (crap4dart.yaml 12.0).
+  void _onToolCallBoundary(AssistantMessageEvent assistantMessageEvent) {
+    // gh-1933 AC4: the stream moved past the thinking block — collapse
+    // it before the call rows (no-op when no window is open).
+    _closeThinkingWindow();
+    _onToolCallGate(assistantMessageEvent);
+    if (useTui) _onToolPrepareEvent(assistantMessageEvent);
   }
 
   /// The TUI tool-prepare path (gh-2851 AC4): one `Preparing` row per
