@@ -109,6 +109,7 @@ final class FaTuiController {
     required this.isExited,
     // Ignored on web (the TUI never runs there); kept for signature parity
     // with the dart_tui controller in fa_tui.dart.
+    int providerLivenessSeconds = 60,
     TuiProgramHooks? programHooks,
     bool mouseCapture = true,
     bool? syncOutput,
@@ -173,6 +174,16 @@ final class FaTuiController {
   /// controller's method so the subagent status board's push (gh-1415)
   /// compiles for BOTH targets.
   void setSubagentBoard(List<SubagentBoardRow> rows) {}
+
+  /// No-op on web (the TUI never runs there). Mirrors the dart_tui
+  /// controller's method so the gh-2851 live progress region push
+  /// compiles for BOTH targets.
+  void setLiveProgress({
+    int thinkingStartedAtMs = -1,
+    int thinkingChars = 0,
+    List<String> thinkingLines = const [],
+    List<String> preparingLines = const [],
+  }) {}
 
   /// No-op on web (the TUI never runs there). Mirrors the dart_tui
   /// controller's method so the run-stall push (issue #514) compiles for
