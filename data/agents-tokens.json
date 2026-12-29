@@ -1949,6 +1949,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52607146910"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-29T22:19:53Z",
+      "prompt": 111071,
+      "completion": 7123,
+      "total": 118194,
+      "cacheRead": 1348928,
+      "requests": 14,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52620390275"
     }
   ],
   "issue-2855": [
