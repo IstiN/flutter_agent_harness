@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-29T10:58:10.410Z",
+  "ticketKey": "gh-2848",
+  "headSha": "793158744418be066989115c6cf662cfe15e882f",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:4e2c6fb789eeab00",
+      "size": 11959
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:81523c20e65ef1e7",
+      "size": 4095
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:4af7625d7495353d",
+      "size": 2223
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:32ec6f8f31714bda",
+      "size": 2795
+    },
+    "request.md": {
+      "hash": "fnv1a64:951133230898c7e9",
+      "size": 989
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:e0e22a2c2118db56",
+      "size": 542
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:7b120ccfc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:752470182995017e",
+      "size": 1055
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:951133230898c7e9",
+      "size": 989
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2848 fix itself is sound and fully verified (dispatch-response correlation, 29/29 dispatch-watch tests, new shard-scan test green, analyzer clean), but the repo's own changelog-entries gate (gh-2463) reds this PR as committed — a changelog entry or the `no-changelog` label must land before merge.\n\n**Key Issues**:\n- 🚨 **BLOCKING (CI breakage — verified by running the gate)**: `python3 scripts/check_changelog_entry.py` (CI `static` job step \"Changelog entries guard\", `.github/workflows/ci.yml` gh-2463) exits 1 on this PR: `::error::no changelog/entries/<issue-or-pr>-<slug>.md file ADDED — every PR documents its user-facing change in its OWN entry file …; pure meta/CI/test changes take the 'no-changelog' label`. The PR adds no `changelog/entries/` file and its labels (`ai_validated`, `golden-regen`, `ai_reviewing`) carry no `no-changelog`. Add `changelog/entries/2848-<slug>.md` or the `no-changelog` label.\n\n**Digest (ranked, not threads)**:\n- `test/dispatch_watch_test.dart:126` — the stub models the response URL alone; real `gh workflow run` also prints the `✓ Created …` line (verified against gh 2.107.0 output shape and the sed, which tolerates it). Consider adding that line to the fixture so the stub stays byte-faithful to real gh stdout.\n- PR body — the \"Fix\"/\"Test Coverage\" sections predate the rework lap and don't mention the `scripts/shard_files.py` triple-quote strip (commit `7931587444`), which fixed this PR's own CI red (run 52480114133); also that commit's subject is \"WIP auto-save\" rather than the repo's `type(scope): …` convention (squash-merge neutralizes it).\n\n**Next Steps**:\n1. Add `changelog/entries/2848-<slug>.md` (or apply the `no-changelog` label) — this clears the verified static-gate red.\n2. Optional polish: make the stub fixture print the real two-line `gh workflow run` stdout."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-29:44225778",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-29",
+      "updatedAt": "2026-12-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2848 fix itself is sound and fully verified (dispatch-response correlation, 29/29 dispatch-watch tests, new shard-scan test green, analyzer clean), but the repo's own changelog-entries gate (gh-2463) reds this PR as committed — a changelog entry or the `no-changelog` label must land before merge.\n\n**Key Issues**:\n- 🚨 **BLOCKING (CI breakage — verified by running the gate)**: `python3 scripts/check_changelog_entry.py` (CI `static` job step \"Changelog entries guard\", `.github/workflows/ci.yml` gh-2463) exits 1 on this PR: `::error::no changelog/entries/<issue-or-pr>-<slug>.md file ADDED — every PR documents its user-facing change in its OWN entry file …; pure meta/CI/test changes take the 'no-changelog' label`. The PR adds no `changelog/entries/` file and its labels (`ai_validated`, `golden-regen`, `ai_reviewing`) carry no `no-changelog`. Add `changelog/entries/2848-<slug>.md` or the `no-changelog` label.\n\n**Digest (ranked, not threads)**:\n- `test/dispatch_watch_test.dart:126` — the stub models the response URL alone; real `gh workflow run` also prints the `✓ Created …` line (verified against gh 2.107.0 output shape and the sed, which tolerates it). Consider adding that line to the fixture so the stub stays byte-faithful to real gh stdout.\n- PR body — the \"Fix\"/\"Test Coverage\" sections predate the rework lap and don't mention the `scripts/shard_files.py` triple-quote strip (commit `7931587444`), which fixed this PR's own CI red (run 52480114133); also that commit's subject is \"WIP auto-save\" rather than the repo's `type(scope): …` convention (squash-merge neutralizes it).\n\n**Next Steps**:\n1. Add `changelog/entries/2848-<slug>.md` (or apply the `no-changelog` label) — this clears the verified static-gate red.\n2. Optional polish: make the stub fixture print the real two-line `gh workflow run` stdout."
+    }
+  ]
+}
