@@ -123,7 +123,7 @@ final class HostSessionRefresher {
   /// declares a path on `authEndpoint` still reaches the auth service root.
   Uri get refreshUri => authBaseUrl.resolve('/api/auth/refresh');
 
-  ({String access, String refresh})? _parsePair(String body) {
+  _TokenPair? _parsePair(String body) {
     final Object? decoded;
     try {
       decoded = jsonDecode(body);
@@ -135,6 +135,14 @@ final class HostSessionRefresher {
     final refresh = decoded['refreshToken'] ?? decoded['refresh_token'];
     if (access is! String || access.isEmpty) return null;
     if (refresh is! String || refresh.isEmpty) return null;
-    return (access: access, refresh: refresh);
+    return _TokenPair(access: access, refresh: refresh);
   }
+}
+
+/// The rotated access/refresh pair answered by the refresh endpoint.
+final class _TokenPair {
+  const _TokenPair({required this.access, required this.refresh});
+
+  final String access;
+  final String refresh;
 }
