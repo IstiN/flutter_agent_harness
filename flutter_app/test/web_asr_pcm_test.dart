@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fa/services/asr_service.dart';
@@ -135,5 +136,20 @@ void main() {
     expect(take.path, 'microphone-test.webm');
     expect(monitor.stopped, isTrue);
     expect(await asr.recordingLevel(), isNull);
+  });
+
+  test('web mic capture prefers AudioWorklet so main-thread stalls cannot replay buffers', () {
+    final source = File(
+      '../packages/fa_voice_app/lib/src/web_media/microphone_pcm_web.dart',
+    ).readAsStringSync();
+    expect(source, contains('AudioWorkletNode'));
+    expect(source, contains('fah-mic-capture'));
+    expect(source, contains('audioWorklet.addModule'));
+    // ScriptProcessor remains only as the fallback when the worklet cannot load.
+    expect(source, contains('_startScriptProcessor'));
+    expect(
+      source.indexOf('_tryStartWorklet'),
+      lessThan(source.indexOf('_startScriptProcessor(source, mute)')),
+    );
   });
 }

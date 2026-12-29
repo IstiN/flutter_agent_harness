@@ -26,6 +26,7 @@ void main() {
 
   test('harness bookkeeping stays local', () {
     expect(HydratingEnv.isServicePath('.fah/state/x.json'), isTrue);
+    expect(HydratingEnv.isServicePath('logs/app.log'), isTrue);
     expect(HydratingEnv.isServicePath('sessions/.listing-index.json'), isTrue);
   });
 }

@@ -546,6 +546,7 @@ class _VoiceSharedLine {
     required this.isUser,
     required this.at,
     this.live = false,
+    this.tool,
   });
 
   final String sessionId;
@@ -554,6 +555,7 @@ class _VoiceSharedLine {
   final bool isUser;
   final DateTime at;
   final bool live;
+  final VoiceToolActivity? tool;
 }
 
 class _VoiceSharedTranscript extends StatelessWidget {
@@ -571,9 +573,33 @@ class _VoiceSharedTranscript extends StatelessWidget {
     final lines = <_VoiceSharedLine>[];
     for (final entry in hub.agents) {
       _appendAgentLines(lines, entry);
+      _appendToolLines(lines, entry);
     }
-    lines.sort((a, b) => a.at.compareTo(b.at));
+    lines.sort((a, b) {
+      final byTime = a.at.compareTo(b.at);
+      if (byTime != 0) return byTime;
+      // Stable tie-break: messages before tools that share a timestamp,
+      // so a tool never jumps above the utterance that triggered it.
+      final aTool = a.tool != null ? 1 : 0;
+      final bTool = b.tool != null ? 1 : 0;
+      return aTool.compareTo(bTool);
+    });
     return lines;
+  }
+
+  void _appendToolLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+    for (final activity in entry.service.toolActivities) {
+      lines.add(
+        _VoiceSharedLine(
+          sessionId: entry.sessionId,
+          speaker: 'Tool',
+          text: activity.name,
+          isUser: false,
+          at: activity.at ?? DateTime.now(),
+          tool: activity,
+        ),
+      );
+    }
   }
 
   void _appendAgentLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
@@ -652,6 +678,13 @@ class _VoiceSharedTranscript extends StatelessWidget {
       itemBuilder: (context, index) {
         final lineIndex = lines.length - 1 - index;
         final line = lines[lineIndex];
+        if (line.tool != null) {
+          return _VoiceToolActivityList(
+            sessionId: line.sessionId,
+            activities: [line.tool!],
+            chronological: true,
+          );
+        }
         final color = line.isUser ? scheme.onSurfaceVariant : scheme.tertiary;
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -1181,18 +1214,6 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
               ),
             ],
           ),
-          if (service.toolActivities.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 132),
-              child: SingleChildScrollView(
-                child: _VoiceToolActivityList(
-                  sessionId: _sessionId,
-                  activities: service.toolActivities,
-                ),
-              ),
-            ),
-          ],
           if (service.error != null && service.error!.isNotEmpty) ...[
             const SizedBox(height: 6),
             Container(
@@ -1473,16 +1494,64 @@ class _VoiceUserWave extends StatefulWidget {
 }
 
 class _VoiceUserWaveState extends State<_VoiceUserWave> {
+  final List<Listenable> _meters = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _bindMeters();
+    widget.hub.addListener(_bindMeters);
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceUserWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hub != widget.hub) {
+      oldWidget.hub.removeListener(_bindMeters);
+      widget.hub.addListener(_bindMeters);
+      _bindMeters();
+    }
+  }
+
+  void _bindMeters() {
+    for (final meter in _meters) {
+      meter.removeListener(_onMeter);
+    }
+    _meters
+      ..clear()
+      ..addAll([
+        for (final entry in widget.hub.agents) entry.service.meterTicks,
+      ]);
+    for (final meter in _meters) {
+      meter.addListener(_onMeter);
+    }
+  }
+
+  void _onMeter() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.hub.removeListener(_bindMeters);
+    for (final meter in _meters) {
+      meter.removeListener(_onMeter);
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = widget.hub.userMicActive;
     final level = active ? widget.hub.userMicLevel.clamp(0.0, 1.0) : 0.08;
-    return CustomPaint(
-      key: const ValueKey('voice-user-wave'),
-      painter: FaVoiceWaveformPainter(
-        level: level,
-        phase: widget.hub.userMicWavePhase,
-        color: widget.color,
+    return RepaintBoundary(
+      child: CustomPaint(
+        key: const ValueKey('voice-user-wave'),
+        painter: FaVoiceWaveformPainter(
+          level: level,
+          phase: widget.hub.userMicWavePhase,
+          color: widget.color,
+        ),
       ),
     );
   }
@@ -1492,21 +1561,27 @@ class _VoiceToolActivityList extends StatelessWidget {
   const _VoiceToolActivityList({
     required this.sessionId,
     required this.activities,
+    this.chronological = false,
   });
 
   final String sessionId;
   final List<VoiceToolActivity> activities;
 
+  /// When true, render [activities] in the given order with no cap.
+  final bool chronological;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final shown = chronological
+        ? activities
+        : activities.reversed.take(3).toList();
     return Column(
       key: ValueKey('voice-chat-tools-$sessionId'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final activity in activities.reversed.take(3))
-          _buildCard(theme, scheme, activity),
+        for (final activity in shown) _buildCard(theme, scheme, activity),
       ],
     );
   }

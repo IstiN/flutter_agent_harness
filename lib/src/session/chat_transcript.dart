@@ -94,7 +94,7 @@ final class ChatRowPresentation {
 /// One projected transcript message plus the compaction-engine
 /// presentation it renders as.
 final class ChatTranscriptRow {
-  const ChatTranscriptRow(this.message, {this.presentation});
+  const ChatTranscriptRow(this.message, {this.presentation, this.timestamp});
 
   /// The wire message — identical to the context projection's.
   final Message message;
@@ -102,6 +102,11 @@ final class ChatTranscriptRow {
   /// Null = an ordinary row (user/assistant/tool/system), rendered
   /// exactly as before this projection existed.
   final ChatRowPresentation? presentation;
+
+  /// Timestamp of the source [SessionRecord] that produced this row, when
+  /// known (null for synthetic additive rows). Used to interleave custom
+  /// timeline cards (such as persisted voice calls) chronologically.
+  final DateTime? timestamp;
 
   /// Whether this row is a compaction-engine row (never a user bubble).
   bool get isSystemRow => presentation != null;

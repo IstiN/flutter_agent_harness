@@ -20,6 +20,7 @@ import 'package:fa/sandbox/memory_shell/paths.dart';
 import 'package:fa/sandbox/memory_shell/sed.dart';
 import 'package:fa/sandbox/memory_shell/tar.dart';
 import 'package:fa/sandbox/memory_shell/test_expr.dart';
+import 'package:fa/sandbox/memory_shell/text_helpers.dart' as text_helpers;
 import 'package:fa/sandbox/glob_expand.dart';
 import 'package:fa/sandbox/grep_args.dart';
 import 'package:fa/sandbox/sandbox_builtins.dart';
@@ -142,6 +143,21 @@ bool attachWebShellHttpRelay(
   return false;
 }
 
+/// Rebinds any [MemoryShell] attached inside [env]'s decorator chain to [fs]
+/// (e.g. a root-mounted [HydratingEnv]) so shell commands (bash, python3,
+/// background job logs) and file tools (read/write/ls) see the exact
+/// same filesystem root.
+bool rebindMemoryShellFileSystem(ExecutionEnv env, FileSystem fs) {
+  for (final candidate in _executionEnvChain(env)) {
+    if (candidate is! MemoryFileSystem) continue;
+    final shell = _shellForFilesystem[candidate];
+    if (shell == null) continue;
+    shell.rebindFileSystem(fs);
+    return true;
+  }
+  return false;
+}
+
 final class MemoryShell implements Shell, BackgroundShell {
   /// Creates a shell without a filesystem. Call [attach] before [exec]; this
   /// indirection lets the shell and the [MemoryExecutionEnv] that owns it
@@ -168,14 +184,23 @@ final class MemoryShell implements Shell, BackgroundShell {
   final bool _browserWebShell;
   final _WebShellRelaySlot _webShellSlot;
 
-  late final MemoryFileSystem _fs;
-  late final WebGitCommands _gitCommands;
+  late FileSystem _fs;
+  late WebGitCommands _gitCommands;
 
-  /// Binds the shell to [fs]. Must be called exactly once before use.
-  void attach(MemoryFileSystem fs) {
+  /// Binds the shell to [fs].
+  void attach(FileSystem fs) {
     _fs = fs;
     _gitCommands = WebGitCommands(fs);
-    _shellForFilesystem[fs] ??= this;
+    if (fs is MemoryFileSystem) {
+      _shellForFilesystem[fs] ??= this;
+    }
+  }
+
+  /// Rebinds the shell's filesystem view (e.g. to a [HydratingEnv] decorator)
+  /// while keeping the original [MemoryFileSystem] lookup intact for relays.
+  void rebindFileSystem(FileSystem fs) {
+    _fs = fs;
+    _gitCommands = WebGitCommands(fs);
   }
 
   String _currentDir = '/';
@@ -616,6 +641,8 @@ final class MemoryShell implements Shell, BackgroundShell {
       'tail': (shell, ctx) async => shell._headTail(ctx, head: false),
       'wc': (shell, ctx) async => shell._wc(ctx),
       'sort': (shell, ctx) async => shell._sort(ctx),
+      'cut': (shell, ctx) async => shell._cut(ctx),
+      'uniq': (shell, ctx) async => shell._uniq(ctx),
       'tr': (shell, ctx) async => shell._tr(ctx),
       'which': (shell, ctx) async => shell._which(ctx.args),
       'command': (shell, ctx) async => shell._command(ctx.args),
@@ -756,47 +783,6 @@ final class MemoryShell implements Shell, BackgroundShell {
   // Text stream utilities (printf)
 
   // ---------------------------------------------------------------------------
-
-  /// The printf format escape carried by a `\` + letter (`\n`, `\t`,
-  /// `\r`), or null when the letter is not one.
-  static String? _printfLetterEscape(String ch) => switch (ch) {
-    'n' => '\n',
-    't' => '\t',
-    'r' => '\r',
-    _ => null,
-  };
-
-  /// The printf format escape carried by `\` + [ch], or null when printf
-  /// writes the pair literally.
-  static String? _printfEscape(String ch) {
-    final letter = _printfLetterEscape(ch);
-    if (letter != null) return letter;
-    if (ch == '0') return '\x00';
-    if (ch == '\\') return '\\';
-    return null;
-  }
-
-  /// Whether [i] opens a backslash escape pair in [input].
-  static bool _atEscapePair(String input, int i) =>
-      input[i] == '\\' && i + 1 < input.length;
-
-  /// Interprets the backslash escapes printf understands in its format
-  /// string (`\n`, `\t`, `\r`, `\\`, `\0`).
-  String _unescapePrintf(String input) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < input.length; i++) {
-      if (_atEscapePair(input, i)) {
-        final escape = _printfEscape(input[i + 1]);
-        if (escape != null) {
-          buffer.write(escape);
-          i++;
-          continue;
-        }
-      }
-      buffer.write(input[i]);
-    }
-    return buffer.toString();
-  }
 
   Future<_StageResult> _sed(_Context ctx) async {
     final parsed = parseSedArgs(ctx.args);
@@ -1123,36 +1109,6 @@ final class MemoryShell implements Shell, BackgroundShell {
   // ---------------------------------------------------------------------------
   // Commands
   // ---------------------------------------------------------------------------
-
-  /// POSIX `echo -e` escape char → literal (the subset the sandbox
-  /// honors; issue #1713 data table).
-  static const _echoEscapes = {
-    'n': '\n',
-    't': '\t',
-    'r': '\r',
-    '\\': '\\',
-    '0': '\x00',
-  };
-
-  String _interpretEchoEscapes(String input) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < input.length; i++) {
-      final escape = _echoEscapeAt(input, i);
-      if (escape == null) {
-        buffer.write(input[i]);
-        continue;
-      }
-      buffer.write(escape);
-      i++;
-    }
-    return buffer.toString();
-  }
-
-  /// The escape sequence starting at [input] index [i], or `null`.
-  String? _echoEscapeAt(String input, int i) {
-    if (input[i] != '\\' || i + 1 >= input.length) return null;
-    return _echoEscapes[input[i + 1]];
-  }
 
   Future<_StageResult> _mkdir(_Context ctx) async {
     final split = splitArgs(ctx.args);
@@ -1520,6 +1476,10 @@ final class MemoryShell implements Shell, BackgroundShell {
     var hadError = false;
     for (final arg in parsed.files) {
       final resolved = resolveSandboxPath(arg, ctx.cwd);
+      if (isNullDevicePath(resolved)) {
+        inputs.add((arg, resolved));
+        continue;
+      }
       final info = await _fs.fileInfo(resolved);
       final isDir = info.valueOrNull?.kind == FileKind.directory;
       if (isDir && !parsed.recursive) {
@@ -1551,18 +1511,27 @@ final class MemoryShell implements Shell, BackgroundShell {
   ) async {
     var hadError = false;
     if (inputs.isEmpty && parsed.files.isEmpty) {
-      grepText(ctx.stdin ?? '', null, q, acc);
+      await grepText(ctx.stdin ?? '', null, q, acc);
     } else {
       final labelPrefix =
           !flags.contains('I') && (inputs.length > 1 || parsed.recursive);
       for (final (display, resolved) in inputs) {
+        if (isNullDevicePath(resolved)) {
+          await grepText('', labelPrefix ? display : null, q, acc);
+          continue;
+        }
         final content = await _fs.readTextFile(resolved);
         if (content.isErr) {
           hadError = true;
           err.write('grep: $display: No such file or directory\n');
           continue;
         }
-        grepText(content.valueOrNull!, labelPrefix ? display : null, q, acc);
+        await grepText(
+          content.valueOrNull!,
+          labelPrefix ? display : null,
+          q,
+          acc,
+        );
       }
     }
     return hadError;
@@ -1655,6 +1624,29 @@ final class MemoryShell implements Shell, BackgroundShell {
     return true;
   }
 
+  /// `-c N`, `-cN`, or `--bytes=N`: count bytes instead of lines.
+  int? _headTailByteCount(_HeadTailArgsState args, List<String> argv, int i) {
+    final arg = argv[i];
+    String? raw;
+    var consumed = i;
+    if (arg == '-c' || arg == '--bytes') {
+      if (i + 1 >= argv.length) return -1;
+      raw = argv[i + 1];
+      consumed = i + 1;
+    } else if (arg.startsWith('-c') && arg.length > 2) {
+      raw = arg.substring(2);
+    } else if (arg.startsWith('--bytes=')) {
+      raw = arg.substring('--bytes='.length);
+    } else {
+      return null;
+    }
+    final parsed = int.tryParse(raw);
+    if (parsed == null || parsed < 0) return -1;
+    args.bytes = true;
+    args.count = parsed;
+    return consumed;
+  }
+
   /// Consumes one head/tail argv word at [i] into [args]; returns the
   /// index of the last token consumed, or -1 on the unrecognized-option
   /// error.
@@ -1663,30 +1655,13 @@ final class MemoryShell implements Shell, BackgroundShell {
     if (nUsed != null) return nUsed;
     if (_headTailApplyDigits(args, argv[i])) return i;
     final arg = argv[i];
+    final byteCount = _headTailByteCount(args, argv, i);
+    if (byteCount != null) return byteCount;
     if (arg.startsWith('-') && arg != '-') {
       return -1;
     }
     args.paths.add(arg);
     return i;
-  }
-
-  /// Drops the empty element a trailing newline produces when splitting.
-  static void _dropTrailingEmpty(List<String> lines) {
-    if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-  }
-
-  /// The head/tail selection of [lines]: the first [count], or the last
-  /// [count] for tail (a count past the length keeps everything).
-  static List<String> _headTailLines(List<String> lines, int count, bool head) {
-    if (head) return lines.take(count).toList();
-    return lines.skip(lines.length > count ? lines.length - count : 0).toList();
-  }
-
-  /// Line-list output text: the joined lines plus their trailing newline;
-  /// empty stays empty.
-  static String _joinedLines(List<String> lines) {
-    final out = lines.join('\n');
-    return out.isEmpty ? '' : '$out\n';
   }
 
   Future<_StageResult> _headTail(_Context ctx, {required bool head}) async {
@@ -1715,52 +1690,21 @@ final class MemoryShell implements Shell, BackgroundShell {
         '$name: cannot open $errorPath for reading: No such file or directory\n',
       );
     }
+    if (args.bytes) {
+      final data = utf8.encode(input);
+      final count = args.count;
+      final slice = head
+          ? data.sublist(0, count < data.length ? count : data.length)
+          : data.sublist(data.length > count ? data.length - count : 0);
+      return _StageResult(stdout: slice, stderr: const [], exitCode: 0);
+    }
     final lines = input.split('\n');
-    _dropTrailingEmpty(lines);
-    return _text(_joinedLines(_headTailLines(lines, args.count, head)));
-  }
-
-  /// Numeric-aware comparator: unparseable words sort as 0.
-  static int _numericCompare(String a, String b) {
-    final na = num.tryParse(a.trim()) ?? 0;
-    final nb = num.tryParse(b.trim()) ?? 0;
-    return na.compareTo(nb);
-  }
-
-  /// Reverses [lines] in place.
-  static void _sortReverse(List<String> lines) {
-    final reversed = lines.reversed.toList();
-    lines
-      ..clear()
-      ..addAll(reversed);
-  }
-
-  /// Deduplicates [lines] in place, keeping first occurrences.
-  static void _sortUnique(List<String> lines) {
-    final seen = <String>{};
-    lines.retainWhere(seen.add);
-  }
-
-  /// Applies the -r/-u post-ordering: reversal then first-occurrence
-  /// deduplication, in place.
-  static void _sortPost(
-    List<String> lines, {
-    required bool reverse,
-    required bool unique,
-  }) {
-    if (reverse) _sortReverse(lines);
-    if (unique) _sortUnique(lines);
-  }
-
-  /// Sorts [lines] in place: numeric-aware under [numeric], then -r/-u.
-  static void _sortLines(
-    List<String> lines, {
-    required bool reverse,
-    required bool unique,
-    required bool numeric,
-  }) {
-    lines.sort(numeric ? _numericCompare : null);
-    _sortPost(lines, reverse: reverse, unique: unique);
+    text_helpers.dropTrailingEmpty(lines);
+    return _text(
+      text_helpers.joinedLines(
+        text_helpers.headTailLines(lines, args.count, head),
+      ),
+    );
   }
 
   Future<_StageResult> _sort(_Context ctx) async {
@@ -1782,9 +1726,14 @@ final class MemoryShell implements Shell, BackgroundShell {
       );
     }
     final lines = input.split('\n');
-    _dropTrailingEmpty(lines);
-    _sortLines(lines, reverse: reverse, unique: unique, numeric: numeric);
-    return _text(_joinedLines(lines));
+    text_helpers.dropTrailingEmpty(lines);
+    text_helpers.sortLines(
+      lines,
+      reverse: reverse,
+      unique: unique,
+      numeric: numeric,
+    );
+    return _text(text_helpers.joinedLines(lines));
   }
 
   /// Consumes one tr argv word into [args]: `-d` toggles delete mode,
@@ -1821,90 +1770,15 @@ final class MemoryShell implements Shell, BackgroundShell {
     return null;
   }
 
-  /// Deletes every character in [chars] from [input].
-  static String _trDelete(String input, Set<String> chars) =>
-      input.split('').where((c) => !chars.contains(c)).join();
-
-  /// The per-character translate map: SET1[i] → SET2[i], the last SET2
-  /// character covering any excess.
-  static Map<String, String> _trMap(List<String> set1, List<String> set2) {
-    final map = <String, String>{};
-    for (var i = 0; i < set1.length; i++) {
-      map[set1[i]] = i < set2.length ? set2[i] : set2.last;
-    }
-    return map;
-  }
-
-  /// Translates [input] through [map]; unmapped characters pass through.
-  static String _trTranslate(String input, Map<String, String> map) =>
-      input.split('').map((c) => map.containsKey(c) ? map[c]! : c).join();
-
-  /// The tr output for stdin [input]: SET2-less deletion or translation.
-  static String _trOutput(
-    String input,
-    List<String> set1,
-    List<String>? set2,
-    bool delete,
-  ) {
-    if (delete) {
-      return _trDelete(input, set1.toSet());
-    }
-    return _trTranslate(input, _trMap(set1, set2!));
-  }
-
   _StageResult _tr(_Context ctx) {
     final args = _parseTrArgs(ctx.args);
     final usage = _trUsage(args);
     if (usage != null) return usage;
     final expanded1 = _expandTrSet(args.set1!);
     final expanded2 = args.delete ? null : _expandTrSet(args.set2!);
-    return _text(_trOutput(ctx.stdin ?? '', expanded1, expanded2, args.delete));
-  }
-
-  /// POSIX `tr` character classes, in match order.
-  static const _trClasses = <String, String>{
-    '[:lower:]': 'abcdefghijklmnopqrstuvwxyz',
-    '[:upper:]': 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-    '[:digit:]': '0123456789',
-    '[:alnum:]':
-        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-    '[:space:]': ' \t\n\r\f\v',
-  };
-
-  /// The characters of the POSIX class starting at [i], or null.
-  static String? _trClassAt(String set, int i) {
-    for (final entry in _trClasses.entries) {
-      if (set.startsWith(entry.key, i)) return entry.value;
-    }
-    return null;
-  }
-
-  /// Whether the `a-z` range form starts at [i].
-  static bool _trRangeStartsAt(String set, int i) =>
-      i + 2 < set.length && set[i + 1] == '-';
-
-  /// Expands the `a-z` range at [i] into [result]; returns the next index.
-  static int _trRangeAt(String set, int i, List<String> result) {
-    final start = set.codeUnitAt(i);
-    final end = set.codeUnitAt(i + 2);
-    for (var c = start; c <= end; c++) {
-      result.add(String.fromCharCode(c));
-    }
-    return i + 3;
-  }
-
-  /// Expands the class or range form at [i] into [result]; null when [i]
-  /// starts neither (the caller emits the literal character).
-  static int? _trExpandedAt(String set, int i, List<String> result) {
-    final chars = _trClassAt(set, i);
-    if (chars != null) {
-      result.addAll(chars.split(''));
-      return i + 9;
-    }
-    if (_trRangeStartsAt(set, i)) {
-      return _trRangeAt(set, i, result);
-    }
-    return null;
+    return _text(
+      text_helpers.trOutput(ctx.stdin ?? '', expanded1, expanded2, args.delete),
+    );
   }
 
   /// Expands POSIX character classes (`[:lower:]`) and ranges (`a-z`) used by
@@ -1913,7 +1787,7 @@ final class MemoryShell implements Shell, BackgroundShell {
     final result = <String>[];
     var i = 0;
     while (i < set.length) {
-      final next = _trExpandedAt(set, i, result);
+      final next = text_helpers.trExpandedAt(set, i, result);
       if (next != null) {
         i = next;
       } else {

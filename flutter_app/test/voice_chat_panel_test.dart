@@ -116,6 +116,16 @@ final class _ToolFakeLive extends VoiceLiveService {
     _tools = List.unmodifiable(tools);
     notifyListeners();
   }
+
+  List<VoiceTranscriptEntry> _lines = const [];
+
+  @override
+  List<VoiceTranscriptEntry> get transcriptLines => _lines;
+
+  void setLines(List<VoiceTranscriptEntry> lines) {
+    _lines = List.unmodifiable(lines);
+    notifyListeners();
+  }
 }
 
 final class _TranscriptFakeLive extends VoiceLiveService {
@@ -601,7 +611,86 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(
       find.byKey(const ValueKey('voice-chat-tools-sess-tools')),
-      findsOneWidget,
+      findsWidgets,
     );
+    expect(find.text('bash'), findsNWidgets(5));
   });
+
+  testWidgets(
+    'shared transcript places later tool calls after earlier messages',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final env = MemoryExecutionEnv();
+      final agent = _agentService(env, await _store(), 'sess-order');
+      final hub = VoiceAgentsHub();
+      final live = _ToolFakeLive(asr: _FakeAsr(), service: agent);
+      addTearDown(() {
+        hub.detach();
+        live.dispose();
+        agent.dispose();
+      });
+      hub.register(
+        sessionId: 'sess-order',
+        title: 'Order agent',
+        service: live,
+        agentService: agent,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: VoiceChatPanelView(hub: hub)),
+        ),
+      );
+      live.setLines([
+        VoiceTranscriptEntry(
+          role: 'user',
+          text: 'Давай ещё раз попробуем.',
+          at: DateTime(2026, 12, 8, 23, 21),
+        ),
+        VoiceTranscriptEntry(
+          role: 'assistant',
+          text: 'Запускаю ещё раз.',
+          at: DateTime(2026, 12, 8, 23, 21, 30),
+        ),
+      ]);
+      live.setTools([
+        VoiceToolActivity(
+          id: 'bash-1',
+          name: 'bash',
+          summary: 'python3 -c sleep',
+          running: false,
+          result: 'voice: slept 10.0s',
+          at: DateTime(2026, 12, 8, 23, 22),
+        ),
+        VoiceToolActivity(
+          id: 'msg-1',
+          name: 'agent_message',
+          summary: 'Голосовой агент',
+          running: false,
+          at: DateTime(2026, 12, 8, 23, 22, 5),
+        ),
+      ]);
+      await tester.pump();
+
+      final userY = tester.getTopLeft(find.text('Давай ещё раз попробуем.')).dy;
+      final replyY = tester.getTopLeft(find.text('Запускаю ещё раз.')).dy;
+      final bashY = tester.getTopLeft(find.text('bash')).dy;
+      final messageY = tester.getTopLeft(find.text('agent_message')).dy;
+      expect(userY, lessThan(replyY));
+      expect(replyY, lessThan(bashY));
+      expect(bashY, lessThan(messageY));
+      // Tool cards live inside the shared transcript list, not in a clipped
+      // strip above it.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('voice-chat-shared-transcript')),
+          matching: find.text('agent_message'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('voice: slept 10.0s'), findsOneWidget);
+    },
+  );
+
 }

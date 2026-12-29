@@ -126,7 +126,7 @@ TarInvocation _tarError(String message) => TarInvocation(
 /// Adds [resolved] (and its children when it is a directory) to [archive],
 /// stripping the leading `/` from member names like GNU tar does.
 Future<void> addArchiveEntry(
-  MemoryFileSystem fs,
+  FileSystem fs,
   Archive archive,
   String resolved,
   FileInfo info,
@@ -149,7 +149,7 @@ Future<void> addArchiveEntry(
 /// Creates the archive at `parsed.archiveArg` from `parsed.members`
 /// (`tar c`, optionally gzip-compressed).
 Future<CommandError?> createTarArchive(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   TarInvocation parsed,
 ) async {
@@ -184,7 +184,7 @@ Future<CommandError?> createTarArchive(
 /// Extracts `parsed.archiveArg` into the sandbox (`tar x`, optionally
 /// gzip-compressed, honoring `-C`).
 Future<CommandError?> extractTarArchive(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   TarInvocation parsed,
 ) async {
@@ -267,7 +267,7 @@ GzipInvocation parseGzipArgs(List<String> args, {required bool decompress}) {
 
 /// Compresses/decompresses `parsed.files` in place in the sandbox.
 Future<CommandError?> runGzip(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   GzipInvocation parsed,
 ) async {
@@ -339,7 +339,7 @@ ZipInvocation parseZipArgs(List<String> args) {
 
 /// Zips `positionals[1..]` into the archive `positionals[0]`.
 Future<CommandError?> runZip(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   ZipInvocation parsed,
 ) async {

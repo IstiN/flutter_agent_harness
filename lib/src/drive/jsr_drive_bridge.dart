@@ -531,15 +531,21 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   }
 
   /// Appends base64-encoded suffix bytes to a file at [baseRevision].
+  ///
+  /// [operationId] is the outbox operation's stable idempotency key: a
+  /// repeated append with the same key must replay the committed revision
+  /// instead of appending the suffix again.
   Future<DriveItemMeta> appendContent(
     String id, {
     required int baseRevision,
     required String base64,
+    String? operationId,
   }) async {
     final result = await _call('append', {
       'id': id,
       'baseRevision': baseRevision,
       'base64': base64,
+      'operationId': ?operationId,
     });
     return _parseItem(result, context: 'append');
   }

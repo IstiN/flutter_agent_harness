@@ -4,6 +4,8 @@
 
 import 'dart:typed_data';
 
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 /// Result of running a snippet in a browser-hosted interpreter.
 typedef InterpreterResult = ({bool available, String stdout, String stderr});
 
@@ -38,7 +40,12 @@ class WebInterpreters {
   }
 
   /// Runs Python [code]. Returns `available: false` on non-web platforms.
-  static Future<InterpreterResult> runPython(String code) {
+  static Future<InterpreterResult> runPython(
+    String code, {
+    String? cwd,
+    String? stdin,
+    FileSystem? fs,
+  }) {
     return Future.value((available: false, stdout: '', stderr: ''));
   }
 

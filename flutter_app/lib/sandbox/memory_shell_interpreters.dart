@@ -15,8 +15,9 @@ extension _MemoryShellInterpreters on MemoryShell {
     exitCode: r.exitCode,
   );
 
-  Future<_StageResult> _runPython(_Context ctx) async =>
-      _fromInterpreter(await runPythonCommand(_fs, ctx.cwd, ctx.args));
+  Future<_StageResult> _runPython(_Context ctx) async => _fromInterpreter(
+    await runPythonCommand(_fs, ctx.cwd, ctx.args, stdin: ctx.stdin),
+  );
 
   /// pip-lite for the web sandbox: installs pure-Python wheels through
   /// pyodide's micropip (loaded from the CDN on first real use; usage errors

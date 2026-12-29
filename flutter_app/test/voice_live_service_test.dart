@@ -5,7 +5,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -387,6 +387,254 @@ void main() {
     expect(service.state, VoiceTurnState.idle);
     service.dispose();
   });
+
+  test('overlapping start and toggle begin the voice session only once', () async {
+    final asr = _FakeAsr();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: _FakeStt(),
+      tts: _FakeTts(),
+      sink: _FakeSink(),
+      chat: _FakeChat(),
+    );
+    final first = service.start();
+    final second = service.start();
+    final third = service.toggle();
+    await Future.wait([first, second, third]);
+    expect(service.isActive, isTrue);
+    expect(asr.starts, 1);
+    await service.stop();
+    service.dispose();
+  });
+
+
+
+  test('barge-in speech heard by VAD is kept when playback ends before STT partial', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt()..text = 'повтори ещё раз';
+    final tts = _FakeTts();
+    final sink = _FakeSink()..gate = Completer<void>();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+      vadScorer: _LoudVad(),
+    );
+    await service.start();
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    chat.deltas.add('Сейчас выполню команду.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.state, VoiceTurnState.speaking);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(service.isRecording, isTrue);
+
+    final pcm = Uint8List(1024);
+    final data = ByteData.sublistView(pcm);
+    for (var i = 0; i < 512; i++) {
+      data.setInt16(i * 2, 12000, Endian.little);
+    }
+    for (var i = 0; i < 1; i++) {
+      await service.debugFeedVadPcm(pcm);
+    }
+
+    sink.gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(chat.steered.where((t) => t.contains('[voice interruption]')), isNotEmpty);
+    expect(chat.steered.last, contains('повтори ещё раз'));
+    await service.stop();
+    service.dispose();
+  });
+
+  test('auto-listen still starts after speech drains even while host agent is streaming a tool call', () async {
+    final asr = _FakeAsr();
+    final stt = _FakeStt()..text = 'алло ты меня слышишь';
+    final tts = _FakeTts();
+    final sink = _FakeSink()..gate = Completer<void>();
+    final chat = _FakeChat();
+    final service = VoiceLiveService(
+      asr: asr,
+      stt: stt,
+      tts: tts,
+      sink: sink,
+      chat: chat,
+    );
+    await service.start();
+    final startsBefore = asr.starts;
+    // Submit first turn and speak a short preamble ("Секунду.").
+    await service.onMicTap();
+    await Future<void>.delayed(Duration.zero);
+    chat.deltas.add('Секунду.');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.state, VoiceTurnState.speaking);
+
+    // Finish playback ("stream drain") -> state returns to listening.
+    sink.gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(service.state, VoiceTurnState.listening);
+    expect(service.isRecording, isTrue);
+    expect(asr.starts, greaterThan(startsBefore));
+
+    await service.stop();
+    service.dispose();
+  });
+
+  test(
+    'preserves active user transcript and recording when assistant starts speaking',
+    () async {
+      final asr = _FakeAsr();
+      final stt = _FakeStt()..text = 'проверь пожалуйста файл и скажи итог';
+      final tts = _FakeTts();
+      final sink = _FakeSink()..gate = Completer<void>();
+      final chat = _FakeChat();
+      final service = VoiceLiveService(
+        asr: asr,
+        stt: stt,
+        tts: tts,
+        sink: sink,
+        chat: chat,
+      );
+      await service.start();
+      expect(service.isRecording, isTrue);
+
+      // User has started speaking: live STT emitted a partial transcript.
+      service.debugReceiveLivePartial('проверь пожалуйста');
+      expect(service.transcript, 'проверь пожалуйста');
+
+      // Assistant unexpectedly starts speaking (e.g. from background handoff /
+      // inbox message): must NOT wipe the user's transcript or kill recording.
+      chat.deltas.add('Фоновая задача завершилась.');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.state, VoiceTurnState.speaking);
+      expect(service.isRecording, isTrue);
+      expect(service.transcript, 'проверь пожалуйста');
+
+      // User continues speaking and finishes the utterance.
+      service.debugReceiveLivePartial('проверь пожалуйста файл и скажи итог');
+      expect(service.transcript, 'проверь пожалуйста файл и скажи итог');
+      await service.onMicTap();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        chat.steered.any((t) => t.contains('проверь пожалуйста файл и скажи итог')),
+        isTrue,
+      );
+
+      sink.gate!.complete();
+      await service.stop();
+      service.dispose();
+    },
+  );
+
+  test(
+    'stop() records voice call immediately even when archive chain is stalled and targets originating session after session switch',
+    () async {
+      final env = MemoryExecutionEnv(cwd: '/');
+      final appService = AgentService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 128000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'test',
+          streamFunction: (model, context, {cancelToken}) {
+            final stream = AssistantMessageEventStream();
+            stream.push(
+              DoneEvent(
+                reason: StopReason.stop,
+                message: AssistantMessage(
+                  content: const [TextContent(text: 'Привет, всё готово.')],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: Usage.zero,
+                  stopReason: StopReason.stop,
+                  timestamp: DateTime.now(),
+                ),
+              ),
+            );
+            stream.end();
+            return stream;
+          },
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+        config: AgentConfig(
+          providerKind: 'test',
+          modelId: 'test-model',
+          baseUrl: 'https://example.com',
+          apiKey: '',
+        ),
+      );
+      final originSession = await appService.repo.create(
+        JsonlSessionCreateOptions(cwd: '/'),
+      );
+      final originId = (await originSession.getMetadata()).id;
+      final otherSession = await appService.repo.create(
+        JsonlSessionCreateOptions(cwd: '/'),
+      );
+      final otherId = (await otherSession.getMetadata()).id;
+      appService.session = originSession;
+      appService.sessionId = originId;
+
+      final live = VoiceLiveService(
+        service: appService,
+        asr: _FakeAsr(),
+        stt: _FakeStt()..text = 'проверь статус сборки',
+        tts: _FakeTts(),
+        sink: _FakeSink(),
+        archiveFlushTimeout: const Duration(milliseconds: 50),
+      );
+      await live.start();
+      await live.onMicTap();
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+      // Queue a stalled archive task (simulating a 6-minute archive backlog).
+      final stalledArchive = Completer<void>();
+      live.debugQueueArchiveTask(() => stalledArchive.future);
+
+      // Switch active session away from the originating session before stop().
+      appService.session = otherSession;
+      appService.sessionId = otherId;
+      appService.messages.clear();
+
+      final stopWatch = Stopwatch()..start();
+      await live.stop();
+      stopWatch.stop();
+
+      // stop() must not hang on the stalled archive task.
+      expect(stopWatch.elapsedMilliseconds, lessThan(1500));
+
+      // The other (now-active) session must NOT receive the voice call card.
+      expect(appService.messages, isEmpty);
+      final otherRows = await appService.voiceCallRowsFromSession(otherSession);
+      expect(otherRows, isEmpty);
+
+      // The originating session MUST have the persisted voice call card.
+      final reopenedOrigin = await appService.repo.open(
+        await originSession.getMetadata(),
+      );
+      final originRows = await appService.voiceCallRowsFromSession(
+        reopenedOrigin,
+      );
+      expect(originRows, hasLength(1));
+      expect(originRows.single.content, contains('проверь статус сборки'));
+
+      stalledArchive.complete();
+      live.dispose();
+      appService.dispose();
+    },
+  );
 }
 
 final class _LevelAsr extends _FakeAsr implements AsrLevelSource {
@@ -394,4 +642,15 @@ final class _LevelAsr extends _FakeAsr implements AsrLevelSource {
 
   @override
   Future<double?> recordingLevel() async => level;
+}
+
+final class _LoudVad implements VoiceActivityScorer {
+  @override
+  Future<void> init() async {}
+  @override
+  Future<double> probability(Uint8List pcm16) async => 1;
+  @override
+  Future<void> reset() async {}
+  @override
+  Future<void> dispose() async {}
 }

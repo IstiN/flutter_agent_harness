@@ -5,7 +5,7 @@ extension _MemoryShellText on MemoryShell {
     if (ctx.args.isEmpty) {
       return _error('usage: printf format [arguments...]\n');
     }
-    final format = _unescapePrintf(ctx.args.first);
+    final format = text_helpers.unescapePrintf(ctx.args.first);
     final args = ctx.args.sublist(1);
     final out = StringBuffer();
     var argIndex = 0;
@@ -88,7 +88,7 @@ extension _MemoryShellText on MemoryShell {
       i++;
     }
     var out = args.sublist(i).join(' ');
-    if (interpretEscapes) out = _interpretEchoEscapes(out);
+    if (interpretEscapes) out = text_helpers.interpretEchoEscapes(out);
     return _text(newline ? '$out\n' : out);
   }
 
@@ -172,4 +172,213 @@ extension _MemoryShellText on MemoryShell {
     }
     return _text(out.toString());
   }
+
+  Future<_StageResult> _cut(_Context ctx) async {
+    final parsed = _CutArgsState();
+    final error = _parseCutArgs(ctx.args, parsed);
+    if (error != null) return error;
+    final spec = parsed.spec;
+    if (spec == null || parsed.mode.isEmpty) {
+      return _error(
+        'cut: you must specify a list of bytes, characters, or fields\n',
+        exitCode: 1,
+      );
+    }
+    final ranges = _cutRanges(spec);
+    if (ranges == null) {
+      return _error(
+        'cut: invalid byte, character or field list\n',
+        exitCode: 1,
+      );
+    }
+    String? errorPath;
+    final input = await readCommandInput(
+      _fs,
+      ctx.cwd,
+      parsed.paths,
+      ctx.stdin,
+      (path) => errorPath = path,
+    );
+    if (input == null) {
+      return _error('cut: $errorPath: No such file or directory\n');
+    }
+    final out = StringBuffer();
+    for (final line in _textCommandLines(input)) {
+      out.writeln(_cutLine(line, parsed, ranges));
+    }
+    return _text(out.toString());
+  }
+
+  _StageResult? _parseCutArgs(List<String> args, _CutArgsState parsed) {
+    for (var i = 0; i < args.length; i++) {
+      final arg = args[i];
+      if (arg == '--') {
+        parsed.paths.addAll(args.sublist(i + 1));
+        break;
+      }
+      if (_cutValueOptions.contains(arg)) {
+        if (i + 1 >= args.length) {
+          return _error(
+            'cut: option requires an argument -- ${arg[1]}\n',
+            exitCode: 1,
+          );
+        }
+        parsed.setOption(arg[1], args[++i], separate: true);
+        continue;
+      }
+      final error = _parseCutArg(arg, parsed);
+      if (error != null) return error;
+    }
+    return null;
+  }
+
+  _StageResult? _parseCutArg(String arg, _CutArgsState parsed) {
+    if (arg.length > 2 && _cutValueOptions.contains(arg.substring(0, 2))) {
+      parsed.setOption(arg[1], arg.substring(2), separate: false);
+      return null;
+    }
+    if (arg.startsWith('-') && arg != '-') {
+      return _error('cut: unrecognized option $arg\n', exitCode: 1);
+    }
+    parsed.paths.add(arg);
+    return null;
+  }
+
+  String _cutLine(String line, _CutArgsState parsed, List<_CutRange> ranges) {
+    if (parsed.mode == 'f') {
+      final fields = line.split(parsed.delimiter);
+      return [
+        for (var n = 1; n <= fields.length; n++)
+          if (_cutSelected(ranges, n)) fields[n - 1],
+      ].join(parsed.delimiter);
+    }
+    final chars = line.runes.toList();
+    final picked = StringBuffer();
+    for (var n = 1; n <= chars.length; n++) {
+      if (_cutSelected(ranges, n)) {
+        picked.writeCharCode(chars[n - 1]);
+      }
+    }
+    return picked.toString();
+  }
+
+  List<_CutRange>? _cutRanges(String spec) {
+    final ranges = <_CutRange>[];
+    for (final part in spec.split(',')) {
+      final range = part.contains('-') ? _cutSpan(part) : _cutSingle(part);
+      if (range == null) return null;
+      ranges.add(range);
+    }
+    return ranges;
+  }
+
+  _CutRange? _cutSingle(String part) {
+    final n = int.tryParse(part);
+    if (n == null || n < 1) return null;
+    return (n, n);
+  }
+
+  _CutRange? _cutSpan(String part) {
+    final bits = part.split('-');
+    if (bits.length != 2) return null;
+    final start = bits[0].isEmpty ? 1 : int.tryParse(bits[0]);
+    final end = bits[1].isEmpty ? null : int.tryParse(bits[1]);
+    if (start == null || start < 1) return null;
+    if (!_validCutEnd(bits[1], end, start)) return null;
+    return (start, end);
+  }
+
+  bool _validCutEnd(String raw, int? end, int start) =>
+      raw.isEmpty || (end != null && end >= start);
+
+  bool _cutSelected(List<_CutRange> ranges, int n) {
+    for (final (start, end) in ranges) {
+      if (n >= start && (end == null || n <= end)) return true;
+    }
+    return false;
+  }
+
+  Future<_StageResult> _uniq(_Context ctx) async {
+    final paths = <String>[];
+    var count = false;
+    for (final arg in ctx.args) {
+      if (arg == '-c' || arg == '--count') {
+        count = true;
+      } else {
+        paths.add(arg);
+      }
+    }
+    final error = _uniqArgsError(paths);
+    if (error != null) return error;
+    String? errorPath;
+    final input = await readCommandInput(
+      _fs,
+      ctx.cwd,
+      paths,
+      ctx.stdin,
+      (path) => errorPath = path,
+    );
+    if (input == null) {
+      return _error('uniq: $errorPath: No such file or directory\n');
+    }
+    return _text(_uniqLines(_textCommandLines(input), count: count));
+  }
+
+  _StageResult? _uniqArgsError(List<String> paths) {
+    for (final path in paths) {
+      if (path.startsWith('-') && path != '-') {
+        return _error('uniq: unrecognized option $path\n', exitCode: 1);
+      }
+    }
+    if (paths.length > 1) {
+      return _error('uniq: extra operand ${paths[1]}\n');
+    }
+    return null;
+  }
+
+  String _uniqLines(List<String> lines, {required bool count}) {
+    final out = StringBuffer();
+    var i = 0;
+    while (i < lines.length) {
+      final j = _uniqRunEnd(lines, i);
+      out.writeln(
+        count ? '${(j - i).toString().padLeft(7)} ${lines[i]}' : lines[i],
+      );
+      i = j;
+    }
+    return out.toString();
+  }
+
+  int _uniqRunEnd(List<String> lines, int start) {
+    var end = start + 1;
+    while (end < lines.length && lines[end] == lines[start]) {
+      end++;
+    }
+    return end;
+  }
+}
+
+const _cutValueOptions = {'-d', '-f', '-c', '-b'};
+typedef _CutRange = (int, int?);
+
+final class _CutArgsState {
+  var delimiter = '	';
+  var mode = '';
+  String? spec;
+  final paths = <String>[];
+
+  void setOption(String option, String value, {required bool separate}) {
+    if (option == 'd') {
+      delimiter = separate && value.isEmpty ? '	' : value;
+    } else {
+      mode = option;
+      spec = value;
+    }
+  }
+}
+
+List<String> _textCommandLines(String input) {
+  final lines = input.split('\n');
+  if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+  return lines;
 }

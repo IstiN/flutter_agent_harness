@@ -428,6 +428,18 @@ export 'src/cloud/jsr_drive_sync_provider.dart';
 export 'src/cloud/drive_contract.dart';
 export 'src/cloud/drive_sync_store.dart';
 export 'src/cloud/drive_sync_engine.dart';
+export 'src/runtime/runtime_protocol.dart';
+export 'src/runtime/runtime_transport.dart';
+export 'src/runtime/drive_worker_runtime.dart';
+export 'src/runtime/drive_engine_client.dart';
+export 'src/runtime/inline_transport.dart';
+export 'src/runtime/drive_container_env.dart';
+export 'src/runtime/prepared_markdown.dart';
+export 'src/runtime/agent_view_model.dart';
+export 'src/runtime/agent_runtime_protocol.dart';
+export 'src/runtime/agent_worker_runtime.dart';
+export 'src/runtime/agent_runtime_client.dart';
+
 export 'src/cloud/hydrating_env.dart';
 export 'src/cloud/session_sync_contract.dart';
 export 'src/cloud/cloud_session_synchronizer.dart';

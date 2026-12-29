@@ -133,6 +133,7 @@ class ChatScreen extends StatefulWidget {
     this.inputHeader,
     this.voiceLive,
     this.onVoicePanelRequest,
+    this.onBack,
   });
 
   /// The multi-session manager owning the active [AgentService].
@@ -242,6 +243,11 @@ class ChatScreen extends StatefulWidget {
   /// Called when the user starts a voice call from the composer: the shell
   /// opens the native Voice Chat panel for this session's voice agent.
   final VoidCallback? onVoicePanelRequest;
+
+  /// Optional explicit back action rendered at the top-left of the chat
+  /// header (used when viewing a voice/subagent child session to return to
+  /// its parent main session).
+  final VoidCallback? onBack;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -539,6 +545,7 @@ class _ChatScreenState extends State<ChatScreen> {
           modelChip: widget.modelChip,
           onModelChipTap: widget.onModelChipTap,
           chipMenuLabel: widget.chipMenuLabel,
+          onBack: widget.onBack,
           inputHeader: Column(
             mainAxisSize: MainAxisSize.min,
             children: [if (widget.inputHeader != null) widget.inputHeader!],

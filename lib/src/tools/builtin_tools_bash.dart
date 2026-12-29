@@ -462,7 +462,10 @@ Future<ToolExecutionResult> _executeShellCall(
   final stdinData = arguments['stdin'] as String?;
   final canJob = jobs != null && jobs.isSupported;
 
-  if (background) {
+  // Voice mode forces background: true, but a host without detached jobs
+  // (and any caller that asked for background there) cannot start a job.
+  // Run the command in the foreground instead of failing the tool call.
+  if (background && canJob) {
     return _startBackgroundBash(
       env,
       jobs,

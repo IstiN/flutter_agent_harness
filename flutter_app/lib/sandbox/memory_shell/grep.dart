@@ -8,6 +8,8 @@
 /// shells speak one grep dialect.
 library;
 
+import 'dart:async';
+
 typedef BoolIntPair = (bool, int);
 
 /// The match options compiled from the grep flag set.
@@ -101,15 +103,31 @@ final class GrepAccumulator {
 ///
 /// The flag arms live in the `_emit*`/`_report*` helpers below; the loop
 /// only routes (gh-1848 CRAP descent).
-void grepText(String content, String? label, GrepQuery q, GrepAccumulator acc) {
+Future<void> _yieldGrepChunk(int i) async {
+  // Large session logs are scanned on the UI thread. Yield so microphone
+  // PCM and input events are delivered between chunks of matching.
+  if (i > 0 && i % 250 == 0) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+bool _grepLineMatches(GrepQuery q, String line) =>
+    q.regex.hasMatch(line) != q.invert;
+
+Future<void> grepText(
+  String content,
+  String? label,
+  GrepQuery q,
+  GrepAccumulator acc,
+) async {
   final lines = _contentLines(content);
   var count = 0;
   var selected = 0;
   final capped = q.maxCount != null;
   lineLoop:
   for (var i = 0; i < lines.length; i++) {
-    final found = q.regex.hasMatch(lines[i]);
-    if (q.invert ? found : !found) continue;
+    await _yieldGrepChunk(i);
+    if (!_grepLineMatches(q, lines[i])) continue;
     if (q.filesOnly) {
       _reportFilesOnly(q, label, acc);
       return;

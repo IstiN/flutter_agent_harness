@@ -17,7 +17,11 @@ typedef _LineCutoff = ({int cutoff, bool foundLimit});
 /// A point-in-time deep copy of a [MemoryFileSystem] tree — see
 /// [FsSnapshotExporter.exportSnapshot].
 final class MemoryFsSnapshot {
-  const MemoryFsSnapshot({required this.dirs, required this.files});
+  const MemoryFsSnapshot({
+    required this.dirs,
+    required this.files,
+    this.revisions = const <String, int>{},
+  });
 
   /// Every directory below the root, depth-first with children sorted by
   /// name — the same order a [FileSystem.listDir]-based traversal yields.
@@ -26,6 +30,13 @@ final class MemoryFsSnapshot {
   /// File path → deep-copied bytes, in the same traversal order as [dirs]
   /// (insertion-ordered map).
   final Map<String, Uint8List> files;
+
+  /// Content revision per file path (same keys as [files]). A file keeps
+  /// its revision while its bytes are unchanged (reads, renames, mtime
+  /// updates) and gets a fresh, never-reused revision on every write or
+  /// append. Persistence layers use it to skip re-hashing unchanged files.
+  /// Empty when the exporter does not track revisions.
+  final Map<String, int> revisions;
 }
 
 /// A filesystem that can export a point-in-time deep copy of its whole
@@ -245,6 +256,7 @@ final class MemoryFileSystem
       return const Ok(null);
     }
     existing.append(encoded, now);
+    if (encoded.isNotEmpty) existing.revision = ++_MemoryFile._lastRevision;
     return const Ok(null);
   }
 
@@ -253,6 +265,7 @@ final class MemoryFileSystem
     final root = _normalize(cwd);
     final dirs = <String>[];
     final files = <String, Uint8List>{};
+    final revisions = <String, int>{};
     void walk(String dir) {
       final prefix = dir == '/' ? '/' : '$dir/';
       final children = _childNames(dir, prefix).toList()..sort();
@@ -263,13 +276,16 @@ final class MemoryFileSystem
           walk(child);
         } else {
           final file = _files[child];
-          if (file != null) files[child] = Uint8List.fromList(file.bytes);
+          if (file != null) {
+            files[child] = Uint8List.fromList(file.bytes);
+            revisions[child] = file.revision;
+          }
         }
       }
     }
 
     if (_dirs.contains(root)) walk(root);
-    return MemoryFsSnapshot(dirs: dirs, files: files);
+    return MemoryFsSnapshot(dirs: dirs, files: files, revisions: revisions);
   }
 
   /// Test-only: updates the modification time of [path] to [mtimeMs].
@@ -278,7 +294,11 @@ final class MemoryFileSystem
     final resolved = _normalize(path);
     final file = _files[resolved];
     if (file == null) return;
-    _files[resolved] = _MemoryFile(file.bytes, mtimeMs);
+    _files[resolved] = _MemoryFile(
+      file.bytes,
+      mtimeMs,
+      revision: file.revision,
+    );
   }
 
   @override
@@ -454,9 +474,15 @@ final class MemoryFileSystem
 }
 
 final class _MemoryFile {
-  _MemoryFile(Uint8List initial, this.mtimeMs)
+  _MemoryFile(Uint8List initial, this.mtimeMs, {int? revision})
     : _buffer = initial,
-      _length = initial.length;
+      _length = initial.length,
+      revision = revision ?? ++_lastRevision;
+
+  static int _lastRevision = 0;
+
+  /// See [MemoryFsSnapshot.revisions].
+  int revision;
 
   Uint8List _buffer;
   int _length;

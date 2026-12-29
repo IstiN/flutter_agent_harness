@@ -39,6 +39,8 @@ import 'agent_service_custom_tools.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
 import 'agent_service_deltas.dart';
+import 'agent_service_background_runtime.dart';
+import 'agent_service_transcript.dart';
 import 'agent_service_prompt.dart';
 import 'agent_service_runs.dart';
 import 'agent_service_subagents.dart';
@@ -472,6 +474,7 @@ class AgentService extends ChangeNotifier
     final secrets = mergeSecrets(await secretsStore.readAll(), sessionKeys);
     final approvalModeStore = ApprovalModeStore(resolvedEnv);
     final savedApprovalMode = await approvalModeStore.load();
+    AppLog.i('approval', 'boot loaded=${savedApprovalMode?.name ?? 'none'}');
     final skillsAccessStore = SkillsAccessStore(resolvedEnv);
     final savedSkillsAccess = await skillsAccessStore.load();
     final toolsAvailabilityStore = ToolsAvailabilityStore(resolvedEnv);
@@ -510,7 +513,7 @@ class AgentService extends ChangeNotifier
       ..registerSecretNames({...secrets.keys, ...knownKeyNames});
     final resolvedSessionsRoot =
         sessionsRoot ?? defaultSessionsRootForEnv(resolvedEnv);
-    return AgentService.withEnv(
+    final service = AgentService.withEnv(
       env: secretsEnv,
       secretsEnv: secretsEnv,
       sessionKeys: sessionKeys,
@@ -563,6 +566,10 @@ class AgentService extends ChangeNotifier
       configHomeDir: configHomeDir,
       capabilityOverridesOverride: capabilityOverrides,
     );
+    // Phase 3 cutover (no flag): background runtime unless a test
+    // streamFunction is injected; inline fallback if spawning fails.
+    if (streamFunction == null) await service.startBackgroundRuntime();
+    return service;
   }
 
   /// Merges the named secrets the agent runs with: [dotenv] (the `.env`
@@ -708,6 +715,7 @@ class AgentService extends ChangeNotifier
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
+    unawaited(syncBackgroundRuntimeConfig());
     this.redactor = redactor;
     // CodeMie can be slow to start (long first-token latency); give it
     // more room than the standard 90s. On-device gets 10 min for shader
@@ -1434,9 +1442,12 @@ class AgentService extends ChangeNotifier
   /// never blocks on the write).
   @override
   void setApprovalMode(ApprovalMode mode) {
-    if (approval.mode == mode) return;
+    final prev = approval.mode;
+    if (prev == mode) return;
     approval.mode = mode;
+    AppLog.i('approval', 'mode changed ${prev.name}->${mode.name}');
     notifyListeners();
+    unawaited(syncBackgroundRuntimeConfig());
     final store = approvalModeStore;
     if (store != null) unawaited(store.save(mode));
   }
@@ -1807,6 +1818,13 @@ class AgentService extends ChangeNotifier
   ExecutionEnv get sandboxEnv => env;
   @override
   final List<FahChatMessage> messages = [];
+
+  /// Background agent runtime client (Phase 3). Null while the agent runs
+  /// inline on the UI isolate (fallback when a worker cannot start).
+  AgentRuntimeClient? backgroundAgentRuntime;
+
+  /// Latest ready-to-render view prepared by the background runtime.
+  AgentViewModel? preparedAgentView;
 
   /// Internal transcript-delivery state, kept outside this God library.
   final deltaController = AgentServiceDeltaController();
@@ -2375,6 +2393,7 @@ class AgentService extends ChangeNotifier
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    if (trySendThroughBackgroundRuntime(trimmed)) return;
     final ownership = _ownershipAllowsSend();
     if (ownership is bool ? !ownership : !await ownership) {
       final ownerInput = runningAgentInput;
@@ -2616,7 +2635,10 @@ class AgentService extends ChangeNotifier
 
   /// Aborts the current run, if any.
   @override
-  void abort() => agent.abort();
+  void abort() {
+    if (tryAbortBackgroundRuntime()) return;
+    agent.abort();
+  }
 
   /// The in-flight `persist` drain, or `null` when idle. While one pass
   /// sweeps the transcript, late triggers mark `persistDirty` and await
@@ -2631,6 +2653,7 @@ class AgentService extends ChangeNotifier
   bool persistDirty = false;
   @override
   void dispose() {
+    unawaited(disposeBackgroundRuntime());
     unawaited(disposeCustomTools());
     disposeService();
     disposeDeltas();
@@ -2769,28 +2792,7 @@ class AgentService extends ChangeNotifier
   /// sections) — shared by the chat screen's and the sheet's "Copy session"
   /// actions so both copy the exact same text.
   @override
-  String transcriptMarkdown() {
-    final buffer = StringBuffer();
-    for (final m in messages) {
-      final header = switch (m.role) {
-        'user' => '## You',
-        'assistant' => '## Fa',
-        'tool' => '## tool (${m.toolName ?? 'call'})',
-        _ => '## ${m.role}',
-      };
-      buffer.writeln(header);
-      final images = m.attachments.where((a) => a.bytes != null).length;
-      if (images > 0) buffer.writeln('[image attached ×$images]');
-      for (final attachment in m.attachments) {
-        if (attachment.path != null && attachment.bytes == null) {
-          buffer.writeln('[attached file: ${attachment.path}]');
-        }
-      }
-      if (m.content.isNotEmpty) buffer.writeln(m.content);
-      buffer.writeln();
-    }
-    return buffer.toString();
-  }
+  String transcriptMarkdown() => visibleTranscriptMarkdown();
 
   @override
   Stream<TrajectorySnapshot> get trajectory => trajectoryFeed.stream;

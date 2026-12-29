@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:fa/sandbox/fs_persistence.dart';
+import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_chat_subagent.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -595,6 +597,56 @@ void main() {
     expect(recent.single.sessionId, 'voice-child-1');
   });
 
+  test('recordVoiceCall flushes PersistentWebExecutionEnv so call survives immediate reload', () async {
+    final store = InMemoryFsSnapshotStore();
+    // Use a long debounce so an unflushed write would be lost on reload.
+    final persisted = await PersistentWebExecutionEnv.restore(
+      MemoryExecutionEnv(cwd: '/'),
+      store,
+      persistDelay: const Duration(minutes: 5),
+    );
+    final hydrating = HydratingEnv(inner: persisted, sandboxRoot: '/');
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: hydrating,
+      sessionsRoot: '/sessions',
+    );
+    service.session = await service.repo.create(
+      JsonlSessionCreateOptions(cwd: '/sessions'),
+    );
+    await service.recordVoiceCall(
+      title: 'переживает перезагрузку',
+      duration: const Duration(seconds: 19),
+      transcript: const [
+        (role: 'user', text: 'тест'),
+        (role: 'assistant', text: 'готово'),
+      ],
+      sessionId: 'voice-child-reload',
+    );
+    // Simulate immediate page reload without calling persisted.flush() manually.
+    persisted.dispose();
+
+    final reloaded = await PersistentWebExecutionEnv.restore(
+      MemoryExecutionEnv(cwd: '/'),
+      store,
+    );
+    final serviceAfterReload = AgentService(
+      agent: _agent(_textStream('main')),
+      env: HydratingEnv(inner: reloaded, sandboxRoot: '/'),
+      sessionsRoot: '/sessions',
+    );
+    final metas = await serviceAfterReload.repo.list();
+    expect(metas, hasLength(1));
+    serviceAfterReload.session = await serviceAfterReload.repo.open(
+      metas.single,
+    );
+    final recent = await serviceAfterReload.recentVoiceCallSessions();
+    expect(recent, hasLength(1));
+    expect(recent.single.title, 'переживает перезагрузку');
+    expect(recent.single.sessionId, 'voice-child-reload');
+    reloaded.dispose();
+  });
+
   test('a new voice call recalls the previous voice child session', () async {
     final service = AgentService(
       agent: _agent(_textStream('main')),
@@ -648,5 +700,162 @@ void main() {
     final sub = VoiceChatSubagent(service: service);
     expect(sub.agent.state.model.id, 'main-model');
     sub.dispose();
+  });
+
+  test('main->voice enqueueMessage wakes voice immediately via manager.events', () async {
+    final env = MemoryExecutionEnv();
+    final messaging = FileMessagingRepository(
+      env: env,
+      root: '/sessions/----/messages',
+    );
+    final manager = SubagentManager(
+      parentSessionId: 'sess-1',
+      messaging: messaging,
+    )..mailboxPrefix = 'sess-1';
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    )..subagentManagerValue = manager;
+    final sub = VoiceChatSubagent(service: service);
+    sub.agent.streamFunction = _textStream('got main reply');
+    await sub.start();
+
+    await manager.enqueueMessage(
+      'voice',
+      SubagentMessage(
+        fromId: 'main',
+        text: 'slept 10.0s',
+        sentAt: DateTime.utc(2026, 12, 28, 9, 18, 42).toIso8601String(),
+      ),
+    );
+    // Allow microtasks + event-driven wake to run (well under the 1 s timer).
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await sub.agent.waitForIdle();
+
+    final seen = sub.agent.state.messages
+        .whereType<UserMessage>()
+        .map((m) => m.content.toString())
+        .join('\n');
+    expect(seen, contains('slept 10.0s'));
+    sub.dispose();
+  });
+
+  test('mergeVoiceCallRows interleaves voice calls chronologically by timestamp', () {
+    final t1 = DateTime.utc(2026, 12, 28, 10, 0);
+    final t2 = DateTime.utc(2026, 12, 28, 10, 5);
+    final t3 = DateTime.utc(2026, 12, 28, 10, 10);
+    final t4 = DateTime.utc(2026, 12, 28, 10, 15);
+    final t5 = DateTime.utc(2026, 12, 28, 10, 20);
+
+    final rows = [
+      FaChatMessage(role: 'user', content: 'msg-1', timestamp: t1),
+      FaChatMessage(role: 'assistant', content: 'msg-2', timestamp: t3),
+      FaChatMessage(role: 'system', content: 'no-ts'),
+      FaChatMessage(role: 'user', content: 'msg-3', timestamp: t5),
+    ];
+    // Intentionally pass voice calls out of order plus one without timestamp.
+    final calls = [
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-2',
+        duration: const Duration(seconds: 20),
+        transcript: const [],
+        timestamp: t4,
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-0',
+        duration: const Duration(seconds: 5),
+        transcript: const [],
+        timestamp: DateTime.utc(2026, 12, 28, 9, 55),
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-1',
+        duration: const Duration(seconds: 10),
+        transcript: const [],
+        timestamp: t2,
+      ),
+      AgentServiceInbox.voiceCallMessage(
+        title: 'call-no-ts',
+        duration: const Duration(seconds: 1),
+        transcript: const [],
+      ),
+    ];
+
+    final merged = AgentServiceInbox.mergeVoiceCallRows(rows, calls);
+    expect(
+      merged.map((m) => m.content).toList(),
+      ['call-0', 'msg-1', 'call-1', 'msg-2', 'no-ts', 'call-2', 'msg-3', 'call-no-ts'],
+    );
+    expect(AgentServiceInbox.mergeVoiceCallRows(rows, const []), same(rows));
+    expect(
+      AgentServiceInbox.mergeVoiceCallRows(const [], calls)
+          .map((m) => m.content)
+          .toList(),
+      ['call-0', 'call-1', 'call-2', 'call-no-ts'],
+    );
+  });
+
+  test('rebuilt and reloaded session interleaves voice calls between messages instead of grouping at the end', () async {
+    final env = MemoryExecutionEnv();
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    );
+    final session = await service.repo.create(
+      JsonlSessionCreateOptions(cwd: '/sessions'),
+    );
+    service.session = session;
+
+    await session.appendMessage(UserMessage.text('first text'));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.recordVoiceCall(
+      title: 'first call',
+      duration: const Duration(seconds: 12),
+      transcript: const [(role: 'user', text: 'hi')],
+      sessionId: 'voice-1',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await session.appendMessage(UserMessage.text('second text'));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await service.recordVoiceCall(
+      title: 'second call',
+      duration: const Duration(seconds: 25),
+      transcript: const [(role: 'user', text: 'hello again')],
+      sessionId: 'voice-2',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await session.appendMessage(UserMessage.text('third text'));
+
+    await service.rebuildTranscriptFromSession();
+    expect(
+      service.messages.map((m) => '${m.role}:${m.content}').toList(),
+      [
+        'user:first text',
+        'voiceCall:first call',
+        'user:second text',
+        'voiceCall:second call',
+        'user:third text',
+      ],
+    );
+
+    // Reload from persisted metadata into a fresh AgentService (loadSession path).
+    final meta = await session.getMetadata();
+    final reloaded = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+    );
+    await reloaded.loadSession(meta);
+    expect(
+      reloaded.messages.map((m) => '${m.role}:${m.content}').toList(),
+      [
+        'user:first text',
+        'voiceCall:first call',
+        'user:second text',
+        'voiceCall:second call',
+        'user:third text',
+      ],
+    );
   });
 }

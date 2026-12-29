@@ -32,7 +32,7 @@ final class DriveSyncController extends ChangeNotifier {
     if (autoLoad) unawaited(refresh());
   }
 
-  final DriveSyncEngine engine;
+  final DriveEngineApi engine;
   final DriveMountScope scope;
 
   /// Product provider's live quota endpoint. Null preserves the stock,
@@ -195,6 +195,7 @@ final class DriveSyncController extends ChangeNotifier {
   Timer? _pullTimer;
   Future<void>? _drainInFlight;
   var _drainRequested = false;
+  var _disposed = false;
   var _retryAttempt = 0;
   String? _retryOperationId;
   final math.Random _random = math.Random();
@@ -295,7 +296,8 @@ final class DriveSyncController extends ChangeNotifier {
     await _pullQuiet();
   }
 
-  Future<void> _pullQuiet() => _drainSingleFlight(rethrowUnknown: false);
+  Future<void> _pullQuiet() =>
+      _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true);
 
   /// Pull trigger: window focus.
   Future<void> notifyFocus() {
@@ -314,7 +316,9 @@ final class DriveSyncController extends ChangeNotifier {
       _flushTimer = null;
       // Timer arm: swallow-and-record — the store failing here (web
       // IndexedDB quota) must not reject an unobserved future.
-      unawaited(_drainSingleFlight(rethrowUnknown: false));
+      unawaited(
+        _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true),
+      );
     });
   }
 
@@ -324,7 +328,8 @@ final class DriveSyncController extends ChangeNotifier {
     _retryTimer?.cancel();
     _retryTimer = null;
     final snapshot = _snapshot;
-    if (_drainInFlight != null || signedOut || snapshot == null) return;
+    if (_disposed || _drainInFlight != null || signedOut || snapshot == null)
+      return;
     // Typed transient/rate-limit errors retry; programming/store failures stay
     // visible for diagnosis instead of spinning the same crashing operation.
     if (!_retryErrorRetryable) return;
@@ -340,7 +345,9 @@ final class DriveSyncController extends ChangeNotifier {
     final delay = _flushRetryDelay(state!);
     _retryTimer = Timer(delay, () {
       _retryTimer = null;
-      unawaited(_drainSingleFlight(rethrowUnknown: false));
+      unawaited(
+        _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true),
+      );
     });
     notifyListeners();
   }
@@ -389,6 +396,7 @@ final class DriveSyncController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _flushTimer?.cancel();
     _retryTimer?.cancel();
     _stopPullTimer();
@@ -561,8 +569,18 @@ final class DriveSyncController extends ChangeNotifier {
     final storageBefore = _snapshot == null
         ? null
         : _storageFingerprintOf(_snapshot!);
+    final uiBefore = _snapshot == null ? null : _fingerprintOf(_snapshot!);
+    final hadError = lastError != null;
+    final revBefore = _snapshot?.storageRevision;
     try {
       _setSnapshot(await engine.store.load(scope.mountKey));
+      // The store may have changed outside this engine (another tab);
+      // metadata caches keyed on engine saves must reload. An unchanged
+      // revision means the cached metadata is still current — dropping it
+      // forced the next fileInfo/listDir to reload and decode the snapshot.
+      if (_snapshot?.storageRevision != revBefore) {
+        engine.notifySnapshotChanged(scope.mountKey);
+      }
       lastError = null;
       await _refreshQuotaIfStorageChanged(
         storageBefore,
@@ -571,7 +589,8 @@ final class DriveSyncController extends ChangeNotifier {
     } catch (error) {
       lastError = error;
     }
-    notifyListeners();
+    final uiAfter = _snapshot == null ? null : _fingerprintOf(_snapshot!);
+    if (hadError || uiBefore != uiAfter) notifyListeners();
   }
 
   /// Reads quota only for the first successful sync snapshot or an actual
@@ -680,62 +699,101 @@ final class DriveSyncController extends ChangeNotifier {
   }) async {
     if (signedOut) return;
     final before = _snapshot;
-    final revBefore = before?.storageRevision;
-    final hadError = lastError != null;
-    var changed = true;
+    final state = _GuardedActionState()
+      ..hadError = lastError != null
+      ..uiBefore = before == null ? null : _fingerprintOf(before);
     final sw = Stopwatch()..start();
     try {
       final next = await action();
-      final actionMs = sw.elapsedMilliseconds;
-      final unchanged = before != null && next.storageRevision == revBefore;
-      lastError = null;
-      if (!unchanged) {
-        final storageBefore = before == null
-            ? null
-            : _storageFingerprintOf(before);
-        final fp = Stopwatch()..start();
-        _setSnapshot(next);
-        final fingerprintMs = fp.elapsedMilliseconds;
-        await _refreshQuotaIfStorageChanged(
-          storageBefore,
-          allowInitialLoad: true,
-        );
-        debugPrint(
-          '[fah][drive] controller.$label: action=${actionMs}ms '
-          'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
-          '${next.storageRevision} changed=true',
-        );
-      } else {
-        changed = hadError;
-        debugPrint(
-          '[fah][drive] controller.$label: action=${actionMs}ms '
-          'rev=$revBefore unchanged — no snapshot/UI update',
-        );
-      }
+      await _applyGuardedSnapshot(before, next, state, sw, label);
     } on DriveStoreConcurrencyException {
       await refresh();
+      state.uiChanged = false; // refresh() notifies only when UI state changed
     } on DriveProviderException catch (error) {
-      await refresh();
-      lastError = error;
+      await _recordGuardedError(error, state);
     } on Object catch (error) {
-      await refresh();
-      lastError = error;
+      await _recordGuardedError(error, state);
       if (rethrowUnknown) rethrow;
     } finally {
-      if (changed) {
-        notifyListeners();
-        debugPrint('[fah][drive] controller.$label: notifyListeners()');
-      }
-      _scheduleFlushRetry();
+      _finishGuardedAction(state, label);
     }
+  }
+
+  Future<void> _applyGuardedSnapshot(
+    DriveWorkspaceSnapshot? before,
+    DriveWorkspaceSnapshot next,
+    _GuardedActionState state,
+    Stopwatch sw,
+    String label,
+  ) async {
+    final revBefore = before?.storageRevision;
+    final hadError = state.hadError;
+    final uiBefore = state.uiBefore;
+    final actionMs = sw.elapsedMilliseconds;
+    final unchanged = before != null && next.storageRevision == revBefore;
+    lastError = null;
+    if (!unchanged) {
+      final storageBefore = before == null
+          ? null
+          : _storageFingerprintOf(before);
+      final fp = Stopwatch()..start();
+      _setSnapshot(next);
+      // Storage revision can advance for bookkeeping the UI does not
+      // show. Notifying then rebuilds the chat/transcript for nothing.
+      state.uiChanged = hadError || uiBefore != _fingerprintOf(next);
+      final fingerprintMs = fp.elapsedMilliseconds;
+      await _refreshQuotaIfStorageChanged(
+        storageBefore,
+        allowInitialLoad: true,
+      );
+      debugPrint(
+        '[fah][drive] controller.$label: action=${actionMs}ms '
+        'fingerprint=${fingerprintMs}ms rev=${revBefore ?? -1}->'
+        '${next.storageRevision} changed=true',
+      );
+    } else {
+      state.changed = hadError;
+      state.uiChanged = hadError;
+      debugPrint(
+        '[fah][drive] controller.$label: action=${actionMs}ms '
+        'rev=$revBefore unchanged — no snapshot/UI update',
+      );
+    }
+  }
+
+  Future<void> _recordGuardedError(
+    Object error,
+    _GuardedActionState state,
+  ) async {
+    final previous = lastError?.toString();
+    await refresh();
+    lastError = error;
+    state.uiChanged = previous != error.toString();
+  }
+
+  void _finishGuardedAction(_GuardedActionState state, String label) {
+    if (_disposed) return;
+    if (state.changed && state.uiChanged) {
+      notifyListeners();
+      debugPrint('[fah][drive] controller.$label: notifyListeners()');
+    }
+    _scheduleFlushRetry();
   }
 
   Future<void> synchronize() => _drainSingleFlight();
 
+  /// Background periodic sync: honors per-file retryAt backoff so quota or
+  /// transient 409 failures do not hammer the backend or freeze the UI.
+  Future<void> synchronizeBackground() =>
+      _drainSingleFlight(rethrowUnknown: false, respectRetryAt: true);
+
   /// One scheduled pending path: FIFO flush (including central auto-resolution)
   /// followed by pull. Calls coalesce instead of building an unbounded chain
   /// behind the engine's serialization tail.
-  Future<void> _drainSingleFlight({bool rethrowUnknown = true}) {
+  Future<void> _drainSingleFlight({
+    bool rethrowUnknown = true,
+    bool respectRetryAt = false,
+  }) {
     if (signedOut) return Future<void>.value();
     final running = _drainInFlight;
     if (running != null) {
@@ -747,7 +805,7 @@ final class DriveSyncController extends ChangeNotifier {
       do {
         _drainRequested = false;
         await _guarded(
-          () => engine.flush(scope, _identity!),
+          () => engine.flush(scope, _identity!, respectRetryAt: respectRetryAt),
           rethrowUnknown: rethrowUnknown,
           label: 'synchronize.flush',
         );
@@ -799,4 +857,11 @@ final class DriveSyncController extends ChangeNotifier {
     }
     return null;
   }
+}
+
+final class _GuardedActionState {
+  var hadError = false;
+  Object? uiBefore;
+  var changed = true;
+  var uiChanged = true;
 }

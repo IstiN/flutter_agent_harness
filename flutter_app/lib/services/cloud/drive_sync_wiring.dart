@@ -8,7 +8,13 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, debugPrint, kIsWeb, visibleForTesting;
+    show
+        ChangeNotifier,
+        TargetPlatform,
+        debugPrint,
+        defaultTargetPlatform,
+        kIsWeb,
+        visibleForTesting;
 import 'package:flutter/widgets.dart'
     show
         BuildContext,
@@ -19,6 +25,8 @@ import 'package:flutter/widgets.dart'
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+import 'package:fa/sandbox/memory_shell.dart' show rebindMemoryShellFileSystem;
+
 import 'drive_lease_registry.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart'
     show jwtClaims;
@@ -28,6 +36,9 @@ import '../drive/drive_provider_factory.dart' show appDriveBridge;
 import '../ext/extension_boot.dart' show kProductExtensions;
 import 'drive_sync_controller.dart';
 import 'drive_sync_store_factory.dart' show defaultDriveSyncStore;
+import 'drive_native_runtime.dart';
+import 'drive_web_runtime.dart';
+import '../project_mount_env.dart' show AppStorageCwd;
 
 /// The gh-2631 Files = Drive product bootstrap (leg 2/2): turns the
 /// substrate (DriveSyncEngine + HydratingEnv + DriveSyncController +
@@ -170,12 +181,107 @@ final class DriveSyncWiring extends ChangeNotifier
   /// window cannot build N stacks (gh-2631 review PRRT_…D22n).
   Future<void>? _wireAttempt;
 
-  static bool _defaultPlatformGate() => kIsWeb;
+  /// Background Drive runtime is on unless the product opts out with
+  /// `driveSync.backgroundRuntimeOff`. A worker that fails to start falls
+  /// back to the inline engine.
+  bool get _backgroundRuntime =>
+      !productConfig.featureFlags.contains('driveSync.backgroundRuntimeOff');
+
+  static bool _usesMemorySandbox(ExecutionEnv env) {
+    ExecutionEnv current = env;
+    final seen = <ExecutionEnv>{};
+    while (seen.add(current)) {
+      if (current is MemoryExecutionEnv) return true;
+      if (current is ForwardingFs) {
+        current = current.delegate;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  Future<DriveEngineApi> _buildEngine({
+    required DriveSyncProvider provider,
+    required DriveSyncMode mode,
+  }) async {
+    final memory = _usesMemorySandbox(innerEnv);
+    final nativeDisk = !kIsWeb && nativeDriveRuntimeAvailable && !memory;
+    final container = innerEnv.appStorageCwd;
+    final store = _driveEngineStore(nativeDisk, container);
+    final ExecutionEnv engineEnv = nativeDisk
+        ? nativeDriveContainerEnv(innerEnv, containerRoot: container)
+        : innerEnv;
+    if (_backgroundRuntime) {
+      final client = await _startBackgroundDriveEngine(
+        provider: provider,
+        mode: mode,
+        nativeDisk: nativeDisk,
+        container: container,
+      );
+      if (client != null) return client;
+    }
+    return DriveSyncEngine(
+      provider: provider,
+      store: store,
+      env: engineEnv,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  DriveSyncStore _driveEngineStore(bool nativeDisk, String container) {
+    if (_storeFactory != _defaultStoreFactory) return _storeFactory();
+    if (nativeDisk) return nativeFileDriveSyncStore('$container/.fah-drive');
+    return _storeFactory();
+  }
+
+  Future<DriveEngineApi?> _startBackgroundDriveEngine({
+    required DriveSyncProvider provider,
+    required DriveSyncMode mode,
+    required bool nativeDisk,
+    required String container,
+  }) async {
+    if (nativeDisk) {
+      final client = await _startNativeDriveEngine(provider, mode, container);
+      if (client != null) return client;
+    }
+    return _startWebDriveEngine(provider, mode);
+  }
+
+  Future<DriveEngineApi?> _startNativeDriveEngine(
+    DriveSyncProvider provider,
+    DriveSyncMode mode,
+    String container,
+  ) async {
+    return startNativeDriveRuntime(
+      containerRoot: container,
+      storeDirectory: '$container/.fah-drive',
+      provider: provider,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  Future<DriveEngineApi?> _startWebDriveEngine(
+    DriveSyncProvider provider,
+    DriveSyncMode mode,
+  ) async {
+    if (!kIsWeb || !webDriveRuntimeAvailable) return null;
+    return startWebDriveRuntime(
+      provider: provider,
+      files: innerEnv,
+      mode: mode,
+      autoResolve: productConfig.driveAutoResolve,
+    );
+  }
+
+  static bool _defaultPlatformGate() => true;
 
   static DriveSyncStore _defaultStoreFactory() => defaultDriveSyncStore();
 
   DriveSyncController? _controller;
-  DriveSyncEngine? _engine;
+  DriveEngineApi? _engine;
   CloudIdentity? _identity;
 
   /// Upload ceiling resolved from the extension quota (0 = unknown → the
@@ -244,7 +350,24 @@ final class DriveSyncWiring extends ChangeNotifier
     final gate = platformSupported ?? _defaultPlatformGate;
     if (!productConfig.driveSyncEnabled || !gate()) return null;
     // R2 (owner decision, mandatory): the WHOLE sandbox mounts.
-    return HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+    if (kIsWeb || _usesMemorySandbox(innerEnv)) {
+      final hydrating = HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+      final rebound = rebindMemoryShellFileSystem(innerEnv, hydrating);
+      debugPrint(
+        '[fah][drive] wrapIfNeeded sandboxRoot=/ driveRoot=${hydrating.driveRoot} '
+        'shellRebound=$rebound',
+      );
+      return hydrating;
+    }
+    final container = innerEnv.appStorageCwd;
+    return HydratingEnv(
+      inner: nativeDriveContainerEnv(innerEnv, containerRoot: container),
+      sandboxRoot: '/',
+      containerRoot: container,
+      uncontainedAbsoluteIsVirtual:
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS,
+    );
   }
 
   /// Idempotent start: resolves the drive registration (polling until the
@@ -451,12 +574,9 @@ final class DriveSyncWiring extends ChangeNotifier
       registration: registration,
       credentials: () async => networkSessions?.ensureFreshJwt(),
     );
-    final engine = DriveSyncEngine(
+    final DriveEngineApi engine = await _buildEngine(
       provider: provider,
-      store: _storeFactory(),
-      env: innerEnv,
       mode: syncConfig.mode,
-      autoResolve: productConfig.driveAutoResolve,
     );
     _engine = engine;
     syncEnv.wire(
@@ -498,7 +618,11 @@ final class DriveSyncWiring extends ChangeNotifier
     notifyListeners();
     if (!_migrated) {
       _migrated = true;
-      await _migrateLegacySandbox();
+      // Native disk files already live in the app container. The virtual
+      // `/drive` migration is for web and the mobile in-memory fallback.
+      if (kIsWeb || _usesMemorySandbox(innerEnv)) {
+        await _migrateLegacySandbox();
+      }
     }
     // AC4: writes captured while signed out (the env stayed unwired, the
     // local bytes landed) flush right after the fence returns — the
@@ -538,6 +662,7 @@ final class DriveSyncWiring extends ChangeNotifier
   static const _adoptSkipTop = {
     'drive',
     '.fah',
+    '.fah-drive',
     'tmp',
     'cache',
     'caches',
@@ -588,14 +713,30 @@ final class DriveSyncWiring extends ChangeNotifier
     }
   }
 
+  bool _skipLocalOnlyEntry(String dir, String? container, FileInfo entry) =>
+      (dir == '/' || dir == container) && _adoptSkipTop.contains(entry.name);
+
+  void _queueLocalOnlyDirectory(
+    List<String> pending,
+    _AdoptStats stats,
+    FileInfo entry,
+  ) {
+    if (pending.length > 200) {
+      stats.record(_AdoptEntryOutcome.skipped, entry.path);
+    } else {
+      pending.add(entry.path);
+    }
+  }
+
   Future<_AdoptStats> _walkLocalOnly(
-    DriveSyncEngine engine,
+    DriveEngineApi engine,
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
   ) async {
     final stats = _AdoptStats();
-    final pending = <String>['/'];
+    final container = syncEnv.containerRoot;
+    final pending = <String>[container ?? '/'];
     while (pending.isNotEmpty && stats.visited < 4000) {
       final level = List.of(pending);
       pending.clear();
@@ -604,13 +745,9 @@ final class DriveSyncWiring extends ChangeNotifier
         final listed = await syncEnv.listDir(dir);
         if (!listed.isOk) continue;
         for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
-          if (dir == '/' && _adoptSkipTop.contains(entry.name)) continue;
+          if (_skipLocalOnlyEntry(dir, container, entry)) continue;
           if (entry.kind == FileKind.directory) {
-            if (pending.length > 200) {
-              stats.record(_AdoptEntryOutcome.skipped, entry.path);
-            } else {
-              pending.add(entry.path);
-            }
+            _queueLocalOnlyDirectory(pending, stats, entry);
             continue;
           }
           final outcome = await _adoptFileEntry(
@@ -621,6 +758,9 @@ final class DriveSyncWiring extends ChangeNotifier
             entry,
           );
           stats.record(outcome, entry.path);
+          if (stats.visited % 16 == 0) {
+            await Future<void>.delayed(Duration.zero);
+          }
         }
       }
     }
@@ -662,7 +802,7 @@ final class DriveSyncWiring extends ChangeNotifier
   }
 
   Future<_AdoptEntryOutcome> _adoptFileEntry(
-    DriveSyncEngine engine,
+    DriveEngineApi engine,
     DriveMountScope scope,
     CloudIdentity identity,
     DriveWorkspaceSnapshot snapshot,
@@ -745,7 +885,7 @@ final class DriveSyncWiring extends ChangeNotifier
   Future<void> _pollOnce(DriveSyncController controller) async {
     final watch = Stopwatch()..start();
     try {
-      await controller.synchronize();
+      await controller.synchronizeBackground();
       _logPull('periodic', controller, watch);
     } on Object catch (error) {
       _log('periodic drive pull failed: $error', level: 90);
@@ -794,7 +934,7 @@ final class DriveSyncWiring extends ChangeNotifier
     try {
       final scope = _scopeFor(identity);
       await _engine?.refencePending(scope, identity);
-      await _engine?.flush(scope, identity);
+      await _engine?.flush(scope, identity, respectRetryAt: true);
       await controller.refresh();
       _log(
         'drive flush done: state=${controller.overallState} '

@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-
 import 'aiin_voice_stream.dart';
 import 'asr_service.dart';
 import 'voice_chat_subagent.dart';
@@ -17,8 +16,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-export 'voice_live_support.dart'
-    show VoiceToolActivity, VoiceTranscriptEntry;
+export 'voice_live_support.dart' show VoiceToolActivity, VoiceTranscriptEntry;
 
 /// Process-wide microphone ownership: only one [VoiceLiveService] may drive
 /// the native recorder at a time. Waiters are resumed when the owner
@@ -92,7 +90,9 @@ class VoiceLiveService extends ChangeNotifier {
     this.levelPollInterval = const Duration(milliseconds: 80),
     int? voiceContextWindowCap,
     VoiceActivityScorer? vadScorer,
+    Duration archiveFlushTimeout = const Duration(seconds: 2),
   }) : _host = service,
+       _archiveFlushTimeout = archiveFlushTimeout,
        _vadScorerOverride = vadScorer,
        voiceContextWindowCap =
            voiceContextWindowCap ??
@@ -146,6 +146,12 @@ class VoiceLiveService extends ChangeNotifier {
   bool _interruptionDetected = false;
   bool _monitorDucked = false;
   bool _vadCandidate = false;
+
+  /// VAD heard speech onset while the assistant was speaking, even if the
+  /// detector never reached the confirmed "speaking" candidate and live STT
+  /// had not produced a partial yet. Playback ending must not throw that
+  /// utterance away.
+  bool _monitorSpeechOnset = false;
   String _pendingBargeText = '';
   String? _pendingArchiveAudio;
   DateTime? _turnSubmittedAt;
@@ -232,11 +238,20 @@ class VoiceLiveService extends ChangeNotifier {
   var _wavePhase = 0.0;
   Stopwatch? _recordingWatch;
   DateTime? _callStartedAt;
+  String? _callOriginSessionId;
   Timer? _callTimer;
+  final Duration _archiveFlushTimeout;
+  final List<String> _pendingArchiveEvents = [];
+  String? _pendingArchiveEventsRoot;
+  Timer? _archiveEventsFlushTimer;
+  static const Duration _archiveEventsFlushInterval = Duration(seconds: 5);
   Uint8List? _pendingAudioBytes;
   String? _pendingAudioFilename;
   var _audioFallbackAttempted = false;
   AiinRealtimeStSession? _liveStt;
+  var _liveSttEpoch = 0;
+  MediaEndpoint? _checkedTtsEndpoint;
+  final BytesBuilder _livePcmCapture = BytesBuilder(copy: false);
   AsrLivePcmTap? _livePcmTap;
   var _turnGeneration = 0;
   var _micSuspended = false;
@@ -342,6 +357,11 @@ class VoiceLiveService extends ChangeNotifier {
   /// Whether either voice model must be chosen before audio can flow.
   bool get needsModelSetup => _needsAsrModel || _needsTtsModel;
 
+  /// Microphone-meter ticks. Level polls update this instead of
+  /// [notifyListeners], so the shared transcript list is not rebuilt
+  /// ~12 times per second while the mic is open.
+  final ValueNotifier<int> meterTicks = ValueNotifier<int>(0);
+
   /// Latest normalized microphone level (0..1) for the waveform.
   double get meterLevel => _meterLevel;
 
@@ -351,14 +371,34 @@ class VoiceLiveService extends ChangeNotifier {
   double get wavePhase => _wavePhase;
 
   /// Starts a live session (or stops it when already active).
-  Future<void> toggle() => _active ? stop() : start();
+  Future<void> toggle() {
+    // A second tap while start() is still awaiting model setup or the
+    // voice child session must not call start() again. _active is set only
+    // after that await, and the 27 Dec 2026 web log shows back-to-back
+    // "[voice] begin" lines from that window.
+    if (_starting) return Future<void>.value();
+    return _active ? stop() : start();
+  }
 
   /// Starts the session and opens the first recording turn.
   ///
   /// When the ASR or TTS media slot is not configured, the overlay opens in
   /// a setup state instead of recording: the voice models are chosen
   /// explicitly (never silently falling back to an unrelated provider).
+  /// True while [start] is between entry and [_active] becoming true.
+  var _starting = false;
+
   Future<void> start() async {
+    if (_active || _starting) return;
+    _starting = true;
+    try {
+      await _startBody();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _startBody() async {
     if (_active) return;
     _error = null;
     _transcript = '';
@@ -390,22 +430,30 @@ class VoiceLiveService extends ChangeNotifier {
   Future<bool> _checkModelSetup() async {
     _needsAsrModel = false;
     _needsTtsModel = false;
+    _checkedTtsEndpoint = null;
     final chatService = _host;
     if (chatService != null) {
-      if (_sttOverride == null && !_sendsAudioDirectly) {
-        _needsAsrModel = await chatService.resolveAsrTranscriber() == null;
-      }
-      if (_ttsOverride == null) {
-        final gateway = chatService.mediaGateway;
-        _needsTtsModel =
-            gateway == null ||
-            await gateway.endpointFor(MediaSlot.audioTts) == null;
+      final checkAsr = _sttOverride == null && !_sendsAudioDirectly;
+      final gateway = chatService.mediaGateway;
+      final checkTts = _ttsOverride == null;
+      final asrFuture = checkAsr
+          ? chatService.resolveAsrTranscriber()
+          : Future<Object?>.value(true);
+      final ttsFuture = (checkTts && gateway != null)
+          ? gateway.endpointFor(MediaSlot.audioTts)
+          : Future<MediaEndpoint?>.value(null);
+      final results = await Future.wait<Object?>([asrFuture, ttsFuture]);
+      if (checkAsr) _needsAsrModel = results[0] == null;
+      if (checkTts) {
+        _checkedTtsEndpoint = results[1] as MediaEndpoint?;
+        _needsTtsModel = gateway == null || _checkedTtsEndpoint == null;
       }
     }
     return !needsModelSetup;
   }
 
   Future<void> _beginSession(VoiceChatBridge chat) async {
+    final startWatch = Stopwatch()..start();
     final model =
         _ownedVoiceSubagent?.agent.state.model ?? _host?.agent.state.model;
     debugPrint(
@@ -420,7 +468,9 @@ class VoiceLiveService extends ChangeNotifier {
     MediaEndpoint? ttsEndpoint;
     final gateway = _host?.mediaGateway;
     if (_ttsOverride == null && gateway != null) {
-      ttsEndpoint = await gateway.endpointFor(MediaSlot.audioTts);
+      ttsEndpoint =
+          _checkedTtsEndpoint ?? await gateway.endpointFor(MediaSlot.audioTts);
+      _checkedTtsEndpoint = null;
       streamingTts =
           ttsEndpoint != null && useAiinTtsStreamEndpoint(ttsEndpoint);
     }
@@ -471,13 +521,13 @@ class VoiceLiveService extends ChangeNotifier {
         transcriptDecorator: _decorateUserTranscript,
       ),
     );
-    await _ownedVoiceSubagent?.start();
     _session = session;
     _events = session.events.listen(_onEvent);
     await session.start();
     _active = true;
     if (!_room.contains(this)) _room.add(this);
     _callStartedAt = DateTime.now();
+    _callOriginSessionId = _host?.sessionId as String?;
     _archiveVoiceEvent('session_start', {
       'model': model?.id,
       'provider': model?.provider,
@@ -490,7 +540,22 @@ class VoiceLiveService extends ChangeNotifier {
     });
     _state = VoiceTurnState.listening;
     notifyListeners();
+    final uiMs = startWatch.elapsedMilliseconds;
+    // Start voice child session recall / mailbox registration in parallel
+    // with opening the microphone so clicking Voice Call feels instant
+    // instead of stalling 2-4s on Drive session IO before showing the UI.
+    final subagent = _ownedVoiceSubagent;
+    if (subagent != null) {
+      unawaited(
+        subagent.start().catchError((Object error) {
+          debugPrint('[voice] subagent background start failed: $error');
+        }),
+      );
+    }
     await _startRecording();
+    debugPrint(
+      '[perf] voice start uiMs=$uiMs totalMs=${startWatch.elapsedMilliseconds}',
+    );
   }
 
   VoiceChatBridge? _buildBridge() {
@@ -539,6 +604,7 @@ class VoiceLiveService extends ChangeNotifier {
           id: event.toolCallId,
           name: event.toolName,
           summary: _voiceToolArgsSummary(event.args),
+          at: DateTime.now(),
         ),
       );
       return;
@@ -569,6 +635,7 @@ class VoiceLiveService extends ChangeNotifier {
                   id: event.toolCallId,
                   name: event.toolName,
                   summary: '',
+                  at: DateTime.now(),
                 ))
             .copyWith(
               running: false,
@@ -580,11 +647,26 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _upsertToolActivity(VoiceToolActivity activity) {
-    final next = [
-      activity,
-      ..._toolActivities.where((existing) => existing.id != activity.id),
-    ];
-    _toolActivities = List.unmodifiable(next.take(5));
+    // Keep chronological start order: an update must not jump the card to
+    // the front, or the shared transcript would reorder finished tools.
+    final index = _toolActivities.indexWhere(
+      (existing) => existing.id == activity.id,
+    );
+    final next = [..._toolActivities];
+    if (index >= 0) {
+      final previous = next[index];
+      next[index] = activity.at == null && previous.at != null
+          ? activity.copyWith(at: previous.at)
+          : activity;
+    } else {
+      next.add(
+        activity.at == null ? activity.copyWith(at: DateTime.now()) : activity,
+      );
+    }
+    if (next.length > 200) {
+      next.removeRange(0, next.length - 200);
+    }
+    _toolActivities = List.unmodifiable(next);
     notifyListeners();
   }
 
@@ -783,6 +865,7 @@ class VoiceLiveService extends ChangeNotifier {
         _vadBytes.clear();
         _vadQueue.clear();
         _vadCandidate = false;
+        _monitorSpeechOnset = false;
         _setBargeInDucked(false);
       }
       _continuationMonitor = continuation;
@@ -844,18 +927,60 @@ class VoiceLiveService extends ChangeNotifier {
     }
   }
 
+  /// Keeps the PCM16 16 kHz frames already streamed to live STT so an empty
+  /// web take (MediaRecorder stores webm, which batch STT cannot decode)
+  /// can be retried as WAV.
+  void _rememberLivePcm(Uint8List pcm) {
+    if (pcm.isEmpty) return;
+    const maxBytes = 16000 * 2 * 90;
+    if (_livePcmCapture.length >= maxBytes) return;
+    _livePcmCapture.add(pcm);
+  }
+
+  bool _livePcmHasSpeech(Uint8List pcm) {
+    if (pcm.length < 3200) return false;
+    return pcm16Rms(pcm) >= 0.008;
+  }
+
+  Future<String?> _retryLivePcmTranscript(VoiceLiveSession session) async {
+    final pcm = _livePcmCapture.takeBytes();
+    if (!_livePcmHasSpeech(pcm)) return null;
+    final wav = encodeWavPcm16(pcm);
+    try {
+      final text = await session.stt.transcribe(
+        wav,
+        language: session.config.language,
+        filename: 'utterance.wav',
+      );
+      debugPrint(
+        '[voice] live PCM retry bytes=${pcm.length} chars=${text.length}',
+      );
+      return text;
+    } on Object catch (error) {
+      debugPrint('[voice] live PCM retry failed ($error)');
+      return null;
+    }
+  }
+
   void _logMicPcm(Uint8List pcm) {
     final rms = pcm16Rms(pcm);
     if (rms > _micRmsPeak) _micRmsPeak = rms;
     if (_micRmsWatch.elapsedMilliseconds >= 2000) {
       final peak = _micRmsPeak;
       debugPrint('[voice] mic stream rms_peak=${peak.toStringAsFixed(3)}');
-      _archiveVoiceEvent('mic_rms_peak', {
-        'rms': double.parse(peak.toStringAsFixed(3)),
-      });
       _micRmsWatch.reset();
       _micRmsPeak = 0;
     }
+  }
+
+  /// Feeds one microphone PCM chunk into VAD. Used by regression tests
+  /// because the live PCM tap only starts for the gateway STT client.
+  @visibleForTesting
+  Future<void> debugFeedVadPcm(Uint8List pcm) async {
+    await _ensureVad();
+    _onVadPcm(pcm);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 
   void _onVadPcm(Uint8List pcm) {
@@ -913,6 +1038,7 @@ class VoiceLiveService extends ChangeNotifier {
       final state = _vadDetector.addFrame(probability, volume);
       if (state == VoiceVadState.starting &&
           previous != VoiceVadState.starting) {
+        _monitorSpeechOnset = true;
         debugPrint(
           '[voice] VAD speech onset p=${probability.toStringAsFixed(2)} '
           'rms=${volume.toStringAsFixed(3)}',
@@ -999,6 +1125,7 @@ class VoiceLiveService extends ChangeNotifier {
 
   Future<void> _startLiveStt() async {
     await _cancelLiveStt();
+    final epoch = ++_liveSttEpoch;
     final retiredAt = _liveSttRetiredAt;
     if (retiredAt != null) {
       final wait = retiredAt
@@ -1006,19 +1133,24 @@ class VoiceLiveService extends ChangeNotifier {
           .difference(DateTime.now());
       if (wait > Duration.zero) await Future<void>.delayed(wait);
     }
+    if (epoch != _liveSttEpoch || !_recording) return;
     await _ensureVad();
+    if (epoch != _liveSttEpoch || !_recording) return;
     final asr = _asr;
     final stt = _session?.stt;
     if (asr is! AsrLivePcmSource || stt is! GatewayVoiceStt) return;
     try {
       final realtime = await stt.startStreaming(onPartial: _onLivePartial);
       if (realtime == null) return;
-      if (!_recording) {
+      if (epoch != _liveSttEpoch || !_recording) {
         await realtime.cancel();
         return;
       }
+      _livePcmCapture.clear();
       final tap = await (asr as AsrLivePcmSource).startLivePcm((pcm) {
+        if (epoch != _liveSttEpoch) return;
         realtime.addPcm(pcm);
+        _rememberLivePcm(pcm);
         _logMicPcm(pcm);
         _onVadPcm(pcm);
       });
@@ -1026,19 +1158,31 @@ class VoiceLiveService extends ChangeNotifier {
         await realtime.cancel();
         return;
       }
-      if (!_recording) {
+      if (epoch != _liveSttEpoch || !_recording) {
         await tap.cancel();
         await realtime.cancel();
         return;
+      }
+      // Defensively close any stale handle before replacing.
+      if (_liveStt != null || _livePcmTap != null) {
+        final prevTap = _livePcmTap;
+        final prevStt = _liveStt;
+        _livePcmTap = null;
+        _liveStt = null;
+        if (prevTap != null) unawaited(prevTap.cancel());
+        if (prevStt != null) unawaited(prevStt.cancel());
       }
       _liveStt = realtime;
       _livePcmTap = tap;
       debugPrint('[voice] AIN STT live ready');
     } on Object catch (error) {
       debugPrint('[voice] AIN STT live start failed: $error');
-      await _cancelLiveStt();
+      if (epoch == _liveSttEpoch) await _cancelLiveStt();
     }
   }
+
+  @visibleForTesting
+  void debugReceiveLivePartial(String partial) => _onLivePartial(partial);
 
   void _onLivePartial(String partial) {
     if (!_active || !_recording) return;
@@ -1136,6 +1280,7 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   Future<void> _cancelLiveStt() async {
+    _liveSttEpoch++;
     final tap = _livePcmTap;
     final stt = _liveStt;
     _livePcmTap = null;
@@ -1237,7 +1382,12 @@ class VoiceLiveService extends ChangeNotifier {
       } finally {
         _micLease.release(this);
       }
-      final rawBytes = await _asr.readRecording(recording.path);
+      var rawBytes = await _asr.readRecording(recording.path);
+      final capturedPcm = _livePcmCapture.toBytes();
+      if (recording.path.toLowerCase().endsWith('.webm') &&
+          capturedPcm.length >= 3200) {
+        rawBytes = encodeWavPcm16(Uint8List.fromList(capturedPcm));
+      }
       final archivedAudio = _archiveUserRecording(rawBytes);
       _pendingArchiveAudio = archivedAudio;
       final bytes = trimWavSilence(rawBytes);
@@ -1322,6 +1472,12 @@ class VoiceLiveService extends ChangeNotifier {
               !hadInterruption) {
             if (_looksLikeSelfEcho(text)) {
               text = '';
+            }
+          }
+          if (text.trim().isEmpty) {
+            final retried = await _retryLivePcmTranscript(session);
+            if (retried != null && retried.trim().isNotEmpty) {
+              text = sanitizeVoiceTranscript(retried);
             }
           }
           if (text.trim().isEmpty) {
@@ -1502,7 +1658,7 @@ class VoiceLiveService extends ChangeNotifier {
         await _finishRecording();
         return;
       }
-      notifyListeners();
+      meterTicks.value++;
     } on Object {
       // Metering is best-effort; manual stop still works.
     } finally {
@@ -1535,12 +1691,14 @@ class VoiceLiveService extends ChangeNotifier {
           _ownedVoiceSubagent?.agent.state.isStreaming ??
           _host?.agent.state.isStreaming ??
           false;
-      if (voiceBusy) {
-        // The voice subagent is still producing text after the latest spoken
-        // sentence; keep waiting instead of dropping the auto-listen.
-        _scheduleAutoListen();
-        return;
-      }
+      // Keep listening even when the voice subagent is still streaming (e.g.
+      // executing a tool call or handoff after speaking "One second..."): if
+      // the user speaks, submitTranscript steers the agent; if the assistant
+      // starts speaking again first, _cancelTakeForAssistantSpeech drops the
+      // idle take cleanly.
+      debugPrint(
+        '[voice] auto-listen start state=${_state.name} voiceBusy=$voiceBusy',
+      );
       unawaited(_startRecording());
     });
   }
@@ -1550,7 +1708,7 @@ class VoiceLiveService extends ChangeNotifier {
     if (svc == null) return null;
     final env = svc.env;
     final cwd = env.cwd.trim().replaceAll(RegExp(r'[\\/]+$'), '');
-    final base = cwd.isEmpty ? 'generated' : '$cwd/generated';
+    final base = cwd.isEmpty ? '/generated' : '$cwd/generated';
     final sid = (svc.sessionId ?? 'local').replaceAll(
       RegExp(r'[^A-Za-z0-9._-]'),
       '_',
@@ -1632,15 +1790,43 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _archiveVoiceEvent(String type, [Map<String, Object?> data = const {}]) {
+    if (type == 'mic_rms_peak') return;
     final root = _voiceArchiveRoot();
     if (root == null) return;
-    final line =
-        '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), 'event': type, ...data})}\n';
+    if (_pendingArchiveEventsRoot != null &&
+        _pendingArchiveEventsRoot != root) {
+      _flushPendingArchiveEvents();
+    }
+    _pendingArchiveEventsRoot = root;
+    _pendingArchiveEvents.add(
+      '${jsonEncode({'ts': DateTime.now().toUtc().toIso8601String(), 'event': type, ...data})}\n',
+    );
+    _archiveEventsFlushTimer ??= Timer(
+      _archiveEventsFlushInterval,
+      _flushPendingArchiveEvents,
+    );
+  }
+
+  void _flushPendingArchiveEvents() {
+    _archiveEventsFlushTimer?.cancel();
+    _archiveEventsFlushTimer = null;
+    if (_pendingArchiveEvents.isEmpty) return;
+    final root = _pendingArchiveEventsRoot ?? _voiceArchiveRoot();
+    final batch = _pendingArchiveEvents.join();
+    _pendingArchiveEvents.clear();
+    _pendingArchiveEventsRoot = null;
+    if (root == null || batch.isEmpty) return;
     _queueVoiceArchive(() async {
       final env = _host?.env;
       if (env == null) return;
-      await env.appendFile('$root/events.jsonl', line);
+      await env.appendFile('$root/events.jsonl', batch);
     });
+  }
+
+  /// Exposed for regression tests simulating a slow/stalled archive write.
+  @visibleForTesting
+  void debugQueueArchiveTask(Future<void> Function() task) {
+    _queueVoiceArchive(task);
   }
 
   void _markTurnSubmitted() {
@@ -2316,7 +2502,32 @@ class VoiceLiveService extends ChangeNotifier {
     await _startRecording(manual: true);
   }
 
+  bool get _hasActiveUserUtterance =>
+      _recording &&
+      (_transcript.trim().isNotEmpty ||
+          _pauseDetector.voicedDuration > Duration.zero ||
+          _vadCandidate ||
+          _monitorSpeechOnset);
+
   void _cancelTakeForAssistantSpeech() {
+    if (_hasActiveUserUtterance) {
+      // The user is already speaking (partial transcript or voiced speech in
+      // progress): never wipe their transcript or kill the recording just
+      // because assistant TTS started. Keep recording & accumulating so the
+      // complete utterance is submitted when they finish speaking.
+      _setBargeInDucked(false);
+      _pendingBargeText = '';
+      _bargeInMonitor = false;
+      _continuationMonitor = false;
+      _continuationInterrupted = false;
+      _interruptionDetected = true;
+      debugPrint(
+        '[voice] assistant speech started — preserving active user take '
+        'chars=${_transcript.length} '
+        'voiced_ms=${_pauseDetector.voicedDuration.inMilliseconds}',
+      );
+      return;
+    }
     _setBargeInDucked(false);
     _pendingBargeText = '';
     _micRequest++;
@@ -2392,26 +2603,39 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveStateEvent(:final state):
         _monitorTimer?.cancel();
         _monitorTimer = null;
-        if (_state != state) _archiveVoiceEvent('state', {'state': state.name});
+        if (_state != state) {
+          final prev = _state;
+          _archiveVoiceEvent('state', {'state': state.name});
+          debugPrint('[voice] state ${prev.name}->${state.name}');
+        }
         _state = state;
         if (state != VoiceTurnState.speaking) _currentSpokenText = '';
         if (state == VoiceTurnState.speaking) {
           // The assistant started speaking while a listening take was
           // open (e.g. its tool call finished after the first sentence):
-          // drop that take instead of recording our own TTS and
-          // transcribing it back as a fake user turn. Also drop any
-          // pending wait so the OTHER listening agent(s) can take the
-          // microphone and hear this speech.
-          _micLease.cancelWaiter(this);
-          _cancelTakeForAssistantSpeech();
-          _micLease.release(this);
+          // if the user is already speaking, preserve their take and
+          // transcript; only drop an idle take and release the mic lease.
+          if (_hasActiveUserUtterance) {
+            _cancelTakeForAssistantSpeech();
+          } else {
+            _micLease.cancelWaiter(this);
+            _cancelTakeForAssistantSpeech();
+            _micLease.release(this);
+          }
         }
         if (state == VoiceTurnState.listening) {
           if (_recording && _bargeInMonitor) {
-            if (_transcript.trim().isNotEmpty) {
+            if (_transcript.trim().isNotEmpty ||
+                _vadCandidate ||
+                _monitorSpeechOnset) {
               // The agent finished while the user was (or just stopped)
               // speaking: finish/commit the take instead of throwing the
-              // user's words away.
+              // user's words away. VAD onset counts even when live STT
+              // has not emitted a partial yet (common while a long main
+              // command keeps the isolate busy).
+              if (_transcript.trim().isEmpty) {
+                _vadCandidate = true;
+              }
               unawaited(_finishRecording());
               notifyListeners();
               _notifyPeersTurnSettled();
@@ -2461,7 +2685,6 @@ class VoiceLiveService extends ChangeNotifier {
         _assistantLineOpen = false;
         _assistantTurnCompleted = false;
         _error = null;
-        _toolActivities = const [];
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         notifyListeners();
@@ -2612,6 +2835,11 @@ class VoiceLiveService extends ChangeNotifier {
     _callTimer = null;
     final callStartedAt = _callStartedAt;
     _callStartedAt = null;
+    final originSessionId = _callOriginSessionId;
+    _callOriginSessionId = null;
+    debugPrint(
+      '[voice] stop begin sessionId=${originSessionId ?? _host?.sessionId}',
+    );
     _archiveVoiceEvent('session_stop', {
       'durationMs': callStartedAt == null
           ? null
@@ -2669,7 +2897,6 @@ class VoiceLiveService extends ChangeNotifier {
     }
     await events?.cancel();
     await session?.dispose();
-    await _flushVoiceArchive(callStartedAt);
     if (bridge != null) await bridge.dispose();
     subagent?.dispose();
     if (_host != null && subagent != null && callStartedAt != null) {
@@ -2685,15 +2912,22 @@ class VoiceLiveService extends ChangeNotifier {
               break;
             }
           }
+          final recordWatch = Stopwatch()..start();
           try {
-            // Record the history card first so it shows immediately with
-            // the child sessionId; the id is already known before the
-            // end-of-call digest runs.
+            // Record the history card BEFORE flushing the voice archive so
+            // a slow/backlogged archive chain can never block persisting the
+            // call card into the originating main session.
             await _host!.recordVoiceCall(
               title: title ?? 'Voice call',
               duration: elapsed,
               transcript: turns,
               sessionId: subagent.voiceSessionId,
+              targetSessionId: originSessionId,
+            );
+            debugPrint(
+              '[voice] recordVoiceCall done '
+              'ms=${recordWatch.elapsedMilliseconds} '
+              'sessionId=${originSessionId ?? _host?.sessionId}',
             );
           } on Object catch (error) {
             debugPrint('[voice] call history record failed: $error');
@@ -2708,6 +2942,19 @@ class VoiceLiveService extends ChangeNotifier {
         debugPrint('[voice] end-of-call compaction failed: $error');
       }
     }
+    _flushPendingArchiveEvents();
+    final archiveWatch = Stopwatch()..start();
+    var archiveTimedOut = false;
+    await _flushVoiceArchive(callStartedAt).timeout(
+      _archiveFlushTimeout,
+      onTimeout: () {
+        archiveTimedOut = true;
+      },
+    );
+    debugPrint(
+      '[voice] archive flush done ms=${archiveWatch.elapsedMilliseconds}'
+      '${archiveTimedOut ? ' timedOut=true' : ''}',
+    );
   }
 
   static String? _effectiveVoiceLanguage(
@@ -2788,7 +3035,10 @@ class VoiceLiveService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _archiveEventsFlushTimer?.cancel();
+    _archiveEventsFlushTimer = null;
     unawaited(stop());
+    meterTicks.dispose();
     super.dispose();
   }
 }

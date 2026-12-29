@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -250,6 +251,7 @@ final class DriveAppendRequest {
     required this.path,
     required this.bytes,
     required this.baseRevision,
+    this.operationId,
     this.authGeneration = 1,
   }) : sha256 = cryptoSha256(bytes) {
     if (baseRevision < 0) {
@@ -257,6 +259,12 @@ final class DriveAppendRequest {
     }
     if (bytes.isEmpty) {
       throw ArgumentError.value(bytes.length, 'bytes');
+    }
+    final op = operationId;
+    if (op != null && !RegExp(r'^[A-Za-z0-9._:-]{8,128}$').hasMatch(op)) {
+      throw const FormatException(
+        'operationId must be a stable idempotency key',
+      );
     }
     scope.mountKey;
     scope._validateIds();
@@ -268,6 +276,11 @@ final class DriveAppendRequest {
   final int baseRevision;
   final int authGeneration;
   final String sha256;
+
+  /// Stable idempotency key for the append: a retry of the same outbox
+  /// operation after a lost response must replay the committed revision
+  /// instead of appending the suffix a second time.
+  final String? operationId;
 }
 
 /// Optional provider capability: append a suffix to an existing file without
@@ -285,7 +298,8 @@ final class DriveUploadRequest {
     this.baseRevision,
     this.contentType = 'application/octet-stream',
     this.authGeneration = 1,
-  }) : sha256 = cryptoSha256(bytes) {
+    String? sha256,
+  }) : sha256 = sha256 ?? cryptoSha256(bytes) {
     if (!RegExp(r'^[A-Za-z0-9._:-]{8,128}$').hasMatch(operationId)) {
       throw const FormatException(
         'operationId must be a stable idempotency key',
@@ -547,6 +561,42 @@ final class DriveSyncState {
 }
 
 String cryptoSha256(List<int> bytes) => sha256.convert(bytes).toString();
+
+/// Chunked, event-loop-yielding SHA-256 for large payloads so hashing a
+/// multi-megabyte session file on Flutter web never freezes the UI thread.
+const int _sha256ChunkBytes = 256 * 1024;
+
+Future<String> cryptoSha256Async(Uint8List bytes) async {
+  if (bytes.length <= _sha256ChunkBytes) {
+    return sha256.convert(bytes).toString();
+  }
+  Digest? digest;
+  final sink = sha256.startChunkedConversion(
+    _SingleDigestSink((value) => digest = value),
+  );
+  for (var offset = 0; offset < bytes.length; offset += _sha256ChunkBytes) {
+    final end = offset + _sha256ChunkBytes < bytes.length
+        ? offset + _sha256ChunkBytes
+        : bytes.length;
+    sink.add(Uint8List.sublistView(bytes, offset, end));
+    if (end < bytes.length) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+  sink.close();
+  return digest!.toString();
+}
+
+final class _SingleDigestSink implements Sink<Digest> {
+  _SingleDigestSink(this._onDigest);
+  final void Function(Digest) _onDigest;
+
+  @override
+  void add(Digest data) => _onDigest(data);
+
+  @override
+  void close() {}
+}
 
 /// Stable payload fingerprint used for crash/restart idempotency. The auth
 /// generation is deliberately excluded so retrying the SAME user operation

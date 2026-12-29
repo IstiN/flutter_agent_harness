@@ -649,7 +649,10 @@ Future<FinishedPartialAddedPartial> _consumeResponseStream(
     progress?.mark();
     switch (event) {
       case StartEvent(:final partial):
-        partialMessage = stampAgainstUsed(partial, used);
+        // Stamp each partial against a fresh copy of prior-transcript ids so
+        // repeated deltas of the SAME streaming tool call keep one stable id
+        // instead of mutating `used` into `<id>_2`, `<id>_3`, … cards.
+        partialMessage = stampAgainstUsed(partial, Set<String>.of(used));
         context.messages.add(partialMessage);
         addedPartial = true;
         await emit(MessageStartEvent(partialMessage));
@@ -670,7 +673,10 @@ Future<FinishedPartialAddedPartial> _consumeResponseStream(
         );
       default:
         if (partialMessage != null) {
-          partialMessage = stampAgainstUsed(event.partial, used);
+          partialMessage = stampAgainstUsed(
+            event.partial,
+            Set<String>.of(used),
+          );
           context.messages[context.messages.length - 1] = partialMessage;
           await emit(
             MessageUpdateEvent(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -54,6 +55,19 @@ class _FailingHydrationWriteEnv extends ForwardingFs {
       path: path,
     ),
   );
+}
+
+/// Holds provider uploads until [release] so a flush keeps the engine queue.
+class _GatedUploadProvider extends LazyFakeProvider {
+  final gate = Completer<void>();
+  final started = Completer<void>();
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> upload(DriveUploadRequest r) async {
+    if (!started.isCompleted) started.complete();
+    await gate.future;
+    return super.upload(r);
+  }
 }
 
 void main() {
@@ -135,6 +149,9 @@ void main() {
     await env.writeFile(
       '//sessions/--work--/messages/owner_main/inbox/m.json',
       '{"text":"from second device"}',
+    );
+    await Future<void>.delayed(
+      HydratingEnv.kDeferredCaptureDebounce + const Duration(milliseconds: 200),
     );
 
     final snapshot = await store.load(scope.mountKey);
@@ -367,6 +384,11 @@ void main() {
       0,
       reason: 'local bytes are what the read returns — never wait on hydrate',
     );
+    expect(
+      env.debugSnapshotLoads,
+      0,
+      reason: 'a local session/file read must not RPC the drive snapshot',
+    );
   });
 
   test('readBinaryFile and readRange of a placeholder hydrate first', () async {
@@ -452,6 +474,48 @@ void main() {
       );
     },
   );
+
+  test('writeFile does not wait for a busy drive queue to capture', () async {
+    final provider = _GatedUploadProvider();
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = envFor(inner, engine);
+
+    await env.writeFile('/sessions/first.md', 'one');
+    final flush = engine.flush(scope, identity);
+    await provider.started.future;
+    expect(engine.hasSerializedBacklog, isTrue);
+
+    final sw = Stopwatch()..start();
+    final written = await env
+        .writeFile('/sessions/messages/voice/inbox/note.json', '{"text":"hi"}')
+        .timeout(const Duration(seconds: 2));
+    sw.stop();
+    expect(written.isOk, isTrue);
+    expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(
+      (await env.readTextFile(
+        '/sessions/messages/voice/inbox/note.json',
+      )).getOrThrow(),
+      '{"text":"hi"}',
+    );
+
+    provider.gate.complete();
+    await flush;
+    // The background capture lands once the flush releases the queue.
+    for (var i = 0; i < 250; i++) {
+      final pending = (await store.load(scope.mountKey)).pending;
+      if (pending.any((op) => op.path.absolute.contains('note.json'))) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final snapshot = await store.load(scope.mountKey);
+    expect(
+      snapshot.pending.any((op) => op.path.absolute.contains('note.json')) ||
+          snapshot.files.keys.any((k) => k.contains('note.json')),
+      isTrue,
+    );
+  });
 
   test('writeFile inside the mount captures a pending upload (T4)', () async {
     final (engine, store, inner) = await wired();
@@ -711,6 +775,132 @@ void main() {
     expect(snapshot.pending.single.delete, isFalse);
     expect(captures, 1);
   });
+
+  test('inter-agent mailbox writes do not await Drive capture', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    await env.writeFile(
+      '/sessions/messages/voice/inbox/reply.json',
+      '{"text":"done"}',
+    );
+    expect(
+      (await store.load(scope.mountKey)).pending,
+      isEmpty,
+      reason: 'agent_message must return before Drive capture',
+    );
+    await Future<void>.delayed(
+      HydratingEnv.kDeferredCaptureDebounce + const Duration(milliseconds: 200),
+    );
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, isNotEmpty);
+    expect(
+      snapshot.pending.single.path.absolute,
+      contains('/messages/voice/inbox/reply.json'),
+    );
+  });
+
+  test(
+    'notFound hydrate is negative-cached so ghost inbox placeholders do not loop',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(
+          DrivePath.parse('/drive/messages/voice/inbox/ghost.json'),
+          bytesOf('{"text":"gone"}'),
+        );
+      final (engine, _, inner) = await wired(provider: provider);
+      final env = envFor(inner, engine);
+      await engine.pull(scope, identity);
+
+      provider.downloadError = const DriveProviderException(
+        DriveErrorKind.notFound,
+        'no drive item for path',
+      );
+
+      final first = await env.readTextFile('/sessions/messages/voice/inbox/ghost.json');
+      expect(first.isErr, isTrue);
+      expect(provider.downloadCalls, 1);
+
+      // Subsequent reads and listings must NOT hit the provider again.
+      final second = await env.readTextFile('/sessions/messages/voice/inbox/ghost.json');
+      expect(second.isErr, isTrue);
+      expect(provider.downloadCalls, 1);
+
+      final listed = await env.listDir('/sessions/messages/voice/inbox');
+      final names = listed.isOk
+          ? listed.valueOrNull!.map((e) => e.name).toList()
+          : <String>[];
+      expect(names, isNot(contains('ghost.json')));
+      // Dead local placeholder was unlinked from inner delegate too.
+      expect(
+        (await inner.exists('/sessions/messages/voice/inbox/ghost.json'))
+            .valueOrNull,
+        isFalse,
+      );
+    },
+  );
+
+  test('forwards BackgroundShell capability and maps logPath through mapPath', () async {
+    final (engine, _, inner) = await wired();
+    final bgInner = _BackgroundCapableEnv(inner);
+    final wrapped = wholeSandboxEnvFor(bgInner, engine);
+    expect(wrapped, isA<BackgroundShell>());
+    expect(wrapped.backgroundJobsSupported, isTrue);
+
+    await wrapped.startShellJob(
+      'echo ok',
+      id: 'sh-1-test',
+      logPath: '/.fah/bash_jobs/sh-1-test.log',
+    );
+    expect(bgInner.lastLogPath, '/drive/.fah/bash_jobs/sh-1-test.log');
+
+    expect(HydratingEnv.isServicePath('tmp/probe_voice.txt'), isTrue);
+    expect(HydratingEnv.isServicePath('approval_mode.json'), isTrue);
+
+    final plainWrapped = HydratingEnv(inner: MemoryExecutionEnv(cwd: '/'));
+    expect(plainWrapped.backgroundJobsSupported, isFalse);
+  });
+
+  test(
+    'relative generated/voice/<sid>/events.jsonl hits deferred capture, not sync upload',
+    () async {
+      final (engine, store, inner) = await wired();
+      final wrapped = wholeSandboxEnvFor(inner, engine);
+
+      // Write with a relative path (no leading `/`), matching the historical
+      // VoiceLiveService archive path when cwd was `/`.
+      final res = await wrapped.appendFile(
+        'generated/voice/sess-1/events.jsonl',
+        '{"event":"state"}\n',
+      );
+      expect(res.isOk, isTrue);
+
+      // Deferred capture must NOT enqueue synchronously on appendFile.
+      final immediate = await store.load(scope.mountKey);
+      expect(immediate.pending, isEmpty);
+    },
+  );
+}
+
+class _BackgroundCapableEnv extends ForwardingFs implements BackgroundShell {
+  _BackgroundCapableEnv(super.inner);
+
+  String? lastLogPath;
+
+  @override
+  bool get backgroundJobsSupported => true;
+
+  @override
+  Future<Result<ShellJob, ExecutionError>> startShellJob(
+    String command, {
+    required String id,
+    required String logPath,
+    ShellExecOptions? options,
+  }) async {
+    lastLogPath = logPath;
+    return const Err(
+      ExecutionError(ExecutionErrorCode.shellUnavailable, 'stub'),
+    );
+  }
 }
 
 /// Memory inner + the exclusive-create capability the real sandbox envs

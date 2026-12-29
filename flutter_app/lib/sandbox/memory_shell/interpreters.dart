@@ -97,7 +97,7 @@ String _sqliteSql(List<String> positionals, String? stdin) =>
 
 /// Reads the database file the invocation names (`:memory:` names no file).
 Future<Uint8List?> _readSqliteDb(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   String? dbPath,
 ) async {
@@ -114,7 +114,7 @@ bool _isMemorySqliteDb(String? dbPath) =>
 /// Persists the exported database back after every invocation so it
 /// survives across exec calls (sql.js keeps it in memory only).
 Future<void> _writeBackSqliteDb(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   String? dbPath,
   Uint8List? dbBytes,
@@ -149,7 +149,7 @@ InterpreterOutcome _sqliteOutcome(SqliteRunResult r) {
 /// file, executes via the browser-hosted sql.js, and serializes the
 /// database back after every invocation so it persists across exec calls.
 Future<InterpreterOutcome> runSqliteCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args,
   String? stdin,
@@ -205,26 +205,51 @@ InterpreterOutcome snippetOutcome(String name, InterpreterResult r) {
 
 /// Runs `python`/`python3`: `--version`/`-V`, inline `-c`, or a script file.
 Future<InterpreterOutcome> runPythonCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
-  List<String> args,
-) async {
-  if (args.contains('--version') || args.contains('-V')) {
-    final version = await WebInterpreters.pythonVersion();
-    return _versionBanner('python3', version, 'Python $version\n');
+  List<String> args, {
+  String? stdin,
+}) async {
+  if (_pythonVersionFlags.any(args.contains)) {
+    return _pythonVersionOutcome();
   }
-  final code = await interpreterCode(fs, cwd, args, flag: '-c');
+  var code = await interpreterCode(fs, cwd, args, flag: '-c');
+  // `python3 <<'EOF'` and bare `python3` read the program from stdin.
+  final fromStdin = _pythonReadsProgramFromStdin(code, args, stdin);
+  if (fromStdin) code = stdin;
+  final programStdin = fromStdin ? null : stdin;
   if (code == null) {
     return _usage(
       'usage: python3 [--version] [-c code] [script.py] [args...]\n',
     );
   }
-  return snippetOutcome('python3', await WebInterpreters.runPython(code));
+  return snippetOutcome(
+    'python3',
+    await WebInterpreters.runPython(
+      code,
+      cwd: cwd,
+      stdin: programStdin,
+      fs: fs,
+    ),
+  );
 }
+
+const _pythonVersionFlags = ['--version', '-V'];
+
+Future<InterpreterOutcome> _pythonVersionOutcome() async {
+  final version = await WebInterpreters.pythonVersion();
+  return _versionBanner('python3', version, 'Python $version\n');
+}
+
+bool _pythonReadsProgramFromStdin(
+  String? code,
+  List<String> args,
+  String? stdin,
+) => code == null && args.isEmpty && stdin != null && stdin.isNotEmpty;
 
 /// Runs `qjs`/`js`: `--version`/`-v`, inline `-e`, or a script file.
 Future<InterpreterOutcome> runQjsCommand(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args,
 ) async {
@@ -241,7 +266,7 @@ Future<InterpreterOutcome> runQjsCommand(
 
 /// Extracts the code to run: inline via [flag], or a script file's content.
 Future<String?> interpreterCode(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> args, {
   required String flag,

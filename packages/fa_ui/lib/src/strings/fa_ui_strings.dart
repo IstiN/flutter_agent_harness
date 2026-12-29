@@ -31,6 +31,9 @@ abstract class FaUiStrings {
       ? const FaUiStringsRu()
       : const FaUiStringsEn();
 
+  /// Title of the "Voice chat" settings section.
+  String get voiceChatSectionTitle;
+
   /// Settings section title above the provider list.
   String get settingsProvidersSectionTitle;
 
@@ -354,6 +357,8 @@ class FaUiStringsEn extends FaUiStrings {
   const FaUiStringsEn();
 
   @override
+  String get voiceChatSectionTitle => 'Voice chat';
+
   String get settingsProvidersSectionTitle => 'Providers';
   @override
   String get settingsLocalProvidersSectionTitle => 'Local models';
@@ -611,6 +616,8 @@ class FaUiStringsRu extends FaUiStrings {
   const FaUiStringsRu();
 
   @override
+  String get voiceChatSectionTitle => 'Голосовой чат';
+
   String get settingsProvidersSectionTitle => 'Провайдеры';
   @override
   String get settingsLocalProvidersSectionTitle => 'Локальные модели';

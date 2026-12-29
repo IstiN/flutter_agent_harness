@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/services/host_balance.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
@@ -374,6 +375,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Internal: shared across the wide_layout_shell facade files.
   bool sidebarCollapsed = false;
+
+  /// Originating session id remembered when opening a `voice-*` session via
+  /// [openSessionById], used as a fallback parent for the header back button
+  /// if header metadata lacks an explicit `parent`.
+  String? voiceReturnSessionId;
 
   /// The chats-list state saved when a Duo app presentation auto-collapsed
   /// the sidebar (null = no auto-collapse in flight). A manual toggle during
@@ -1285,9 +1291,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   JsAppInfo get _voiceChatAppInfo => JsAppInfo(
     id: voiceChatPanelAppId,
-    name: 'Voice Chat',
-    description: 'Voice agents for every main session',
+    name: processL10n().voiceChatAppName,
+    description: processL10n().voiceChatAppDescription,
     icon: '🎙️',
+    nameText: LocalizedText.parse('Voice Chat', const {
+      'en': 'Voice Chat',
+      'ru': 'Голосовой чат',
+    }),
     declaredPermissions: AppPermissions.fromJson(const {}),
   );
 

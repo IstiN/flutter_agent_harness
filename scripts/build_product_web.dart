@@ -6,6 +6,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
 import 'package:flutter_agent_harness/src/js_ext/trust.dart';
 
+import 'drive_worker_packages.dart';
+
 /// Builds stock Fa, or a branded static web shell from a host-owned profile.
 ///
 /// Product files never enter the harness source tree. Branded builds validate
@@ -47,6 +49,7 @@ Future<void> main(List<String> args) async {
 
 typedef FlutterWebBuild = Future<void> Function(String outputPath);
 typedef FinalRename = Directory Function(Directory staging, String outputPath);
+typedef WorkerCompile = Future<void> Function(String outputPath);
 
 Future<void> buildProductWeb({
   String? profilePath,
@@ -57,6 +60,7 @@ Future<void> buildProductWeb({
   FlutterWebBuild? builder,
   FinalRename? finalRename,
   List<String> extDirs = const [],
+  WorkerCompile? workerCompile,
 }) async {
   final build = builder ?? _flutterBuild;
   if (profilePath == null) {
@@ -72,7 +76,10 @@ Future<void> buildProductWeb({
     if (baseHref != null) {
       throw const FormatException('--base-href requires --profile');
     }
-    if (!validateOnly) await build(outputPath);
+    if (!validateOnly) {
+      await build(outputPath);
+      await (workerCompile ?? compileDriveWorker)(outputPath);
+    }
     return;
   }
   if (assetsPath == null) {
@@ -116,6 +123,7 @@ Future<void> buildProductWeb({
     if (baseHref != null) {
       _stageBaseHref(staging.path, baseHref);
     }
+    await (workerCompile ?? compileDriveWorker)(staging.path);
     final hadOutput = output.existsSync();
     if (hadOutput) output.renameSync(backup.path);
     try {
@@ -1040,6 +1048,57 @@ String _html(String value) => value
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+
+/// Compiles the Drive sync Web Worker and places it next to drive_store.js.
+Future<void> compileDriveWorker(String outputPath) async {
+  final output = Directory(outputPath).absolute;
+  final source = File('flutter_app/lib/workers/fah_runtime_worker.dart');
+  if (!source.existsSync()) {
+    throw const FormatException('Drive worker entrypoint missing');
+  }
+  final target = File('${output.path}/fah_drive_worker.js');
+  final packages = await resolveDriveWorkerPackages();
+  final ProcessResult result;
+  try {
+    result = await Process.run('dart', [
+      'compile',
+      'js',
+      '-O2',
+      '--packages=${packages.path}',
+      '-o',
+      target.path,
+      source.path,
+    ]);
+  } finally {
+    packages.dispose();
+  }
+  if (result.exitCode != 0) {
+    throw ProcessException(
+      'dart compile js',
+      ['-O2', target.path],
+      '${result.stdout}\n${result.stderr}',
+      result.exitCode,
+    );
+  }
+  const bootstrap =
+      '// Drive worker bootstrap: dart2js refers to window, absent in a Worker.\n'
+      'var window = self;\n'
+      "importScripts('product_config.js', 'fs_store.js', 'drive_store.js');\n";
+  target.writeAsStringSync(bootstrap + target.readAsStringSync());
+  for (final extra in ['${target.path}.deps', '${target.path}.map']) {
+    final file = File(extra);
+    if (file.existsSync()) file.deleteSync();
+  }
+  if (!target.existsSync() || target.lengthSync() == 0) {
+    throw const FormatException(
+      'compiled Drive worker missing from web output',
+    );
+  }
+  final built = target.readAsStringSync();
+  if (!built.contains('importScripts(') || !built.contains('__fahDriveLoad')) {
+    throw const FormatException('compiled Drive worker is incomplete');
+  }
+}
 
 Future<void> _flutterBuild(String outputPath) async {
   final result = await Process.run('flutter', [

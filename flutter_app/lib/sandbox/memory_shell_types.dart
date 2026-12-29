@@ -12,6 +12,7 @@ final class _TrArgsState {
 /// count and operand paths.
 final class _HeadTailArgsState {
   var count = 10;
+  var bytes = false;
   final paths = <String>[];
 }
 
@@ -47,7 +48,7 @@ final class _StageResult {
 final class _MemoryTestFs implements TestFs {
   const _MemoryTestFs(this._fs, this._cwd);
 
-  final MemoryFileSystem _fs;
+  final FileSystem _fs;
   final String _cwd;
 
   @override

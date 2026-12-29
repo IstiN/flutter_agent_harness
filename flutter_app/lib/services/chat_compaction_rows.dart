@@ -46,6 +46,15 @@ FaChatMessage _rowToChatMessage(
   ChatTranscriptRow row,
   FaChatMessage Function(Message message) ordinaryRow,
 ) {
+  final built = _buildRowMessage(row, ordinaryRow);
+  built.timestamp ??= row.timestamp;
+  return built;
+}
+
+FaChatMessage _buildRowMessage(
+  ChatTranscriptRow row,
+  FaChatMessage Function(Message message) ordinaryRow,
+) {
   final presentation = row.presentation;
   if (presentation == null) return ordinaryRow(row.message);
   switch (presentation.kind) {

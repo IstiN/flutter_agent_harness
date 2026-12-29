@@ -303,7 +303,7 @@ extension AgentServiceHistory on AgentService {
     );
     messages
       ..clear()
-      ..addAll(await appendVoiceCallRows(session, rebuilt));
+      ..addAll(await appendVoiceCallRows(session, rebuilt, branch: branch));
     await rebuildTrajectory(records: branch);
     notify();
   }

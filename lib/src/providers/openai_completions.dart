@@ -659,7 +659,18 @@ final class _OpenAICompletionsSession {
   /// Applies one streamed `tool_calls` entry: late id/name assignment,
   /// arguments append, and the per-entry [ToolCallDeltaEvent].
   void _handleSingleToolCallDelta(Map<String, dynamic> rawToolCall) {
-    final resend = _matchResentToolCallBlock(rawToolCall);
+    final streamIndex = rawToolCall['index'] is int
+        ? rawToolCall['index'] as int
+        : null;
+    final id = rawToolCall['id'] as String?;
+    final known = _lookupToolCallBlock(streamIndex, id);
+    // Same stream index is the same call even when a relay re-send gives it
+    // a fresh id. Keep the re-send path so overlapping argument snapshots
+    // are trimmed instead of appended twice.
+    final resentId = known != null && id != null && id != known.id;
+    final resend = known == null || resentId
+        ? _matchResentToolCallBlock(rawToolCall)
+        : null;
     final block = _ensureToolCallBlock(rawToolCall, resend);
     _applyToolCallIdentity(block, rawToolCall);
     final function = rawToolCall['function'];
@@ -828,6 +839,19 @@ final class _OpenAICompletionsSession {
   /// same non-empty name and its partial arguments are empty or a prefix of
   /// the incoming arguments. Merging into it keeps the stuttered frame from
   /// spawning a second block that would execute the same call twice.
+  /// A re-send keeps the stream index of the call it repeats; a different
+  /// index is a different call even when the name matches.
+  static bool _resentIndexDiffers(
+    Map<String, dynamic> toolCall,
+    ToolCallStreamingBlock last,
+  ) {
+    final incomingIndex = toolCall['index'] is int
+        ? toolCall['index'] as int
+        : null;
+    if (incomingIndex == null || last.streamIndex == null) return false;
+    return incomingIndex != last.streamIndex;
+  }
+
   ToolCallStreamingBlock? _matchResentToolCallBlock(
     Map<String, dynamic> toolCall,
   ) {
@@ -846,7 +870,13 @@ final class _OpenAICompletionsSession {
     if (last == null || last.name.isEmpty || last.name != decoded) {
       return null;
     }
+    if (_resentIndexDiffers(toolCall, last)) return null;
     final existing = last.partialArgs.toString();
+    // A relay re-send can repeat the tool header with a fresh id and an
+    // empty arguments fragment after the real arguments already arrived.
+    // That used to open a second block, and the transcript then showed
+    // empty tool cards beside the completed call.
+    if (args.isEmpty) return last;
     if (existing.isNotEmpty && !args.startsWith(existing)) {
       return null;
     }

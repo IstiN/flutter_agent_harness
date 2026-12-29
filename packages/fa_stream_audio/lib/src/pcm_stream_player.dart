@@ -4,7 +4,11 @@ import 'dart:typed_data';
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+
+import 'web_pcm_stream_backend_stub.dart'
+    if (dart.library.js_interop) 'web_pcm_stream_backend_web.dart';
 
 /// Thrown when the host has no `fah/stream_audio` implementation (e.g. web
 /// or an older host build); callers fall back to chunked playback.
@@ -61,7 +65,8 @@ Uint8List pcmPayloadFromChunk(Uint8List bytes) {
 /// the end of the utterance, and [stop] on barge-in/teardown.
 class PcmStreamPlayer {
   PcmStreamPlayer({MethodChannel? channel, this.streamId = 'default'})
-    : _channel = channel ?? const MethodChannel('fah/stream_audio');
+    : _channel = channel ?? const MethodChannel('fah/stream_audio'),
+      _web = channel == null && kIsWeb ? createWebPcmStreamBackend() : null;
 
   final MethodChannel _channel;
 
@@ -71,10 +76,17 @@ class PcmStreamPlayer {
   /// one sequential queue).
   final String streamId;
 
+  /// Browser sink (Web Audio). Null on native platforms and when a test
+  /// injects its own [MethodChannel].
+  final WebPcmStreamBackend? _web;
+
   var _started = false;
 
   /// True after [start] succeeded on this player instance.
-  bool get isStarted => _started;
+  bool get isStarted => _web?.isStarted ?? _started;
+
+  /// Cumulative playback underrun count reported by the web timeline (0 on native).
+  int get underruns => _web?.underruns ?? 0;
 
   Future<void> _invoke(String method, [Object? arguments]) async {
     try {
@@ -90,6 +102,13 @@ class PcmStreamPlayer {
     int channels = 1,
     double speed = 1.0,
   }) async {
+    final web = _web;
+    if (web != null)
+      return web.start(
+        sampleRate: sampleRate,
+        channels: channels,
+        speed: speed,
+      );
     await _invoke('start', {
       'sampleRate': sampleRate,
       'channels': channels,
@@ -100,13 +119,23 @@ class PcmStreamPlayer {
   }
 
   /// Pauses this stream's playback, keeping already-enqueued frames queued.
-  Future<void> pause() => _invoke('pause', {'streamId': streamId});
+  Future<void> pause() {
+    final web = _web;
+    if (web != null) return web.pause();
+    return _invoke('pause', {'streamId': streamId});
+  }
 
   /// Resumes this stream after [pause], continuing queued frames.
-  Future<void> resume() => _invoke('resume', {'streamId': streamId});
+  Future<void> resume() {
+    final web = _web;
+    if (web != null) return web.resume();
+    return _invoke('resume', {'streamId': streamId});
+  }
 
   /// Enqueues one PCM16 LE frame without waiting for it to play.
   Future<void> push(Uint8List pcm16) async {
+    final web = _web;
+    if (web != null) return web.push(pcm16);
     if (!_started) {
       await start();
     }
@@ -114,10 +143,16 @@ class PcmStreamPlayer {
   }
 
   /// Resolves when every frame pushed so far has finished playing.
-  Future<void> drain() => _invoke('drain', {'streamId': streamId});
+  Future<void> drain() {
+    final web = _web;
+    if (web != null) return web.drain();
+    return _invoke('drain', {'streamId': streamId});
+  }
 
   /// Stops playback immediately and drops queued frames (barge-in).
   Future<void> stop() async {
+    final web = _web;
+    if (web != null) return web.stop();
     _started = false;
     await _invoke('stop', {'streamId': streamId});
   }
@@ -125,6 +160,8 @@ class PcmStreamPlayer {
   /// Sets the output gain (0.0–1.0); used to duck TTS while the barge-in
   /// monitor listens for the user's voice.
   Future<void> setVolume(double volume) async {
+    final web = _web;
+    if (web != null) return web.setVolume(volume);
     await _invoke('setVolume', {
       'volume': volume.clamp(0.0, 1.0),
       'streamId': streamId,
@@ -133,6 +170,8 @@ class PcmStreamPlayer {
 
   /// Updates the live playback rate (0.5–2.0×).
   Future<void> setSpeed(double speed) async {
+    final web = _web;
+    if (web != null) return web.setSpeed(speed);
     await _invoke('setSpeed', {
       'speed': speed.clamp(0.5, 2.0),
       'streamId': streamId,

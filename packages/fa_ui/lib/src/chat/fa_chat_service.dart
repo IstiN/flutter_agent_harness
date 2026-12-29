@@ -59,6 +59,8 @@ final class FaChatMessage {
     this.isError = false,
     this.data,
     this.deliveryStatus,
+    this.preparedMarkdown,
+    this.timestamp,
   }) : _id = id;
 
   /// The host's stable identity for this message (gh-2668), or null for
@@ -103,12 +105,20 @@ final class FaChatMessage {
   /// Whether this message reports a failure (tool result or provider error).
   final bool isError;
 
+  /// Optional pre-parsed Markdown AST prepared in the background Dart runtime
+  /// so the UI renders directly without running a Markdown parser on the main thread.
+  final PreparedMarkdownDocument? preparedMarkdown;
+
   /// Host payload: a dynamic-message widget id, or the internal
   /// `systemNotices` list used by a grouped notice tile.
   final Object? data;
 
   /// Optional outbound delivery state, rendered inside a user bubble.
   final FaChatDeliveryStatus? deliveryStatus;
+
+  /// Optional timestamp of the underlying session record, used to interleave
+  /// custom timeline cards (e.g. voice-call summaries) chronologically.
+  DateTime? timestamp;
 }
 
 /// One spoken turn stored in a voice-call history card.

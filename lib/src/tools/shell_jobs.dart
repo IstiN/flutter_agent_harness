@@ -350,6 +350,11 @@ bool isOldFormatJobLogName(String name) {
   return n.isNotEmpty && int.tryParse(n) != null;
 }
 
+/// The default per-workspace job log directory under [cwd] — never a
+/// doubled slash when the workspace is the filesystem root.
+String defaultShellJobLogDir(String cwd) =>
+    cwd == '/' ? '/.fah/bash_jobs' : '$cwd/.fah/bash_jobs';
+
 /// The session's background shell jobs. See the library doc.
 final class ShellJobRegistry {
   /// Creates a registry over [env]; [onStart] fires when a job starts
@@ -525,7 +530,7 @@ final class ShellJobRegistry {
     final id = newShellJobId(_nextId++);
     // Issue #1408 AC1: the bench relocation keeps harness artifacts outside
     // the graded task workspace.
-    final dir = jobLogDir ?? '${baseEnv.cwd}/.fah/bash_jobs';
+    final dir = jobLogDir ?? defaultShellJobLogDir(baseEnv.cwd);
     await baseEnv.createDir(dir);
     final logPath = '$dir/$id.log';
     unawaited(_checkStaleOldFormatJobLogs(dir));
@@ -711,7 +716,7 @@ final class ShellJobRegistry {
   /// relocation, first boot) is simply an empty snapshot.
   Future<void> refreshExistingJobLogIds() async {
     final baseEnv = env;
-    final dir = jobLogDir ?? '${baseEnv.cwd}/.fah/bash_jobs';
+    final dir = jobLogDir ?? defaultShellJobLogDir(baseEnv.cwd);
     final listing = await baseEnv.listDir(dir);
     _existingJobLogIds = {
       for (final info in listing.valueOrNull ?? const <FileInfo>[])
@@ -725,7 +730,8 @@ final class ShellJobRegistry {
   /// sweep) — both fall back to the honest liveness-only surfaces.
   String _keptIdLogPath(String id) {
     if (!_existingJobLogIds.contains('$id.log')) return '';
-    return '${jobLogDir ?? '${env.cwd}/.fah/bash_jobs'}/$id.log';
+    final dir = jobLogDir ?? defaultShellJobLogDir(env.cwd);
+    return '$dir/$id.log';
   }
 
   ShellJobEntry _adopt({

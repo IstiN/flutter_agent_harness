@@ -1,5 +1,8 @@
+import '../runtime/drive_engine_client.dart';
 import 'dart:async';
 import 'dart:typed_data';
+
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../env/delegating_execution_env.dart';
 import '../env/execution_env.dart';
@@ -27,6 +30,7 @@ import 'drive_sync_store.dart';
 /// decorator is byte-identical to its inner env and makes zero drive calls.
 final class HydratingEnv extends ForwardingFs
     with
+        ForwardingBackgroundShell,
         ForwardingRangedReadFs,
         ForwardingRenamableFs,
         ForwardingExclusiveCreateFs {
@@ -37,6 +41,8 @@ final class HydratingEnv extends ForwardingFs
     this.identity,
     this.sandboxRoot = '/sessions',
     this.driveRoot = '/drive',
+    this.containerRoot,
+    this.uncontainedAbsoluteIsVirtual = false,
   }) : super(inner);
 
   /// Null until [wire] (or construction) attaches the sync stack — stock Fa
@@ -45,7 +51,7 @@ final class HydratingEnv extends ForwardingFs
   /// extension registration and the account identity exist) and wires it
   /// once both land, so captures/hydration start only against the real
   /// stack.
-  DriveSyncEngine? engine;
+  DriveEngineApi? engine;
 
   /// The mount scope of the wired identity; null until [wire]. Must change
   /// together with [engine] and [identity] (account switch re-scopes the
@@ -62,13 +68,15 @@ final class HydratingEnv extends ForwardingFs
   /// updated later via [updateIdentity] (sign-out passes null, which makes
   /// the decorator a pure passthrough again).
   void wire({
-    required DriveSyncEngine engine,
+    required DriveEngineApi engine,
     required DriveMountScope scope,
     CloudIdentity? identity,
   }) {
     this.engine = engine;
     this.scope = scope;
     this.identity = identity;
+    _missingCloudPaths.clear();
+    _dropSnapshotCache();
   }
 
   /// Invoked after every successful capture (an upload or delete enqueued
@@ -87,10 +95,21 @@ final class HydratingEnv extends ForwardingFs
   /// decorator degrades to a pure passthrough until the next [wire].
   void unwireIdentity() {
     identity = null;
+    _missingCloudPaths.clear();
+    _dropSnapshotCache();
   }
 
   final String sandboxRoot;
   final String driveRoot;
+
+  /// Native container directory. When set, host paths under this directory
+  /// map to container-relative `/drive/...` paths. `/project` stays local.
+  final String? containerRoot;
+
+  /// Mobile sandbox-absolute paths (`/sessions/...`) are virtual and live
+  /// under [containerRoot]. Desktop host paths outside the container (the
+  /// CLI-shared sessions root) stay local.
+  final bool uncontainedAbsoluteIsVirtual;
 
   /// Files at or above this size defer drive capture until the write burst
   /// goes quiet (or the large-file throttle allows the next upload).
@@ -114,14 +133,61 @@ final class HydratingEnv extends ForwardingFs
   final Map<String, DateTime> _lastDeferredCaptureAt = {};
   final Map<String, DateTime> _deferredCaptureSince = {};
 
+  /// Cloud paths whose remote object already returned 404 notFound on hydrate.
+  /// Negative-caching prevents repeated 404 hydrate loops (e.g. consumed
+  /// ephemeral inbox files) from blocking agent_message / inbox polling behind
+  /// the Drive queue. Cleared on local write or re-wire.
+  final Set<String> _missingCloudPaths = {};
+
   bool get _driveWired => engine != null && scope != null && identity != null;
 
   /// Whether [path] is inside the mounted sandbox tree. The default mount
   /// root is `/sessions`; `sandboxRoot: '/'` mounts the WHOLE sandbox
   /// (`sessions/` + `apps/` + `memory/` + uploads — the owner's whole-sandbox
   /// scope decision) into the single `/drive` namespace.
+  static String _posix(String path) => path.replaceAll('\\', '/');
+
+  /// True for the virtual `/project` tree and its host form under
+  /// [container]; neither belongs to the Drive-mounted container tree.
+  static bool _isProjectPath(String effective, String container) {
+    if (_isSelfOrChild(effective, '/project')) return true;
+    final projectHost = container.endsWith('/')
+        ? '${container}project'
+        : '$container/project';
+    return _isSelfOrChild(effective, projectHost);
+  }
+
+  static bool _isSelfOrChild(String path, String root) =>
+      path == root || path.startsWith('$root/');
+
+  /// An absolute POSIX path outside the container is treated as virtual
+  /// when [uncontainedAbsoluteIsVirtual] is set; Windows drive paths are not.
+  bool _isUncontainedVirtual(String effective) {
+    if (!uncontainedAbsoluteIsVirtual) return false;
+    if (!effective.startsWith('/')) return false;
+    return !RegExp(r'^[a-zA-Z]:/').hasMatch(effective);
+  }
+
+  String? _nativeRelative(String path) {
+    final root = containerRoot;
+    if (root == null) return null;
+    final effective = _posix(_effectivePath(path));
+    final container = _posix(root);
+    if (_isProjectPath(effective, container)) return null;
+    if (effective == container) return '';
+    final prefix = container.endsWith('/') ? container : '$container/';
+    if (effective.startsWith(prefix)) {
+      return effective.substring(prefix.length);
+    }
+    if (_isUncontainedVirtual(effective)) {
+      return effective.replaceFirst(RegExp(r'^/+'), '');
+    }
+    return null;
+  }
+
   bool _inMount(String path) {
     if (!_driveWired) return false;
+    if (containerRoot != null) return _nativeRelative(path) != null;
     final effective = _effectivePath(path);
     if (sandboxRoot == '/') return effective.startsWith('/');
     if (effective == sandboxRoot || effective.startsWith('$sandboxRoot/')) {
@@ -179,6 +245,9 @@ final class HydratingEnv extends ForwardingFs
   /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
   /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.
   String _relativeOf(String path) {
+    if (containerRoot != null) {
+      return _nativeRelative(path) ?? '';
+    }
     final effective = _effectivePath(path);
     if (effective == sandboxRoot) return '';
     final rest = sandboxRoot == '/'
@@ -224,7 +293,15 @@ final class HydratingEnv extends ForwardingFs
   static bool _isServicePath(String relative) {
     if (relative.isEmpty) return false;
     final segments = relative.split('/');
-    if (segments.first == '.fah') return true;
+    if (segments.first == '.fah' ||
+        segments.first == '.fah-drive' ||
+        segments.first == 'tmp') {
+      return true;
+    }
+    // In-app diagnostic log (`logs/app.log`) is rewritten on every debug
+    // line. Syncing it uploaded the log and scheduled Drive flushes that
+    // hitched scrolling.
+    if (segments.first == 'logs') return true;
     final name = segments.last;
     if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
       return true;
@@ -237,10 +314,20 @@ final class HydratingEnv extends ForwardingFs
     // manufactured a conflict on each device without the owner touching
     // anything («Conflict — choose a version», count 2 in a fresh incognito
     // window).
-    return name == 'last_active_session.json' || name == 'last_connection.json';
+    return name == 'last_active_session.json' ||
+        name == 'last_connection.json' ||
+        name == 'approval_mode.json';
   }
 
   String _sandboxPath(DrivePath path) {
+    final container = containerRoot;
+    if (container != null) {
+      if (path.isRoot) return container;
+      final relative = path.relativePath;
+      return container.endsWith('/')
+          ? '$container$relative'
+          : '$container/$relative';
+    }
     if (path.isRoot) return sandboxRoot;
     final relative = path.relativePath;
     return sandboxRoot.endsWith('/')
@@ -264,11 +351,65 @@ final class HydratingEnv extends ForwardingFs
   }
 
   /// Loads the drive snapshot, or null when drive is not wired.
+  /// In-memory metadata cache: `exists`, `fileInfo` and `listDir` answer
+  /// placeholder questions from this copy instead of loading (and, on web,
+  /// JSON/base64-decoding) the whole drive snapshot on every call. The
+  /// engine notifies [_onSnapshotSaved] after every snapshot save it makes,
+  /// which drops the copy; the next metadata call reloads it once.
+  DriveWorkspaceSnapshot? _cachedSnapshot;
+  String? _cachedScopeKey;
+  int _cacheEpoch = 0;
+
+  /// Store loads performed by metadata reads (test observability).
+  @visibleForTesting
+  int debugSnapshotLoads = 0;
+
+  void _onSnapshotSaved(String scopeKey) {
+    if (scopeKey != _cachedScopeKey) return;
+    _cachedSnapshot = null;
+    _cacheEpoch++;
+  }
+
+  void _dropSnapshotCache() {
+    _cachedSnapshot = null;
+    _cachedScopeKey = null;
+    _cacheEpoch++;
+    final previous = _listenedEngine;
+    if (previous != null) previous.removeSnapshotListener(_onSnapshotSaved);
+    _listenedEngine = null;
+  }
+
+  DriveEngineApi? _listenedEngine;
+
   Future<DriveWorkspaceSnapshot?> _snapshot() async {
     final eng = engine;
     final sc = scope;
     if (!_driveWired || eng == null || sc == null) return null;
-    return eng.store.load(sc.mountKey);
+    if (!identical(_listenedEngine, eng)) {
+      _dropSnapshotCache();
+      eng.addSnapshotListener(_onSnapshotSaved);
+      _listenedEngine = eng;
+    }
+    final cached = _cachedSnapshot;
+    if (cached != null && _cachedScopeKey == sc.mountKey) return cached;
+    final epoch = _cacheEpoch;
+    debugSnapshotLoads++;
+    final loaded = await eng.store.load(sc.mountKey);
+    // A save that landed while loading makes this copy stale already.
+    if (epoch == _cacheEpoch) {
+      _cachedSnapshot = loaded;
+      _cachedScopeKey = sc.mountKey;
+    }
+    return loaded;
+  }
+
+  /// Tells the engine the local bytes changed, so a pull that started
+  /// earlier never writes its stale remote bytes over this mutation.
+  void _noteLocalMutation(String path) {
+    final eng = engine;
+    final drivePath = _drivePath(path);
+    if (eng == null || drivePath == null) return;
+    eng.noteLocalMutation(drivePath);
   }
 
   Future<DriveFileState?> _stateFor(DrivePath path) async {
@@ -299,6 +440,7 @@ final class HydratingEnv extends ForwardingFs
 
   /// True when the path is a placeholder: known to the drive, bytes absent.
   Future<bool> _isPlaceholder(DrivePath path) async {
+    if (_missingCloudPaths.contains(path.absolute)) return false;
     if (await _isPendingDelete(path)) return false;
     final state = await _stateFor(path);
     if (state == null) return false;
@@ -317,17 +459,31 @@ final class HydratingEnv extends ForwardingFs
   Future<Result<void, FileError>> _hydrateBeforeRead(DrivePath path) async {
     final eng = engine!;
     final sc = scope!;
+    // Local bytes win, and checking them must not wait for the drive
+    // worker's snapshot. On web that snapshot is an RPC into the drive
+    // worker; while a flush/upload is in flight (15–70 s in the owner's
+    // logs) the RPC queues behind it and opening a session stalled for
+    // ~18 s even though the session file was already local.
+    final present = await delegate.exists(mapPath(_sandboxPath(path)));
+    if (present.isOk && present.valueOrNull == true) return const Ok(null);
     final state = await _stateFor(path);
     if (state == null || state.isDirectory) return const Ok(null);
     if (await _isPendingDelete(path)) return const Ok(null);
+    if (_missingCloudPaths.contains(path.absolute)) {
+      return Err(
+        FileError(
+          FileErrorCode.notFound,
+          'drive hydration skipped: cached notFound',
+          path: _sandboxPath(path),
+        ),
+      );
+    }
     // Local bytes win: a file this device already holds is what the read
     // below returns anyway. A snapshot row may still call it a placeholder
     // (a local capture that has not landed in the snapshot yet, or a pull
     // racing it) — hydrating then serialized the read behind the engine's
     // queue (a multi-MB session flush ran 17s and opening a running child's
     // session waited 23s for nothing).
-    final present = await delegate.exists(mapPath(_sandboxPath(path)));
-    if (present.isOk && present.valueOrNull == true) return const Ok(null);
     if (state.contentLocal) {
       // A stale cache claim is not proof of bytes. Let the engine's own
       // self-heal re-download when the inner file disappeared; otherwise
@@ -350,14 +506,7 @@ final class HydratingEnv extends ForwardingFs
         ),
       );
     } on DriveProviderException catch (error) {
-      // The exact reason a session cannot be read — without this a chat
-      // silently drops out of the list («session_list_skip») and the other
-      // device shows one chat fewer.
-      // ignore: avoid_print
-      print(
-        '[fah][drive] hydrate failed for ${_sandboxPath(path)}: '
-        '${error.kind.name} — ${error.message}',
-      );
+      await _noteHydrateProviderFailure(path, error);
       return Err(
         FileError(
           FileErrorCode.unknown,
@@ -365,6 +514,43 @@ final class HydratingEnv extends ForwardingFs
           path: _sandboxPath(path),
           cause: error,
         ),
+      );
+    }
+  }
+
+  /// Records a provider failure while hydrating [path]: caches remote
+  /// notFound, quietly drops stale ephemeral inbox placeholders, and logs
+  /// every other failure.
+  Future<void> _noteHydrateProviderFailure(
+    DrivePath path,
+    DriveProviderException error,
+  ) async {
+    // Ephemeral agent inbox files are consumed and deleted locally before
+    // cloud replication settles; avoid spamming console on expected 404s.
+    final sandboxPath = _sandboxPath(path);
+    if (error.kind.name == 'notFound') {
+      _missingCloudPaths.add(path.absolute);
+    }
+    final isEphemeralInboxNotFound =
+        error.kind.name == 'notFound' &&
+        sandboxPath.contains('/messages/') &&
+        sandboxPath.contains('/inbox/');
+    if (isEphemeralInboxNotFound) {
+      // Remove the stale 0-byte local placeholder so future peek()/drain()
+      // calls do not repeatedly stall waiting on dead Drive 404s.
+      try {
+        await delegate.remove(sandboxPath, force: true);
+      } on Object {
+        // Best-effort cleanup.
+      }
+    } else {
+      // The exact reason a session cannot be read — without this a chat
+      // silently drops out of the list («session_list_skip») and the other
+      // device shows one chat fewer.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] hydrate failed for $sandboxPath: '
+        '${error.kind.name} — ${error.message}',
       );
     }
   }
@@ -455,7 +641,9 @@ final class HydratingEnv extends ForwardingFs
     // for every cloud-only session folder and rendered an empty list.
     var cloudOnly = false;
     for (final entry in snapshot.files.entries) {
-      if (!entry.key.startsWith(prefix) || pendingDeletes.contains(entry.key)) {
+      if (!entry.key.startsWith(prefix) ||
+          pendingDeletes.contains(entry.key) ||
+          _missingCloudPaths.contains(entry.key)) {
         continue;
       }
       cloudOnly = true;
@@ -632,6 +820,12 @@ final class HydratingEnv extends ForwardingFs
   ) async {
     final result = await write();
     if (!result.isOk) return result;
+    final dp = _drivePath(path);
+    if (dp != null) _missingCloudPaths.remove(dp.absolute);
+    _noteLocalMutation(path);
+    // Enqueueing takes only the engine's short store mutex — never the
+    // network — so awaiting capture keeps the outbox durable before the
+    // write returns without waiting behind a flush/pull/hydrate download.
     final capture = await _captureAfterWrite(path);
     if (capture != null) return Err(capture);
     return result;
@@ -643,7 +837,28 @@ final class HydratingEnv extends ForwardingFs
   /// hashes, base64-encodes and stores the whole multi-MB file per append.
   Future<FileError?> _captureAfterWrite(String path) async {
     if (!_driveWired) return null;
-    if (_drivePath(path) == null) return null;
+    final dp = _drivePath(path);
+    if (dp == null) return null;
+    // Normalize relative paths (e.g. `generated/voice/<sid>/events.jsonl`
+    // without a leading `/`) via DrivePath.absolute (`/drive/...`) so
+    // deferred-capture classification never misses relative writes.
+    final normalized = dp.absolute;
+    // Session JSONL logs, inter-agent messaging/subagent metadata, and
+    // voice WAV archives live on the critical path of voice/agent turns:
+    // coalesce them through deferred capture so a long Drive flush never
+    // blocks agent_message (39s) or session IO (30s timeout).
+    final isSessionJsonl =
+        normalized.endsWith('.jsonl') && normalized.contains('/sessions/');
+    final isVoiceArchive = normalized.contains('/generated/voice/');
+    // Inbox files and subagent registry writes are on the agent_message
+    // critical path. Awaiting Drive capture here delayed voice->main
+    // handoff (~15s) and main->voice replies (~14s).
+    final isMessaging =
+        normalized.contains('/messages/') || normalized.contains('/subagents/');
+    if (isSessionJsonl || isVoiceArchive || isMessaging) {
+      _scheduleDeferredCapture(path);
+      return null;
+    }
     final info = await delegate.fileInfo(mapPath(path));
     final size = info.valueOrNull?.size ?? 0;
     if (size >= kDeferredCaptureThresholdBytes) {
@@ -713,7 +928,7 @@ final class HydratingEnv extends ForwardingFs
   }
 
   Future<FileError?> _captureUploadBytes(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     String sandboxPath,
     DrivePath drivePath,
@@ -768,28 +983,34 @@ final class HydratingEnv extends ForwardingFs
     if (!_driveWired || eng == null || sc == null || drivePath == null) {
       return result;
     }
-    try {
-      if (!result.isOk) {
-        // A cloud-only placeholder has no local bytes to remove. It still
-        // needs a durable Drive tombstone; a genuinely unknown/stale path
-        // retains the delegate's original notFound result.
-        if (result.errorOrNull?.code != FileErrorCode.notFound) return result;
-        final state = await _stateFor(drivePath);
-        if (state == null || await _isPendingDelete(drivePath)) return result;
+    _noteLocalMutation(path);
+    Future<Result<void, FileError>> captureDelete() async {
+      try {
+        if (!result.isOk) {
+          // A cloud-only placeholder has no local bytes to remove. It still
+          // needs a durable Drive tombstone; a genuinely unknown/stale path
+          // retains the delegate's original notFound result.
+          if (result.errorOrNull?.code != FileErrorCode.notFound) return result;
+          final state = await _stateFor(drivePath);
+          if (state == null || await _isPendingDelete(drivePath)) return result;
+        }
+        await eng.enqueueDelete(sc, identity!, drivePath, removeLocal: false);
+        _notifyCaptured();
+        return const Ok(null);
+      } on DriveProviderException catch (error) {
+        return Err(
+          FileError(
+            FileErrorCode.unknown,
+            'drive delete capture failed: ${error.kind.name} — ${error.message}',
+            path: path,
+            cause: error,
+          ),
+        );
       }
-      await eng.enqueueDelete(sc, identity!, drivePath, removeLocal: false);
-      _notifyCaptured();
-      return const Ok(null);
-    } on DriveProviderException catch (error) {
-      return Err(
-        FileError(
-          FileErrorCode.unknown,
-          'drive delete capture failed: ${error.kind.name} — ${error.message}',
-          path: path,
-          cause: error,
-        ),
-      );
     }
+
+    // Delete capture only takes the short store mutex (see _captureWrite).
+    return captureDelete();
   }
 
   /// Captured as upload(new) + delete(old) — the platform provider declares
@@ -803,6 +1024,9 @@ final class HydratingEnv extends ForwardingFs
     _deferredCaptureSince.remove(to);
     final result = await _delegateRename(from, to);
     if (!result.isOk) return result;
+    _noteLocalMutation(from);
+    _noteLocalMutation(to);
+    // Rename capture only takes the short store mutex (see _captureWrite).
     final failure = await _captureRename(from, to);
     if (failure != null) return Err(failure);
     return result;
@@ -849,7 +1073,7 @@ final class HydratingEnv extends ForwardingFs
 
   /// At least one side is inside the mount: capture what applies.
   Future<FileError?> _captureRenameArms(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     String from,
     String to,
@@ -874,7 +1098,7 @@ final class HydratingEnv extends ForwardingFs
   }
 
   Future<void> _enqueueOrMark(
-    DriveSyncEngine eng,
+    DriveEngineApi eng,
     DriveMountScope sc,
     DrivePath path,
     Uint8List bytes,

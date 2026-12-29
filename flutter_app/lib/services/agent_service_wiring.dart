@@ -18,7 +18,9 @@ import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/webllm/webllm_service.dart';
 import 'package:fa/webllm/webllm_stream_function.dart';
 import 'package:fa/webllm/webllm_types.dart';
+import 'package:fa/services/app_log.dart';
 import 'agent_service.dart';
+import 'agent_service_background_runtime.dart';
 import 'agent_service_connection_guard.dart';
 import 'agent_service_office_readiness.dart';
 import 'agent_service_prompt.dart';
@@ -120,10 +122,22 @@ extension AgentServiceWiring on AgentService {
   /// default for a sandbox.
   /// Internal: shared across the agent_service facade files.
   void attachApprovalPrompt() {
-    approval.prompt = (request) {
+    approval.prompt = (request) async {
       final handler = approvalPromptHandler;
       if (handler == null) return ApprovalDecision.deny;
-      return handler(request);
+      final beforeMode = approval.mode;
+      final decision = await handler(request);
+      AppLog.i(
+        'approval',
+        'host prompt tool=${request.toolName} tier=${request.tier.name} '
+        'mode=${beforeMode.name}->${approval.mode.name} '
+        'decision=${decision.name}',
+      );
+      if (decision == ApprovalDecision.approveAlways) {
+        approval.allowAlways(request.toolName);
+        unawaited(syncBackgroundRuntimeConfig());
+      }
+      return decision;
     };
     attachApproval(agent, approval);
   }

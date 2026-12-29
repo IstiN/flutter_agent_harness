@@ -98,7 +98,9 @@ final class FileMessagingRepository
   Future<void> touch(String agentId, {bool busy = false}) async {
     try {
       final agentDir = '$_root/${sanitizeAgentId(agentId)}';
-      (await _env.createDir(agentDir, recursive: true)).getOrThrow();
+      if ((await _env.exists(agentDir)).valueOrNull != true) {
+        (await _env.createDir(agentDir, recursive: true)).getOrThrow();
+      }
       await _writeHeartbeat(agentDir);
       final marker = '$agentDir/.id';
       if ((await _env.exists(marker)).valueOrNull != true) {

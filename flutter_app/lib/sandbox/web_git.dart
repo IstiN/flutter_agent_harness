@@ -44,7 +44,7 @@ final class WebGitCommands {
   /// Creates the command set bound to the harness in-memory [fs].
   WebGitCommands(this._fs);
 
-  final MemoryFileSystem _fs;
+  final FileSystem _fs;
 
   /// The git store (worktree + `.git`), kept across commands.
   final pf.MemoryFileSystem _gitFs = pf.MemoryFileSystem();

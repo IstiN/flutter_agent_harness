@@ -45,7 +45,7 @@ FlagsPaths splitArgs(List<String> args) {
 /// pointer is refused LOUDLY through [onError] (E1) — never a silent
 /// not-found.
 Future<String?> readCommandInput(
-  MemoryFileSystem fs,
+  FileSystem fs,
   String cwd,
   List<String> paths,
   String? stdin,
@@ -91,4 +91,18 @@ Future<String?> readCommandInput(
     buffer.write(text);
   }
   return buffer.toString();
+}
+
+/// Unwraps any [HydratingEnv] decorator from [fs] so interpreter VFS
+/// snapshots read only already-local bytes and never trigger HTTP cloud
+/// hydration of every placeholder in Drive.
+FileSystem unwrapLocalSnapshotFs(FileSystem fs) {
+  var current = fs;
+  while (current is ForwardingFs) {
+    if (current is HydratingEnv) {
+      return unwrapLocalSnapshotFs(current.delegate);
+    }
+    current = current.delegate;
+  }
+  return fs;
 }

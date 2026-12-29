@@ -1271,7 +1271,7 @@ void main() async {
     expect(adopted, isNotNull);
     expect(adopted!.isAdopted, isTrue);
     expect(adopted.adoptedFrom, 'this session');
-    expect(adopted.logPath, '${env.cwd}/.fah/bash_jobs/sh-mine.log');
+    expect(adopted.logPath, '${defaultShellJobLogDir(env.cwd)}/sh-mine.log');
     expect(cli.waitingLostJobsForTest, 0);
   });
 

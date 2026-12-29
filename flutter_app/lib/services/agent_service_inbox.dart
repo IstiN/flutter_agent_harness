@@ -17,6 +17,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'app_log.dart';
 
 import 'package:fa/apps/js_app_error_channel.dart';
+import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaChatMessage, FaVoiceCallCard, FaVoiceCallTurn;
 import 'agent_service.dart';
@@ -329,6 +330,11 @@ extension AgentServiceInbox on AgentService {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final sw = Stopwatch()..start();
+    AppLog.i(
+      'agent-comm',
+      'handoff $fromId->main start chars=${trimmed.length}',
+    );
     final manager = subagentManagerValue;
     if (manager != null) {
       try {
@@ -355,6 +361,10 @@ extension AgentServiceInbox on AgentService {
       'the user only hears your answer if it is sent back to $fromId; a '
       'normal chat reply is not delivered to it.',
     );
+    AppLog.i(
+      'agent-comm',
+      'handoff $fromId->main dispatched ms=${sw.elapsedMilliseconds}',
+    );
   }
 
   /// Custom-record type for persisted voice-call history cards.
@@ -371,9 +381,11 @@ extension AgentServiceInbox on AgentService {
     required Duration duration,
     required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
+    DateTime? timestamp,
   }) => FaChatMessage(
     role: 'voiceCall',
     content: title,
+    timestamp: timestamp,
     data: FaVoiceCallCard(
       title: _stripVoiceAttribution(title),
       duration: duration,
@@ -388,20 +400,68 @@ extension AgentServiceInbox on AgentService {
     ),
   );
 
-  /// Appends a voice-call summary row to the active chat and persists it as
-  /// a `voice_call` custom record (replayed on session load).
+  /// Appends a voice-call summary row to the originating session (or the
+  /// active chat when [targetSessionId] is null or matches [this.sessionId])
+  /// and persists it as a `voice_call` custom record (replayed on session load).
   Future<void> recordVoiceCall({
     required String title,
     required Duration duration,
     required List<VoiceCallTranscriptTurn> transcript,
     String? sessionId,
+    String? targetSessionId,
   }) async {
+    final recordData = {
+      'title': title,
+      'durationMs': duration.inMilliseconds,
+      'sessionId': ?sessionId,
+      'transcript': [
+        for (final turn in transcript) {'role': turn.role, 'text': turn.text},
+      ],
+    };
+    final activeId = this.sessionId;
+    final switchedAway =
+        targetSessionId != null &&
+        targetSessionId.isNotEmpty &&
+        activeId != null &&
+        targetSessionId != activeId;
+    if (switchedAway) {
+      try {
+        final metas = await repo.list();
+        SessionMetadata? match;
+        for (final meta in metas) {
+          if (meta.id == targetSessionId) {
+            match = meta;
+            break;
+          }
+        }
+        if (match != null) {
+          final target = await repo.open(match, windowed: true);
+          debugPrint(
+            '[voice] call history record title="$title" '
+            'duration_ms=${duration.inMilliseconds} turns=${transcript.length} '
+            'targetSessionId=$targetSessionId activeSessionId=$activeId',
+          );
+          await target.appendCustomEntry(
+            customType: voiceCallRecordType,
+            data: recordData,
+          );
+          await _flushPersistentEnv('recordVoiceCall:target');
+          return;
+        }
+      } on Object catch (error) {
+        debugPrint(
+          '[voice] target session $targetSessionId lookup failed: $error '
+          '(falling back to active session)',
+        );
+      }
+    }
     messages.add(
       voiceCallMessage(
         title: title,
         duration: duration,
         transcript: transcript,
         sessionId: sessionId,
+        timestamp: DateTime.now().toUtc(),
       ),
     );
     notify();
@@ -409,37 +469,106 @@ extension AgentServiceInbox on AgentService {
     if (s == null) return;
     debugPrint(
       '[voice] call history record title="$title" '
-      'duration_ms=${duration.inMilliseconds} turns=${transcript.length}',
+      'duration_ms=${duration.inMilliseconds} turns=${transcript.length} '
+      'sessionId=${targetSessionId ?? activeId}',
     );
     await s.appendCustomEntry(
       customType: voiceCallRecordType,
-      data: {
-        'title': title,
-        'durationMs': duration.inMilliseconds,
-        if (sessionId != null) 'sessionId': sessionId,
-        'transcript': [
-          for (final turn in transcript) {'role': turn.role, 'text': turn.text},
-        ],
-      },
+      data: recordData,
     );
+    await _flushPersistentEnv('recordVoiceCall');
   }
 
-  /// Appends the active branch's persisted voice-call cards to a rebuilt
-  /// transcript (every transcript rebuild path must call this: a live call
-  /// row added by [recordVoiceCall] is wiped by the external-append watch
-  /// rebuild unless the custom record is replayed).
+  Future<void> _flushPersistentEnv(String reason) async {
+    var current = env;
+    while (true) {
+      if (current is PersistentWebExecutionEnv) {
+        final sw = Stopwatch()..start();
+        await current.flush();
+        debugPrint('[voice] $reason persisted ms=${sw.elapsedMilliseconds}');
+        return;
+      }
+      if (current is ForwardingFs) {
+        current = current.delegate;
+      } else {
+        return;
+      }
+    }
+  }
+
+  /// Interleaves the active branch's persisted voice-call cards into a
+  /// rebuilt transcript in chronological order by timestamp (every
+  /// transcript rebuild path must call this: a live call row added by
+  /// [recordVoiceCall] is wiped by the external-append watch rebuild unless
+  /// the custom record is replayed).
   Future<List<FaChatMessage>> appendVoiceCallRows(
     Session s,
-    List<FaChatMessage> rows,
-  ) async {
-    final calls = await voiceCallRowsFromSession(s);
+    List<FaChatMessage> rows, {
+    List<SessionRecord>? branch,
+  }) async {
+    final calls = branch != null
+        ? voiceCallRowsFromBranch(branch)
+        : await voiceCallRowsFromSession(s);
     if (calls.isEmpty) return rows;
-    return [...rows, ...calls];
+    debugPrint(
+      '[voice] interleaving ${calls.length} voice_call row(s) '
+      'into ${rows.length} transcript row(s)',
+    );
+    return mergeVoiceCallRows(rows, calls);
   }
 
-  /// Rebuilds voice-call history rows from the active branch's custom records.
-  Future<List<FaChatMessage>> voiceCallRowsFromSession(Session s) async {
-    final branch = await s.getBranch();
+  /// Stable chronological merge of persisted [calls] into transcript [rows]
+  /// by [FaChatMessage.timestamp]. Rows without timestamps keep their
+  /// relative position; calls without timestamps stay at the tail.
+  static List<FaChatMessage> mergeVoiceCallRows(
+    List<FaChatMessage> rows,
+    List<FaChatMessage> calls,
+  ) {
+    if (calls.isEmpty) return rows;
+    final sortedCalls = _sortedVoiceCalls(calls);
+    if (rows.isEmpty) return sortedCalls;
+    final merged = <FaChatMessage>[];
+    var callIndex = 0;
+    for (final row in rows) {
+      final rowTime = row.timestamp;
+      if (rowTime != null) {
+        while (callIndex < sortedCalls.length) {
+          final callTime = sortedCalls[callIndex].timestamp;
+          if (callTime == null || !callTime.isBefore(rowTime)) break;
+          merged.add(sortedCalls[callIndex++]);
+        }
+      }
+      merged.add(row);
+    }
+    while (callIndex < sortedCalls.length) {
+      merged.add(sortedCalls[callIndex++]);
+    }
+    return merged;
+  }
+
+  static List<FaChatMessage> _sortedVoiceCalls(List<FaChatMessage> calls) {
+    final indexed = [
+      for (var i = 0; i < calls.length; i++) (index: i, message: calls[i]),
+    ];
+    indexed.sort(_compareIndexedVoiceCalls);
+    return [for (final item in indexed) item.message];
+  }
+
+  static int _compareIndexedVoiceCalls(
+    _IndexedVoiceCall a,
+    _IndexedVoiceCall b,
+  ) {
+    final ta = a.message.timestamp;
+    final tb = b.message.timestamp;
+    if (ta == null && tb == null) return a.index.compareTo(b.index);
+    if (ta == null) return 1;
+    if (tb == null) return -1;
+    final cmp = ta.compareTo(tb);
+    return cmp != 0 ? cmp : a.index.compareTo(b.index);
+  }
+
+  /// Rebuilds voice-call history rows from [branch]'s custom records.
+  List<FaChatMessage> voiceCallRowsFromBranch(List<SessionRecord> branch) {
     final rows = <FaChatMessage>[];
     for (final record in branch) {
       final row = _voiceCallRowFromRecord(record);
@@ -447,6 +576,10 @@ extension AgentServiceInbox on AgentService {
     }
     return rows;
   }
+
+  /// Rebuilds voice-call history rows from the active branch's custom records.
+  Future<List<FaChatMessage>> voiceCallRowsFromSession(Session s) async =>
+      voiceCallRowsFromBranch(await s.getBranch());
 
   FaChatMessage? _voiceCallRowFromRecord(SessionRecord record) {
     final data = _voiceCallData(record);
@@ -458,6 +591,7 @@ extension AgentServiceInbox on AgentService {
       ),
       transcript: _voiceTranscriptFromRaw(data['transcript']),
       sessionId: data['sessionId'] as String?,
+      timestamp: record.timestamp,
     );
   }
 
@@ -574,3 +708,5 @@ extension AgentServiceInbox on AgentService {
   @visibleForTesting
   ScheduledReceiptLog get scheduledReceiptsForTest => scheduledReceipts;
 }
+
+typedef _IndexedVoiceCall = ({int index, FaChatMessage message});

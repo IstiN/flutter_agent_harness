@@ -898,6 +898,343 @@ void main() {
         },
       );
     });
+
+    test(
+      'an unchanged full-tree persist skips re-encoding and envelope rewrite',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeBinaryFile(
+          '/drive/media.bin',
+          Uint8List.fromList(List<int>.generate(4096, (i) => i % 251)),
+        )).getOrThrow();
+        (await env.writeFile('/drive/note.txt', 'one')).getOrThrow();
+        await env.flush();
+        final encodedAfterFirst = env.debugEncodedFiles;
+        final savesAfterFirst = store.saveCount;
+        expect(encodedAfterFirst, greaterThan(0));
+
+        await env.exec('true');
+        await env.flush();
+        expect(env.debugSkippedEnvelopeWrites, greaterThan(0));
+        expect(
+          env.debugEncodedFiles,
+          encodedAfterFirst,
+          reason: 'unchanged files must not be base64-encoded again',
+        );
+        expect(store.saveCount, savesAfterFirst);
+
+        (await env.writeFile('/drive/note.txt', 'two')).getOrThrow();
+        await env.flush();
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readBinaryFile('/drive/media.bin')).getOrThrow(),
+          List<int>.generate(4096, (i) => i % 251),
+        );
+        expect(
+          (await restored.readTextFile('/drive/note.txt')).getOrThrow(),
+          'two',
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
+
+    test(
+      'a full-tree persist re-hashes only files whose content revision changed',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile(
+          '/sessions/--w--/long.jsonl',
+          '{"m":1}\n' * 2000,
+        )).getOrThrow();
+        (await env.writeFile('/drive/note.txt', 'one')).getOrThrow();
+        (await env.writeFile('/drive/other.txt', 'keep')).getOrThrow();
+        await env.flush();
+        final hashedAfterFirst = env.debugHashedFiles;
+        expect(hashedAfterFirst, greaterThanOrEqualTo(3));
+
+        // An exec forces the full-tree fallback without changing anything.
+        await env.exec('true');
+        await env.flush();
+        expect(
+          env.debugHashedFiles,
+          hashedAfterFirst,
+          reason: 'unchanged files must not be SHA-256 hashed again',
+        );
+        expect(env.debugReusedHashes, greaterThanOrEqualTo(3));
+
+        // Appending to one session re-hashes that file only.
+        (await env.appendFile(
+          '/sessions/--w--/long.jsonl',
+          '{"m":2}\n',
+        )).getOrThrow();
+        await env.exec('true');
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 1);
+
+        // Overwriting a non-session file re-hashes that file only, and the
+        // new content (not the cached hash) reaches storage.
+        (await env.writeFile('/drive/note.txt', 'two')).getOrThrow();
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 2);
+
+        // A rename moves bytes to a new path: hashed there, and the old
+        // path disappears from the envelope.
+        final mv = await env.exec('mv /drive/other.txt /drive/moved.txt');
+        expect(mv.getOrThrow().exitCode, 0);
+        await env.flush();
+        expect(env.debugHashedFiles, hashedAfterFirst + 3);
+
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile(
+            '/sessions/--w--/long.jsonl',
+          )).getOrThrow(),
+          '{"m":1}\n' * 2000 + '{"m":2}\n',
+        );
+        expect(
+          (await restored.readTextFile('/drive/note.txt')).getOrThrow(),
+          'two',
+        );
+        expect(
+          (await restored.readTextFile('/drive/moved.txt')).getOrThrow(),
+          'keep',
+        );
+        expect((await restored.readTextFile('/drive/other.txt')).isErr, isTrue);
+        env.dispose();
+        restored.dispose();
+      },
+    );
+
+    test(
+      'ephemeral .heartbeat/.presence writes do not trigger persist or dirty envelope',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile('/drive/media.txt', 'hello')).getOrThrow();
+        (await env.writeFile('/drive/sessions/----/messages/s1_voice/manifest.json', '{}')).getOrThrow();
+        await env.flush();
+        final savesAfterInit = store.saveCount;
+        final encodedAfterInit = env.debugEncodedFiles;
+
+        (await env.writeFile(
+          '/drive/sessions/----/messages/s1_voice/.heartbeat',
+          '2026-12-28T09:18:00Z',
+        )).getOrThrow();
+        (await env.writeFile(
+          '/drive/sessions/----/messages/s1_voice/.presence',
+          'online',
+        )).getOrThrow();
+        expect(env.hasPendingChanges, isFalse);
+
+        await env.exec('true');
+        await env.flush();
+        expect(store.saveCount, savesAfterInit);
+        expect(env.debugEncodedFiles, encodedAfterInit);
+        env.dispose();
+      },
+    );
+
+    test(
+      'Drive-mounted /drive/sessions/*.jsonl writes use per-session record without rewriting envelope',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await _restoreEnv(store);
+        (await env.writeFile('/drive/media.txt', 'big-static-payload')).getOrThrow();
+        await env.flush();
+        final encodedAfterInit = env.debugEncodedFiles;
+        final skippedBefore = env.debugSkippedEnvelopeWrites;
+
+        (await env.appendFile(
+          '/drive/sessions/----/s1.jsonl',
+          '{"turn":1}\n',
+        )).getOrThrow();
+        await env.flush();
+
+        expect(
+          store.records.containsKey(sessionKeyOf('/drive/sessions/----/s1.jsonl')),
+          isTrue,
+        );
+        expect(
+          env.debugEncodedFiles,
+          encodedAfterInit,
+          reason: 'Drive session append must not re-encode the non-session envelope',
+        );
+        expect(env.debugSkippedEnvelopeWrites, greaterThanOrEqualTo(skippedBefore));
+
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile('/drive/sessions/----/s1.jsonl')).getOrThrow(),
+          '{"turn":1}\n',
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
+
+    test(
+      'logs/app.log writes do not invalidate envelopeFingerprint or re-encode non-session files',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        await env.writeFile('/drive/notes.txt', 'hello world');
+        await env.writeFile('/drive/logs/app.log', '[boot] line 1\n');
+        await env.flush();
+
+        final encodedBefore = env.debugEncodedFiles;
+        final skippedBefore = env.debugSkippedEnvelopeWrites;
+        store.resetOperations();
+
+        // Append diagnostic logs (excluded from afterMutation AND envelope).
+        await env.appendFile('/drive/logs/app.log', '[perf] line 2\n');
+        expect(env.hasPendingChanges, isFalse);
+
+        // Even when a full persist runs (e.g. from exec), the mutated
+        // logs/app.log must NOT invalidate envelopeFingerprint or re-encode
+        // non-session files.
+        await env.exec('true');
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(env.debugSkippedEnvelopeWrites, greaterThan(skippedBefore));
+        expect(
+          store.saves.where(
+            (s) => s.containsKey(PersistentWebExecutionEnv.storageKey),
+          ),
+          isEmpty,
+        );
+        final envelope =
+            jsonDecode(store.records[PersistentWebExecutionEnv.storageKey]!)
+                as Map<String, dynamic>;
+        final filePaths = (envelope['files'] as List)
+            .cast<Map<String, dynamic>>()
+            .map((e) => e['path'] as String)
+            .toList();
+        expect(filePaths, contains('/drive/notes.txt'));
+        expect(filePaths, isNot(contains('/drive/logs/app.log')));
+        env.dispose();
+      },
+    );
+
+    test(
+      'FileMessagingRepository.touch() on an existing mailbox does not trigger full persist',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        final messaging = FileMessagingRepository(
+          env: env,
+          root: '/drive/messages',
+        );
+        await messaging.register('main', sessionName: 'Main');
+        await env.flush();
+
+        final encodedBefore = env.debugEncodedFiles;
+        store.resetOperations();
+
+        // Repeated 6s heartbeats on an existing mailbox must not call
+        // createDir or schedule a full-tree persist.
+        await messaging.touch('main');
+        await messaging.touch('main');
+        expect(env.hasPendingChanges, isFalse);
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(store.saves, isEmpty);
+        env.dispose();
+      },
+    );
+
+    test(
+      'per-file records isolate /drive/generated/voice, /drive/apps, and >=64KB files from the envelope',
+      () async {
+        final store = _OperationStore();
+        final env = await _restoreEnv(
+          store,
+          persistDelay: const Duration(milliseconds: 5),
+        );
+        final largeBytes = Uint8List.fromList(
+          List<int>.generate(70 * 1024, (i) => i % 251),
+        );
+        (await env.writeFile('/notes/small.txt', 'ok')).getOrThrow();
+        (await env.writeFile(
+          '/drive/generated/voice/s1/events.jsonl',
+          '{"e":1}\n',
+        )).getOrThrow();
+        (await env.writeFile(
+          '/drive/apps/fa-craft/game/rng.js',
+          'export const r = 1;',
+        )).getOrThrow();
+        (await env.writeBinaryFile('/drive/big.bin', largeBytes)).getOrThrow();
+        await env.flush();
+
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/generated/voice/s1/events.jsonl',
+          ),
+          isTrue,
+        );
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/apps/fa-craft/game/rng.js',
+          ),
+          isTrue,
+        );
+        expect(
+          store.records.containsKey(
+            '${PersistentWebExecutionEnv.fileKeyPrefix}/drive/big.bin',
+          ),
+          isTrue,
+        );
+        expect(envelopeFilePaths(store.records, env), ['/notes/small.txt']);
+
+        // Mutating a voice archive file must save ONLY that per-file record
+        // without rewriting the envelope or re-encoding unrelated files.
+        final encodedBefore = env.debugEncodedFiles;
+        store.resetOperations();
+        (await env.appendFile(
+          '/drive/generated/voice/s1/events.jsonl',
+          '{"e":2}\n',
+        )).getOrThrow();
+        await env.flush();
+
+        expect(env.debugEncodedFiles, encodedBefore);
+        expect(
+          store.saves.where(
+            (s) => s.containsKey(PersistentWebExecutionEnv.storageKey),
+          ),
+          isEmpty,
+        );
+
+        // Round-trip reload preserves all per-file records.
+        final restored = await _restoreEnv(store);
+        expect(
+          (await restored.readTextFile(
+            '/drive/generated/voice/s1/events.jsonl',
+          )).getOrThrow(),
+          '{"e":1}\n{"e":2}\n',
+        );
+        expect(
+          (await restored.readTextFile(
+            '/drive/apps/fa-craft/game/rng.js',
+          )).getOrThrow(),
+          'export const r = 1;',
+        );
+        expect(
+          (await restored.readBinaryFile('/drive/big.bin')).getOrThrow(),
+          largeBytes,
+        );
+        env.dispose();
+        restored.dispose();
+      },
+    );
   });
 }
 

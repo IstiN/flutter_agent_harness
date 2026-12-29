@@ -1,3 +1,7 @@
+// The first build compiles the real Drive worker with dart2js -O2.
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,9 +12,53 @@ import 'package:test/test.dart';
 import '../../scripts/build_product_web.dart';
 
 void main() {
+  late Directory workerCache;
+
   late Directory temp;
   late Directory assets;
   late File profile;
+
+  setUpAll(() {
+    workerCache = Directory.systemTemp.createTempSync('fa-drive-worker-cache-');
+  });
+
+  tearDownAll(() {
+    workerCache.deleteSync(recursive: true);
+  });
+
+  Future<void>? compiledWorker;
+
+  // The worker is identical for every product profile. Compile the real
+  // worker once per test file and copy it into each build, otherwise the
+  // dart2js -O2 compilation runs dozens of times and exceeds CI budgets.
+  Future<void> cachedWorker(String outputPath) async {
+    compiledWorker ??= compileDriveWorker(workerCache.path);
+    await compiledWorker;
+    File(
+      '${workerCache.path}/fah_drive_worker.js',
+    ).copySync('$outputPath/fah_drive_worker.js');
+  }
+
+  Future<void> buildCachedProductWeb({
+    String? profilePath,
+    String? assetsPath,
+    String outputPath = 'flutter_app/build/web',
+    String? baseHref,
+    bool validateOnly = false,
+    FlutterWebBuild? builder,
+    FinalRename? finalRename,
+    List<String> extDirs = const [],
+  }) => buildProductWeb(
+    profilePath: profilePath,
+    assetsPath: assetsPath,
+    outputPath: outputPath,
+    baseHref: baseHref,
+    validateOnly: validateOnly,
+    builder: builder,
+    finalRename: finalRename,
+    extDirs: extDirs,
+    workerCompile: cachedWorker,
+  );
 
   setUp(() async {
     temp = Directory.systemTemp.createTempSync('fa-product-web-test-');
@@ -26,7 +74,7 @@ void main() {
 
   Future<String> buildFromRealIndex(String output, {String? baseHref}) async {
     final realIndex = File('flutter_app/web/index.html').readAsStringSync();
-    await buildProductWeb(
+    await buildCachedProductWeb(
       profilePath: profile.path,
       assetsPath: assets.path,
       outputPath: output,
@@ -43,10 +91,13 @@ void main() {
     'stock invocation is byte-compatible and creates no product globals',
     () async {
       final output = '${temp.path}/stock-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         outputPath: output,
         builder: (path) async => _fixtureShell(Directory(path)),
       );
+      final worker = File('$output/fah_drive_worker.js').readAsStringSync();
+      expect(worker, contains("importScripts('product_config.js'"));
+      expect(worker, contains('__fahDriveLoad'));
       expect(File('$output/product_config.js').existsSync(), isFalse);
       expect(File('$output/product_config.json').existsSync(), isFalse);
       expect(
@@ -65,7 +116,7 @@ void main() {
     () async {
       var called = false;
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           assetsPath: assets.path,
           builder: (path) async => called = true,
         ),
@@ -80,7 +131,7 @@ void main() {
     () async {
       var called = false;
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           outputPath: '${temp.path}/stock-base-href',
           baseHref: '/agent/',
           builder: (path) async => called = true,
@@ -95,7 +146,7 @@ void main() {
     'branded build validates and atomically stages the complete static shell',
     () async {
       final output = '${temp.path}/branded-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -201,7 +252,7 @@ void main() {
     var called = false;
     final output = '${temp.path}/invalid-base-href';
     await expectLater(
-      buildProductWeb(
+      buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -217,7 +268,7 @@ void main() {
   test('validate-only performs no build and writes no app', () async {
     final output = '${temp.path}/not-created';
     var called = false;
-    await buildProductWeb(
+    await buildCachedProductWeb(
       profilePath: profile.path,
       assetsPath: assets.path,
       outputPath: output,
@@ -233,7 +284,7 @@ void main() {
     var called = false;
     final output = '${temp.path}/bad-web';
     await expectLater(
-      buildProductWeb(
+      buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -252,7 +303,7 @@ void main() {
     File('${assets.path}/splash.png').deleteSync();
     var called = false;
     await expectLater(
-      buildProductWeb(
+      buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         builder: (path) async => called = true,
@@ -267,7 +318,7 @@ void main() {
     profile.writeAsStringSync(jsonEncode(json));
     var called = false;
     await expectLater(
-      buildProductWeb(
+      buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         builder: (path) async => called = true,
@@ -280,7 +331,7 @@ void main() {
   group('hostConnection emission (issue #2391)', () {
     test('validate-only accepts a valid hostConnection profile', () async {
       profile.writeAsStringSync(jsonEncode(_profile(hostConnection: true)));
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: '${temp.path}/not-built',
@@ -313,7 +364,7 @@ void main() {
           profile.writeAsStringSync(jsonEncode(json));
           var called = false;
           await expectLater(
-            buildProductWeb(
+            buildCachedProductWeb(
               profilePath: profile.path,
               assetsPath: assets.path,
               outputPath: '${temp.path}/not-built',
@@ -339,7 +390,7 @@ void main() {
           };
         profile.writeAsStringSync(jsonEncode(json));
         await expectLater(
-          buildProductWeb(
+          buildCachedProductWeb(
             profilePath: profile.path,
             assetsPath: assets.path,
             outputPath: '${temp.path}/not-built',
@@ -356,7 +407,7 @@ void main() {
       () async {
         profile.writeAsStringSync(jsonEncode(_profile(hostConnection: true)));
         final output = '${temp.path}/branded-host';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -408,7 +459,7 @@ void main() {
       );
       profile.writeAsStringSync(jsonEncode(json));
       final output = '${temp.path}/audio-tts-voice';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -442,7 +493,7 @@ void main() {
         );
         profile.writeAsStringSync(jsonEncode(json));
         final output = '${temp.path}/transcription-wire';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -471,7 +522,7 @@ void main() {
         ..['signInUrl'] = 'https://app.example/app/';
       profile.writeAsStringSync(jsonEncode(json));
       final output = '${temp.path}/branded-hostonly';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -516,7 +567,7 @@ void main() {
           ..['themePackId'] = 'aiin-porcelain';
         profile.writeAsStringSync(jsonEncode(json));
         final output = '${temp.path}/branded-add5';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -532,7 +583,7 @@ void main() {
         final plain = _profile();
         profile.writeAsStringSync(jsonEncode(plain));
         final plainOut = '${temp.path}/branded-plain-add5';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: plainOut,
@@ -558,7 +609,7 @@ void main() {
           };
         profile.writeAsStringSync(jsonEncode(json));
         final output = '${temp.path}/branded-add9';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -589,7 +640,7 @@ void main() {
         final plain = _profile();
         profile.writeAsStringSync(jsonEncode(plain));
         final plainOut = '${temp.path}/branded-plain-add9';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: plainOut,
@@ -605,7 +656,7 @@ void main() {
 
     test('profile without the section emits no hostConnection key', () async {
       final output = '${temp.path}/branded-plain';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -623,7 +674,7 @@ void main() {
       final output = Directory('${temp.path}/existing-web')..createSync();
       File('${output.path}/sentinel.txt').writeAsStringSync('known-good');
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output.path,
@@ -647,7 +698,7 @@ void main() {
       Directory? staging;
 
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output.path,
@@ -689,7 +740,7 @@ void main() {
     () async {
       final output = '${temp.path}/bad-cache';
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -749,7 +800,7 @@ void main() {
         ];
       profile.writeAsStringSync(jsonEncode(json));
       final output = '${temp.path}/header-links-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -806,7 +857,7 @@ void main() {
       };
     profile.writeAsStringSync(jsonEncode(json));
     final output = '${temp.path}/rail-web';
-    await buildProductWeb(
+    await buildCachedProductWeb(
       profilePath: profile.path,
       assetsPath: assets.path,
       outputPath: output,
@@ -859,7 +910,7 @@ void main() {
     final json = _profile()..['brand'] = {'logoClick': 'none'};
     profile.writeAsStringSync(jsonEncode(json));
     final output = '${temp.path}/logo-none-web';
-    await buildProductWeb(
+    await buildCachedProductWeb(
       profilePath: profile.path,
       assetsPath: assets.path,
       outputPath: output,
@@ -880,7 +931,7 @@ void main() {
       // No rail and the stock `chat` logo click: no new keys, so stock
       // profiles stay byte-stable.
       final stockOutput = '${temp.path}/stock-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: stockOutput,
@@ -897,7 +948,7 @@ void main() {
         ..['brand'] = {'logoClick': 'chat'};
       profile.writeAsStringSync(jsonEncode(json));
       final explicitOutput = '${temp.path}/explicit-stock-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: explicitOutput,
@@ -938,7 +989,7 @@ void main() {
         'three public fields and enables the slot at runtime', () async {
       profile.writeAsStringSync(jsonEncode(driveProfile()));
       final output = '${temp.path}/drive-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -968,7 +1019,7 @@ void main() {
       'AC3/E6: drive-less and alias-only profiles emit no drive key',
       () async {
         final output = '${temp.path}/drive-less-web';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath:
               profile.path, // _profile() carries driveAliases, no drive
           assetsPath: assets.path,
@@ -985,7 +1036,7 @@ void main() {
     test('AC3: the drive-less branded profile script stays byte-identical '
         'to the pre-gh-258 snapshot', () async {
       final output = '${temp.path}/drive-less-snapshot';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1022,7 +1073,7 @@ void main() {
         profile.writeAsStringSync(jsonEncode(entry.value));
         final output =
             '${temp.path}/parity-${corpus.keys.toList().indexOf(name)}';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -1092,7 +1143,7 @@ void main() {
             '${temp.path}/rejected-${variants.keys.toList().indexOf(entry.key)}';
         var called = false;
         await expectLater(
-          buildProductWeb(
+          buildCachedProductWeb(
             profilePath: profile.path,
             assetsPath: assets.path,
             outputPath: output,
@@ -1111,7 +1162,7 @@ void main() {
       Future<String> message(Object? drive) async {
         profile.writeAsStringSync(jsonEncode(driveProfile(drive: drive)));
         try {
-          await buildProductWeb(
+          await buildCachedProductWeb(
             profilePath: profile.path,
             assetsPath: assets.path,
             outputPath: '${temp.path}/message',
@@ -1150,7 +1201,7 @@ void main() {
         );
         var called = false;
         await expectLater(
-          buildProductWeb(
+          buildCachedProductWeb(
             profilePath: profile.path,
             assetsPath: assets.path,
             outputPath: '${temp.path}/not-built',
@@ -1166,7 +1217,7 @@ void main() {
     test('IT-1: validate-only accepts a valid drive profile', () async {
       profile.writeAsStringSync(jsonEncode(driveProfile()));
       var called = false;
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: '${temp.path}/not-built',
@@ -1183,7 +1234,7 @@ void main() {
         jsonEncode(driveProfile(drive: malformedDrive)),
       );
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: '${temp.path}/rejected-e9',
@@ -1198,7 +1249,7 @@ void main() {
       // shell never crashes on a tampered block.
       profile.writeAsStringSync(jsonEncode(driveProfile()));
       final output = '${temp.path}/tampered-e9';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1221,7 +1272,7 @@ void main() {
         'credential', () async {
       profile.writeAsStringSync(jsonEncode(driveProfile()));
       final output = '${temp.path}/drive-scan';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1320,7 +1371,7 @@ void main() {
           jsonEncode(driveSyncProfile(autoResolve: true)),
         );
         final output = '${temp.path}/drive-sync-web';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -1393,7 +1444,7 @@ void main() {
         profile.writeAsStringSync(jsonEncode(entry.value));
         final output =
             '${temp.path}/sync-parity-${corpus.keys.toList().indexOf(name)}';
-        await buildProductWeb(
+        await buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: output,
@@ -1428,7 +1479,7 @@ void main() {
 
     test('AC3: driveSync-less profiles emit no driveSync key', () async {
       final output = '${temp.path}/drive-sync-less-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path, // _profile() declares no driveSync
         assetsPath: assets.path,
         outputPath: output,
@@ -1471,7 +1522,7 @@ void main() {
               '${temp.path}/sync-rejected-${variants.keys.toList().indexOf(entry.key)}';
           var called = false;
           await expectLater(
-            buildProductWeb(
+            buildCachedProductWeb(
               profilePath: profile.path,
               assetsPath: assets.path,
               outputPath: output,
@@ -1493,7 +1544,7 @@ void main() {
           jsonEncode(driveSyncProfile(driveSync: driveSync)),
         );
         try {
-          await buildProductWeb(
+          await buildCachedProductWeb(
             profilePath: profile.path,
             assetsPath: assets.path,
             outputPath: '${temp.path}/sync-message',
@@ -1525,7 +1576,7 @@ void main() {
         'rejects an invalid one before Flutter', () async {
       profile.writeAsStringSync(jsonEncode(driveSyncProfile()));
       var called = false;
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: '${temp.path}/sync-validate-ok',
@@ -1538,7 +1589,7 @@ void main() {
         jsonEncode(driveSyncProfile(driveSync: malformedDriveSync)),
       );
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: '${temp.path}/sync-validate-bad',
@@ -1557,7 +1608,7 @@ void main() {
         jsonEncode(driveSyncProfile(driveSync: malformedDriveSync)),
       );
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           profilePath: profile.path,
           assetsPath: assets.path,
           outputPath: '${temp.path}/sync-rejected-e9',
@@ -1572,7 +1623,7 @@ void main() {
       // shell never crashes on a tampered block.
       profile.writeAsStringSync(jsonEncode(driveSyncProfile()));
       final output = '${temp.path}/sync-tampered-e9';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1622,7 +1673,7 @@ void main() {
         jsonEncode(adoptProfile(sessionAdopt: validAdopt)),
       );
       final output = '${temp.path}/adopt-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1663,7 +1714,7 @@ void main() {
     test('AC3: adopt-less profiles emit no sessionAdopt key', () async {
       profile.writeAsStringSync(jsonEncode(adoptProfile()));
       final output = '${temp.path}/adopt-less-web';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,
@@ -1706,7 +1757,7 @@ void main() {
               '${temp.path}/adopt-rejected-${variants.keys.toList().indexOf(entry.key)}';
           var called = false;
           await expectLater(
-            buildProductWeb(
+            buildCachedProductWeb(
               profilePath: profile.path,
               assetsPath: assets.path,
               outputPath: output,
@@ -1758,7 +1809,7 @@ void main() {
       String output, {
       List<String> extDirs = const [],
       bool validateOnly = false,
-    }) => buildProductWeb(
+    }) => buildCachedProductWeb(
       profilePath: profile.path,
       assetsPath: assets.path,
       outputPath: output,
@@ -1944,7 +1995,7 @@ void main() {
     test('--ext without --profile fails', () async {
       final ext = writeExt('src/lonely');
       await expectLater(
-        buildProductWeb(
+        buildCachedProductWeb(
           outputPath: '${temp.path}/web-stock-ext',
           extDirs: [ext.path],
           builder: (path) async => _fixtureShell(Directory(path)),
@@ -2010,7 +2061,7 @@ void main() {
     ) async {
       profile.writeAsStringSync(jsonEncode(json));
       final output = '${temp.path}/$name';
-      await buildProductWeb(
+      await buildCachedProductWeb(
         profilePath: profile.path,
         assetsPath: assets.path,
         outputPath: output,

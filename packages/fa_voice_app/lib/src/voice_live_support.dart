@@ -23,6 +23,7 @@ class VoiceToolActivity {
     this.running = true,
     this.isError = false,
     this.result = '',
+    this.at,
   });
 
   /// Tool-call id (the agent event's `toolCallId`).
@@ -43,11 +44,16 @@ class VoiceToolActivity {
   /// Short result preview (text content, capped).
   final String result;
 
+  /// When the tool call started. Used to place the card in the shared
+  /// transcript timeline. Null for legacy rows created before timestamps.
+  final DateTime? at;
+
   VoiceToolActivity copyWith({
     bool? running,
     bool? isError,
     String? result,
     String? summary,
+    DateTime? at,
   }) => VoiceToolActivity(
     id: id,
     name: name,
@@ -55,6 +61,7 @@ class VoiceToolActivity {
     running: running ?? this.running,
     isError: isError ?? this.isError,
     result: result ?? this.result,
+    at: at ?? this.at,
   );
 }
 
@@ -432,6 +439,10 @@ final class FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   final List<Uint8List> _pausedPcm = [];
   int _clearGeneration = 0;
   int _utterancePcmBytes = 0;
+  int _utteranceFrames = 0;
+  int _utteranceMaxGapMs = 0;
+  DateTime? _lastFrameAt;
+  int _utteranceUnderrunsStart = 0;
 
   double get _rate => (speed?.call() ?? 1.0).clamp(0.5, 2.0).toDouble();
 
@@ -507,6 +518,16 @@ final class FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
   @override
   Future<void> enqueue(Uint8List pcm16) async {
     final pcm = pcmPayloadFromChunk(pcm16);
+    final now = DateTime.now();
+    if (_utteranceFrames == 0) {
+      _utteranceUnderrunsStart = _player.underruns;
+      _utteranceMaxGapMs = 0;
+    } else if (_lastFrameAt != null) {
+      final gapMs = now.difference(_lastFrameAt!).inMilliseconds;
+      if (gapMs > _utteranceMaxGapMs) _utteranceMaxGapMs = gapMs;
+    }
+    _lastFrameAt = now;
+    _utteranceFrames++;
     _utterancePcmBytes += pcm.length;
     onPcm?.call(pcm);
     // While paused (or flushing the pause buffer) keep chunks in Dart instead
@@ -621,7 +642,22 @@ final class FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
       final guardMs = (expectedMs * 1.6 + 1500).clamp(4000, 180000).toInt();
       try {
         await _player.drain().timeout(Duration(milliseconds: guardMs));
-        debugPrint('[voice] stream drain ms=${watch.elapsedMilliseconds}');
+        final underruns = (_player.underruns - _utteranceUnderrunsStart).clamp(
+          0,
+          1 << 30,
+        );
+        debugPrint(
+          '[voice] stream drain ms=${watch.elapsedMilliseconds} '
+          'frames=$_utteranceFrames bytes=$_utterancePcmBytes '
+          'max_gap_ms=$_utteranceMaxGapMs underruns=$underruns',
+        );
+        onEvent?.call('stream_drain', {
+          'ms': watch.elapsedMilliseconds,
+          'frames': _utteranceFrames,
+          'bytes': _utterancePcmBytes,
+          'maxGapMs': _utteranceMaxGapMs,
+          'underruns': underruns,
+        });
       } on TimeoutException {
         debugPrint(
           '[voice] stream drain stalled after ${watch.elapsedMilliseconds}ms '
@@ -639,17 +675,24 @@ final class FlutterVoiceAudioSink implements VoiceStreamingAudioSink {
           // Best effort.
         }
       }
-      _utterancePcmBytes = 0;
+      _resetUtteranceStats();
       return;
     }
-    _utterancePcmBytes = 0;
+    _resetUtteranceStats();
     await _legacyChain;
+  }
+
+  void _resetUtteranceStats() {
+    _utterancePcmBytes = 0;
+    _utteranceFrames = 0;
+    _utteranceMaxGapMs = 0;
+    _lastFrameAt = null;
   }
 
   @override
   Future<void> clear() async {
     _clearGeneration++;
-    _utterancePcmBytes = 0;
+    _resetUtteranceStats();
     _paused = false;
     _pausedPcm.clear();
     _resumeInFlight = null;
