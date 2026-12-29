@@ -597,6 +597,63 @@ void main() {
     expect(recent.single.sessionId, 'voice-child-1');
   });
 
+  test('recordVoiceCall materialises a voice-only main session so its id and '
+      'its per-session voice settings survive the next launch', () async {
+    final env = MemoryExecutionEnv();
+    final mediaModels = MediaModelsStore.inMemory();
+    final service = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+      mediaModelsStore: mediaModels,
+    );
+    // A voice-only chat: the host allocated the session id eagerly (see
+    // `initialize`) but the user never typed, so no JSONL exists yet — and
+    // the panel stores the picked voice under exactly this id.
+    service.sessionId = 'voice-main-1';
+    await mediaModels.setVoiceSessionSettings(
+      'voice-main-1',
+      const VoiceSessionSettings(voice: 'maya'),
+    );
+    expect(await service.repo.list(), isEmpty);
+
+    await service.recordVoiceCall(
+      title: 'про голос',
+      duration: const Duration(seconds: 12),
+      transcript: const [
+        (role: 'user', text: 'привет'),
+        (role: 'assistant', text: 'да'),
+      ],
+      sessionId: 'voice-child-1',
+      targetSessionId: 'voice-main-1',
+    );
+
+    // The card must land on disk: without a session file the next boot has
+    // no row to resume, allocates a FRESH id and the voice settings keyed by
+    // the old id are orphaned (the panel falls back to the global 'auto').
+    final metas = await service.repo.list();
+    expect(metas.map((m) => m.id), contains('voice-main-1'));
+    expect(service.sessionId, 'voice-main-1');
+
+    // A relaunched service resumes that same id and still sees the card.
+    final relaunched = AgentService(
+      agent: _agent(_textStream('main')),
+      env: env,
+      sessionsRoot: '/sessions',
+      mediaModelsStore: mediaModels,
+    );
+    relaunched.session = await relaunched.repo.open(metas.single);
+    relaunched.sessionId = 'voice-main-1';
+    expect(
+      (await relaunched.recentVoiceCallSessions()).single.sessionId,
+      'voice-child-1',
+    );
+    expect(
+      mediaModels.voiceSessionSettings(relaunched.sessionId)!.voice,
+      'maya',
+    );
+  });
+
   test('recordVoiceCall flushes PersistentWebExecutionEnv so call survives immediate reload', () async {
     final store = InMemoryFsSnapshotStore();
     // Use a long debounce so an unflushed write would be lost on reload.
@@ -858,4 +915,54 @@ void main() {
       ],
     );
   });
+
+  test(
+    'voice others wrapper mounts the deferred tool into the voice schema '
+    'too (AIN voice call 2026-12-29: ain_tools stuck on "already loaded")',
+    () async {
+      final source = othersTool(
+        description: 'Deferred tools (not loaded): aiin_tools',
+        discoverableDocs: () => const {'aiin_tools': 'AIN account and model API'},
+        onMount: (_) => 'MAIN MOUNTED',
+      );
+      final ain = AgentTool(
+        name: 'aiin_tools',
+        description: 'AIN account and model API',
+        parameters: const {'type': 'object'},
+        execute: (arguments, cancelToken, onUpdate) async =>
+            ToolExecutionResult.text('ok'),
+      );
+      final registered = <AgentTool>[];
+      final wrapped = voiceDeferredToolsTool(
+        source: source,
+        resolve: (name) async => name == 'aiin_tools' ? ain : null,
+        register: registered.add,
+      );
+
+      final result = await wrapped.execute(
+        {'tool_name': 'aiin_tools'},
+        null,
+        null,
+      );
+
+      expect(registered.single.name, 'aiin_tools');
+      expect(
+        result.content.whereType<TextContent>().single.text,
+        contains('Loaded `aiin_tools` (now in the schema)'),
+      );
+      // Listing and unknown names still go to the main loader.
+      final listing = await wrapped.execute(const {}, null, null);
+      expect(
+        listing.content.whereType<TextContent>().single.text,
+        contains('Deferred tools'),
+      );
+      final unknown = await wrapped.execute(
+        {'tool_name': 'nope'},
+        null,
+        null,
+      );
+      expect(unknown.content.whereType<TextContent>().single.text, 'MAIN MOUNTED');
+      expect(registered, hasLength(1));
+    },
+  );
 }

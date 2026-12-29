@@ -41,22 +41,27 @@ final class HostAccessToken {
 /// null when the storage is unavailable, the key is absent, or the value
 /// is empty (E7/E12 — a missing bridge is "no session", never an error).
 ///
-/// gh-2719: the bridge is READ-ONLY in the storage sense. The harness never
-/// writes host keys — the host is the single owner and rotator of the
-/// refresh token (the gh-2683 `write` member is gone with the write-back).
+/// gh-2719 kept the harness itself out of host storage (no wallet copy of
+/// the host's refresh token — the gh-2683 `write` member is gone). gh-2719
+/// follow-up (AIN 2026-12-29): on the web the declared host app is a
+/// SEPARATE page that is not loaded while the shell runs, so the web
+/// bridge performs the host's own refresh under the host's keys
+/// (`host_session_refresh.dart` writes the rotated pair back — single-use
+/// refresh tokens make the write-back mandatory).
 abstract interface class HostSessionBridge {
   /// Reads [key]; never throws, never logs the value.
   String? read(String key);
 
-  /// gh-2719 A1: asks the host for a usable access token for the adopted
-  /// session stored under [accessKey]. The host decides whether to refresh,
-  /// share an in-flight refresh, or re-authenticate — the harness only
-  /// pulls. Null = the host currently has no usable session (sign-out,
-  /// blocked storage, expired token): a transient miss that surfaces as
-  /// `sessionExpired` + `AuthFailureReason.bridgeMissing`, never a
-  /// rotation and never a storage mutation. Must not throw for expected
-  /// misses; implementations should let real errors propagate (the caller
-  /// maps them to `bridgeDenied`).
+  /// gh-2719 A1: asks for a usable access token for the adopted session
+  /// stored under [accessKey]. The web host bridge refreshes an expired
+  /// pair itself (`HostSessionRefresher`: host's refresh key → POST
+  /// `{authEndpoint}/api/auth/refresh` → rotated pair written back, one
+  /// re-read retry when another tab rotated first); a bridge without a
+  /// refresh seam answers null. Null = the host currently has no usable
+  /// session (sign-out, blocked storage, dead refresh token): a miss that
+  /// surfaces as `sessionExpired` + `AuthFailureReason.bridgeMissing` and
+  /// the host sign-in gate — never a throw for expected misses; real
+  /// errors propagate (the caller maps them to `bridgeDenied`).
   ///
   Future<HostAccessToken?> freshAccessToken(String accessKey);
 }

@@ -42,6 +42,10 @@ const String aiinSttRealtimePath = '/speech-to-text/realtime';
 /// AIIN streaming TTS endpoint path.
 const String aiinTtsStreamPath = '/text-to-speech/stream';
 
+/// BlueTTS stress mode sent on AIIN speech requests. mix honours explicit
+/// plus-stress marks and still resolves unmarked homographs automatically.
+const String aiinBlueTtsStressMode = 'mix';
+
 /// True when [baseUrl] points at the AIIN gateway host.
 bool isAiinVoiceHost(String? baseUrl) {
   final host = Uri.tryParse((baseUrl ?? '').trim())?.host.toLowerCase() ?? '';
@@ -1043,6 +1047,7 @@ final class AiinTtsSession {
       'output_format': 'pcm',
       'audio_format': 'pcm_24000',
       'sample_rate': 24000,
+      'stress_mode': aiinBlueTtsStressMode,
     };
     connection.add(
       jsonEncode({'type': 'session.update', ...session, 'session': session}),
@@ -1318,6 +1323,7 @@ Stream<Uint8List> aiinSynthesizeStream({
       'output_format': 'pcm',
       'audio_format': 'pcm_24000',
       'sample_rate': 24000,
+      'stress_mode': aiinBlueTtsStressMode,
     };
     connection.add(
       jsonEncode({'type': 'session.update', ...session, 'session': session}),

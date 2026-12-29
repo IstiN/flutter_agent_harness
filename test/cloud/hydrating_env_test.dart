@@ -563,6 +563,62 @@ void main() {
     },
   );
 
+  // Removing a widget-app (apps/<id>/* + the now-empty dir) left a
+  // ZOMBIE snapshot row per deleted file (`contentLocal: true` with
+  // `remoteSha256` cleared by the tombstone). The cloud-children synthesis in
+  // [HydratingEnv.listDir] rebuilt the app directory from those rows, so the
+  // auto-update healer saw an «empty catalog-named dir» (= failed install)
+  // and re-downloaded the very widget the user had just removed.
+  test(
+    'a deleted app dir is not resurrected as a cloud-only directory',
+    () async {
+      final provider = LazyFakeProvider();
+      final (engine, store, inner) = await wired(provider: provider);
+      final env = wholeSandboxEnvFor(inner, engine);
+
+      const appDir = '/apps/shopping-list';
+      for (final name in ['manifest.json', 'widget.js', 'style.css']) {
+        await env.writeFile('$appDir/$name', name);
+      }
+      await engine.flush(scope, identity);
+      // Settle the mount once so the change cursor is past the install rows.
+      await engine.pull(scope, identity);
+
+      // The user's Remove: code files first, then the emptied directory.
+      for (final name in ['manifest.json', 'widget.js', 'style.css']) {
+        await env.remove('$appDir/$name', force: true);
+      }
+      await env.remove(appDir, recursive: true);
+      await engine.flush(scope, identity);
+      // The authoritative tombstones arrive on the next pull.
+      await engine.pull(scope, identity);
+
+      final snapshot = await store.load(scope.mountKey);
+      expect(
+        snapshot.pending,
+        isEmpty,
+        reason: 'the delete reached the provider',
+      );
+      expect(
+        snapshot.files['/drive$appDir/manifest.json'],
+        isNotNull,
+        reason: 'precondition: the deleted row stays in the snapshot',
+      );
+
+      final apps = (await env.listDir('/apps')).valueOrNull ?? const [];
+      expect(
+        apps.where((info) => info.name == 'shopping-list'),
+        isEmpty,
+        reason: 'a deleted app dir must not be synthesized back',
+      );
+      expect(
+        (await env.exists(appDir)).valueOrNull,
+        isFalse,
+        reason: 'the deleted directory is gone from every metadata call',
+      );
+    },
+  );
+
   test(
     'IT-CAP-1: oversize files stay local-only as tooLargeForDrive, nothing uploaded',
     () async {

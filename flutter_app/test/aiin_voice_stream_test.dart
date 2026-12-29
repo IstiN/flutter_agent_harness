@@ -290,6 +290,8 @@ void main() {
     final session = jsonDecode(socket.added.first) as Map<String, dynamic>;
     expect((session['session'] as Map)['voice'], 'ru');
     expect((session['session'] as Map)['response_format'], 'pcm');
+    expect((session['session'] as Map)['stress_mode'], 'mix');
+    expect(session['stress_mode'], 'mix');
     expect(socket.closed, isTrue);
   });
 
