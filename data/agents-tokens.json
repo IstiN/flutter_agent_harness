@@ -49,20 +49,6 @@
       "runId": "50428167060"
     }
   ],
-  "issue-2771": [
-    {
-      "leg": "rework",
-      "at": "2026-12-15T22:13:34Z",
-      "prompt": 198812,
-      "completion": 10096,
-      "total": 208908,
-      "cacheRead": 2850624,
-      "requests": 33,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49654874569"
-    }
-  ],
   "issue-2774": [
     {
       "leg": "dev",
@@ -1977,6 +1963,18 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "52605584100"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-29T22:14:51Z",
+      "prompt": 160497,
+      "completion": 19888,
+      "total": 180385,
+      "cacheRead": 8384384,
+      "requests": 60,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52618944385"
     }
   ]
 }
