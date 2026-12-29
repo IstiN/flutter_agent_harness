@@ -323,11 +323,14 @@ Future<bool> openBrowser(String url) async {
   }
 }
 
+/// The executable + args to spawn for a browser launch.
+typedef BrowserLaunchCommand = ({String executable, List<String> args});
+
 /// The executable + args [openBrowser] runs to open [url] on the current
 /// platform (null where no launch strategy exists). The platform flags are
 /// injectable so tests on any host can pin every branch — the repo's
 /// standard seam pattern ([shouldLaunchBrowser]'s `isLinux`, etc.).
-({String executable, List<String> args})? browserLaunchCommand(
+BrowserLaunchCommand? browserLaunchCommand(
   String url, {
   bool? isMacOS,
   bool? isLinux,
