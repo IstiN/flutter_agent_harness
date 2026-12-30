@@ -278,8 +278,9 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
         : <FaVoicePreset>[
             FaVoicePreset(
               id: override?.voice ?? 'default',
-              label: override?.voice ?? FaUiStrings.of(context)
-                  .voiceSettingsDefaultVoice,
+              label:
+                  override?.voice ??
+                  FaUiStrings.of(context).voiceSettingsDefaultVoice,
             ),
           ];
     final slot =

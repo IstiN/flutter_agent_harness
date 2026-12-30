@@ -86,14 +86,8 @@ void main() {
     expect(strings.voiceSettingsPreviewTooltip, 'Preview voice');
     expect(strings.voiceSettingsDefaultVoice, 'Default');
     expect(strings.voiceChatSectionDescription, isNotEmpty);
-    expect(
-      strings.voiceCallDetailSubtitle('02:31'),
-      'Voice call · 02:31',
-    );
-    expect(
-      strings.voiceLanguageName('auto'),
-      'Auto-detect',
-    );
+    expect(strings.voiceCallDetailSubtitle('02:31'), 'Voice call · 02:31');
+    expect(strings.voiceLanguageName('auto'), 'Auto-detect');
     expect(strings.voiceLanguageName('ru'), 'Русский');
     expect(strings.voiceLanguageName('xx'), 'xx');
   });
@@ -125,15 +119,9 @@ void main() {
   test('live overlay strings resolve per locale (gh-2865)', () {
     const en = FaUiStringsEn();
     const ru = FaUiStringsRu();
-    expect(
-      en.voiceLiveStateLabel(VoiceTurnState.listening),
-      'Listening…',
-    );
+    expect(en.voiceLiveStateLabel(VoiceTurnState.listening), 'Listening…');
     expect(en.voiceLiveStateLabel(VoiceTurnState.speaking), 'Speaking');
-    expect(
-      ru.voiceLiveStateLabel(VoiceTurnState.listening),
-      'Слушаю…',
-    );
+    expect(ru.voiceLiveStateLabel(VoiceTurnState.listening), 'Слушаю…');
     expect(ru.voiceLiveStateLabel(VoiceTurnState.speaking), 'Говорю');
     expect(ru.voiceLiveStateLabel(VoiceTurnState.idle), 'Ожидание');
     expect(ru.voiceLiveStateLabel(VoiceTurnState.thinking), 'Думаю…');
@@ -184,10 +172,7 @@ void main() {
 
   test('a scope overrides the new voice getters too', () {
     const strings = FaUiStringsEn();
-    expect(
-      const _VoiceRebrandStrings().voiceSettingsSpeed,
-      'Warp',
-    );
+    expect(const _VoiceRebrandStrings().voiceSettingsSpeed, 'Warp');
     expect(strings.voiceSettingsSpeed, 'Speed');
   });
 }

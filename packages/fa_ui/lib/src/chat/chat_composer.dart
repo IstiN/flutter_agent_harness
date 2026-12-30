@@ -1648,9 +1648,7 @@ class ChatComposerState extends State<ChatComposer>
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 36, height: 36),
         style: _compactControlStyle(),
-        tooltip: active
-            ? strings.chatVoiceChatOn
-            : strings.chatVoiceChatStart,
+        tooltip: active ? strings.chatVoiceChatOn : strings.chatVoiceChatStart,
         onPressed: widget.onVoiceChat,
         icon: Icon(
           Icons.graphic_eq_rounded,

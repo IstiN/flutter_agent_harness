@@ -15,14 +15,6 @@ import '../providers/voice_presets.dart';
 import '../strings/fa_ui_strings.dart';
 import 'fa_voice_settings_popover.dart';
 
-/// What a [FaVoiceLiveOverlay] header says for each [VoiceTurnState].
-String faVoiceLiveStateLabel(VoiceTurnState state) => switch (state) {
-  VoiceTurnState.idle => 'Idle',
-  VoiceTurnState.listening => 'Listening…',
-  VoiceTurnState.thinking => 'Thinking…',
-  VoiceTurnState.speaking => 'Speaking',
-};
-
 /// A Gemini-Live-style voice session surface rendered OVER the active chat.
 ///
 /// Deterministic: every visual input (state, meter level, text) is supplied

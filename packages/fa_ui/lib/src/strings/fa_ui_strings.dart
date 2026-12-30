@@ -585,8 +585,7 @@ class FaUiStringsEn extends FaUiStrings {
   String get voiceTransportSameAsRouter => 'Same as voice router model';
 
   @override
-  String voiceCallDetailSubtitle(String duration) =>
-      'Voice call · $duration';
+  String voiceCallDetailSubtitle(String duration) => 'Voice call · $duration';
 
   String get settingsProvidersSectionTitle => 'Providers';
   @override

@@ -166,7 +166,10 @@ void main() {
       expect(find.text('Auto'), findsOneWidget);
       expect(find.text('Streaming'), findsOneWidget);
       expect(find.text('Non-streaming'), findsOneWidget);
-      expect(find.textContaining('Auto picks the AIIN WebSocket'), findsOneWidget);
+      expect(
+        find.textContaining('Auto picks the AIIN WebSocket'),
+        findsOneWidget,
+      );
     });
   });
 
@@ -241,7 +244,9 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Start voice chat'),
+        find.byWidgetPredicate(
+          (w) => w is IconButton && w.tooltip == 'Start voice chat',
+        ),
         findsNothing,
       );
     });
@@ -258,13 +263,14 @@ void main() {
   });
 }
 
-Future<(List<String>, Map<String, int>, Map<String, int>, Map<String, List<String>>)>
-_someModels(String baseUrl, {required String apiKey}) async =>
-    (
-      ['m-1'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+Future<
+  (List<String>, Map<String, int>, Map<String, int>, Map<String, List<String>>)
+>
+_someModels(String baseUrl, {required String apiKey}) async => (
+  ['m-1'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 final class _RecordingChatService extends FakeChatService {}

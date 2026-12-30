@@ -26,7 +26,7 @@ void main() {
     'voiceChatAgentsTitle': 'Голосовые агенты',
     'voiceChatEmptyBody':
         'Начните голосовой звонок из любого чата — он откроется здесь как '
-            'отдельный голосовой агент, привязанный к этой сессии.',
+        'отдельный голосовой агент, привязанный к этой сессии.',
     'voiceChatStatusNeedsModels': 'Нужны модели',
     'voiceChatStatusIdle': 'Ожидание',
     'voiceChatStatusPaused': 'Пауза',
@@ -40,7 +40,7 @@ void main() {
     'voiceChatYouToAgent': 'Вы → {agent}',
     'voiceChatTranscriptEmpty':
         'Здесь появится транскрипт звонка — общий диалог всех голосовых '
-            'агентов.',
+        'агентов.',
     'voiceChatSharedTranscript': 'Общий транскрипт',
     'voiceChatSharedTranscriptSubtitle': 'Все голосовые агенты в этом звонке',
     'voiceChatRecentSessionsHeading': 'НЕДАВНИЕ ГОЛОСОВЫЕ СЕССИИ',

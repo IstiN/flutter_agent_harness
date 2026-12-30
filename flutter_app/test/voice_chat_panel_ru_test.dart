@@ -9,7 +9,6 @@
 /// verbatim (data, not chrome). English locale still renders English.
 library;
 
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fa/l10n/app_localizations.dart';
@@ -36,37 +35,6 @@ final class _FakeAsr implements AsrApi {
   @override
   Future<Uint8List> readRecording(String path) async =>
       Uint8List.fromList([1, 2, 3]);
-}
-
-final class _FakeSink implements VoiceAudioSink {
-  @override
-  Future<void> play(Uint8List pcm16) async {}
-  @override
-  Future<void> clear() async {}
-}
-
-final class _FakeStt implements VoiceSttClient {
-  @override
-  Future<String> transcribe(
-    Uint8List wav, {
-    String? language,
-    String? filename,
-  }) async => 'привет';
-}
-
-final class _FakeTts implements VoiceTtsClient {
-  @override
-  Stream<Uint8List> synthesize(String text, {String? voice}) async* {}
-}
-
-final class _FakeChat implements VoiceChatBridge {
-  final deltas = StreamController<String>.broadcast();
-  @override
-  Stream<String> get assistantTextDeltas => deltas.stream;
-  @override
-  Stream<void> get assistantTurnCompletes => const Stream<void>.empty();
-  @override
-  void steerUserText(String text) {}
 }
 
 /// A live service whose observable panel inputs are overridden so every
@@ -110,45 +78,44 @@ AgentService _agentService(
   ExecutionEnv env,
   fa_ui.MediaModelsStore store,
   String sessionId,
-) =>
-    AgentService(
-      agent: Agent(
-        model: Model(
-          id: 'test-model',
-          api: 'test-api',
-          provider: 'test',
-          baseUrl: 'https://example.com',
-          contextWindow: 100000,
-          maxTokens: 4096,
-        ),
-        systemPrompt: 'You are Fa.',
-        streamFunction: (model, context, {cancelToken}) {
-          final stream = AssistantMessageEventStream();
-          final message = AssistantMessage(
-            content: [TextContent(text: 'ok')],
-            api: model.api,
-            provider: model.provider,
-            model: model.id,
-            usage: Usage.zero,
-            stopReason: StopReason.stop,
-            timestamp: DateTime.now(),
-          );
-          stream.push(DoneEvent(reason: StopReason.stop, message: message));
-          stream.end();
-          return stream;
-        },
-        toolRegistry: ToolRegistry(const []),
-      ),
-      env: env,
-      sessionsRoot: '/sessions',
-      mediaModelsStore: store,
-      config: AgentConfig(
-        providerKind: 'test',
-        modelId: 'test-model',
-        baseUrl: 'https://example.com',
-        apiKey: '',
-      ),
-    )..sessionId = sessionId;
+) => AgentService(
+  agent: Agent(
+    model: Model(
+      id: 'test-model',
+      api: 'test-api',
+      provider: 'test',
+      baseUrl: 'https://example.com',
+      contextWindow: 100000,
+      maxTokens: 4096,
+    ),
+    systemPrompt: 'You are Fa.',
+    streamFunction: (model, context, {cancelToken}) {
+      final stream = AssistantMessageEventStream();
+      final message = AssistantMessage(
+        content: [TextContent(text: 'ok')],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage: Usage.zero,
+        stopReason: StopReason.stop,
+        timestamp: DateTime.now(),
+      );
+      stream.push(DoneEvent(reason: StopReason.stop, message: message));
+      stream.end();
+      return stream;
+    },
+    toolRegistry: ToolRegistry(const []),
+  ),
+  env: env,
+  sessionsRoot: '/sessions',
+  mediaModelsStore: store,
+  config: AgentConfig(
+    providerKind: 'test',
+    modelId: 'test-model',
+    baseUrl: 'https://example.com',
+    apiKey: '',
+  ),
+)..sessionId = sessionId;
 
 Future<fa_ui.MediaModelsStore> _store() async {
   final store = fa_ui.MediaModelsStore.inMemory();
@@ -173,7 +140,6 @@ Future<VoiceAgentsHub> _pumpRu(
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
-  final env = MemoryExecutionEnv();
   final hub = VoiceAgentsHub();
   addTearDown(hub.detach);
   for (final (live, title) in agents) {
@@ -219,9 +185,7 @@ void main() {
         locale: const Locale('ru'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: VoiceChatPanelView(hub: VoiceAgentsHub()),
-        ),
+        home: Scaffold(body: VoiceChatPanelView(hub: VoiceAgentsHub())),
       ),
     );
     await tester.pumpAndSettle();
@@ -240,10 +204,7 @@ void main() {
     final listening = _live(env, store)
       ..active = true
       ..turnState = VoiceTurnState.listening;
-    final hub = await _pumpRu(tester, [
-      (needsModels, 'Alpha'),
-      (listening, 'Beta'),
-    ]);
+    await _pumpRu(tester, [(needsModels, 'Alpha'), (listening, 'Beta')]);
     expect(find.text('ГОЛОСОВЫЕ АГЕНТЫ'), findsOneWidget);
     expect(find.text('Нужны модели'), findsOneWidget);
     expect(find.text('Слушаю…'), findsOneWidget);
@@ -333,9 +294,9 @@ void main() {
     live.recording = true;
     live.ping();
     await tester.pump();
-    expect(find.text('Вы'), findsWidgets);
-    expect(find.text('Вы → Альфа'), findsOneWidget);
-    expect(find.text('Альфа'), findsWidgets);
+    expect(find.text('Вы'), findsWidgets); // controls mic row
+    expect(find.textContaining('Вы → Альфа'), findsOneWidget);
+    expect(find.textContaining('Альфа'), findsWidgets);
     expect(find.text('привет, слышишь?'), findsOneWidget);
 
     // The call controls' mic row keeps its localized You label.
@@ -385,6 +346,31 @@ void main() {
     // Tool data stays verbatim.
     expect(find.text('web_search'), findsWidgets);
     expect(find.text('reading a file'), findsOneWidget);
+  });
+
+  testWidgets('ru: narrow phone width renders the roster without overflow', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final store = await _store();
+    final live = _live(env, store)
+      ..active = true
+      ..turnState = VoiceTurnState.listening;
+    live.tools = [
+      VoiceToolActivity(
+        id: 't1',
+        name: 'bash',
+        summary: 'git status --short',
+        at: DateTime(2026, 12, 30, 10),
+      ),
+    ];
+    await _pumpRu(tester, [(live, 'Альфа')], size: const Size(390, 844));
+    // Russian strings are longer: the roster, statuses, transcript header
+    // and tool cards must wrap/ellipsize — never overflow (E2).
+    expect(tester.takeException(), isNull);
+    expect(find.text('ГОЛОСОВЫЕ АГЕНТЫ'), findsOneWidget);
+    expect(find.text('Выполняется bash…'), findsOneWidget);
+    expect(find.text('Общий транскрипт'), findsOneWidget);
   });
 
   testWidgets('en: the same panel still renders English', (tester) async {

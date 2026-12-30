@@ -86,7 +86,8 @@ void main() {
   testWidgets('setup state offers ASR/TTS model pickers', (tester) async {
     var asr = 0;
     var tts = 0;
-    var models = 0;    await tester.pumpWidget(
+    var models = 0;
+    await tester.pumpWidget(
       _host(
         FaVoiceLiveOverlay(
           state: VoiceTurnState.idle,
@@ -194,9 +195,7 @@ void main() {
     expect(find.text('Voice live session'), findsNothing);
     expect(
       find.byWidgetPredicate(
-        (w) =>
-            w is Semantics &&
-            w.properties.label == 'Голосовая сессия',
+        (w) => w is Semantics && w.properties.label == 'Голосовая сессия',
       ),
       findsOneWidget,
     );
