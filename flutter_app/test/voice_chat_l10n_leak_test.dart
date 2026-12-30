@@ -25,6 +25,9 @@ const _auditedFiles = <String>[
   'lib/voice/voice_chat_panel.dart',
   'lib/ui/screens/app_launcher_screen.dart',
   'lib/ui/widgets/wide_layout_shell.dart',
+  // The shell's presentation part file (gh-2863 route layer) — the Voice
+  // models menu label lives here since the presentVoiceChatApp move.
+  'lib/ui/widgets/wide_layout_shell_voice_route.dart',
   '../packages/fa_ui/lib/src/voice/fa_voice_live_overlay.dart',
   '../packages/fa_ui/lib/src/voice/fa_voice_settings_popover.dart',
   '../packages/fa_ui/lib/src/providers/voice_chat_section.dart',
@@ -108,15 +111,23 @@ void main() {
   });
 
   test('the shell mounts the localized Voice models menu label', () {
+    // The label lives in the shell library or its presentation part file
+    // (gh-2863 moved presentVoiceChatApp into the route-layer part).
     final shell = File(
       'lib/ui/widgets/wide_layout_shell.dart',
     ).readAsStringSync();
-    expect(
-      shell.contains(
+    final shellPart = File(
+      'lib/ui/widgets/wide_layout_shell_voice_route.dart',
+    ).readAsStringSync();
+    final localized =
         'panelSecondaryMenuLabel: processL10n()'
-        '.voiceChatVoiceModelsMenu',
-      ),
+        '.voiceChatVoiceModelsMenu';
+    expect(
+      shell.contains(localized) || shellPart.contains(localized),
       isTrue,
+      reason:
+          'the Voice models secondary-menu label must flow through '
+          'processL10n().voiceChatVoiceModelsMenu (ru parity, gh-2865)',
     );
   });
 
