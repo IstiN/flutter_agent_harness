@@ -23,14 +23,9 @@ Future<int> runSessionArchiveCliCommand({
   required bool archived,
 }) async {
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
-  SessionMetadata? resolved;
   var candidates = const <SessionMetadata>[];
   try {
-    (resolved, candidates) = await _resolveArchiveTarget(
-      repo,
-      target,
-      archived,
-    );
+    (_, candidates) = await _resolveArchiveTarget(repo, target, archived);
   } on Object catch (error) {
     writeln('failed to resolve session: $error');
     return 1;
@@ -41,9 +36,11 @@ Future<int> runSessionArchiveCliCommand({
   }
   final metadata = candidates.firstOrNull;
   if (metadata == null) {
-    writeln("no ${_poolNoun(archived)}session named '$target' — "
-        "run 'fa session list${archived ? '' : ' --archived'}' to see "
-        'what exists');
+    writeln(
+      "no ${_poolNoun(archived)}session named '$target' — "
+      "run 'fa session list${archived ? '' : ' --archived'}' to see "
+      'what exists',
+    );
     return 1;
   }
   final label = await sessionLabel(repo, metadata);
