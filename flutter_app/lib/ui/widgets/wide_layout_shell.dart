@@ -4,7 +4,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
-import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/services/host_balance.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
@@ -93,8 +92,7 @@ import 'wide_layout_shell_presentation_surface.dart';
 import 'wide_layout_shell_sidebar.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_drive.dart';
-
-part 'wide_layout_shell_voice_route.dart';
+import 'wide_layout_shell_voice_route.dart';
 
 typedef ServiceConfig = ({AgentService service, AgentConfig config});
 
@@ -359,7 +357,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The presented-surface reveal: JS apps AND Files dock in the right
   /// pane through one animated entrance/exit (~200ms, FaMotion ease) —
   /// never an instant pop.
-  static const _presentationRevealDuration = Duration(milliseconds: 200);
+  /// Internal: shared across the wide_layout_shell facade files.
+  static const presentationRevealDuration = Duration(milliseconds: 200);
 
   /// Fallback width for a floating presentation, which overlays the chat
   /// instead of sharing the wide row's available space.
@@ -419,7 +418,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
-  Map<String, String> _jsonlNames = const {};
+  /// Internal: shared across the wide_layout_shell facade files.
+  Map<String, String> jsonlNames = const {};
 
   /// Lazily loaded session-title store when the host did not inject one
   /// (the wide shell's boot path doesn't) — powers custom titles + rename.
@@ -612,7 +612,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// swap instantly; this controller animates the pane's geometry.
   late final AnimationController presentationReveal = AnimationController(
     vsync: this,
-    duration: _presentationRevealDuration,
+    duration: presentationRevealDuration,
     value: 0,
   );
 
@@ -816,7 +816,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (factory != null) return factory();
     return LocalChatListAdapter(
       manager: widget.manager,
-      sessionInfoNames: _jsonlNames,
+      sessionInfoNames: jsonlNames,
       readPersistedNames: false,
       namesStore: widget.sessionNamesStore ?? namesStore,
       titleBuilder: (id, createdAt, isSubagent) {
@@ -981,11 +981,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     }
     final changed =
         !_samePersistedSessions(persistedSessions, all) ||
-        !_sameNames(_jsonlNames, names);
+        !_sameNames(jsonlNames, names);
     if (!changed) return;
     setState(() {
       persistedSessions = all;
-      _jsonlNames = names;
+      jsonlNames = names;
     });
     // The row list and the active transcript must settle from the SAME
     // fresh snapshot: refreshing the projection in the background left
@@ -1081,7 +1081,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final names = widget.sessionNamesStore ?? namesStore;
     final custom = names?.titleFor(active.id)?.trim();
     if (custom != null && custom.isNotEmpty) return custom;
-    final jsonl = _jsonlNames[active.id]?.trim();
+    final jsonl = jsonlNames[active.id]?.trim();
     if (jsonl != null && jsonl.isNotEmpty) return jsonl;
     final entry = chatController.localEntryFor(active.id);
     if (entry != null && entry.isSubagent) return entry.title;
@@ -1261,12 +1261,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
       return;
     }
     _voiceLiveActiveId = session.id;
-    _voiceLiveFor(session);
+    voiceLiveFor(session);
   }
 
   /// The shell-owned live voice controller for [session] (one per main
   /// session; reused while the session object is unchanged).
-  VoiceLiveService _voiceLiveFor(FlutterManagedSession session) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  VoiceLiveService voiceLiveFor(FlutterManagedSession session) {
     final existing = _voiceLives[session.id];
     if (existing != null &&
         identical(_voiceLiveSessions[session.id], session)) {

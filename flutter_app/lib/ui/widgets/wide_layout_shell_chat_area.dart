@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
+import 'wide_layout_shell_voice_route.dart';
 import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_session_info.dart';

@@ -23,11 +23,11 @@ import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_voice_route.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
 import 'package:fa_ui/fa_ui.dart'
     show FaVisualDirection, buildFaTheme, debugFaGlassAlwaysFake;
-import 'package:flutter/material.dart'
-    show Brightness, Icons, SizedBox;
+import 'package:flutter/material.dart' show Brightness, Icons, SizedBox;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 

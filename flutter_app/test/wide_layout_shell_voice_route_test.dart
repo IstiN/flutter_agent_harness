@@ -20,8 +20,13 @@ import 'package:fa/services/session_names_store.dart';
 import 'package:fa/ui/screens/app_launcher_screen.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_voice_route.dart';
 import 'package:fa_ui/fa_ui.dart'
-    show FaDesignTokens, FaVisualDirection, buildFaTheme, debugFaGlassAlwaysFake;
+    show
+        FaDesignTokens,
+        FaVisualDirection,
+        buildFaTheme,
+        debugFaGlassAlwaysFake;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -184,10 +189,7 @@ void main() {
       expect(find.byType(ChatScreen), findsOneWidget);
       // The live view keeps running offstage (one instance, not disposed).
       expect(
-        find.byKey(
-          const ValueKey('voice-chat-start'),
-          skipOffstage: false,
-        ),
+        find.byKey(const ValueKey('voice-chat-start'), skipOffstage: false),
         findsOneWidget,
       );
 
@@ -198,10 +200,7 @@ void main() {
       expect(find.byKey(narrowVoiceLayerKey), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
       expect(
-        find.byKey(
-          const ValueKey('voice-chat-start'),
-          skipOffstage: false,
-        ),
+        find.byKey(const ValueKey('voice-chat-start'), skipOffstage: false),
         findsOneWidget,
       );
     },

@@ -2,18 +2,41 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of wide_layout_shell.dart (kept out of the main file for the
-// 2800-line guard): the built-in Voice Chat app presentation and the
-// narrow route layer (gh-2863). On phones the active chat is a pushed
-// MaterialPageRoute ABOVE the shell route, so a presentation composed in
-// the shell's own Stack sits BELOW the chat and stays hidden while the
-// call runs. The layer surfaces the SAME presented surface (same
-// MessengerAppPresentation, same JsAppView viewKey GlobalKey — exactly
-// one live mount, one VoiceLiveService) on a full-screen route pushed
-// above the covering route. presentationReveal keeps driving the fade
-// in/out; minimize/close/back remove the layer and reveal the covering
-// route (the chat) underneath, whose mount is untouched.
-part of 'wide_layout_shell.dart';
+/// The built-in Voice Chat app presentation and the narrow route layer
+/// (gh-2863) as a partless facade extension of `WideLayoutShellState` —
+/// the wide_layout_shell family is fully partless: the crap4dart `loc`
+/// gate aggregates `part` groups into the shell's 2800-line budget, so a
+/// `part` here fails the run.
+///
+/// On phones the active chat is a pushed MaterialPageRoute ABOVE the
+/// shell route, so a presentation composed in the shell's own Stack sits
+/// BELOW the chat and stays hidden while the call runs. The layer
+/// surfaces the SAME presented surface (same MessengerAppPresentation,
+/// same JsAppView viewKey GlobalKey — exactly one live mount, one
+/// VoiceLiveService) on a full-screen route pushed above the covering
+/// route. The layer's own controller drives the fade in/out;
+/// minimize/close/back remove the layer and reveal the covering route
+/// (the chat) underneath, whose mount is untouched.
+library;
+
+import 'dart:async';
+
+import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/manifest_i18n.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/panels/panel_registry.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/session_names_store.dart';
+import 'package:fa/ui/apps/messenger_app_panel.dart';
+import 'package:fa/ui/chats/chat_list_entry.dart';
+import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_presentation.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_presentation_surface.dart';
+import 'package:fa/voice/voice_agents_hub.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 /// The presentation layer route's surface key (tests assert it is the
 /// topmost surface over a covering narrow route).
@@ -29,7 +52,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
     final names = widget.sessionNamesStore ?? namesStore;
     final custom = names?.titleFor(sessionId)?.trim();
     if (custom != null && custom.isNotEmpty) return custom;
-    final jsonl = _jsonlNames[sessionId]?.trim();
+    final jsonl = jsonlNames[sessionId]?.trim();
     if (jsonl != null && jsonl.isNotEmpty) return jsonl;
     final folder = voiceAgentFolder(sessionId);
     if (folder.isNotEmpty) return folder;
@@ -76,7 +99,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
         .where((s) => s.id == resolvedId)
         .firstOrNull;
     if (session == null) return;
-    final live = _voiceLiveFor(session);
+    final live = voiceLiveFor(session);
     voiceAgentsHub.register(
       sessionId: session.id,
       title: voiceAgentTitle(session.id),
@@ -201,7 +224,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
   bool _isSubagentEntry(ChatListEntry? entry) => entry?.isSubagent ?? false;
 
   void startVoiceForActiveSessionFor(FlutterManagedSession active) {
-    final live = _voiceLiveFor(active);
+    final live = voiceLiveFor(active);
     openVoiceChatPanelFor(active.id);
     if (!live.isActive) unawaited(live.toggle());
   }
@@ -253,7 +276,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
   /// Returns true when handled. The fade runs on the LAYER's own controller
   /// — the shell's [presentationReveal] ticker is muted while the shell
   /// route sits under the covering route, so it cannot animate here.
-  @visibleForTesting
+  /// Internal: shared across the wide_layout_shell facade files.
   Future<bool> minimizePresentedAppOverNarrowRoute(
     MessengerAppPresentation presentation,
     int epoch,
@@ -273,7 +296,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
   /// The narrow-route branch of [dismissPresentedSurface] (route-owned
   /// surface): the existing close lifecycle (remove from [runningApps])
   /// after the layer fades out and is removed. Returns true when handled.
-  @visibleForTesting
+  /// Internal: shared across the wide_layout_shell facade files.
   Future<bool> dismissPresentedSurfaceOverNarrowRoute(
     MessengerAppPresentation? closingApp,
     int epoch,
@@ -312,7 +335,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
   /// across the resize frame mutates render objects mid-layout), then the
   /// wide body recomposes the presented app docked, like every other
   /// presented app.
-  @visibleForTesting
+  /// Internal: shared across the wide_layout_shell facade files.
   void foldNarrowPresentationIntoWide() {
     if (!mounted || isNarrow) return;
     final route = narrowPresentationRoute;
@@ -352,7 +375,7 @@ final class _NarrowPresentationHostState extends State<_NarrowPresentationHost>
   /// on its own clock (its subtree is the top route — tickers enabled).
   late final AnimationController reveal = AnimationController(
     vsync: this,
-    duration: WideLayoutShellState._presentationRevealDuration,
+    duration: WideLayoutShellState.presentationRevealDuration,
     value: 0,
   );
 
