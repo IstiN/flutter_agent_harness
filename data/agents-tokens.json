@@ -2305,6 +2305,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52778109467"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-30T15:50:57Z",
+      "prompt": 599508,
+      "completion": 21671,
+      "total": 621179,
+      "cacheRead": 9594176,
+      "requests": 73,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52780903822"
     }
   ],
   "issue-2866": [
