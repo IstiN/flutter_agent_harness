@@ -78,18 +78,6 @@
   "pr-2779": [
     {
       "leg": "rework",
-      "at": "2026-12-16T13:23:07Z",
-      "prompt": 299407,
-      "completion": 34217,
-      "total": 333624,
-      "cacheRead": 12350400,
-      "requests": 147,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49797120560"
-    },
-    {
-      "leg": "rework",
       "at": "2026-12-16T20:02:11Z",
       "prompt": 656348,
       "completion": 40649,
@@ -2325,6 +2313,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52744682463"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-30T13:30:46Z",
+      "prompt": 453375,
+      "completion": 13444,
+      "total": 466819,
+      "cacheRead": 5579328,
+      "requests": 42,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52756701969"
     }
   ]
 }
