@@ -255,7 +255,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
                   _providerTile(
                     context,
                     theme,
-                    label: 'Same as voice router model',
+                    label: strings.voiceTransportSameAsRouter,
                     subtitle:
                         '${voiceRouter.modelId} · '
                         '${providerHostOf(voiceRouter.baseUrl)}',
@@ -1136,7 +1136,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                   widget.slot == MediaSlot.transcription) ...[
                 const SizedBox(height: 16),
                 Text(
-                  'Voice transport',
+                  strings.voiceTransportTitle,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1147,17 +1147,17 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                   runSpacing: 6,
                   children: [
                     ChoiceChip(
-                      label: const Text('Auto'),
+                      label: Text(strings.voiceTransportAuto),
                       selected: _streaming == null,
                       onSelected: (_) => setState(() => _streaming = null),
                     ),
                     ChoiceChip(
-                      label: const Text('Streaming'),
+                      label: Text(strings.voiceTransportStreaming),
                       selected: _streaming == true,
                       onSelected: (_) => setState(() => _streaming = true),
                     ),
                     ChoiceChip(
-                      label: const Text('Non-streaming'),
+                      label: Text(strings.voiceTransportNonStreaming),
                       selected: _streaming == false,
                       onSelected: (_) => setState(() => _streaming = false),
                     ),
@@ -1165,8 +1165,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Auto picks the AIIN WebSocket for AIIN speech/transcribe '
-                  'models; Streaming forces it; Non-streaming uses HTTP.',
+                  strings.voiceTransportHelp,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
