@@ -9,9 +9,32 @@
 /// issue #863 delete contract, mirrored).
 library;
 
+import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// A lightweight live service: enough [AgentService] for the manager to
+/// treat the slot as live (a non-empty [AgentService.sessionFile] is the
+/// live-first archive resolver's trigger). No request ever streams.
+AgentService _liveService(ExecutionEnv env) => AgentService(
+  agent: Agent(
+    model: Model(
+      id: 'test-model',
+      api: 'test-api',
+      provider: 'test',
+      baseUrl: 'https://example.com',
+      contextWindow: 100000,
+      maxTokens: 4096,
+    ),
+    systemPrompt: 'You are Fa.',
+    streamFunction: (model, context, {cancelToken}) =>
+        throw UnimplementedError('no request is ever sent'),
+    toolRegistry: ToolRegistry(const []),
+  ),
+  env: env,
+  sessionsRoot: '/sessions',
+);
 
 void main() {
   late MemoryExecutionEnv env;
@@ -98,6 +121,29 @@ void main() {
     );
     await expectLater(
       manager.restoreSession('ghost0002-dead'),
+      throwsA(isA<SessionArchiveException>()),
+    );
+  });
+
+  test('a live slot resolves through the fresh listing row (gh-2864 '
+      'live-first rule)', () async {
+    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0005', 'work');
+    final service = _liveService(env)..sessionFile = metadata.path;
+    manager.addSession(metadata.id, service);
+
+    await manager.archiveSession(metadata.id);
+
+    final reopened = await repo.open(metadata, windowed: true);
+    expect(await reopened.resolveArchived(), isTrue);
+  });
+
+  test('a live slot with a missing file and no caller row is '
+      'unresolvable — the named failure, never silent', () async {
+    final service = _liveService(env)..sessionFile = '/sessions/ghost.jsonl';
+    manager.addSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0006', service);
+
+    await expectLater(
+      manager.archiveSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0006'),
       throwsA(isA<SessionArchiveException>()),
     );
   });
