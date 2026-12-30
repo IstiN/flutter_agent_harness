@@ -238,22 +238,31 @@ Future<int> runSessionListCliCommand({
     return 0;
   }
   writeln('switch: fa --session <name> · flat view: fa session list --flat');
-  // gh-1746 Visibility: the usage footer, only when a cap is configured
-  // (REG-1 keeps the cap-free listing byte-identical legacy).
-  if (retention != null) {
-    try {
-      final usage = await SessionRetentionSweeper(
-        fs: env,
-        sessionsRoot: sessionRoot,
-      ).usage();
-      final footer = sessionUsageFooterLine(usage, retention);
-      if (footer != null) writeln(footer);
-    } on Object {
-      // The footer is best-effort chrome: a failed walk never fails the
-      // listing.
-    }
-  }
+  await _writeUsageFooter(writeln, env, sessionRoot, retention);
   return 0;
+}
+
+/// gh-1746 Visibility: the usage footer, only when a cap is configured
+/// (REG-1 keeps the cap-free listing byte-identical legacy). Best-effort
+/// chrome: a failed walk never fails the listing.
+Future<void> _writeUsageFooter(
+  void Function(String text) writeln,
+  FileSystem env,
+  String sessionRoot,
+  SessionRetentionConfig? retention,
+) async {
+  if (retention == null) return;
+  try {
+    final usage = await SessionRetentionSweeper(
+      fs: env,
+      sessionsRoot: sessionRoot,
+    ).usage();
+    final footer = sessionUsageFooterLine(usage, retention);
+    if (footer != null) writeln(footer);
+  } on Object {
+    // The footer is best-effort chrome: a failed walk never fails the
+    // listing.
+  }
 }
 
 Map<String, Object?> _sessionJsonRow(

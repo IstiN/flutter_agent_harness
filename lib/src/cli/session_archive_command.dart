@@ -24,48 +24,26 @@ Future<int> runSessionArchiveCliCommand({
 }) async {
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   SessionMetadata? resolved;
-  final candidates = <SessionMetadata>[];
+  var candidates = const <SessionMetadata>[];
   try {
-    // Both listings are searched, the verb's own pool FIRST: archive
-    // resolves active sessions (falling back to archived so re-archiving
-    // stays the idempotent no-op UC-5 pins), unarchive resolves archived
-    // ones (falling back to active so restoring an active session is the
-    // pinned no-op). A session sits in exactly one pool, so candidates
-    // never duplicate.
-    final active = await repo.list();
-    final archivedList = await repo.listArchived();
-    final pool = archived
-        ? [...archivedList, ...active]
-        : [...active, ...archivedList];
-    resolved = pool.where((m) => m.id == target).firstOrNull;
-    if (resolved != null) {
-      candidates.addAll([resolved]);
-    } else {
-      final names = await sessionDisplayNames(repo, pool);
-      candidates.addAll([
-        for (final metadata in pool)
-          if (names[metadata.id]?.trim() == target) metadata,
-      ]);
-    }
+    (resolved, candidates) = await _resolveArchiveTarget(
+      repo,
+      target,
+      archived,
+    );
   } on Object catch (error) {
     writeln('failed to resolve session: $error');
     return 1;
   }
   if (candidates.length > 1) {
-    writeln("ambiguous name '$target' — ${candidates.length} sessions:");
-    for (final metadata in candidates) {
-      writeln('  ${metadata.id}  ${metadata.cwd}');
-    }
-    writeln('use the session id instead');
+    _writeAmbiguous(writeln, target, candidates);
     return 1;
   }
   final metadata = candidates.firstOrNull;
   if (metadata == null) {
-    writeln(
-      "no ${archived ? '' : 'archived '}session named '$target' — "
-      "run 'fa session list${archived ? '' : ' --archived'}' to see "
-      'what exists',
-    );
+    writeln("no ${_poolNoun(archived)}session named '$target' — "
+        "run 'fa session list${archived ? '' : ' --archived'}' to see "
+        'what exists');
     return 1;
   }
   final label = await sessionLabel(repo, metadata);
@@ -83,6 +61,53 @@ Future<int> runSessionArchiveCliCommand({
   }
   writeln("${archived ? 'archived' : 'restored'} session '$label'");
   return 0;
+}
+
+/// Resolves [target] to (metadata, candidates): the verb's own pool is
+/// searched first — archive resolves active sessions (falling back to
+/// archived so re-archiving stays the idempotent no-op UC-5 pins),
+/// unarchive resolves archived ones (falling back to active so restoring
+/// an active session is the pinned no-op). A session sits in exactly one
+/// pool, so candidates never duplicate. An exact id wins over names.
+/// Throws on listing/IO failure (the caller surfaces it as exit 1).
+Future<(SessionMetadata?, List<SessionMetadata>)> _resolveArchiveTarget(
+  JsonlSessionRepo repo,
+  String target,
+  bool archived,
+) async {
+  final active = await repo.list();
+  final archivedList = await repo.listArchived();
+  final pool = archived
+      ? [...archivedList, ...active]
+      : [...active, ...archivedList];
+  final resolved = pool.where((m) => m.id == target).firstOrNull;
+  if (resolved != null) return (resolved, [resolved]);
+  final names = await sessionDisplayNames(repo, pool);
+  return (
+    null,
+    [
+      for (final metadata in pool)
+        if (names[metadata.id]?.trim() == target) metadata,
+    ],
+  );
+}
+
+/// The listing that owns the verb's pool: 'archived ' for unarchive (the
+/// session lives in the active listing), '' for archive.
+String _poolNoun(bool archived) => archived ? '' : 'archived ';
+
+/// The ambiguous-name refusal: headless cannot prompt, so the candidates
+/// (id + cwd) are listed with the id escape hatch.
+void _writeAmbiguous(
+  void Function(String text) writeln,
+  String target,
+  List<SessionMetadata> candidates,
+) {
+  writeln("ambiguous name '$target' — ${candidates.length} sessions:");
+  for (final metadata in candidates) {
+    writeln('  ${metadata.id}  ${metadata.cwd}');
+  }
+  writeln('use the session id instead');
 }
 
 /// The session's display label: its `session_info` name when known, the

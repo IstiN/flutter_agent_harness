@@ -1787,12 +1787,18 @@ void _parseSessionVerbToken(String verb, String arg, _SessionVerbFlags flags) {
 /// [arg] as a `fa session <verb>` flag: sets its slot and reports the
 /// match, or reports false for anything the verb does not flag. Split
 /// out of [_parseSessionVerbToken] to stay under the CRAP ratchet.
+/// The verbs `--json` applies to and the verbs the repair-family flags
+/// apply to (set lookups keep the guard predicates single-decision — the
+/// CRAP gate reads the whole switch).
+const Set<String> _sessionVerbJsonVerbs = {'list', 'info'};
+const Set<String> _sessionVerbRepairVerbs = {'repair', 'clean', 'slim'};
+
 bool _setSessionVerbFlag(String verb, String arg, _SessionVerbFlags flags) =>
     switch (arg) {
-      '--json' when verb == 'list' || verb == 'info' => flags.json = true,
+      '--json' when _sessionVerbJsonVerbs.contains(verb) => flags.json = true,
       '--flat' when verb == 'list' => flags.flat = true,
       '--archived' when verb == 'list' => flags.archived = true,
-      '--dry-run' when verb == 'repair' || verb == 'clean' || verb == 'slim' =>
+      '--dry-run' when _sessionVerbRepairVerbs.contains(verb) =>
         flags.dryRun = true,
       _ => false,
     };
