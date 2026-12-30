@@ -10,6 +10,7 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/session_ui_prefs_store.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_voice_route.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaDesignTokens,
