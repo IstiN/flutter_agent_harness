@@ -2013,6 +2013,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskModelUseMain => 'Use main model';
 
   @override
+  String settingsArchivedRestoreFailed(Object error) {
+    return 'Could not restore session: $error';
+  }
+
+  @override
+  String get settingsArchivedRestored => 'Session restored';
+
+  @override
+  String get settingsArchivedSessionsEmpty => 'No archived sessions.';
+
+  @override
+  String get settingsArchivedSessionsHint =>
+      'Archived sessions are hidden from the session list. Restore one to bring it back.';
+
+  @override
+  String get settingsArchivedSessionsTitle => 'Archived sessions';
+
+  @override
   String get setupAppBarTitle => 'Connect to Fa';
 
   @override
@@ -2032,6 +2050,24 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get sidebarDeleteUnavailable =>
       'Delete unavailable — session lives in the host app';
+
+  @override
+  String get sidebarArchive => 'Archive';
+
+  @override
+  String sidebarArchiveSessionFailed(Object error) {
+    return 'Could not archive session: $error';
+  }
+
+  @override
+  String get sidebarArchiveSessionTooltip => 'Archive session';
+
+  @override
+  String get sidebarArchiveUnavailable =>
+      'Archive unavailable — session lives in the host app';
+
+  @override
+  String get sidebarRestore => 'Restore';
 
   @override
   String sidebarDeletePersistedContent(Object id) {

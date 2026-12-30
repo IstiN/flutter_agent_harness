@@ -2029,6 +2029,24 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskModelUseMain => 'Использовать основную';
 
   @override
+  String settingsArchivedRestoreFailed(Object error) {
+    return 'Не удалось восстановить сессию: $error';
+  }
+
+  @override
+  String get settingsArchivedRestored => 'Сессия восстановлена';
+
+  @override
+  String get settingsArchivedSessionsEmpty => 'Нет архивных сессий.';
+
+  @override
+  String get settingsArchivedSessionsHint =>
+      'Архивные сессии скрыты из списка сессий. Восстановите сессию, чтобы вернуть её.';
+
+  @override
+  String get settingsArchivedSessionsTitle => 'Архивные сессии';
+
+  @override
   String get setupAppBarTitle => 'Подключение к Fa';
 
   @override
@@ -2048,6 +2066,24 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get sidebarDeleteUnavailable =>
       'Удаление недоступно — сессия живёт в хост-приложении';
+
+  @override
+  String get sidebarArchive => 'В архив';
+
+  @override
+  String sidebarArchiveSessionFailed(Object error) {
+    return 'Не удалось архивировать сессию: $error';
+  }
+
+  @override
+  String get sidebarArchiveSessionTooltip => 'Архивировать сессию';
+
+  @override
+  String get sidebarArchiveUnavailable =>
+      'Архивация недоступна — сессия живёт в хост-приложении';
+
+  @override
+  String get sidebarRestore => 'Восстановить';
 
   @override
   String sidebarDeletePersistedContent(Object id) {

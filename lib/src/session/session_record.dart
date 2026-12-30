@@ -295,6 +295,13 @@ sealed class SessionRecord {
         timestampDegraded: degraded,
         name: json['name'] as String?,
       ),
+      'session_archived' => SessionArchivedRecord(
+        id: id,
+        parentId: parentId as String?,
+        timestamp: timestamp,
+        timestampDegraded: degraded,
+        archived: json['archived'] as bool? ?? false,
+      ),
       'hidden_range' => HiddenRangeRecord(
         id: id,
         parentId: parentId as String?,
@@ -865,6 +872,36 @@ final class LabelRecord extends SessionRecord {
 ///
 /// Ported from pi's `SessionInfoEntry` (legacy `session_info` type name
 /// kept for compatibility).
+/// Marks the session archived (or restored) — the gh-2864 reversible,
+/// cross-host list-visibility flag.
+///
+/// Appended to the session JSONL like `session_info`: the NEWEST
+/// `session_archived` record decides (append-only, newest-wins, absent =
+/// active), so archive/restore toggles from any host converge on the
+/// later record without moving or rewriting transcript bytes. A separate
+/// record type on purpose — a `session_info` rename must never clear the
+/// flag, and older readers ignore unknown types (forward/backward
+/// compatible).
+final class SessionArchivedRecord extends SessionRecord {
+  /// Creates a [SessionArchivedRecord].
+  const SessionArchivedRecord({
+    required super.id,
+    required super.parentId,
+    required super.timestamp,
+    super.timestampDegraded,
+    required this.archived,
+  });
+
+  /// True when the session was archived, false when restored.
+  final bool archived;
+
+  @override
+  String get type => 'session_archived';
+
+  @override
+  Map<String, dynamic> payloadJson() => {'archived': archived};
+}
+
 final class SessionInfoRecord extends SessionRecord {
   /// Creates a [SessionInfoRecord].
   const SessionInfoRecord({

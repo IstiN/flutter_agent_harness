@@ -25,6 +25,7 @@ typedef JsonFlatDryRunRepairTarget = ({
   bool json,
   bool flat,
   bool dryRun,
+  bool archived,
   String? repairTarget,
 });
 typedef ImportFlagMatch = (String?, String?);
@@ -1636,15 +1637,18 @@ final class _CliArgValues {
 /// `list` prints every session in the shared root — the tree view (children
 /// nested under their parent) by default, the legacy flat list under
 /// `--flat`; `--json` emits one NDJSON row per session with the additive
-/// `agent`/`parent` fields for scripts. `repair <sessionId|path>` rewrites
+/// `agent`/`parent` fields for scripts; `--archived` (gh-2864) flips to
+/// the archived-only complement. `repair <sessionId|path>` rewrites
 /// a bloated session file dropping the append-only custom ledgers
-/// (`--dry-run` counts only).
+/// (`--dry-run` counts only). `archive|unarchive <name|id>` (gh-2864)
+/// append the `session_archived` record.
 final class SessionCliCommand {
   /// Creates a [SessionCliCommand].
   const SessionCliCommand({
     required this.verb,
     this.json = false,
     this.flat = false,
+    this.archived = false,
     this.repairTarget,
     this.dryRun = false,
   });
@@ -1658,6 +1662,9 @@ final class SessionCliCommand {
   /// `--flat`: the legacy flat listing, no nesting.
   final bool flat;
 
+  /// `list --archived` (gh-2864): the archived-only complement listing.
+  final bool archived;
+
   /// `repair <sessionId|path>`: the session id, session name, or a direct
   /// `.jsonl` path to repair.
   final String? repairTarget;
@@ -1667,14 +1674,23 @@ final class SessionCliCommand {
 }
 
 const String _sessionUsage =
-    'usage: fa session list [--json] [--flat]\n'
+    'usage: fa session list [--json] [--flat] [--archived]\n'
+    '       fa session archive|unarchive <name|id>\n'
     '       fa session repair <sessionId|path> [--dry-run]'
     '\n'
     '       fa session slim <sessionId|path> [--dry-run]\n'
     '       fa session info [<sessionId>] [--json]\n'
     '       fa session clean [--dry-run]';
 
-const Set<String> sessionVerbs = {'list', 'repair', 'clean', 'info', 'slim'};
+const Set<String> sessionVerbs = {
+  'list',
+  'repair',
+  'clean',
+  'info',
+  'slim',
+  'archive',
+  'unarchive',
+};
 
 CliArgsResult _parseSessionArgs(List<String> args) {
   if (args.contains('--help') || args.contains('-h')) {
@@ -1690,13 +1706,16 @@ CliArgsResult _parseSessionArgs(List<String> args) {
       '(expected ${sessionVerbs.join('|')})\n$_sessionUsage',
     );
   }
-  final (:json, :flat, :dryRun, :repairTarget) = _parseSessionVerbArgs(
-    verb,
-    args,
-  );
+  final (:json, :flat, :dryRun, :archived, :repairTarget) =
+      _parseSessionVerbArgs(verb, args);
   if ((verb == 'repair' || verb == 'slim') && repairTarget == null) {
     throw CliArgsException(
       'session $verb needs a session id or a .jsonl path\n$_sessionUsage',
+    );
+  }
+  if ((verb == 'archive' || verb == 'unarchive') && repairTarget == null) {
+    throw CliArgsException(
+      'session $verb needs a session name or id\n$_sessionUsage',
     );
   }
   return CliArgs(
@@ -1704,6 +1723,7 @@ CliArgsResult _parseSessionArgs(List<String> args) {
       verb: verb,
       json: json,
       flat: flat,
+      archived: archived,
       repairTarget: repairTarget,
       dryRun: dryRun,
     ),
@@ -1711,11 +1731,16 @@ CliArgsResult _parseSessionArgs(List<String> args) {
 }
 
 /// Whether [arg] is the positional target of `fa session repair`,
-/// `fa session slim`, or `fa session info` (the optional session id):
-/// the first non-flag operand (a later one stays a usage error). Split
-/// out of [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
+/// `fa session slim`, `fa session info`, or the gh-2864
+/// `fa session archive|unarchive` (the session id/name): the first
+/// non-flag operand (a later one stays a usage error). Split out of
+/// [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
 bool _isSessionRepairTarget(String verb, String arg, String? current) =>
-    (verb == 'repair' || verb == 'slim' || verb == 'info') &&
+    (verb == 'repair' ||
+        verb == 'slim' ||
+        verb == 'info' ||
+        verb == 'archive' ||
+        verb == 'unarchive') &&
     current == null &&
     !arg.startsWith('-');
 
@@ -1725,6 +1750,7 @@ final class _SessionVerbFlags {
   bool json = false;
   bool flat = false;
   bool dryRun = false;
+  bool archived = false;
   String? repairTarget;
 }
 
@@ -1740,6 +1766,7 @@ JsonFlatDryRunRepairTarget _parseSessionVerbArgs(
     json: flags.json,
     flat: flags.flat,
     dryRun: flags.dryRun,
+    archived: flags.archived,
     repairTarget: flags.repairTarget,
   );
 }
@@ -1764,6 +1791,7 @@ bool _setSessionVerbFlag(String verb, String arg, _SessionVerbFlags flags) =>
     switch (arg) {
       '--json' when verb == 'list' || verb == 'info' => flags.json = true,
       '--flat' when verb == 'list' => flags.flat = true,
+      '--archived' when verb == 'list' => flags.archived = true,
       '--dry-run' when verb == 'repair' || verb == 'clean' || verb == 'slim' =>
         flags.dryRun = true,
       _ => false,

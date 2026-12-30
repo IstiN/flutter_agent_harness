@@ -198,24 +198,32 @@ Future<int> runSessionListCliCommand({
   String? cwd,
   required bool json,
   required bool flat,
+  bool archived = false,
   SessionRetentionConfig? retention,
 }) async {
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   final List<SessionMetadata> sessions;
   try {
-    sessions = sortSessionsCurrentFolderFirst(await repo.list(), cwd);
+    // gh-2864: `--archived` flips to the archived-only complement; the
+    // default stays the active-only listing (byte-compatible legacy).
+    sessions = sortSessionsCurrentFolderFirst(
+      archived ? await repo.listArchived() : await repo.list(),
+      cwd,
+    );
   } on Object catch (error) {
     writeln('failed to list sessions: $error');
     return 1;
   }
   if (sessions.isEmpty) {
-    writeln('no sessions');
+    writeln(archived ? 'no archived sessions' : 'no sessions');
     return 0;
   }
   final names = await sessionDisplayNames(repo, sessions);
   if (json) {
     for (final metadata in sessions) {
-      write('${jsonEncode(_sessionJsonRow(metadata, names[metadata.id]))}\n');
+      write(
+        '${jsonEncode(_sessionJsonRow(metadata, names[metadata.id], archived: archived))}\n',
+      );
     }
     return 0;
   }
@@ -224,6 +232,10 @@ Future<int> runSessionListCliCommand({
     buildSessionListRows(sessions: sessions, flat: flat, names: names),
   )) {
     writeln(line);
+  }
+  if (archived) {
+    writeln('restore: fa session unarchive <name|id> · back: fa session list');
+    return 0;
   }
   writeln('switch: fa --session <name> · flat view: fa session list --flat');
   // gh-1746 Visibility: the usage footer, only when a cap is configured
@@ -244,7 +256,11 @@ Future<int> runSessionListCliCommand({
   return 0;
 }
 
-Map<String, Object?> _sessionJsonRow(SessionMetadata m, String? name) => {
+Map<String, Object?> _sessionJsonRow(
+  SessionMetadata m,
+  String? name, {
+  bool archived = false,
+}) => {
   'id': m.id,
   'name': ?name,
   'cwd': m.cwd,
@@ -252,6 +268,8 @@ Map<String, Object?> _sessionJsonRow(SessionMetadata m, String? name) => {
   'lastUpdatedAt': (m.lastUpdatedAt ?? m.createdAt).toIso8601String(),
   'agent': m.metadata?['agent'],
   'parent': subagentParentId(m),
+  // gh-2864: additive — scripts reading the legacy rows stay valid.
+  'archived': archived,
 };
 
 /// TUI sessions-picker items for [rows] (issue #198): the view toggle rides

@@ -551,6 +551,7 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [if (widget.inputHeader != null) widget.inputHeader!],
           ),
           settingsBuilder: (_) => SettingsScreen(
+            sessionManager: widget.manager,
             service: service,
             env: service.env,
             registry: widget.registry,
@@ -678,6 +679,7 @@ class _ChatScreenState extends State<ChatScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => SettingsScreen(
+              sessionManager: widget.manager,
               service: service,
               env: service.env,
               registry: widget.registry,

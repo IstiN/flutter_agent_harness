@@ -101,6 +101,31 @@ final class SessionDeleteException implements Exception {
   }
 }
 
+/// A session archive/restore failed (gh-2864): the id resolved to
+/// nothing (a stale row, archived elsewhere, or an env/repo mismatch)
+/// or the record append did not stick. The UI surfaces this instead of
+/// keeping the row silently — like a delete, never a silent no-op.
+final class SessionArchiveException implements Exception {
+  /// Creates the exception.
+  SessionArchiveException(
+    this.sessionId, {
+    this.reason = 'is not in the session store (stale row — nothing was '
+        'archived)',
+  });
+
+  /// The id that could not be archived/restored.
+  final String sessionId;
+
+  /// What went wrong, in user-visible words.
+  final String reason;
+
+  @override
+  String toString() {
+    final short = sessionId.length < 8 ? sessionId : sessionId.substring(0, 8);
+    return 'Session $short… $reason';
+  }
+}
+
 /// Another host holds the live ownership lease (#428). The manager catches
 /// this internally and opens the SAME ordinary chat in input-forwarding
 /// mode; no takeover and no separate viewer model exist.
@@ -2748,6 +2773,157 @@ final class FlutterSessionManager extends ChangeNotifier {
     );
     notifyListeners();
     throw SessionDeleteException(id);
+  }
+
+  /// Archives a session (gh-2864): appends one `session_archived` record
+  /// to the session JSONL — metadata only, the file and its transcript
+  /// stay put — and drops the live slot WITHOUT deleting the file, so
+  /// the close fallback activates the next non-archived session (the
+  /// fresh listing already excludes the just-archived row) and the row
+  /// leaves every normal list. No-op-safe: archiving an archived
+  /// session appends nothing. Throws [SessionArchiveException] when the
+  /// id resolves to nothing; hosted listings have no write path here
+  /// (the UI gates the menu entry, the same rule as delete).
+  Future<void> archiveSession(String id, {SessionMetadata? metadata}) async {
+    debugPrint(
+      '[fah][sessions] archive: id=$id outcome=attempt '
+      '(live=${_sessions.containsKey(id)}, hosted=$isHostedListing)',
+    );
+    if (_isHostedListing(active?.service) && !_sessions.containsKey(id)) {
+      throw SessionArchiveException(
+        id,
+        reason: 'lives in the host service storage — not archivable from '
+            'this surface',
+      );
+    }
+    await _setSessionArchivedFlag(id, true, metadata: metadata);
+    // Drop the live slot AFTER the record landed: the close fallback's
+    // fresh listing then excludes this session and activates the next
+    // non-archived one (E1) — the shell is never stranded on an
+    // archived session, and the file itself is never touched.
+    if (_sessions.containsKey(id)) {
+      await closeSession(id, deleteFile: false);
+    } else {
+      invalidateListing();
+      notifyListeners();
+    }
+    debugPrint('[fah][sessions] archive: id=$id outcome=ok');
+  }
+
+  /// Restores a session (gh-2864): appends `archived: false` — the
+  /// newest record wins, so the session returns to every normal list
+  /// after the next listing. The active session is unchanged. An active
+  /// (already-restored) session is a no-op.
+  Future<void> restoreSession(String id, {SessionMetadata? metadata}) async {
+    debugPrint('[fah][sessions] restore: id=$id outcome=attempt');
+    await _setSessionArchivedFlag(id, false, metadata: metadata);
+    invalidateListing();
+    notifyListeners();
+    debugPrint('[fah][sessions] restore: id=$id outcome=ok');
+  }
+
+  /// Appends the `session_archived` record after resolving [id] the way
+  /// [deleteSession] does (live slot or fresh local listing; the FRESH
+  /// row wins over a stale caller-supplied metadata — a stale cached
+  /// path must not journal the record onto a dead path).
+  Future<void> _setSessionArchivedFlag(
+    String id,
+    bool archived, {
+    SessionMetadata? metadata,
+  }) async {
+    final resolved = await _resolveArchiveTarget(id, metadata);
+    if (resolved == null) {
+      debugPrint(
+        '[fah][sessions] archive-flag: id=$id outcome=not-found '
+        '(surfacing instead of a silent no-op)',
+      );
+      notifyListeners();
+      throw SessionArchiveException(id);
+    }
+    try {
+      final session = await _repo.open(resolved, windowed: true);
+      if (await session.resolveArchived() == archived) {
+        return; // idempotent: already in the target state (UC-5)
+      }
+      await session.appendArchived(archived);
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][sessions] archive-flag: id=$id outcome=failed ($error)',
+      );
+      notifyListeners();
+      rethrow;
+    }
+    // The flag flip changed the file's stats: the next listing re-probes
+    // and re-partitions — but the 1s cached listing must not serve the
+    // stale partition.
+    invalidateListing();
+  }
+
+  /// The fresh archive-target row (gh-2864): a live slot's own file when
+  /// it matches, otherwise the fresh listing of BOTH partitions — an
+  /// archived session is invisible to the default listing, so restore
+  /// must search `listArchived` too (a session sits in exactly one). A
+  /// live session's fresh row always wins over the caller's cached
+  /// metadata — the CLI may have renamed/rotated it since.
+  Future<SessionMetadata?> _resolveArchiveTarget(
+    String id,
+    SessionMetadata? metadata,
+  ) async {
+    final managed = _sessions[id];
+    final livePath = managed?.service.sessionFile;
+    if (livePath != null && livePath.isNotEmpty) {
+      final rows = [...await _listAcrossRoots(), ...await _listArchived()];
+      final fresh = rows.where((m) => m.id == id).firstOrNull;
+      if (fresh != null) return fresh;
+      // The live file exists even when the listing has not caught up
+      // (a brand-new unsaved chat): fall back to the caller-supplied
+      // row when it points at the same live file.
+      if (metadata?.path == livePath) return metadata;
+      final info = await env.exists(livePath);
+      if (info.valueOrNull == true) {
+        return SessionMetadata(
+          id: id,
+          createdAt: DateTime.now(),
+          cwd: env.cwd,
+          path: livePath,
+        );
+      }
+      return null;
+    }
+    final rows = [...await _listAcrossRoots(), ...await _listArchived()];
+    final fresh = rows.where((m) => m.id == id).firstOrNull;
+    return fresh ?? (metadata?.path.isNotEmpty == true ? metadata : null);
+  }
+
+  /// The archived-only rows across the session roots, merged across
+  /// roots like the normal listing — the archive/restore resolver's and
+  /// the Settings section's source.
+  Future<List<SessionMetadata>> _listArchived() async {
+    final roots = _sessionReadRoots();
+    if (roots.length <= 1) {
+      return _repo.listArchived();
+    }
+    return mergeSessionsAcrossRoots(
+      roots: roots,
+      listRoot: (root) async => root == sessionsRoot
+          ? _repo.listArchived()
+          : JsonlSessionRepo(fs: env, sessionsRoot: root).listArchived(),
+    );
+  }
+
+  /// The archived-only rows (gh-2864) across the session roots, newest
+  /// first — the Settings → Archived sessions source. Hosted listings
+  /// have no local rows here (the section renders its empty/gated
+  /// state); storage failures yield an empty list like the normal
+  /// listing (a broken sessions dir must not break Settings).
+  Future<List<SessionMetadata>> listArchivedSessions() async {
+    if (_isHostedListing(active?.service)) return const [];
+    try {
+      return await _listArchived();
+    } on Object catch (error) {
+      debugPrint('[fah][sessions] list archived failed: $error');
+      return const [];
+    }
   }
 
   /// Creates a fresh session when the active one is closed and none remain.
