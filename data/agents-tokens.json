@@ -49,20 +49,6 @@
       "runId": "50428167060"
     }
   ],
-  "issue-2774": [
-    {
-      "leg": "review",
-      "at": "2026-12-16T08:57:28Z",
-      "prompt": 55253,
-      "completion": 16423,
-      "total": 71676,
-      "cacheRead": 860288,
-      "requests": 24,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49752729419"
-    }
-  ],
   "issue-2773": [
     {
       "leg": "dev",
@@ -2249,6 +2235,20 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52653769070"
+    }
+  ],
+  "issue-2861": [
+    {
+      "leg": "dev",
+      "at": "2026-12-30T09:59:11Z",
+      "prompt": 212404,
+      "completion": 51649,
+      "total": 264053,
+      "cacheRead": 8082496,
+      "requests": 105,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52721907562"
     }
   ]
 }
