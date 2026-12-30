@@ -10,7 +10,6 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_lease_boot_id.dart';
-import 'package:fa/services/cloud/drive_lease_registry.dart';
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
 import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/services/session_parse_factory.dart';
@@ -20,7 +19,9 @@ import 'package:fa/services/session_lease_host_stub.dart'
 import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/subagent_parent_resolver.dart';
 
-part 'flutter_session_manager_drive_lease.dart';
+import 'flutter_session_manager_types.dart';
+
+export 'flutter_session_manager_types.dart';
 
 /// One managed chat session: the [AgentService] and the session id.
 typedef _RemoteFallbackPick = ({
@@ -28,165 +29,6 @@ typedef _RemoteFallbackPick = ({
   FlutterManagedSession? loaded,
   SessionMetadata? persisted,
 });
-
-final class FlutterManagedSession {
-  /// Creates a managed session. [createdAt] defaults to now (fresh session);
-  /// disk-opened sessions pass their file-header creation time.
-  FlutterManagedSession({
-    required this.id,
-    required this.service,
-    DateTime? createdAt,
-    DateTime? lastUpdatedAt,
-  }) : createdAt = createdAt ?? DateTime.now(),
-       lastUpdatedAt = lastUpdatedAt ?? createdAt ?? DateTime.now();
-
-  /// Session id (uuidv7).
-  final String id;
-
-  /// The agent service driving this session.
-  final AgentService service;
-
-  /// When the session was created (drives the date-derived display title).
-  final DateTime createdAt;
-
-  /// When the session was last modified on disk. For live sessions this is
-  /// captured from [SessionMetadata] on open, or [createdAt] for fresh ones.
-  final DateTime lastUpdatedAt;
-}
-
-/// Manages several concurrent [AgentService] sessions for the Flutter chat
-/// UI. Shared resources (env, repo) are injected once; per-session resources
-/// (the [AgentService]) are created lazily.
-///
-/// The load budget ([maxSessionLoadBytes], issue #381) is the instant-open
-/// ceiling: sessions over it open through the windowed loader (tail window
-/// + paged history), including last-active restore at boot — the typed
-/// [SessionTooLargeException] survives only as the guard on the one path
-/// that would still whole-file read them: a failed windowed open degrading
-/// to a FULL open (the 2026-09-10 macOS freeze mode).
-final class SessionTooLargeException implements Exception {
-  /// Creates the exception.
-  SessionTooLargeException(this.metadata, this.limitBytes);
-
-  /// The refused session.
-  final SessionMetadata metadata;
-
-  /// The configured load budget in bytes.
-  final int limitBytes;
-
-  @override
-  String toString() =>
-      'Session ${metadata.id} is too large to load '
-      '(${metadata.sizeBytes} bytes > $limitBytes limit)';
-}
-
-/// A session delete failed (issue #863): the id resolved to nothing (a
-/// stale drawer row, deleted elsewhere, or an env/repo mismatch) or the
-/// delete did not stick. The UI surfaces this instead of keeping the row
-/// silently — a delete is never a silent no-op.
-final class SessionDeleteException implements Exception {
-  /// Creates the exception.
-  SessionDeleteException(
-    this.sessionId, {
-    this.reason =
-        'is not in the '
-        'session store (stale row — nothing was deleted)',
-  });
-
-  /// The id that could not be deleted.
-  final String sessionId;
-
-  /// What went wrong, in user-visible words.
-  final String reason;
-
-  @override
-  String toString() {
-    // Ids are not guaranteed to be ≥ 8 chars; never throw while
-    // formatting a failure the sidebar is about to render.
-    final short = sessionId.length < 8 ? sessionId : sessionId.substring(0, 8);
-    return 'Session $short… $reason';
-  }
-}
-
-/// A session archive/restore failed (gh-2864): the id resolved to
-/// nothing (a stale row, archived elsewhere, or an env/repo mismatch)
-/// or the record append did not stick. The UI surfaces this instead of
-/// keeping the row silently — like a delete, never a silent no-op.
-final class SessionArchiveException implements Exception {
-  /// Creates the exception.
-  SessionArchiveException(
-    this.sessionId, {
-    this.reason =
-        'is not in the session store (stale row — nothing was '
-        'archived)',
-  });
-
-  /// The id that could not be archived/restored.
-  final String sessionId;
-
-  /// What went wrong, in user-visible words.
-  final String reason;
-
-  @override
-  String toString() {
-    final short = sessionId.length < 8 ? sessionId : sessionId.substring(0, 8);
-    return 'Session $short… $reason';
-  }
-}
-
-/// Another host holds the live ownership lease (#428). The manager catches
-/// this internally and opens the SAME ordinary chat in input-forwarding
-/// mode; no takeover and no separate viewer model exist.
-final class SessionDrivenElsewhereException implements Exception {
-  /// Creates the exception.
-  SessionDrivenElsewhereException(this.lease);
-
-  /// The owner's live lease (banner material).
-  final SessionLease lease;
-
-  /// Who drives, human-labeled: `fa CLI (pid 85634)`.
-  String get ownerLabel => leaseOwnerLabel(lease.host);
-
-  @override
-  String toString() =>
-      'Session ${lease.sessionId} is driven by $ownerLabel '
-      '(pid ${lease.pid})';
-}
-
-/// Opening this session for DRIVE was REFUSED (#2138): on an enforceable
-/// backend the lease store could not PROVE the session is free (publish
-/// or verify failure) — no owner is known, so there is nobody to attach
-/// to; the app refuses loudly instead of becoming a possible second
-/// writer. A failed open is recoverable; a two-writer session is not.
-final class LeaseRefusedException implements Exception {
-  /// Creates the exception.
-  LeaseRefusedException(this.reason);
-
-  /// Which enforcement leg failed.
-  final LeaseRefuseReason reason;
-
-  @override
-  String toString() =>
-      'Session lease could not be verified (${reason.name}) — refusing to '
-      'drive';
-}
-
-/// The production lease-store policy for an app bootstrap (#2138
-/// HOLE-1): desktop/native builds ALWAYS wire the store — a manager
-/// without one drives with zero lease interaction, which is exactly how
-/// the app became a second writer on a live-leased session. Web has no
-/// atomic publish (E5) and stays unenforced by design. Every production
-/// construction site must pass `leaseStore: defaultLeaseStore(env)`.
-SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
-    kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
-
-/// Heartbeat cadence sized to the backing store's staleness budget.
-/// File leases expire after 15s; drive leases use a 15s cadence with a 45s
-/// stale window so a frozen/throttled hidden tab stops renewing reliably.
-Duration sessionLeaseHeartbeatInterval(SessionLeaseStore store) =>
-    store is DriveSessionLeaseStore
-    ? const Duration(seconds: 15)
-    : const Duration(seconds: 5);
 
 enum _LeaseDriveOutcome { acquired, unenforced, invalidated }
 
@@ -2083,6 +1925,428 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// and optionally deletes the session file.
   ///
   /// When the active session is closed, the most recently created remaining
+  /// Claims the ownership lease for a DRIVE-open of [metadata] (#428).
+  /// A live lease throws [SessionDrivenElsewhereException] internally —
+  /// the loader opens the ordinary chat in input-forwarding mode. Free or
+  /// expired: acquired (a dead owner is only noted in the sidecar
+  /// history). Since #2138 every branch logs what fired (AC1), a
+  /// publish/verify failure on an enforceable backend throws
+  /// [LeaseRefusedException] (never a second writer), and a null store —
+  /// possible only on web or a test-only construction now that every
+  /// bootstrap wires [defaultLeaseStore] — proceeds but LOUDLY.
+  bool get _isPerTurnDriveLease => leaseStore is DriveSessionLeaseStore;
+
+  /// Inspects the web drive lease without claiming it: a live foreign owner
+  /// (another tab/device currently running a turn) means this opener is a
+  /// viewer; an idle session has no claim at all under the per-turn model.
+  Future<SessionLease?> _liveForeignDriveLease(SessionMetadata metadata) async {
+    final store = leaseStore;
+    if (store is! DriveSessionLeaseStore) return null;
+    final path = store.sidecarPath(metadata.path);
+    final found = await store.inspect(path);
+    final lease = found.lease;
+    debugPrint(
+      '[fah][lease] ${metadata.id}: inspect state=${found.state.name} '
+      'owner=${lease == null ? 'none' : '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt}'} '
+      'self=$_leaseBootId',
+    );
+    if (found.state != LeaseState.live || lease == null) return null;
+    if (lease.bootId == _leaseBootId) return null;
+    return lease;
+  }
+
+  Future<_LeaseDriveOutcome> _acquireDriveLease(
+    SessionMetadata metadata,
+  ) async {
+    final store = leaseStore;
+    _leaseMetadata[metadata.id] = metadata;
+    if (store == null) {
+      // #2138 (hole-1): enforcement is ABSENT here. Web = by design (E5);
+      // anything else = a construction bug — never silent again.
+      debugPrint(
+        '[fah][lease] ${metadata.id}: no lease store wired — driving '
+        'WITHOUT ownership enforcement'
+        '${kIsWeb ? ' (web: no atomic publish, E5)' : ' (CONSTRUCTION BUG)'}',
+      );
+      return _LeaseDriveOutcome.unenforced;
+    }
+    if (_heldLeasePaths.containsKey(metadata.id)) {
+      return _LeaseDriveOutcome.acquired;
+    }
+    final result = await _requestDriveLease(metadata, store);
+    if (result == null) return _LeaseDriveOutcome.invalidated;
+    switch (result) {
+      case LeaseAcquired():
+        debugPrint('[fah][lease] ${metadata.id}: acquired');
+        _leaseRetryTimers.remove(metadata.id)?.cancel();
+        return _LeaseDriveOutcome.acquired;
+      case LeaseBlocked(:final lease):
+        debugPrint(
+          '[fah][lease] ${metadata.id}: blocked — live owner '
+          '${leaseOwnerLabel(lease.host)} (pid ${lease.pid})',
+        );
+        throw SessionDrivenElsewhereException(lease);
+      case LeaseUnenforced():
+        debugPrint(
+          '[fah][lease] ${metadata.id}: unenforced — no atomic publish '
+          'backend (E5); driving without enforcement',
+        );
+        // The drive registration lands AFTER boot, so a session resumed at
+        // start-up would never take its claim. Retry in the background
+        // until the claim is taken (or a foreign claim blocks it).
+        _scheduleDriveLeaseRetry(metadata);
+        return _LeaseDriveOutcome.unenforced;
+      case LeaseRefused(:final reason):
+        debugPrint(
+          '[fah][lease] ${metadata.id}: REFUSED — lease store cannot '
+          'prove the session is free (${reason.name})',
+        );
+        throw LeaseRefusedException(reason);
+    }
+  }
+
+  /// Single-flight network half of acquisition. A successful result is
+  /// installed exactly once, before any caller resumes; a close/dispose which
+  /// landed while the request was away instead awaits its release. This makes
+  /// a late retry harmless even when a new activation is already queued.
+  Future<LeaseAcquire?> _requestDriveLease(
+    SessionMetadata metadata,
+    SessionLeaseStore store,
+  ) {
+    final pending = _leaseAcquisitions[metadata.id];
+    if (pending != null) return pending;
+    final request = _performDriveLeaseRequest(metadata, store);
+    _leaseAcquisitions[metadata.id] = request;
+    return request.whenComplete(() {
+      if (identical(_leaseAcquisitions[metadata.id], request)) {
+        _leaseAcquisitions.remove(metadata.id);
+      }
+    });
+  }
+
+  Future<LeaseAcquire?> _performDriveLeaseRequest(
+    SessionMetadata metadata,
+    SessionLeaseStore store,
+  ) async {
+    final previousRelease = _leaseReleases[metadata.id];
+    if (previousRelease != null) {
+      try {
+        await previousRelease;
+      } on Object {
+        // Atomic acquire below remains the ownership authority.
+      }
+    }
+    if (_leaseRetryDisposed || _retiredSessions.contains(metadata.id)) {
+      return null;
+    }
+    final generation = _leaseGeneration(metadata.id);
+    await _releasePreviousSingleProcessLease(store, metadata);
+    if (_leaseRetryDisposed ||
+        _retiredSessions.contains(metadata.id) ||
+        generation != _leaseGeneration(metadata.id)) {
+      return null;
+    }
+    final result = await store.acquire(
+      sessionFilePath: metadata.path,
+      sessionId: metadata.id,
+      host: 'app',
+      bootId: _leaseBootId,
+      pid: appHostPid(),
+    );
+    if (result is! LeaseAcquired) return result;
+    final path = store.sidecarPath(metadata.path);
+    if (_leaseRetryDisposed ||
+        _retiredSessions.contains(metadata.id) ||
+        generation != _leaseGeneration(metadata.id)) {
+      await store.release(path, _leaseBootId);
+      return null;
+    }
+    _heldLeasePaths[metadata.id] = path;
+    _startLeaseHeartbeat();
+    return result;
+  }
+
+  /// Releases only a previous single-process app's lease. Live CLI leases
+  /// and other hosts remain strictly non-takeover ownership boundaries.
+  Future<void> _releasePreviousSingleProcessLease(
+    SessionLeaseStore store,
+    SessionMetadata metadata,
+  ) async {
+    if (!singleProcessAppHost()) return;
+    // iOS/Android have one primary app process. A different app bootId
+    // therefore belongs to the previous, now-dead process: its fresh
+    // heartbeat must not force a cold start into a fresh session.
+    final path = store.sidecarPath(metadata.path);
+    final found = await store.inspect(path);
+    final previous = found.lease;
+    if (found.state != LeaseState.live ||
+        previous == null ||
+        previous.host != 'app' ||
+        previous.bootId == _leaseBootId) {
+      return;
+    }
+    debugPrint(
+      '[fah][lease] ${metadata.id}: replacing previous '
+      'single-process app lease',
+    );
+    await store.release(path, previous.bootId);
+  }
+
+  /// Background retries for a session whose claim could not be taken yet.
+  /// Each session has an independent retry timer and claim slot. A one-shot
+  /// timer is armed only after the previous acquire finishes, so slow network
+  /// calls cannot pile up every two seconds.
+  void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
+    if (leaseStore is! DriveSessionLeaseStore || _leaseRetryDisposed) return;
+    _stopDriveLeaseRetry(metadata.id);
+    _leaseRetryAttempts[metadata.id] = 0;
+    _scheduleNextDriveLeaseRetry(metadata, _leaseRetryInitialDelay);
+  }
+
+  @visibleForTesting
+  Future<SessionLease?> debugLiveForeignDriveLease(SessionMetadata metadata) =>
+      _liveForeignDriveLease(metadata);
+
+  @visibleForTesting
+  Future<void> debugOnDriveLeaseLost(String sessionId, SessionLease? lease) =>
+      _onDriveLeaseLost(sessionId, lease);
+
+  @visibleForTesting
+  void debugScheduleDriveLeaseRetry(SessionMetadata metadata) =>
+      _scheduleDriveLeaseRetry(metadata);
+
+  Duration _driveLeaseRetryDelayAfter(int attempts) {
+    final delay = _leaseRetryInitialDelay * (1 << attempts);
+    return delay >= _leaseRetryMaxDelay ? _leaseRetryMaxDelay : delay;
+  }
+
+  void _scheduleNextDriveLeaseRetry(SessionMetadata metadata, Duration delay) {
+    if (leaseStore is! DriveSessionLeaseStore ||
+        _leaseRetryDisposed ||
+        !_leaseRetryAttempts.containsKey(metadata.id) ||
+        _heldLeasePaths.containsKey(metadata.id)) {
+      return;
+    }
+    _leaseRetryTimers.remove(metadata.id)?.cancel();
+    _leaseRetryTimers[metadata.id] = Timer(delay, () {
+      _leaseRetryTimers.remove(metadata.id);
+      if (_leaseRetryInFlight.contains(metadata.id)) {
+        // A manual tick or a restarted schedule may still be running. Defer
+        // this timer rather than overlapping it or losing the retry chain.
+        _scheduleNextDriveLeaseRetry(metadata, delay);
+        return;
+      }
+      unawaited(debugDriveLeaseRetry(metadata));
+    });
+  }
+
+  /// One bounded retry tick, public only as a deterministic test seam.
+  @visibleForTesting
+  Future<void> debugDriveLeaseRetry(SessionMetadata metadata) async {
+    final store = leaseStore;
+    if (_leaseRetryDisposed || _leaseRetryInFlight.contains(metadata.id)) {
+      return;
+    }
+    final attempts = (_leaseRetryAttempts[metadata.id] ?? 0) + 1;
+    _leaseRetryAttempts[metadata.id] = attempts;
+    if (_driveLeaseRetryExhausted(metadata.id, attempts, store)) {
+      _stopDriveLeaseRetry(metadata.id);
+      return;
+    }
+    _leaseRetryInFlight.add(metadata.id);
+    try {
+      _leaseMetadata[metadata.id] = metadata;
+      final result = await _requestDriveLease(metadata, store!);
+      if (_driveLeaseRetryResultStale(result, metadata.id, attempts)) {
+        // The single-flight request has already discarded a late claim when
+        // close/dispose invalidated it. A merely restarted schedule may share
+        // its valid claim with activation and must not release that claim.
+        return;
+      }
+      await _applyDriveLeaseRetryResult(metadata, result!);
+      if (result is LeaseUnenforced) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
+    } on Object {
+      // Keep retrying until the budget runs out, unless stopped meanwhile.
+      if (!_leaseRetryDisposed &&
+          _leaseRetryAttempts[metadata.id] == attempts) {
+        _scheduleNextDriveLeaseRetry(
+          metadata,
+          _driveLeaseRetryDelayAfter(attempts),
+        );
+      }
+    } finally {
+      _leaseRetryInFlight.remove(metadata.id);
+    }
+  }
+
+  bool _driveLeaseRetryExhausted(
+    String sessionId,
+    int attempts,
+    SessionLeaseStore? store,
+  ) =>
+      attempts > _leaseRetryMaxAttempts ||
+      _heldLeasePaths.containsKey(sessionId) ||
+      store == null;
+
+  bool _driveLeaseRetryResultStale(
+    LeaseAcquire? result,
+    String sessionId,
+    int attempts,
+  ) =>
+      result == null ||
+      _leaseRetryDisposed ||
+      _leaseRetryAttempts[sessionId] != attempts;
+
+  Future<void> _applyDriveLeaseRetryResult(
+    SessionMetadata metadata,
+    LeaseAcquire result,
+  ) async {
+    switch (result) {
+      case LeaseAcquired():
+        await _applyAcquiredLeaseRetry(metadata);
+      case LeaseBlocked(:final lease):
+        await _applyBlockedLeaseRetry(metadata, lease);
+      case LeaseUnenforced():
+        break;
+      case LeaseRefused(:final reason):
+        debugPrint(
+          '[fah][lease] ${metadata.id}: retry refused (${reason.name})',
+        );
+        _stopDriveLeaseRetry(metadata.id);
+    }
+  }
+
+  Future<void> _applyAcquiredLeaseRetry(SessionMetadata metadata) async {
+    _stopDriveLeaseRetry(metadata.id);
+    final managed = _sessions[metadata.id];
+    if (managed != null && !_leaseEligible(metadata.id)) {
+      await _releaseDriveLeaseForId(metadata.id);
+      return;
+    }
+    if (managed != null && managed.service.isRunningAgentAttached) {
+      await managed.service.reloadAsSessionWriter(metadata);
+      if (!_leaseEligible(metadata.id)) {
+        await _releaseDriveLeaseForId(metadata.id);
+        return;
+      }
+    }
+    debugPrint(
+      '[fah][lease] ${metadata.id}: acquired on retry — viewer=${managed?.service.isRunningAgentAttached ?? false}',
+    );
+  }
+
+  Future<void> _applyBlockedLeaseRetry(
+    SessionMetadata metadata,
+    SessionLease lease,
+  ) async {
+    debugPrint(
+      '[fah][lease] ${metadata.id}: blocked on retry — owner '
+      '${lease.host}/${lease.pid}/${lease.bootId}/${lease.heartbeatAt} '
+      'active=${_activeId == metadata.id} managed=${_sessions.containsKey(metadata.id)}',
+    );
+    final managed = _sessions[metadata.id];
+    final active = managed != null && _activeId == metadata.id;
+    if (active && !managed.service.isRunningAgentAttached) {
+      await _attachLoadedSession(managed.service, metadata, lease);
+    }
+    // A viewer must keep watching ownership: when the foreign owner
+    // dies (its heartbeat stops), the claim goes stale and THIS client
+    // can take over instead of staying a read-only viewer forever.
+    // Pending forwarded input from the viewer lane is then consumed
+    // by the inbox watcher after reloadAsSessionWriter.
+    if (active) {
+      _scheduleNextDriveLeaseRetry(metadata, const Duration(seconds: 15));
+    } else {
+      _stopDriveLeaseRetry(metadata.id);
+    }
+  }
+
+  void _stopDriveLeaseRetry(String sessionId) {
+    _leaseRetryTimers.remove(sessionId)?.cancel();
+    _leaseRetryAttempts.remove(sessionId);
+  }
+
+  void _startLeaseHeartbeat() {
+    if (_leaseTimer != null || _heldLeasePaths.isEmpty) return;
+    final store = leaseStore;
+    if (store == null) return;
+    _leaseTimer = Timer.periodic(sessionLeaseHeartbeatInterval(store), (_) {
+      final currentStore = leaseStore;
+      if (currentStore == null || _leaseRetryDisposed) return;
+      for (final entry in Map<String, String>.of(_heldLeasePaths).entries) {
+        // Loaded-but-inactive idle sessions and stale provisional opens no
+        // longer receive liveness. Only the active session and real
+        // background streams may keep ownership alive.
+        if (!_leaseEligible(entry.key)) continue;
+        unawaited(
+          currentStore.heartbeat(entry.value, _leaseBootId).then((beat) {
+            if (beat is LeaseBeatLost) {
+              unawaited(_onDriveLeaseLost(entry.key, beat.lease));
+            }
+          }, onError: (Object _) {}),
+        );
+      }
+    });
+  }
+
+  /// Demotes a tab whose claim was replaced (another tab/device took over
+  /// while this one was hidden/throttled): drop the local ownership and
+  /// become a viewer (or retry when the claim vanished).
+  Future<void> _onDriveLeaseLost(String sessionId, SessionLease? lease) async {
+    if (!_heldLeasePaths.containsKey(sessionId)) return;
+    final metadata = _leaseMetadata[sessionId];
+    await _releaseDriveLeaseForId(sessionId);
+    if (metadata == null || _leaseRetryDisposed) return;
+    if (lease != null) {
+      final managed = _sessions[sessionId];
+      if (managed != null) {
+        await _attachLoadedSession(managed.service, metadata, lease);
+      }
+    } else {
+      _scheduleDriveLeaseRetry(metadata);
+    }
+  }
+
+  /// Releases one run's lease without touching any other active session.
+  Future<void> _releaseDriveLeaseForId(String sessionId) async {
+    _leaseGenerations[sessionId] = _leaseGeneration(sessionId) + 1;
+    _stopDriveLeaseRetry(sessionId);
+    final path = _heldLeasePaths.remove(sessionId);
+    if (_heldLeasePaths.isEmpty) {
+      _leaseTimer?.cancel();
+      _leaseTimer = null;
+    }
+    final store = leaseStore;
+    if (path == null || store == null) return;
+    final release = store.release(path, _leaseBootId);
+    _leaseReleases[sessionId] = release;
+    try {
+      await release;
+    } finally {
+      if (identical(_leaseReleases[sessionId], release)) {
+        _leaseReleases.remove(sessionId);
+      }
+    }
+  }
+
+  void _releaseAllDriveLeases() {
+    for (final timer in _leaseRetryTimers.values) {
+      timer.cancel();
+    }
+    _leaseRetryTimers.clear();
+    _leaseRetryAttempts.clear();
+    _leaseTimer?.cancel();
+    _leaseTimer = null;
+    final ids = <String>{..._heldLeasePaths.keys, ..._leaseAcquisitions.keys};
+    for (final id in ids) {
+      unawaited(_releaseDriveLeaseForId(id));
+    }
+  }
 
   /// Walks away from the manager: releases the held drive lease and
   /// cancels the heartbeat — a lease (and its 5s periodic timer) must
@@ -2456,11 +2720,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       throw SessionArchiveException(id);
     }
     try {
-      final session = await _repo.open(resolved, windowed: true);
-      if (await session.resolveArchived() == archived) {
-        return; // idempotent: already in the target state (UC-5)
-      }
-      await session.appendArchived(archived);
+      await appendSessionArchivedFlag(_repo, resolved, archived);
     } on Object catch (error) {
       debugPrint(
         '[fah][sessions] archive-flag: id=$id outcome=failed ($error)',
@@ -2474,55 +2734,31 @@ final class FlutterSessionManager extends ChangeNotifier {
     invalidateListing();
   }
 
-  /// The fresh archive-target row (gh-2864): a live slot's own file when
-  /// it matches, otherwise the fresh listing of BOTH partitions — an
-  /// archived session is invisible to the default listing, so restore
-  /// must search `listArchived` too (a session sits in exactly one). A
-  /// live session's fresh row always wins over the caller's cached
-  /// metadata — the CLI may have renamed/rotated it since.
+  /// The fresh archive-target row (gh-2864); the guts live in
+  /// [resolveArchiveTargetRow].
   Future<SessionMetadata?> _resolveArchiveTarget(
     String id,
     SessionMetadata? metadata,
-  ) async {
-    final managed = _sessions[id];
-    final livePath = managed?.service.sessionFile;
-    if (livePath != null && livePath.isNotEmpty) {
-      final rows = [...await _listAcrossRoots(), ...await _listArchived()];
-      final fresh = rows.where((m) => m.id == id).firstOrNull;
-      if (fresh != null) return fresh;
-      // The live file exists even when the listing has not caught up
-      // (a brand-new unsaved chat): fall back to the caller-supplied
-      // row when it points at the same live file.
-      if (metadata?.path == livePath) return metadata;
-      final info = await env.exists(livePath);
-      if (info.valueOrNull == true) {
-        return SessionMetadata(
-          id: id,
-          createdAt: DateTime.now(),
-          cwd: env.cwd,
-          path: livePath,
-        );
-      }
-      return null;
-    }
-    final rows = [...await _listAcrossRoots(), ...await _listArchived()];
-    final fresh = rows.where((m) => m.id == id).firstOrNull;
-    return fresh ?? (metadata?.path.isNotEmpty == true ? metadata : null);
+  ) {
+    return resolveArchiveTargetRow(
+      id,
+      metadata,
+      livePath: _sessions[id]?.service.sessionFile,
+      env: env,
+      listActive: _listAcrossRoots,
+      listArchived: _listArchived,
+    );
   }
 
   /// The archived-only rows across the session roots, merged across
   /// roots like the normal listing — the archive/restore resolver's and
   /// the Settings section's source.
-  Future<List<SessionMetadata>> _listArchived() async {
-    final roots = _sessionReadRoots();
-    if (roots.length <= 1) {
-      return _repo.listArchived();
-    }
-    return mergeSessionsAcrossRoots(
-      roots: roots,
-      listRoot: (root) async => root == sessionsRoot
-          ? _repo.listArchived()
-          : JsonlSessionRepo(fs: env, sessionsRoot: root).listArchived(),
+  Future<List<SessionMetadata>> _listArchived() {
+    return listArchivedAcrossRoots(
+      roots: _sessionReadRoots(),
+      sessionsRoot: sessionsRoot,
+      repo: _repo,
+      env: env,
     );
   }
 
@@ -2557,34 +2793,4 @@ final class FlutterSessionManager extends ChangeNotifier {
       await managed.service.waitForIdle();
     }
   }
-}
-
-/// [listed] with every id in [relinked] re-pointed at its resolved parent
-/// path (issue #426) — the mapping the sidebar's tree grouping consumes.
-List<SessionMetadata> relinkSubagentParents(
-  List<SessionMetadata> listed,
-  Map<String, String> relinked,
-) {
-  return [
-    for (final metadata in listed)
-      relinked.containsKey(metadata.id)
-          ? _withParentLink(metadata, relinked[metadata.id]!)
-          : metadata,
-  ];
-}
-
-/// A copy of [metadata] whose header `metadata.parent` is [parent] — the
-/// relink the sidebar's tree grouping consumes (issue #426). Every other
-/// header field is carried over unchanged.
-SessionMetadata _withParentLink(SessionMetadata metadata, String parent) {
-  return SessionMetadata(
-    id: metadata.id,
-    createdAt: metadata.createdAt,
-    cwd: metadata.cwd,
-    path: metadata.path,
-    lastUpdatedAt: metadata.lastUpdatedAt,
-    parentSessionPath: metadata.parentSessionPath,
-    sizeBytes: metadata.sizeBytes,
-    metadata: {...?metadata.metadata, 'parent': parent},
-  );
 }
