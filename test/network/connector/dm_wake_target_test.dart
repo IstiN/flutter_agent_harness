@@ -87,12 +87,141 @@ void main() {
       expect(resolveDmCatalogTarget(catalog: rows), isNull);
     });
 
-    test('matching is case-sensitive: Office is not office', () {
+    test(
+      'matching folds case: Office resolves office in every alias field',
+      () {
+        final rows = [
+          _row('a', sessionName: 'office'),
+          _row('b', title: 'Studio assistant'),
+          _row('c', cwd: '/work/Studio'),
+        ];
+        expect(
+          resolveDmCatalogTarget(catalog: rows, agentName: 'Office')?.id,
+          'a',
+        );
+        expect(
+          resolveDmCatalogTarget(catalog: rows, agentName: 'OFFICE')?.id,
+          'a',
+        );
+        expect(
+          resolveDmCatalogTarget(
+            catalog: rows,
+            agentName: 'studio ASSISTANT',
+          )?.id,
+          'b',
+        );
+        expect(
+          resolveDmCatalogTarget(catalog: rows, agentName: 'STUDIO')?.id,
+          'c',
+        );
+      },
+    );
+
+    test('ambiguity is judged AFTER folding: Office and office refuse', () {
       final target = resolveDmCatalogTarget(
-        catalog: [_row('a', sessionName: 'office')],
-        agentName: 'Office',
+        catalog: [
+          _row('a', sessionName: 'Office'),
+          _row('b', sessionName: 'office'),
+        ],
+        agentName: 'OFFICE',
       );
       expect(target, isNull);
+    });
+
+    test('a folded subagent match never shadows a unique real session', () {
+      final rows = [
+        _row('a', sessionName: 'office'),
+        _row('s', sessionName: 'OFFICE', isSubagent: true),
+      ];
+      expect(
+        resolveDmCatalogTarget(catalog: rows, agentName: 'office')?.id,
+        'a',
+      );
+    });
+
+    group('resolveDmCatalogTargetWithReason', () {
+      test('a resolved target carries the row and no refusal', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [_row('a', sessionName: 'office')],
+          agentName: 'office',
+        );
+        expect(resolution.target?.id, 'a');
+        expect(resolution.refusal, isNull);
+      });
+
+      test('an unknown alias refuses naming the typed alias', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [_row('a', sessionName: 'office')],
+          agentName: 'studio',
+        );
+        expect(resolution.target, isNull);
+        expect(resolution.refusal, contains('studio'));
+        expect(resolution.refusal, contains('no session matches'));
+      });
+
+      test('an ambiguous alias refuses with matches=N', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [
+            _row('a', sessionName: 'dup'),
+            _row('b', sessionName: 'dup'),
+          ],
+          agentName: 'dup',
+        );
+        expect(resolution.target, isNull);
+        expect(resolution.refusal, contains('matches=2'));
+      });
+
+      test('an alias matching only subagent rows refuses as subagent', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [_row('a', sessionName: 'helper', isSubagent: true)],
+          agentName: 'helper',
+        );
+        expect(resolution.target, isNull);
+        expect(resolution.refusal, contains('subagent'));
+      });
+
+      test('an unknown sessionId refuses naming the id', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [_row('a', sessionName: 'office')],
+          sessionId: 'sess-missing',
+        );
+        expect(resolution.target, isNull);
+        expect(resolution.refusal, contains('sess-missing'));
+      });
+
+      test('a blank or missing agent name refuses', () {
+        final rows = [_row('a', sessionName: 'office')];
+        expect(
+          resolveDmCatalogTargetWithReason(
+            catalog: rows,
+            agentName: '',
+          ).refusal,
+          isNotNull,
+        );
+        expect(
+          resolveDmCatalogTargetWithReason(
+            catalog: rows,
+            agentName: '   ',
+          ).refusal,
+          isNotNull,
+        );
+        expect(
+          resolveDmCatalogTargetWithReason(catalog: rows).refusal,
+          isNotNull,
+        );
+      });
+
+      test('a folded ambiguous match still refuses with the folded count', () {
+        final resolution = resolveDmCatalogTargetWithReason(
+          catalog: [
+            _row('a', sessionName: 'Office'),
+            _row('b', sessionName: 'office'),
+          ],
+          agentName: 'OFFICE',
+        );
+        expect(resolution.target, isNull);
+        expect(resolution.refusal, contains('matches=2'));
+      });
     });
 
     test('subagent rows are never DM targets, by id or by alias', () {
