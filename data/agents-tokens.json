@@ -2011,6 +2011,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52647301911"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-30T02:56:42Z",
+      "prompt": 255287,
+      "completion": 12312,
+      "total": 267599,
+      "cacheRead": 1871872,
+      "requests": 18,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52666022693"
     }
   ],
   "issue-2794": [
