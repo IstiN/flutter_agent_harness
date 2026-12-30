@@ -25,7 +25,8 @@ Future<int> runSessionArchiveCliCommand({
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   var candidates = const <SessionMetadata>[];
   try {
-    (_, candidates) = await _resolveArchiveTarget(repo, target, archived);
+    candidates = (await _resolveArchiveTarget(repo, target, archived))
+        .candidates;
   } on Object catch (error) {
     writeln('failed to resolve session: $error');
     return 1;
@@ -60,14 +61,23 @@ Future<int> runSessionArchiveCliCommand({
   return 0;
 }
 
-/// Resolves [target] to (metadata, candidates): the verb's own pool is
+/// The archive/unarchive target resolution (gh-2864 AC5): [exact] is the
+/// id hit (null when the match came through display names) and
+/// [candidates] is the full match list (>1 = ambiguous, headless refuses
+/// with the list).
+typedef SessionArchiveTargetMatch = ({
+  SessionMetadata? exact,
+  List<SessionMetadata> candidates,
+});
+
+/// Resolves [target] to its match: the verb's own pool is
 /// searched first — archive resolves active sessions (falling back to
 /// archived so re-archiving stays the idempotent no-op UC-5 pins),
 /// unarchive resolves archived ones (falling back to active so restoring
 /// an active session is the pinned no-op). A session sits in exactly one
 /// pool, so candidates never duplicate. An exact id wins over names.
 /// Throws on listing/IO failure (the caller surfaces it as exit 1).
-Future<(SessionMetadata?, List<SessionMetadata>)> _resolveArchiveTarget(
+Future<SessionArchiveTargetMatch> _resolveArchiveTarget(
   JsonlSessionRepo repo,
   String target,
   bool archived,
@@ -78,11 +88,13 @@ Future<(SessionMetadata?, List<SessionMetadata>)> _resolveArchiveTarget(
       ? [...archivedList, ...active]
       : [...active, ...archivedList];
   final resolved = pool.where((m) => m.id == target).firstOrNull;
-  if (resolved != null) return (resolved, [resolved]);
+  if (resolved != null) {
+    return (exact: resolved, candidates: [resolved]);
+  }
   final names = await sessionDisplayNames(repo, pool);
   return (
-    null,
-    [
+    exact: null,
+    candidates: [
       for (final metadata in pool)
         if (names[metadata.id]?.trim() == target) metadata,
     ],
