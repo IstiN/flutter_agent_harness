@@ -3,14 +3,15 @@
 // (unpublished) carrying the Android bionic `-lpthread` hook fix and the
 // MSVC atomic lowering moved INTO quickjs_bridge.c via QJS_ATOMIC_*
 // macros (Interlocked* full barriers under _MSC_VER). js_widget_runtime
-// 0.4.213 requires quickjs_runtime ^0.4.9, which 0.4.10 satisfies.
+// 0.4.215 (gh-2875 exact pin) requires quickjs_runtime ^0.4.9, which
+// 0.4.10 satisfies.
 //
 // flutter_app consumes the vendored fork with only the three pre-existing
 // CodeQL widening casts reapplied (the fork HEAD does not carry them and
 // the CodeQL gate fails the PR without the casts). Unlike the old 0.4.2
 // fork, Windows must BUILD the native runtime rather than skip the native
 // asset and fall back to flutter_js. Static pins below preserve that
-// coherent js_widget_runtime 0.4.213 + quickjs_runtime 0.4.10 chain.
+// coherent js_widget_runtime 0.4.215 + quickjs_runtime 0.4.10 chain.
 //
 // RED prediction (gh-2878): before the vendor sync this file fails at the
 // 0.4.10 version regex and at the QJS_ATOMIC_STORE bridge assertion —
@@ -99,7 +100,7 @@ void main() {
         isTrue,
         reason:
             '$vendorPubspecPath must track IstiN/quickjs_runtime@56187df '
-            '(0.4.10, unpublished) so it satisfies js_widget_runtime 0.4.213 '
+            '(0.4.10, unpublished) so it satisfies js_widget_runtime 0.4.215 '
             '(^0.4.9) and carries the Android bionic link fix.',
       );
       expect(

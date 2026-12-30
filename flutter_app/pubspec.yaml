@@ -23,7 +23,7 @@ dependencies:
   fa_ui:
     path: ../packages/fa_ui
   # ProgressiveBlur (graduated backdrop blur) for the sidebar chrome melt.
-  liquid_glass_widgets: ^1.16.1
+  liquid_glass_widgets: ^1.35.0
   # Keeps Flutter dialogs over HtmlElementView (HTML preview iframe) clickable on web.
   pointer_interceptor: ^0.9.3+7
   # The extension panel's worker-relay transports + protocol (issue #34).
@@ -62,9 +62,9 @@ dependencies:
   fa_hub_client: ^0.2.10
 
   # Mobile-friendly filesystem root, human device names, and image picking.
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   device_info_plus: ^13.3.0
-  image_picker: ^1.2.3
+  image_picker: ^1.2.4
   # Clipboard images for the composer's smart paste (Pasteboard.image —
   # restored per the owner's native-clipboard decision; no Rust, no
   # super_native_extensions chain). Clipboard FILE reading is our own thin
@@ -81,10 +81,10 @@ dependencies:
   file_selector: ^1.1.0
   # Image decode/encode for the Gemini adapter (PNG → JPEG conversion
   # strips alpha/EXIF that Gemini's vision encoder rejects).
-  image: ^4.5.4
+  image: ^4.15.1
 
   # Load API keys and runtime config from .env for local dev/simulator runs.
-  flutter_dotenv: ^6.0.1
+  flutter_dotenv: ^6.0.2
 
   # JS apps platform: runs JavaScript widgets and renders them as native
   # Flutter UI (QuickJS via flutter_js on VM, web worker on web).
@@ -110,8 +110,10 @@ dependencies:
   # R1 and Flutter GPU presentation, and the current QuickJS isolate fixes.
   # It requires quickjs_runtime ^0.4.9; the vendored IstiN fork snapshot
   # (0.4.10, gh-2878) supplies that API plus the Android libpthread linker
-  # fix and the bridge-level MSVC atomic lowering.
-  js_widget_runtime: 0.4.213
+  # fix and the bridge-level MSVC atomic lowering. Exact pin 0.4.215 is the
+  # deliberate gh-2875 Tier 1 bump (guarded by
+  # test/jsr_host_call_pin_guard_test.dart).
+  js_widget_runtime: 0.4.215
 
   # The fa_widgets catalog validator — the SAME rule engine the catalog CI
   # runs (issue #1045): publish pre-flight imports it so a manifest that
@@ -127,22 +129,22 @@ dependencies:
       ref: 07c8e1e88aba5defcc8964bc0a5ab66466fb4bfe
 
   # TileProvider type for injecting offline map tiles (tests, custom hosts).
-  flutter_map: ^8.2.2
+  flutter_map: ^8.4.0
 
   # SVG app icons (inline markup or apps/<id>/*.svg files).
-  flutter_svg: ^2.3.0
+  flutter_svg: ^2.5.1
 
   cupertino_icons: ^1.0.9
   flutter_chat_ui: ^2.11.1
   flutter_markdown: ^0.7.7+1
   re_highlight: ^0.0.3
-  http: ^1.6.0
+  http: ^1.7.0
   # Direct: persistent_web_env.dart annotates with meta's @protected (the
   # identical annotation flutter/foundation re-exports) so the file stays
   # compilable by plain dart2js for the drive web E2E bundle (gh-2635).
   meta: ^1.19.0
-  cupertino_http: ^2.0.2
-  uuid: ^4.6.0
+  cupertino_http: ^3.3.0
+  uuid: ^4.7.0
   flutter_chat_core: ^2.9.0
   yaml: ^3.1.3
   # Sandbox-safe web URL strategy (issue #202): the OWA iframe strips
@@ -151,7 +153,7 @@ dependencies:
     sdk: flutter
   # Modern web bindings (package:web) for the history probe — dart:html is
   # deprecated by the analyzer.
-  web: ^1.1.1
+  web: ^1.1.2
 
   # UI localization (gen-l10n, lib/l10n/*.arb → AppLocalizations).
   flutter_localizations:
@@ -184,10 +186,10 @@ dependencies:
   # Pure-Dart inflate with exact stream-end tracking, used by git_smart_http
   # to parse packfiles (dart:io zlib cannot report the consumed length).
   # Its XZ/bzip2 decoders also back the sandbox xz/bzip2 -d builtins.
-  archive: ^4.0.9
+  archive: ^4.8.3
 
   # MD5/SHA digests for the sandbox md5sum/sha*sum builtins.
-  crypto: ^3.0.3
+  crypto: ^3.0.8
   dartssh2: ^2.22.2
 
   # Network mode (issue #955): fa_network REST+WS client and the 'fanet1'
@@ -278,7 +280,7 @@ dependency_overrides:
   # client only exercises validateWidgetDirectory, which never touches
   # archive — the packaging/pin-fetch code paths that do run in CI, not in
   # the app. ponytail: if a client path ever needs pin_fetcher, revisit.
-  archive: ^4.0.9
+  archive: ^4.8.3
   # (meta override removed with Flutter 3.47.4: the SDK now declares
   # meta ^1.18.3 and dart_tui 2.x declares ^1.19.0, so meta 1.19.0
   # resolves for both without an override.)
@@ -287,7 +289,8 @@ dependency_overrides:
   # ../test/flutter_app_memory_override_pin_guard_test.dart) — the app
   # compiles the harness core via `path: ../`. 0.4.0 (gh-2878 Tier 2
   # drop) is additive: embeddings are opt-in, the 0.2.6 write contract +
-  # 0.3.x retrieval surface is unchanged.
+  # 0.3.x retrieval surface is unchanged. (Supersedes the gh-2875 floor
+  # cap ^0.3.2.)
   flutter_agent_memory: ^0.4.0
   fa_llm:
     path: ../packages/fa_llm

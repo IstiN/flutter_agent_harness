@@ -4,9 +4,6 @@ PODS:
   - audioplayers_darwin (0.0.1):
     - Flutter
     - FlutterMacOS
-  - cupertino_http (0.0.1):
-    - Flutter
-    - FlutterMacOS
   - desktop_drop (0.0.1):
     - FlutterMacOS
   - device_info_plus (0.0.1):
@@ -167,7 +164,6 @@ PODS:
 DEPENDENCIES:
   - app_links (from `Flutter/ephemeral/.symlinks/plugins/app_links/macos`)
   - audioplayers_darwin (from `Flutter/ephemeral/.symlinks/plugins/audioplayers_darwin/darwin`)
-  - cupertino_http (from `Flutter/ephemeral/.symlinks/plugins/cupertino_http/darwin`)
   - desktop_drop (from `Flutter/ephemeral/.symlinks/plugins/desktop_drop/macos`)
   - device_info_plus (from `Flutter/ephemeral/.symlinks/plugins/device_info_plus/macos`)
   - file_selector_macos (from `Flutter/ephemeral/.symlinks/plugins/file_selector_macos/macos`)
@@ -209,8 +205,6 @@ EXTERNAL SOURCES:
     :path: Flutter/ephemeral/.symlinks/plugins/app_links/macos
   audioplayers_darwin:
     :path: Flutter/ephemeral/.symlinks/plugins/audioplayers_darwin/darwin
-  cupertino_http:
-    :path: Flutter/ephemeral/.symlinks/plugins/cupertino_http/darwin
   desktop_drop:
     :path: Flutter/ephemeral/.symlinks/plugins/desktop_drop/macos
   device_info_plus:
@@ -245,16 +239,15 @@ EXTERNAL SOURCES:
     :path: Flutter/ephemeral/.symlinks/plugins/webview_flutter_wkwebview/darwin
 
 SPEC CHECKSUMS:
-  app_links: 05a6ec2341985eb05e9f97dc63f5837c39895c3f
-  audioplayers_darwin: 835ced6edd4c9fc8ebb0a7cc9e294a91d99917d5
-  cupertino_http: 94ac07f5ff090b8effa6c5e2c47871d48ab7c86c
-  desktop_drop: 10a3e6a7fa9dbe350541f2574092fecfa345a07b
-  device_info_plus: 4fb280989f669696856f8b129e4a5e3cd6c48f76
-  file_selector_macos: 9e9e068e90ebee155097d00e89ae91edb2374db7
+  app_links: c3185399a5cabc2e610ee5ad52fb7269b84ff869
+  audioplayers_darwin: f15e209a3e856d1a7edcf98dc029f484fead2242
+  desktop_drop: 1eeeb9484299585770b6461e4f3d60950e99efa2
+  device_info_plus: 1b14eed9bf95428983aed283a8d51cce3d8c4215
+  file_selector_macos: 3e56eaea051180007b900eacb006686fd54da150
   Firebase: a8539b633d474fbeb654c7043f9c1649e274045b
-  firebase_analytics: 1383420e89f6889446bf5431bbe3d6a10eabe478
-  firebase_core: 1c188a8384be0315478a22c1a3165871d75a95ba
-  firebase_crashlytics: d7ca294426a824597fef503cf367bc36f09313d3
+  firebase_analytics: a088141a74fcfbdb9903c2d3d49114004f05c19f
+  firebase_core: ffeb276760933494dcc56b7ead0d5e3ae2399690
+  firebase_crashlytics: 2cb8b0f9619ec010b48b5ce69709f6dba2bc4e25
   FirebaseAnalytics: 9c9fa7915fc52ea03077000d5a7b6a8947b2d76e
   FirebaseCore: 2e86a4ea1684d4381707069e4a6d89ac808e901e
   FirebaseCoreExtension: 10d2a627977b39418759ad88ada80fbbd34f1c4f
@@ -263,23 +256,23 @@ SPEC CHECKSUMS:
   FirebaseInstallations: eb29ccbf64eaedf86fd5b2ccc7fabde567660b52
   FirebaseRemoteConfigInterop: 7e3d57ce4b1e958bb1d15403faa7178f46bbb5b7
   FirebaseSessions: acfe7eadca47cda94ac86592737204581bb1abf6
-  flutter_inappwebview_macos: 1645dd2c15c336b608f55b58b7ba6c864a915aef
-  flutter_js: 79c3c70d33ba464c67d8eb88639a61aa718cd8b8
+  flutter_inappwebview_macos: 97fdc729a8a50dd1b66caa7b0bd755853ab18414
+  flutter_js: c664361655af1d8fc24e278c7d086e9cbe0d68bc
   FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
   GoogleAppMeasurement: a6d37949071d456e9147dac6789c4342e0e7a8c5
   GoogleDataTransport: aae35b7ea0c09004c3797d53c8c41f66f219d6a7
   GoogleUtilities: 766ace00c6b10d8148408f329d10c4f051931850
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
-  onnxruntime_v2: 71bdf3f44d1fb6a55468279f8029ffbafceb17ac
+  onnxruntime_v2: 6139ce3ad878306be6ceec6a9974891ab1d34658
   OrderedSet: e539b66b644ff081c73a262d24ad552a69be3a94
-  pasteboard: b594eaf838d930b276d7a35a44a32b4f489170cb
+  pasteboard: f179698f095f9778bb5753a249027e697ba98953
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
   PromisesSwift: 217dea0fd5d2ad65222a109c48698add13cc1c5b
-  shared_preferences_foundation: 7036424c3d8ec98dfe75ff1667cb0cd531ec82bb
-  url_launcher_macos: f87a979182d112f911de6820aefddaf56ee9fbfd
-  video_player_avfoundation: 3453f792138786248960ca029747fcd9f318ef52
+  shared_preferences_foundation: 5086985c1d43c5ba4d5e69a4e8083a389e2909e6
+  url_launcher_macos: 175a54c831f4375a6cf895875f716ee5af3888ce
+  video_player_avfoundation: e54d03b3b19f64f2c557354f72ce538387541ba6
   wasm_run_flutter: dac33adc4f8930941cfaa95a30565e13665a2aaa
-  webview_flutter_wkwebview: 8ebf4fded22593026f7dbff1fbff31ea98573c8d
+  webview_flutter_wkwebview: 29eb20d43355b48fe7d07113835b9128f84e3af4
 
 PODFILE CHECKSUM: 7321c0b10403584f13162d45cc3086e56f58f6cd
 
