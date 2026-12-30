@@ -25,8 +25,11 @@ Future<int> runSessionArchiveCliCommand({
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   var candidates = const <SessionMetadata>[];
   try {
-    candidates = (await _resolveArchiveTarget(repo, target, archived))
-        .candidates;
+    candidates = (await _resolveArchiveTarget(
+      repo,
+      target,
+      archived,
+    )).candidates;
   } on Object catch (error) {
     writeln('failed to resolve session: $error');
     return 1;

@@ -189,14 +189,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the menu shows Archive; choosing it archives and reloads',
-      (tester) async {
+  testWidgets('the menu shows Archive; choosing it archives and reloads', (
+    tester,
+  ) async {
     final metadata = await persistNamedSession('work');
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: await repo.list(),
-      names: {metadata.id: 'work'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: await repo.list(),
+        names: {metadata.id: 'work'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'work');
@@ -229,15 +232,109 @@ void main() {
     );
   });
 
-  testWidgets('hosted-listing rows gate Archive with the reason (E6)',
-      (tester) async {
+  testWidgets('archiving the active session mints a fresh one (E1/E2 '
+      'belt)', (tester) async {
+    final metadata = await persistNamedSession('solo');
+    // The solo ACTIVE slot: after it archives, nothing else can activate,
+    // so the menu's belt mints a fresh session on the same connection.
+    // The config rides the CONSTRUCTOR (the clone belt reads
+    // configForClone).
+    final service = AgentService(
+      agent: Agent(
+        model: Model(
+          id: 'test-model',
+          api: 'test-api',
+          provider: 'test',
+          baseUrl: 'https://example.com',
+          contextWindow: 100000,
+          maxTokens: 4096,
+        ),
+        systemPrompt: 'You are Fa.',
+        streamFunction: _singleTextResponse('ok'),
+        toolRegistry: ToolRegistry(const []),
+      ),
+      env: env,
+      sessionsRoot: '/sessions',
+      config: AgentConfig(
+        providerKind: 'test',
+        modelId: 'test-model',
+        baseUrl: 'https://example.com',
+        apiKey: '',
+      ),
+    )..sessionFile = metadata.path;
+    manager.addSession(metadata.id, service);
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: await repo.list(),
+        names: {metadata.id: 'solo'},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await openMenuFor(tester, 'solo');
+    await tester.tap(find.text('Archive'));
+    // The archive + mint chain runs real async IO under the fake-async
+    // frames: poll it to completion before asserting the manager state.
+    var minted = false;
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100; i++) {
+        final fresh = manager.active;
+        if (fresh != null && fresh.id != metadata.id) {
+          minted = true;
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    expect(
+      minted,
+      isTrue,
+      reason:
+          'the shell never strands on the '
+          '"No active session" placeholder',
+    );
+    final reopened = await repo.open(metadata, windowed: true);
+    expect(await reopened.resolveArchived(), isTrue);
+  });
+
+  testWidgets('an archive failure surfaces the error snack', (tester) async {
+    // A row with no backing file: archiveSession throws the named
+    // failure, the menu catches it and shows the snack (never a silent
+    // dead click).
+    final stale = SessionMetadata(
+      id: 'stale0000-dead',
+      createdAt: DateTime(2026, 1, 1),
+      cwd: '/work',
+      path: '/sessions/stale0000-dead.jsonl',
+    );
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: [stale],
+        names: const {'stale0000-dead': 'ghost'},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await openMenuFor(tester, 'ghost');
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not archive session'), findsOneWidget);
+  });
+
+  testWidgets('hosted-listing rows gate Archive with the reason (E6)', (
+    tester,
+  ) async {
     final hosted = _HostedFakeService(env: env);
     manager.addSession('sw-live-1', hosted); // flips the manager hosted
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: const [],
-      names: const {'sw-live-1': 'Hosted session'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: const [],
+        names: const {'sw-live-1': 'Hosted session'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'Hosted session');
@@ -245,10 +342,12 @@ void main() {
     // and the label explains why — the delete rule (issue #863).
     expect(find.textContaining('Archive unavailable'), findsOneWidget);
     final item = tester.widget<PopupMenuItem<String>>(
-      find.ancestor(
-        of: find.textContaining('Archive unavailable'),
-        matching: find.byType(PopupMenuItem<String>),
-      ).first,
+      find
+          .ancestor(
+            of: find.textContaining('Archive unavailable'),
+            matching: find.byType(PopupMenuItem<String>),
+          )
+          .first,
     );
     expect(item.enabled, isFalse);
   });
