@@ -378,21 +378,6 @@ final class _NarrowPresentationHostState extends State<_NarrowPresentationHost>
   }
 
   @override
-  void didUpdateWidget(_NarrowPresentationHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.shell, widget.shell)) {
-      if (identical(oldWidget.shell.narrowPresentationRefresh, _refresh)) {
-        oldWidget.shell.narrowPresentationRefresh = null;
-      }
-      if (identical(oldWidget.shell.narrowPresentationFadeOut, _fadeOut)) {
-        oldWidget.shell.narrowPresentationFadeOut = null;
-      }
-      widget.shell.narrowPresentationRefresh = _refresh;
-      widget.shell.narrowPresentationFadeOut = _fadeOut;
-    }
-  }
-
-  @override
   void dispose() {
     if (identical(widget.shell.narrowPresentationRefresh, _refresh)) {
       widget.shell.narrowPresentationRefresh = null;
