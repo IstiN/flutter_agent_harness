@@ -81,6 +81,13 @@ const _documentedExemptions = <String, String>{
   'lib/ui/screens/skills_toggles_section.dart':
       'Not a screen — the settings sub-section for per-skill toggles '
       '(issue #1151); its host SettingsScreen logs screenOpened.',
+  'lib/ui/screens/settings_archived_sessions.dart':
+      'Not a screen — the Settings → Archived sessions sub-section '
+      '(gh-2864): the archived-rows card with per-row Restore actions, '
+      'extracted so settings.dart stays under the loc gate; its host '
+      'SettingsScreen logs screenOpened and the section events — the '
+      'rows fire no user paths of their own (restore is a local store '
+      'mutation surfaced by the section re-listing).',
   'lib/ui/screens/context_window_settings.dart':
       'Not a screen — two settings sub-sections (gh-2479): the per-model '
       'context-window row (embedded in ModelsSettingsPage after the '

@@ -184,7 +184,6 @@ void main() {
       '${tmp.path}/big.jsonl',
     ).writeAsString(_sessionBody('big', 300));
     final flaky = FlakyFileSystem(LocalFileSystem(cwd: tmp.path));
-    flaky.failNextReadRange = true;
     final service = _service(tmp.path, flaky);
     addTearDown(service.dispose);
     await service.initialize();
@@ -197,6 +196,10 @@ void main() {
       includeSharedSessionRoots: false,
     );
     final metadata = (await manager.listPersistedSessions()).single;
+    // Arm AFTER the listing: the listing's archive-flag probe is a
+    // ranged read too (gh-2864) — the fault must kill the WINDOWED
+    // OPEN's first read, the path the oversize guard exists for.
+    flaky.failNextReadRange = true;
     flaky.bulkBytes = 0;
 
     await expectLater(
@@ -227,7 +230,6 @@ void main() {
       '${tmp.path}/small.jsonl',
     ).writeAsString(_sessionBody('small', 5));
     final flaky = FlakyFileSystem(LocalFileSystem(cwd: tmp.path));
-    flaky.failNextReadRange = true;
     final service = _service(tmp.path, flaky);
     addTearDown(service.dispose);
     await service.initialize();
@@ -239,6 +241,8 @@ void main() {
       includeSharedSessionRoots: false,
     );
     final metadata = (await manager.listPersistedSessions()).single;
+    // Arm AFTER the listing (gh-2864 archive probe is a ranged read).
+    flaky.failNextReadRange = true;
     flaky.bulkBytes = 0;
 
     // Default budget: the file is under it. The ranged-read path dies

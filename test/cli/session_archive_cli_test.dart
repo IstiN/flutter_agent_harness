@@ -126,8 +126,8 @@ void main() {
     );
 
     test('an ambiguous name refuses without archiving anything', () async {
-      final a = await newNamedSession('dup');
-      final b = await newNamedSession('dup');
+      await newNamedSession('dup');
+      await newNamedSession('dup');
       final code = await runSessionArchiveCliCommand(
         write: io.write,
         writeln: io.writeln,

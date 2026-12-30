@@ -174,9 +174,11 @@ class _ArchivedSessionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          TextButton(
+          faui.FaButton(
+            label: context.l10n.sidebarRestore,
+            variant: faui.FaButtonVariant.ghost,
+            dense: true,
             onPressed: onRestore,
-            child: Text(context.l10n.sidebarRestore),
           ),
         ],
       ),
