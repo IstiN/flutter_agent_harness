@@ -333,6 +333,9 @@ Future<_LivenessHarness> _livenessShape({
   HeadlessConfig headless = const HeadlessConfig(
     shellJobDrainMs: 20 * 60 * 1000,
   ),
+  int jitterMs = 0,
+  bool instantClock = false,
+  int jobCount = 1,
 }) async {
   final io = FakeCliIO();
   final shell = _LivenessShell();
@@ -341,14 +344,15 @@ Future<_LivenessHarness> _livenessShape({
   final stream = _LivenessRoutingStream(
     leadScripts: [
       toolTurn([
-        const ToolCall(
-          id: 't1',
-          name: 'bash',
-          arguments: {
-            'command': 'dart test --exclude-tags integration',
-            'background': true,
-          },
-        ),
+        for (var k = 0; k < jobCount; k++)
+          ToolCall(
+            id: 't${k + 1}',
+            name: 'bash',
+            arguments: {
+              'command': 'dart test --exclude-tags integration',
+              'background': true,
+            },
+          ),
       ]),
       textTurn('Started the suite in the background. Waiting on it.'),
     ],
@@ -373,7 +377,22 @@ Future<_LivenessHarness> _livenessShape({
     streamFunction: stream.call,
     waitingClock: () => clock,
     waitingSleep: (d) {
-      clock = clock.add(d);
+      // gh-2869: an optional early-wake jitter — the seam advances the
+      // fake clock by `d − jitterMs` (never below zero), the way a real
+      // OS timer wakes `Future.delayed(d)` a few ms before `d` on the
+      // wall clock (monotonic timer vs CLOCK_REALTIME slack). The
+      // default (0) keeps the exact-advance shape every pre-existing
+      // test relies on; [instantClock] self-drives the boundary sleeps
+      // (no gated parking) for high-crossing drain shapes.
+      final advance = instantClock
+          ? d
+          : (jitterMs <= 0
+                ? d
+                : (d > Duration(milliseconds: jitterMs)
+                      ? d - Duration(milliseconds: jitterMs)
+                      : Duration.zero));
+      clock = clock.add(advance);
+      if (instantClock) return Future<void>.value();
       final gate = Completer<void>();
       gates.add(gate);
       return gate.future;
@@ -411,6 +430,77 @@ Future<_LivenessHarness> _livenessShape({
 }
 
 void main() {
+  test(
+    'gh-2869 IT-1: early-wake timer jitter (d − 3ms) never spins a '
+    'round-cap detach — a 16m job at a 5m cadence steers exactly 3 '
+    'notices (5m, 10m, 15m) and delivers its settle turn',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      // The exact gh-2863 production trace: every real-timer sleep wakes
+      // 3 ms before its wall-clock boundary. On the pre-fix code the
+      // first 5m wake lands at `currentBucket == lastBucket`, steers
+      // nothing, and the 10-round budget burns in < 5 ms on sub-ms
+      // re-sleeps — the run detaches `round cap (10 rounds)` at the 5m
+      // boundary with ZERO liveness notices (RCA RED prediction).
+      final h = await _livenessShape(jitterMs: 3);
+      final job = h.shell.jobs.single;
+      await h.env.writeFile(job.logPath, 'quiet so far');
+      for (var i = 0; i < 4; i++) {
+        h.livenessScripts.add(textTurn('still waiting.'));
+      }
+
+      // Release boundary wakes as they park (bounded — a pre-fix run
+      // completes early on its round-cap detach instead).
+      var releases = 0;
+      while (h.livenessRuns.length < 3 && releases < 60) {
+        if (h.runCode() != -1) break;
+        if (h.pendingSleeps >= 1) {
+          h.releaseNextSleep();
+          releases++;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      // The 16m settle: right after the 15m boundary (or a pre-fix
+      // detach — the assertion below fails that shape). Finish only
+      // while the drain is parked: the settle listener defers one
+      // event-loop turn (gh-1589), a mid-round settle loses the race
+      // to the drain's final pump.
+      await _waitFor(
+        () => h.pendingSleeps >= 1 || h.runCode() != -1 || !job.isRunning,
+        reason: 'the drain re-parks before the settle',
+        dump: h.dump,
+      );
+      if (job.isRunning && h.runCode() == -1) job.finish(0);
+      final code = await h.run;
+
+      expect(code, 0);
+      expect(
+        h.livenessRuns.length,
+        3,
+        reason:
+            'exactly one steer per 5m bucket (5m, 10m, 15m) — an '
+            'early-timer wake must never consume a round without '
+            'consuming its bucket',
+      );
+      expect(h.livenessNotice(1), contains('5m elapsed'));
+      expect(h.livenessNotice(2), contains('10m elapsed'));
+      expect(h.livenessNotice(3), contains('15m elapsed'));
+      expect(
+        h.io.out.toString(),
+        isNot(contains('detached')),
+        reason:
+            'the jittering wake must never detach a healthy job on '
+            'the round cap while the ceiling has budget',
+      );
+      expect(
+        h.stream.lastUserTexts.last,
+        contains('finished with exit code'),
+        reason: 'the settle reaction turn still runs',
+      );
+      h.io.close();
+    },
+  );
+
   test(
     'a 12m quiet job at a 5m cadence steers exactly 2 interim notices '
     '(at 5m and 10m) with the correct id/elapsed/tail, then the settle '
@@ -624,6 +714,207 @@ void main() {
         reason:
             'the budget holds exactly: 3 crossings, 3 notices — '
             'the settle ends the drain before the 20m crossing',
+      );
+      h.io.close();
+    },
+  );
+
+  /// Every DISTINCT liveness-notice elapsed stamp across all call-time
+  /// run payloads: each crossing steers exactly one notice stamped from
+  /// its own threshold (`<N>m elapsed ·`), so distinct stamps = consumed
+  /// crossings — robust to notices merging into shared reaction runs
+  /// (helper settles mid-drain) and to long-context truncation.
+  Set<String> distinctNoticeStamps(_LivenessHarness h) => {
+    for (final text in h.stream.userTexts)
+      ...RegExp(
+        '(\\d+m|\\d+s) elapsed \u00b7',
+      ).allMatches(text).map((m) => m.group(1)!),
+  };
+
+  test(
+    'gh-2869 IT-2: a high-crossing drain (30m ceiling, 1m quiet, main '
+    'job settling at 22m = 21 quiet crossings + 2 helper settles) '
+    'completes cleanly with 21 per-crossing notices and 0 detached jobs',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final h = await _livenessShape(
+        headless: const HeadlessConfig(
+          shellJobDrainMs: 30 * 60 * 1000,
+          shellJobQuietMs: 60 * 1000,
+        ),
+        jobCount: 3,
+      );
+      final jobs = h.shell.jobs;
+      expect(jobs.length, 3, reason: 'the lead spawned all three jobs');
+      for (final job in jobs) {
+        await h.env.writeFile(job.logPath, 'quiet so far');
+      }
+      final t0 = h.clock;
+      final t3 = t0.add(const Duration(minutes: 3));
+      final t8 = t0.add(const Duration(minutes: 8));
+      final t21 = t0.add(const Duration(minutes: 21));
+      // Release boundary sleeps as they park; the helpers settle at
+      // their marks (each a real reaction turn). The main job settles
+      // AT the 22m mark — after the 21m crossing's notice, before the
+      // 22m one (21 quiet crossings, FAR past the old 10-iteration
+      // budget; the pre-fix code detached on `round cap (10 rounds)`
+      // around the 10m mark). The FINAL settle lands only while the
+      // drain is parked on a boundary sleep: the settle listener
+      // defers one event-loop turn (gh-1589), so a settle landing
+      // mid-round loses the race to the drain's final pump and is
+      // fenced out.
+      var released = 0;
+      while (h.runCode() == -1) {
+        await _waitFor(
+          () => h.pendingSleeps >= 1 || h.runCode() != -1,
+          reason: 'a boundary sleep parks',
+          dump: h.dump,
+        );
+        if (h.runCode() != -1) break;
+        final clock = h.clock;
+        if (jobs[1].isRunning && !clock.isBefore(t3)) jobs[1].finish(0);
+        if (jobs[2].isRunning && !clock.isBefore(t8)) jobs[2].finish(0);
+        if (jobs.first.isRunning && !clock.isBefore(t21)) {
+          jobs.first.finish(0);
+        } else {
+          h.releaseNextSleep();
+          released++;
+        }
+      }
+      final code = await h.run;
+
+      expect(code, 0);
+      expect(
+        released,
+        greaterThan(10),
+        reason:
+            'the drain crossed MORE than the old 10-iteration budget '
+            'without detaching',
+      );
+      expect(
+        distinctNoticeStamps(h),
+        {for (var m = 1; m <= 21; m++) '${m}m'},
+        reason:
+            'exactly one notice per 1m crossing of the main job '
+            '(1m..21m) — 21 crossing notices, whether or not a helper '
+            'settle merged some into shared reaction runs',
+      );
+      expect(
+        h.io.out.toString(),
+        isNot(contains('detached')),
+        reason: 'all three jobs drained to completion',
+      );
+      // The gh-2507 exit compaction is the LAST model call on this long
+      // transcript — assert the settle run's delivered answer instead.
+      expect(
+        h.io.out.toString(),
+        contains('suite finished green'),
+        reason: 'the settle reaction turn delivered the job result',
+      );
+      h.io.close();
+    },
+  );
+
+  test(
+    'gh-2869 IT-3: probe-suppressed crossings cost zero cap budget — 16 '
+    'quiet windows with the model probing at every window keep the '
+    'drain waiting and deliver the final settle turn',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final h = await _livenessShape(
+        headless: const HeadlessConfig(
+          shellJobDrainMs: 30 * 60 * 1000,
+          shellJobQuietMs: 60 * 1000,
+        ),
+      );
+      final job = h.shell.jobs.single;
+      await h.env.writeFile(job.logPath, 'quiet so far');
+      // The FIRST notice's reaction probes the job through the real
+      // bash_job tool path (its script below); every LATER window the
+      // model probes again — simulated through [ShellJobEntry.markProbed],
+      // the very entry point the bash_job status/output tool calls.
+      h.livenessScripts.add(
+        toolTurn([
+          ToolCall(
+            id: 'p1',
+            name: 'bash_job',
+            arguments: {'action': 'status', 'id': job.id},
+          ),
+        ]),
+      );
+
+      // Boundary 1 (1m): released → the notice is steered → the model
+      // probes through the real bash_job tool path.
+      await _waitFor(
+        () => h.pendingSleeps >= 1,
+        reason: 'the first drain sleep parks',
+        dump: h.dump,
+      );
+      h.releaseNextSleep();
+      await _waitFor(
+        () => h.livenessRuns.length == 1,
+        reason: 'the 1m notice is steered',
+        dump: h.dump,
+      );
+      await _waitFor(
+        () => h.cli.shellJobsRegistryForTest.job(job.id)!.probeGeneration > 0,
+        reason: 'the model probe marks the job probed',
+        dump: h.dump,
+      );
+
+      // Boundaries 2..16: the model probes at EVERY window, so every
+      // crossing is SKIPPED-but-consumed — 16 crossings FAR past the
+      // old 10-iteration budget, and the drain never detaches.
+      final entry = h.cli.shellJobsRegistryForTest.job(job.id)!;
+      for (var crossing = 2; crossing <= 16; crossing++) {
+        await _waitFor(
+          () => h.pendingSleeps >= 1 || !job.isRunning,
+          reason: 'the drain re-parks after the skipped crossing $crossing',
+          dump: h.dump,
+        );
+        if (!job.isRunning) break;
+        entry.markProbed();
+        h.releaseNextSleep();
+      }
+      expect(
+        h.livenessRuns.length,
+        1,
+        reason: 'a probe at every window suppresses every later steer',
+      );
+      // Finish only while the drain is PARKED on its next boundary
+      // sleep: the settle listener defers one event-loop turn (gh-1589),
+      // so a settle landing mid-round loses the race to the drain's
+      // final pump and is fenced out as bookkeeping-only.
+      await _waitFor(
+        () => h.pendingSleeps >= 1 || !job.isRunning,
+        reason: 'the drain re-parks before the settle',
+        dump: h.dump,
+      );
+      job.finish(0);
+      final code = await h.run;
+
+      expect(code, 0);
+
+      expect(code, 0);
+      expect(
+        h.livenessRuns.length,
+        1,
+        reason:
+            'one notice before the probes; the 15 later crossings '
+            'are suppressed (consumed silently) — never re-steered',
+      );
+      expect(
+        h.io.out.toString(),
+        isNot(contains('detached')),
+        reason: '>10 probe-suppressed crossings must never detach',
+      );
+      // The gh-2507 exit compaction can be the LAST model call on a
+      // long transcript — assert the settle run's delivered answer
+      // instead of the newest call's payload.
+      expect(
+        h.io.out.toString(),
+        contains('suite finished green'),
+        reason: 'the settle reaction turn delivered the job result',
       );
       h.io.close();
     },
