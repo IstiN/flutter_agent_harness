@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T13:19:46.076Z",
+  "ticketKey": "gh-2861",
+  "headSha": "d406f18a335f0b9198e1f2d75a46304db718c722",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:60c6a3697866c1e8",
+      "size": 1755
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:922c0616669868db",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:88928123503bc3e8",
+      "size": 6605
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:11ceb94b8447a215",
+      "size": 2279
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:765de9f63a57ca2e",
+      "size": 512
+    },
+    "request.md": {
+      "hash": "fnv1a64:e7159ab4ec22e43c",
+      "size": 12574
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:7c8ce38335eeef2f",
+      "size": 734
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:02846ad9c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:cbd04e59b3379ce7",
+      "size": 12725
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e7159ab4ec22e43c",
+      "size": 12574
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7Kdr-W",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/network/connector/connector_autostart_io.dart:474",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: Startup launcher written UTF-8 with no codepage handling — non-ASCII paths break the logon launch (ticket E1)**\n\n`buildWindowsStartupScript()` bakes `programArguments` and the log path into a\n`.cmd` definition, and `_writeIfChanged()` writes it with Dart's default\nencoding — UTF-8 **without BOM** (`connector_autostart_io.dart:1014`,\n`File.writeAsString(content)` → `encoding: utf8`). `cmd.exe` decodes a batch\nfile in the active console codepage (CP437/CP850/CP1252 family), not UTF-8, so\nany non-ASCII byte in the baked paths mojibakes at parse time: the\n`start \"fa connector\" /min cmd /c \"…fa.exe … >> …connector.log…\"` line then\nfails at the next logon and the daemon never starts — while `fa network status`\nkeeps reporting `autostart: windows-startup dev.fa.connector.cmd`, because\n`isInstalled` is a byte-compare file-existence probe.\n\nThe quoting and `%`-doubling here are correct — they cover spaces and\n`%`-literals, not non-ASCII. Ticket `ticket.md:67` (E1) pins\n\"spaces/Unicode/non-ASCII\" as edges that must survive the Startup mechanism,\nand the log path alone suffices to hit this on a localized profile\n(non-ASCII `%USERPROFILE%`) even with a fully ASCII `fa` install — the daemon\nis off the network after reboot, which is exactly the failure gh-2861 exists to\nfix.\n\nSuggested fix (one line): emit `chcp 65001 >nul` immediately after `@echo off`.\n`cmd` re-reads each batch line at the current offset, so lines after the `chcp`\ndecode as UTF-8 — matching the bytes Dart already wrote. Alternatives if\n65001 feels risky: resolve 8.3 short paths (`GetShortPathNameW`) for exe+log\nwhen they contain non-ASCII, or write the definition in the active ANSI\ncodepage. A round-trip unit test with a `C:\\Users\\Jürgen\\…` fa/log path (decode\nthe generated script as CP65001) would lock the fix in under UT-WINAUTO-INSTALL."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:628f12c9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: Startup launcher written UTF-8 with no codepage handling — non-ASCII paths break the logon launch (ticket E1)**\n\n`buildWindowsStartupScript()` bakes `programArguments` and the log path into a\n`.cmd` definition, and `_writeIfChanged()` writes it with Dart's default\nencoding — UTF-8 **without BOM** (`connector_autostart_io.dart:1014`,\n`File.writeAsString(content)` → `encoding: utf8`). `cmd.exe` decodes a batch\nfile in the active console codepage (CP437/CP850/CP1252 family), not UTF-8, so\nany non-ASCII byte in the baked paths mojibakes at parse time: the\n`start \"fa connector\" /min cmd /c \"…fa.exe … >> …connector.log…\"` line then\nfails at the next logon and the daemon never starts — while `fa network status`\nkeeps reporting `autostart: windows-startup dev.fa.connector.cmd`, because\n`isInstalled` is a byte-compare file-existence probe.\n\nThe quoting and `%`-doubling here are correct — they cover spaces and\n`%`-literals, not non-ASCII. Ticket `ticket.md:67` (E1) pins\n\"spaces/Unicode/non-ASCII\" as edges that must survive the Startup mechanism,\nand the log path alone suffices to hit this on a localized profile\n(non-ASCII `%USERPROFILE%`) even with a fully ASCII `fa` install — the daemon\nis off the network after reboot, which is exactly the failure gh-2861 exists to\nfix.\n\nSuggested fix (one line): emit `chcp 65001 >nul` immediately after `@echo off`.\n`cmd` re-reads each batch line at the current offset, so lines after the `chcp`\ndecode as UTF-8 — matching the bytes Dart already wrote. Alternatives if\n65001 feels risky: resolve 8.3 short paths (`GetShortPathNameW`) for exe+log\nwhen they contain non-ASCII, or write the definition in the active ANSI\ncodepage. A round-trip unit test with a `C:\\Users\\Jürgen\\…` fa/log path (decode\nthe generated script as CP65001) would lock the fix in under UT-WINAUTO-INSTALL."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:a81d7f78",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 500d5fca8bcf78b741acb566d991fd34e56d4e31 — run 52726988895 still queued at 2026-12-30T10:09:44.346Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:76aca4f2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2861 is a well-seamed Windows arm — the Startup-folder launcher mirrors the existing launchd/systemd shapes, every AC has its named test hook (91/91 connector suites green locally, `dart analyze` clean), and macOS/Linux behavior is untouched. One important issue blocks auto-approval: the `.cmd` launcher is written UTF-8 with no codepage handling, so non-ASCII install/log paths (ticket E1) mojibake under default Windows codepages and the logon launch fails while status still reports installed.\n\n**Key Issues**:\n1. ⚠️ `lib/src/network/connector/connector_autostart_io.dart:474` — launcher `.cmd` needs a codepage strategy (`chcp 65001 >nul` first line, or 8.3 short paths) to survive non-ASCII paths — `ticket.md:67` (E1).\n\n**Digest** (ranked, no threads — non-merge-relevant):\n- `docs/fa_network_connector.md:49` — run-mode list says \"Windows logon task\"; the shipped mechanism is the Startup-folder `.cmd` launcher — one wording update keeps the doc exact.\n- Keep-alive is logon-start only (daemon crash → down until next logon) — sanctioned v1 per ticket open question 2; schtasks XML restart-on-failure stays second tier.\n- No Windows-seamed CLI-level IT for `login|enroll|logout|status` output (the unit/line-function/backfill seams cover the same wiring; `Platform.isWindows` is not injectable at the CLI layer).\n- Changelog wording \"a reused pid never matches\" — strictly true only for cross-image pid reuse (same-image reuse still matches the `tasklist` guard).\n- `%APPDATA%` assumed at `<home>\\AppData\\Roaming` — profile folder redirection would desync the status row from the real Startup folder.\n\n**Next Steps**:\n1. Fix the launcher encoding/codepage for non-ASCII paths (inline comment 1) — one line + one round-trip test.\n2. Optional polish lives in the digest list above; nothing else gates merge."
+    }
+  ]
+}
