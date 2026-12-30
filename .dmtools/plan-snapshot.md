@@ -28,7 +28,7 @@ Data/sentinels stay verbatim. Glossary pinned in the ticket.
   `faVoiceLiveStateLabel` top-level fn).
   verify: `fa_voice_live_overlay_test.dart` additions (ru pump asserts
   Russian labels/semantics, en unchanged) green.
-- [ ] **T4 — popover + settings section + media transport + detail page +
+- [x] **T4 — popover + settings section + media transport + detail page +
   composer.**
   what: `FaVoiceSettingsPopover` (Speed/Language/Voice models/Reset/
   Auto-detect/Preview tooltip), `VoiceChatSection` (description/Default/
