@@ -23,6 +23,13 @@ import '../tools/shell_jobs.dart';
 
 typedef StoreSessionId = ({SessionPresenceStore store, String sessionId});
 
+/// E5 (gh-2869): how many consecutive zero-clock-progress wakes the
+/// drain's forward sleep tolerates before declaring its
+/// `waitingSleep`/clock double broken and failing fast with a
+/// diagnostic. Real OS timers always advance the wall clock
+/// eventually; only a hostile synthetic double stalls it outright.
+const _headlessDrainMaxNoProgressWakes = 200;
+
 extension AgentCliLifecycle on AgentCli {
   /// Live-session presence: this process now owns the session — the Fa
   /// app (sharing the sessions root) marks it live and can attach. The
@@ -219,7 +226,12 @@ extension AgentCliLifecycle on AgentCli {
     final deadline = waitingClock().add(Duration(milliseconds: drainMs));
     final liveness = _HeadlessDrainLiveness(config.headless.shellJobQuietMs);
     var namedWaiting = false;
-    for (var round = 0; round < 10; round++) {
+    var reactions = 0;
+    // gh-2869 I1 (wall-clock authority): the loop ends only when nothing
+    // is active (exit), the `shellJobDrainMs` ceiling spends (detach), or
+    // the defensive reaction cap fires (I3) — never on a count of
+    // timer-wake iterations, early OS wakes, or probe-skipped buckets.
+    while (true) {
       if (_headlessDrainAction(
             deadline,
             shellDrainDisabled: shellDrainDisabled,
@@ -238,22 +250,29 @@ extension AgentCliLifecycle on AgentCli {
         // a subagent-only drain teaches nothing about shell jobs.
         _steerHeadlessDrainNotice();
       }
-      await _headlessDrainRound(
+      // gh-2869 I3: a round counts against the safety cap ONLY when an
+      // actual reaction run started (a settled job's or a steered
+      // liveness notice's reaction turn). Raw timer wakes, early OS
+      // wakes, and probe-skipped quiet crossings cost zero.
+      if (await _headlessDrainRound(
         deadline,
         liveness,
         shellDrainDisabled: shellDrainDisabled,
-      );
+      )) {
+        reactions++;
+      }
+      if (reactions >= headlessDrainReactionCap) break;
     }
-    // The loop can also end because the 10-round cap exhausted while the
-    // wall-clock ceiling still had budget — thread the real cause into
-    // the detach line instead of always blaming the ceiling.
-    final roundCapEnded =
+    // The loop can also end because the defensive reaction cap exhausted
+    // while the wall-clock ceiling still had budget — thread the real
+    // cause into the detach line instead of always blaming the ceiling.
+    final reactionCapEnded =
         _headlessDrainAction(
           deadline,
           shellDrainDisabled: shellDrainDisabled,
         ) ==
         HeadlessDrainAction.drain;
-    await finishHeadlessDrain(drainMs, roundCapEnded: roundCapEnded);
+    await finishHeadlessDrain(drainMs, reactionCapEnded: reactionCapEnded);
   }
 
   /// The active shell jobs of this drain round: still running and still
@@ -275,16 +294,27 @@ extension AgentCliLifecycle on AgentCli {
   /// spent ceiling detaches. With the shell-job kill switch (`0`) live
   /// shell jobs detach at once while in-flight subagents keep the
   /// legacy unconditional drain.
+  ///
+  /// gh-2869: a wake within [headlessDrainEarlyWakeToleranceMs] of the
+  /// deadline decides AS the deadline (coherent boundary arrival, I2) —
+  /// a real timer waking a few ms early must never spin the loop past
+  /// the spent ceiling.
   HeadlessDrainAction _headlessDrainAction(
     DateTime deadline, {
     required bool shellDrainDisabled,
-  }) => headlessJobDrainAction(
-    hasActiveSubAgents: _headlessSubAgentsActive(),
-    hasActiveShellJobs: _headlessActiveShellJobs().isNotEmpty,
-    now: waitingClock(),
-    deadline: deadline,
-    shellDrainDisabled: shellDrainDisabled,
-  );
+  }) {
+    final now = waitingClock();
+    final atDeadline =
+        deadline.difference(now) <=
+        const Duration(milliseconds: headlessDrainEarlyWakeToleranceMs);
+    return headlessJobDrainAction(
+      hasActiveSubAgents: _headlessSubAgentsActive(),
+      hasActiveShellJobs: _headlessActiveShellJobs().isNotEmpty,
+      now: atDeadline ? deadline : now,
+      deadline: deadline,
+      shellDrainDisabled: shellDrainDisabled,
+    );
+  }
 
   /// The `⏳ waiting: …` line (#1055 parity), once per drain.
   Future<void> _nameHeadlessWaiting() async {
@@ -326,7 +356,13 @@ extension AgentCliLifecycle on AgentCli {
   /// A settle notice starts its reaction run one event-loop turn after
   /// the wake (the registry's settle listener leg); the zero-delay pump
   /// lets it land first.
-  Future<void> _headlessDrainRound(
+  ///
+  /// Returns whether an actual reaction run started (gh-2869 I3): the
+  /// settle or a steered liveness notice re-entered the model (`isBusy`
+  /// after the wake). A pure timer wake — a boundary arrived at without
+  /// a runnable reaction, e.g. a probe-suppressed crossing — returns
+  /// false and costs zero safety-cap budget.
+  Future<bool> _headlessDrainRound(
     DateTime deadline,
     _HeadlessDrainLiveness liveness, {
     required bool shellDrainDisabled,
@@ -341,35 +377,78 @@ extension AgentCliLifecycle on AgentCli {
       // The `0` kill switch is shell-job-scoped: a subagent-only round
       // is the legacy pre-gh-1459 drain — await the settles directly,
       // with no ceiling sleep (a zero deadline would wake it at once
-      // and spin the round cap).
+      // and spin the reaction cap).
       await Future.wait(waits);
     } else {
-      final now = waitingClock();
-      await Future.any([
-        Future.wait(waits),
-        waitingSleep(
-          headlessDrainRoundSleep(
-            wake: liveness.wakeIn(shellActive, now, deadline),
-            steerDue: _headlessSteerDue(shellActive, liveness),
-            remainingCeiling: deadline.difference(now),
-          ),
-        ),
-      ]);
+      // gh-2869 I2: the sleep leg arrives at its boundary monotonically
+      // forward — an OS timer waking `Future.delayed` a few ms early
+      // counts the boundary reached within
+      // [headlessDrainEarlyWakeToleranceMs], and a larger undershoot
+      // re-sleeps the remaining delta — never completing the round on
+      // a sub-threshold wake, so a boundary can never burn loop
+      // iterations on unconsumed micro-sleeps. When the settle leg wins
+      // the race the sleep leg is abandoned: at most its one in-flight
+      // sleep parks, exactly like the pre-gh-2869 dangling
+      // `waitingSleep`.
+      var sleepAbandoned = false;
+      Future<void> sleepToBoundary() async {
+        var noProgressWakes = 0;
+        while (!sleepAbandoned) {
+          final now = waitingClock();
+          final wake = liveness.wakeIn(shellActive, now, deadline);
+          final steerDue = _headlessSteerDue(shellActive, liveness);
+          final boundary = headlessDrainSleepBoundary(
+            now: now,
+            wake: wake,
+            steerDue: steerDue,
+            deadline: deadline,
+          );
+          await waitingSleep(
+            headlessDrainRoundSleep(
+              wake: wake,
+              steerDue: steerDue,
+              remainingCeiling: deadline.difference(now),
+            ),
+          );
+          final after = waitingClock();
+          if (headlessDrainBoundaryReached(after: after, boundary: boundary)) {
+            return;
+          }
+          // E5: a wake that advances the clock not at all (a broken
+          // synthetic `waitingSleep`/clock double) is bounded — fail
+          // fast with a diagnostic instead of hanging the run.
+          if (!after.isAfter(now) &&
+              ++noProgressWakes > _headlessDrainMaxNoProgressWakes) {
+            throw StateError(
+              'headless drain forward sleep made no clock progress '
+              '($noProgressWakes wakes at $after, boundary $boundary) — '
+              'a broken waitingSleep/clock double, failing fast',
+            );
+          }
+        }
+      }
+
+      await Future.any([Future.wait(waits), sleepToBoundary()]);
+      sleepAbandoned = true;
     }
     await Future<void>.delayed(Duration.zero);
     await _steerHeadlessLiveness(shellActive, liveness);
     if (isBusy) {
       await settled;
       await afterRun();
+      return true;
     }
+    return false;
   }
 
   /// The drain wrap-up (gh-1459): a settle notice that landed outside a
   /// drain round (the window between the last active check and here)
   /// still starts its reaction run — never return mid-run — and anything
-  /// still live was cut short by the ceiling OR by its 10-round cap
-  /// racing the same wall budget: name the actual cause once (`_finish`
-  /// threads [roundCapEnded]), then let the detach summary name the jobs
+  /// still live was cut short by the ceiling OR by the defensive
+  /// reaction cap (gh-2869, which cannot fire during normal
+  /// `shellJobDrainMs`/`shellJobQuietMs` operation) racing the same wall
+  /// budget: name the actual cause once (`_finish` threads
+  /// [reactionCapEnded]), then let the detach summary name the jobs
   /// — the documented degradation, never a silent hang.
   ///
   /// gh-1589: the fence goes up FIRST (I2/E1) — a settle landing in this
@@ -383,7 +462,7 @@ extension AgentCliLifecycle on AgentCli {
   @internal
   Future<void> finishHeadlessDrain(
     int drainMs, {
-    required bool roundCapEnded,
+    required bool reactionCapEnded,
   }) async {
     sealReactionRuns();
     if (isBusy) {
@@ -393,7 +472,7 @@ extension AgentCliLifecycle on AgentCli {
     if (_headlessSubAgentsActive() || _headlessActiveShellJobs().isNotEmpty) {
       io.writeln(
         style.dim(
-          '⏳ background-job drain ${headlessDrainDetachCause(drainMs: drainMs, roundCapEnded: roundCapEnded)} '
+          '⏳ background-job drain ${headlessDrainDetachCause(drainMs: drainMs, reactionCapEnded: reactionCapEnded)} '
           'reached — detaching',
         ),
       );
@@ -431,7 +510,10 @@ extension AgentCliLifecycle on AgentCli {
   /// [_steerHeadlessLiveness] applies after the wake. An instant drain
   /// wake is legitimate exactly when such a crossing waits to be
   /// consumed; with nothing to consume it is scheduler pathology (see
-  /// [headlessDrainRoundSleep]).
+  /// [headlessDrainRoundSleep]). The bucket reading rides the
+  /// [headlessDrainEarlyWakeToleranceMs] coherent-arrival clause
+  /// (gh-2869 I2) — the same tolerance the forward sleep uses — so an
+  /// OS timer waking a few ms early consumes the crossing it woke for.
   bool _headlessSteerDue(
     List<ShellJobEntry> active,
     _HeadlessDrainLiveness liveness,
@@ -439,9 +521,11 @@ extension AgentCliLifecycle on AgentCli {
     if (liveness.quietMs <= 0) return false;
     for (final job in active) {
       if (!job.isRunning || !job.notifyOnSettle) continue;
-      final elapsed = waitingClock().difference(job.startedAt);
-      final elapsedMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
-      if (elapsedMs ~/ liveness.quietMs >
+      if (headlessLivenessBucket(
+            elapsedMs: waitingClock().difference(job.startedAt).inMilliseconds,
+            quietMs: liveness.quietMs,
+            earlyWakeToleranceMs: headlessDrainEarlyWakeToleranceMs,
+          ) >
           (liveness.consumedBucket[job.id] ?? 0)) {
         return true;
       }
@@ -466,9 +550,12 @@ extension AgentCliLifecycle on AgentCli {
     if (liveness.quietMs <= 0) return;
     for (final job in active) {
       if (!job.isRunning || !job.notifyOnSettle) continue;
-      final elapsed = waitingClock().difference(job.startedAt);
-      final elapsedMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
-      final currentBucket = elapsedMs ~/ liveness.quietMs;
+      final elapsedMs = waitingClock().difference(job.startedAt).inMilliseconds;
+      final currentBucket = headlessLivenessBucket(
+        elapsedMs: elapsedMs,
+        quietMs: liveness.quietMs,
+        earlyWakeToleranceMs: headlessDrainEarlyWakeToleranceMs,
+      );
       final lastBucket = liveness.consumedBucket[job.id] ?? 0;
       if (currentBucket <= lastBucket) continue; // no new crossing
       final probed =
