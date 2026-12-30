@@ -287,19 +287,116 @@ void main() {
   group('headlessDrainDetachCause (the detach-line attribution, gh-1459)', () {
     test('the ceiling spent names the ceiling', () {
       expect(
-        headlessDrainDetachCause(drainMs: 1800000, roundCapEnded: false),
+        headlessDrainDetachCause(drainMs: 1800000, reactionCapEnded: false),
         'drain ceiling (1800000 ms)',
       );
     });
-    test(
-      'the 10-round cap ending the drain names the cap, not the ceiling',
-      () {
-        expect(
-          headlessDrainDetachCause(drainMs: 1800000, roundCapEnded: true),
-          'round cap (10 rounds)',
-        );
-      },
+    test('the defensive reaction cap ending the drain names the cap, not the '
+        'ceiling (gh-2869: raw timer wakes are never "rounds")', () {
+      expect(
+        headlessDrainDetachCause(drainMs: 1800000, reactionCapEnded: true),
+        'reaction cap (64 reactions)',
+      );
+    });
+  });
+
+  group('headlessDrainSleepBoundary (the gh-2869 I2 forward-sleep target)', () {
+    final now = DateTime.utc(2026, 10, 9, 13, 42);
+    final deadline = now.add(const Duration(minutes: 30));
+    DateTime boundary({
+      required Duration wake,
+      required bool steerDue,
+      DateTime? at,
+    }) => headlessDrainSleepBoundary(
+      now: at ?? now,
+      wake: wake,
+      steerDue: steerDue,
+      deadline: deadline,
     );
+    test('a positive wake targets the next quiet crossing (now + wake)', () {
+      expect(
+        boundary(wake: const Duration(milliseconds: 40), steerDue: false),
+        now.add(const Duration(milliseconds: 40)),
+      );
+    });
+    test('the ceiling wake targets the deadline itself', () {
+      expect(
+        boundary(wake: deadline.difference(now), steerDue: false),
+        deadline,
+      );
+    });
+    test('the clamped instant wake (nothing due) targets the deadline — '
+        'the run-38120494810 zero-spin clamp', () {
+      expect(boundary(wake: Duration.zero, steerDue: false), deadline);
+      expect(
+        boundary(wake: const Duration(milliseconds: -1), steerDue: false),
+        deadline,
+      );
+    });
+    test('a due instant steer wake targets now — already reached, the '
+        'crossing is consumed right after the round', () {
+      final zero = boundary(wake: Duration.zero, steerDue: true);
+      expect(headlessDrainBoundaryReached(after: now, boundary: zero), isTrue);
+      final late = boundary(
+        wake: const Duration(milliseconds: -2),
+        steerDue: true,
+      );
+      expect(headlessDrainBoundaryReached(after: now, boundary: late), isTrue);
+    });
+  });
+
+  group('headlessDrainBoundaryReached (the gh-2869 I2 coherent arrival)', () {
+    final now = DateTime.utc(2026, 10, 9, 13, 42);
+    final boundary = now.add(const Duration(minutes: 5));
+    bool reached(DateTime after) =>
+        headlessDrainBoundaryReached(after: after, boundary: boundary);
+    test('the tolerance covers the real OS timer slack (AC1: 1..25 ms)', () {
+      expect(headlessDrainEarlyWakeToleranceMs, 25);
+    });
+    test('an early wake within the tolerance counts the boundary as '
+        'reached — the gh-2863 jitter never spins an unconsumed round', () {
+      expect(
+        reached(boundary.subtract(const Duration(milliseconds: 5))),
+        isTrue,
+      );
+      expect(
+        reached(boundary.subtract(const Duration(milliseconds: 1))),
+        isTrue,
+      );
+      expect(reached(boundary), isTrue);
+      expect(reached(boundary.add(const Duration(milliseconds: 1))), isTrue);
+      expect(
+        reached(boundary.subtract(const Duration(milliseconds: 25))),
+        isTrue,
+        reason: 'the tolerance edge is inclusive',
+      );
+    });
+    test('a wake beyond the tolerance is NOT reached, and the re-sleep '
+        'remainder is strictly positive — no zero-duration unconsumed '
+        'spin state exists', () {
+      final after = boundary.subtract(const Duration(milliseconds: 26));
+      expect(reached(after), isFalse);
+      final remainder = boundary.difference(after);
+      expect(remainder > Duration.zero, isTrue);
+    });
+  });
+
+  group('headlessDrainReactionCap (the gh-2869 I3 defensive bound)', () {
+    test('a dedicated high reaction-turn safety cap ≥ 64', () {
+      expect(headlessDrainReactionCap, greaterThanOrEqualTo(64));
+    });
+    test('scales above ceil(drainMs / quietMs) + maxJobs for the default '
+        'and the 1-minute cadence shapes', () {
+      const maxJobs = 8;
+      expect(
+        headlessDrainReactionCap,
+        greaterThan((30 * 60 * 1000) ~/ (5 * 60 * 1000) + maxJobs),
+      );
+      expect(
+        headlessDrainReactionCap,
+        greaterThan((30 * 60 * 1000) ~/ (60 * 1000) + maxJobs),
+      );
+    });
   });
 
   group('headlessDrainRoundSleep (the round ceiling sleep, gh-1459)', () {
