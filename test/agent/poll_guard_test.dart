@@ -92,6 +92,22 @@ void main() {
       expect(isNoOpTickCommand('watch -n 5 status'), isFalse);
     });
 
+    // gh-2495 rework (PRRT_kwDOTXdlLc7KTVnr, ⚠️): the doc contract says
+    // "no pipes", but `|` was checked NOWHERE — the fast-fail scan covers
+    // only `[><$\`]` and `|` is not a separator, so a piped segment kept
+    // its echo/printf head and classified as a tick. RED prediction: all
+    // three expect(isFalse) lines FAIL today (the piped commands return
+    // true — `tee` writes a file, `nc` hits the network; counting them
+    // as no-information cycles can false-abort legitimate work at the
+    // abort threshold).
+    test('piped commands are NOT no-op ticks — a surviving `|` is a '
+        'pipe (`||` is already split away as a separator)', () {
+      expect(isNoOpTickCommand("printf y | tee /tmp/f"), isFalse);
+      expect(isNoOpTickCommand('echo tick | tee -a /tmp/ticks.log'), isFalse);
+      expect(isNoOpTickCommand('echo ping | nc -q1 health.internal'), isFalse);
+      expect(isNoOpTickCommand('sleep 5; echo tick | tee /tmp/t'), isFalse);
+    });
+
     test('job-id-bearing output text normalizes to a stable signature', () {
       final a = pollCycleSignature([
         result('c2-1', '(no output yet) sh-1.log', name: 'bash_job'),
@@ -260,6 +276,40 @@ void main() {
       final (c10, r10) = pollCycle(10, tail: tail);
       final verdict = guard.acceptTurn(c10, results: r10);
       expect(verdict.action, PollGuardAction.injectNotice);
+    });
+
+    // gh-2495 rework (PRRT_kwDOTXdlLc7KTVpi, 💡): a poller that
+    // ALTERNATES its read mix (status ↔ output) flips the shape key every
+    // cycle, so the `shapeKey == _lastShape` comparison restarts the
+    // streak at 1 forever and the guard never escalates. RED prediction:
+    // the expect(injectNotice) FAILS — actual is `none` and `streak` is
+    // 1 (under-detection), site: the shape-flip reset branch in
+    // `acceptTurn` (poll_guard.dart:237). Fix: compare the incoming
+    // cycle against a small ring of recent (shapeKey, signature) pairs.
+    test('a poller that ALTERNATES status/output reads still advances: '
+        'the ring matches any recent cycle, not only the previous one', () {
+      final guard = AntiPollLoopGuard();
+      PollGuardVerdict lastVerdict = const PollGuardVerdict.none();
+      // Strict alternation, unchanged results: status, output, status,
+      // output... each call carries a FRESH job id (id-agnostic shape)
+      // and the read text never changes (nothing was learned). With a
+      // size-2 ring the alternation advances on every cycle after the
+      // first two distinct pairs land: the 4th cycle is the 3rd
+      // consecutive cycle with no NEW (shape, signature) pair.
+      for (var n = 1; n <= 4; n++) {
+        final action = n.isOdd ? 'status' : 'output';
+        final message = assistant([
+          call('c1-\$n', 'bash', {'command': 'sleep 55; echo tick'}),
+          call('c2-\$n', 'bash_job', {'action': action, 'id': 'sh-\$n'}),
+        ]);
+        final results = [
+          result('c1-\$n', '(no output yet)'),
+          result('c2-\$n', 'running', name: 'bash_job'),
+        ];
+        lastVerdict = guard.acceptTurn(message, results: results);
+      }
+      expect(guard.streak, 3, reason: 'alternation is still no new state');
+      expect(lastVerdict.action, PollGuardAction.injectNotice);
     });
 
     test('a changed shape or a non-poll turn resets the streak', () {

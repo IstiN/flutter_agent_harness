@@ -72,6 +72,12 @@ bool isNoOpTickCommand(String command) {
   if (trimmed.contains(RegExp(r'[><$`]'))) return false;
   final segments = trimmed.split(RegExp(r';|&&|\|\||\n'));
   if (segments.isEmpty) return false;
+  // `||` was consumed as a separator above, so any surviving `|` inside
+  // a segment is a single pipe — the documented contract rejects it
+  // (gh-2495 rework PRRT_kwDOTXdlLc7KTVnr: `echo tick | tee /tmp/t.log`
+  // writes a file, `echo ping | nc host` hits the network; those are
+  // substantive, never no-information ticks).
+  if (segments.any((segment) => segment.contains('|'))) return false;
   var sawSegment = false;
   for (final raw in segments) {
     final segment = raw.trim();
@@ -195,8 +201,14 @@ final class AntiPollLoopGuard {
   /// Consecutive unchanged poll cycles that end the run (0 disables).
   final int abortThreshold;
 
-  String? _lastShape;
-  String? _lastSignature;
+  /// The recent-cycle ring (gh-2495 rework PRRT_kwDOTXdlLc7KTVpi): the
+  /// last two `(shapeKey, signature)` pairs. Matching ANY recent cycle —
+  /// not only the immediately previous one — keeps a poller that
+  /// ALTERNATES its read mix (status ↔ output) advancing instead of
+  /// restarting the basis every flip; two distinct pairs cover strict
+  /// alternation, the degenerate neighbor of the ticket's observed
+  /// stable-mix loop. A brand-new pair still restarts the basis at 1.
+  final List<(String, String)> _recentCycles = <(String, String)>[];
   int _streak = 0;
   bool _noticeDeliveredThisStreak = false;
 
@@ -206,19 +218,19 @@ final class AntiPollLoopGuard {
   /// A user/steering message joined between turns — the loop is no longer
   /// unattended; the polling-streak evidence resets.
   void resetStreak() {
-    _lastShape = null;
-    _lastSignature = null;
+    _recentCycles.clear();
     _streak = 0;
     _noticeDeliveredThisStreak = false;
   }
 
   /// Folds one assistant turn plus its tool results. Verdict order: a
-  /// non-poll turn or a cycle with NEW substantive output resets; a
-  /// same-shape, same-signature cycle advances and may arm the notice
-  /// (once per streak) or end the run. A turn with no tool results is
-  /// transparent (nothing executed); a cycle whose every result is an
-  /// error is transparent too — failing calls are the tool-misuse
-  /// breaker's jurisdiction (issue #862), never this guard's.
+  /// non-poll turn or a cycle with a NEW (shape, signature) pair resets;
+  /// a cycle matching ANY of the recent-cycle ring entries advances and
+  /// may arm the notice (once per streak) or end the run. A turn with no
+  /// tool results is transparent (nothing executed); a cycle whose every
+  /// result is an error is transparent too — failing calls are the
+  /// tool-misuse breaker's jurisdiction (issue #862), never this
+  /// guard's.
   PollGuardVerdict acceptTurn(
     AssistantMessage message, {
     List<ToolResultMessage> results = const <ToolResultMessage>[],
@@ -234,11 +246,14 @@ final class AntiPollLoopGuard {
     }
     final shapeKey = shape.join('|');
     final signature = pollCycleSignature(results);
-    if (shapeKey == _lastShape && signature == _lastSignature) {
+    final cycle = (shapeKey, signature);
+    if (_recentCycles.contains(cycle)) {
       _streak++;
     } else {
-      _lastShape = shapeKey;
-      _lastSignature = signature;
+      _recentCycles.add(cycle);
+      while (_recentCycles.length > 2) {
+        _recentCycles.removeAt(0);
+      }
       _streak = 1;
       _noticeDeliveredThisStreak = false;
     }
