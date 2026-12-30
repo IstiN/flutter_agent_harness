@@ -191,8 +191,14 @@ extension WideLayoutShellNarrow on WideLayoutShellState {
             )
           : base,
     );
+    final routeOwnsSurface = narrowPresentationRoute != null;
+    // The presented surface (app or Files) fades in/out over the section —
+    // unless the narrow route layer owns it (gh-2863): the layer composes
+    // the SAME surface above the covering route, and composing it here too
+    // would double-mount the presentation's GlobalKey.
     final showPresentation =
-        presentationMounted || presentationReveal.value > 0;
+        !routeOwnsSurface &&
+        (presentationMounted || presentationReveal.value > 0);
     // The presented surface (app or Files) fades in/out over the section.
     final surface = showPresentation ? buildPresentedSurface() : null;
     return Stack(
