@@ -2013,6 +2013,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52636053064"
+    },
+    {
+      "leg": "dev",
+      "at": "2026-12-30T00:20:00Z",
+      "prompt": 448252,
+      "completion": 27485,
+      "total": 475737,
+      "cacheRead": 13558528,
+      "requests": 95,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52639483456"
     }
   ],
   "issue-2533": [
