@@ -255,6 +255,42 @@ void main() {
       );
       expectE5Consistency(fixture);
     });
+
+    test('E1: a release input on a tagless checkout fails before any '
+        'artifact is written', () {
+      final fixture = workspaces['notags']!;
+      // The dev-path E1 test above built successfully in this fixture;
+      // clear its artifacts so "nothing was written" is testable.
+      final buildDir = Directory('${fixture.path}/build');
+      if (buildDir.existsSync()) buildDir.deleteSync(recursive: true);
+      final res = build(fixture, ['--release-version', fixtureTag]);
+      expect(res.exitCode, isNot(0), reason: '${res.stdout}${res.stderr}');
+      expect(
+        res.stderr,
+        contains('cannot prove its tree state'),
+        reason: 'no describable source — the release claim is unprovable',
+      );
+      expect(
+        File('${fixture.path}/build/fa-extension.zip').existsSync(),
+        isFalse,
+        reason: 'the failure must happen before packaging',
+      );
+    });
+
+    test('E1: an empty --release-version value fails loud instead of '
+        'silently degrading to the dev path', () {
+      // RED prediction: the wrapper's ${release_version:+...} expansion
+      // drops an empty-but-set value, so a release leg runs the dev
+      // path and exits 0 (gh-2794 rework thread 1, gap 2).
+      final fixture = workspaces['tagged']!;
+      final res = build(fixture, ['--release-version', '']);
+      expect(res.exitCode, isNot(0), reason: '${res.stdout}${res.stderr}');
+      expect(
+        res.stderr,
+        contains('empty release version input'),
+        reason: 'the resolver must see and reject the empty value',
+      );
+    });
   });
 
   group('E6: packaged metadata hygiene', () {

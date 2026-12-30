@@ -159,7 +159,10 @@ def resolve(args: "dict") -> dict:
             fail("empty release version input (the workflow tag must be "
                  "wired into --release-version)")
         version = numeric_tag(release, "release version")
-        if describe is None:
+        if not describe:
+            # None OR '' — '' is the documented "describe unavailable"
+            # injection-seam value and must fail exactly like a real
+            # unprovable checkout (gh-2794 rework thread 1).
             fail(
                 "release build cannot prove its tree state: git describe "
                 "is unavailable here (tagless or shallow checkout) — a "
@@ -262,11 +265,6 @@ def main() -> int:
                 "[--published-floor V] [--json]"
             )
         i += 1
-
-    if args["release"] is not None and args["describe"] is not None \
-            and args["describe"] == "":
-        # handled inside resolve() (release legs must prove tree state)
-        pass
 
     out = resolve(args)
 

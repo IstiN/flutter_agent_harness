@@ -124,6 +124,21 @@ void main() {
       expect(out, isNot(contains('0.3.0')));
     });
 
+    test(
+      'E1: a release leg with an unavailable describe (empty string, the '
+      'documented injection-seam value) fails loud — it cannot prove its '
+      'tree state',
+      () {
+        // RED prediction: resolve()'s release branch guards
+        // `if describe is None:` only, so the documented unavailable
+        // value '' slips through and the leg exits 0 claiming a
+        // release identity it cannot verify (gh-2794 rework thread 1).
+        final res = run(['--release', 'v1.0.78', '--describe', '']);
+        expectFail(res, 'unprovable tree state must fail the release leg');
+        expect(res.stderr, contains('cannot prove its tree state'));
+      },
+    );
+
     test('malformed tags fail: letters, signs, empty/double dots', () {
       for (final bad in [
         'v1.0.x',

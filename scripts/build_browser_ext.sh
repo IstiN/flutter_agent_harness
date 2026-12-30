@@ -27,7 +27,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 with_app=0
-release_version=""
+# release_version is deliberately left UNSET until --release-version is
+# seen: the resolver dispatch below tests ${release_version+...} for
+# PRESENCE, so a pre-initialized '' would masquerade as an (empty)
+# release input on dev-path builds.
 while [ $# -gt 0 ]; do
   case "$1" in
     --with-app) with_app=1 ;;
@@ -66,8 +69,12 @@ json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
 # --- Version resolution (gh-2794): ONE decision point before any
 # artifact is written. Release input wins; the dev path derives from
 # git; failures are loud and happen BEFORE the vendor fetch and any
-# packaging — a release leg can never upload a stale version. ---
-resolved="$(python3 scripts/ext_release_version.py ${release_version:+"--release" "$release_version"})"
+# packaging — a release leg can never upload a stale version.
+# ${var+...} (presence, not ${var:+...} non-emptiness): an empty but
+# passed --release-version must REACH the resolver and fail loud —
+# dropping it would silently re-route a release leg onto the dev path
+# (gh-2794 rework thread 1, gap 2). ---
+resolved="$(python3 scripts/ext_release_version.py ${release_version+"--release" "$release_version"})"
 stamp_version="$(printf '%s\n' "$resolved" | sed -n 's/^version=//p')"
 stamp_version_name="$(printf '%s\n' "$resolved" | sed -n 's/^version_name=//p')"
 if [ -z "$stamp_version" ] || [ -z "$stamp_version_name" ]; then
