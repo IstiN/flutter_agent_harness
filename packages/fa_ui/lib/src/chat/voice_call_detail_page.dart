@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show MemoryExecutionEnv;
 
+import '../strings/fa_ui_strings.dart';
 import 'chat_message_tile.dart';
 import 'fa_chat_service.dart';
 import 'markdown_style.dart';
@@ -35,7 +36,7 @@ class FaVoiceCallDetailPage extends StatelessWidget {
           children: [
             Text(card.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             Text(
-              'Voice call · $duration',
+              FaUiStrings.of(context).voiceCallDetailSubtitle(duration),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
