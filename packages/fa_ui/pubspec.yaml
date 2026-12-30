@@ -22,21 +22,21 @@ dependencies:
     path: ../../
 
   # ChatTheme for the flutter_chat_ui theme builders.
-  flutter_chat_core: ^2.9.0
+  flutter_chat_core: ^2.9.1
 
   # The chat transcript UI (chat/): markdown rendering and the chat surface.
   flutter_markdown: ^0.7.7+1
-  flutter_chat_ui: ^2.11.1
+  flutter_chat_ui: ^2.12.0
 
   # Inline playback of sandbox-generated media (chat/media_player.dart):
   # audio plays from in-memory bytes, video from a temp file staged via
   # path_provider (video is not supported in the web build).
   audioplayers: ^6.8.1
-  video_player: ^2.13.0
-  path_provider: ^2.1.6
+  video_player: ^2.14.1
+  path_provider: ^2.1.7
 
   # The /models endpoint fetch behind the model quick select.
-  http: ^1.6.0
+  http: ^1.7.0
 
   # OS drag-and-drop onto the chat surface (issue #465): files/images
   # dropped over the transcript or the composer stage as attachment chips.
@@ -45,18 +45,18 @@ dependencies:
   cross_file: ^0.3.5+5
 
   # Opens the OpenRouter OAuth authorization page in the system browser.
-  url_launcher: ^6.3.1
-  web: ^1.1.1
+  url_launcher: ^6.3.3
+  web: ^1.1.2
   pointer_interceptor: ^0.9.3+5
 
   # Brand SVG marks (provider tiles, see providers/provider_marks.dart).
-  flutter_svg: ^2.3.0
+  flutter_svg: ^2.5.1
 
   # iOS 26/27 liquid-glass widget kit: the styleguide's glass chrome rides
   # the kit's own AdaptiveGlass/GlassIconButton/GlassTextField (Fa adapters
   # tune its settings with the Fa tokens), including the fake fallback it
   # applies automatically on web/Skia.
-  liquid_glass_widgets: ^1.16.1
+  liquid_glass_widgets: ^1.35.0
 
   # Shared LLM abstractions. fa_ui stays UI-only for presets/config, but
   # exposes helpers that map its connection config onto the fa_llm types
