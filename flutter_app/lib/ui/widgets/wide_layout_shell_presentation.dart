@@ -413,11 +413,18 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
     final presentation = appPresentation;
     final revealRaw = presentationReveal.value;
     final reveal = Curves.easeInOutCubic.transform(revealRaw);
-    final full = presentation?.fullScreen == true;
+    // While the narrow route layer owns the surface (resize frame: the
+    // layer still exists above the shell; fold frame: its live view is
+    // unmounting), the wide body must not compose it too — a same-frame
+    // GlobalKey retarget inside a LayoutBuilder mutates render objects
+    // mid-layout. The fold recomposes from the wide body next frame.
+    final narrowRouteOwns =
+        narrowPresentationRoute != null || narrowPresentationFoldPending;
+    final full = presentation?.fullScreen == true && !narrowRouteOwns;
     // Presence (not the animation value) gates the slot: the
     // content mounts on the presenting frame itself and the
     // reveal only animates the pane's geometry afterwards.
-    final slotVisible = presentationMounted && !full;
+    final slotVisible = presentationMounted && !full && !narrowRouteOwns;
     // Expanded Duo docks the presented surface right like the
     // desktop (owner call: no centered dialog) — the chat owns
     // the left area and the chats list collapses for the run.
