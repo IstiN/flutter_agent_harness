@@ -842,6 +842,14 @@ jobs:
       - name: Lockfile gate self-test (gh-1296 AC2)
         run: bash scripts/check_lockfiles_selftest.sh
 
+      # gh-2886: the ci-sign P12 import re-wrap fallback is fixture-self-
+      # tested on a PATH-stubbed security(1) (no macOS keychain) — the
+      # MAC-incompatible + empty-password rotated-secret classes recover
+      # via the openssl re-wrap, the happy path stays byte-identical, and
+      # an unreadable payload still dies loudly with no import attempted.
+      - name: ci-sign import re-wrap self-test (gh-2886)
+        run: bash scripts/ci_sign_import_rewrap_selftest.sh
+
       # gh-1300 AC6: the shard duration-budget gate's own red exits are
       # fixture-self-tested (breach fails + files the body; fit passes;
       # warn band; unbudgeted shard is loud; update is down-only) so the
