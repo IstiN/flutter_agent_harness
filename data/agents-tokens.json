@@ -2576,5 +2576,19 @@
       "model": "glm-5.3-flash",
       "runId": "52797893956"
     }
+  ],
+  "issue-2878": [
+    {
+      "leg": "dev",
+      "at": "2026-12-30T18:52:55Z",
+      "prompt": 849109,
+      "completion": 68269,
+      "total": 917378,
+      "cacheRead": 21826624,
+      "requests": 234,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52810479191"
+    }
   ]
 }
