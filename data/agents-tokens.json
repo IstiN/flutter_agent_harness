@@ -1999,6 +1999,18 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "52644863043"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-30T00:52:25Z",
+      "prompt": 167735,
+      "completion": 6442,
+      "total": 174177,
+      "cacheRead": 1803456,
+      "requests": 25,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52647301911"
     }
   ],
   "issue-2794": [
