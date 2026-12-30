@@ -326,6 +326,70 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: bash scripts/release_dedupe_check.sh
 
+  # ─────────────────────────────────────────────────────────────────────────
+  # gh-2872 — the release-train CIRCUIT BREAKER preflight (READ-ONLY).
+  #
+  # Before the scope-bound release legs run, list the repo's OPEN `ci-red`
+  # issues and union their machine-readable scope markers (written by
+  # ci-red-report, parsed by scripts/ci_red_gate.sh) plus a legacy fallback
+  # for marker-less issues (#2866). A blocked scope skips ONLY its own
+  # legs: a macOS blocker stops macOS rows/macos-app/build-macos dispatch
+  # while Linux/Windows/web keep building — and ANY whitelisted blocked
+  # scope fail-closes the publication path (release-provenance + gates +
+  # publish + install-pin-bump) so no partial release is ever signed or
+  # published. Skips stay `skipped` (never failure) so the intentionally
+  # blocked train neither reddens nor files a tracker comment (AC5).
+  #
+  # Fail-OPEN everywhere (AC6): the gate script never exits non-zero, and
+  # this job carries continue-on-error so even an infra-level failure
+  # (checkout/step crash) reports success with EMPTY outputs — every
+  # downstream `!= 'true'` check passes and the train attempts builds
+  # exactly as before an outage. Only an explicit valid marker on an OPEN
+  # ci-red issue skips (a human closes the issue to resume — no hidden
+  # state, no auto-unblock, E9).
+  #
+  # PR validation NEVER consumes this gate (UC-5): the job's `if` arms it
+  # on tag pushes + release events only, so a release-only ci-red issue
+  # cannot hide PR feedback.
+  # ─────────────────────────────────────────────────────────────────────────
+  ci-red-gate:
+    name: ci-red blocked-scope gate (gh-2872)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true # fail-open at the job level too (AC6/E6)
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      github.event_name == 'release')
+    permissions:
+      contents: read # shallow checkout for scripts/ci_red_gate.sh
+      issues: read # list OPEN ci-red issues — the gate never writes
+    outputs:
+      blocked: ${{ steps.gate.outputs.blocked }}
+      blocked_scopes: ${{ steps.gate.outputs.blocked_scopes }}
+      blocked_macos: ${{ steps.gate.outputs.blocked_macos }}
+      blocked_windows: ${{ steps.gate.outputs.blocked_windows }}
+      blocked_linux: ${{ steps.gate.outputs.blocked_linux }}
+      blocked_web: ${{ steps.gate.outputs.blocked_web }}
+      blocked_extension: ${{ steps.gate.outputs.blocked_extension }}
+      blocked_provenance: ${{ steps.gate.outputs.blocked_provenance }}
+      blocked_publish: ${{ steps.gate.outputs.blocked_publish }}
+      blocked_quality_gate: ${{ steps.gate.outputs.blocked_quality_gate }}
+      publish_fail_closed: ${{ steps.gate.outputs.publish_fail_closed }}
+      blockers: ${{ steps.gate.outputs.blockers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none # the gate is gh-only — no git reads beyond scripts/
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci_red_gate.sh
+
   changes:
     name: Classify changes
     runs-on: ubuntu-24.04-arm
@@ -5097,7 +5161,7 @@ jobs:
   publish:
     name: Publish to pub.dev
     runs-on: ubuntu-latest
-    needs: [quality-gate, integration]
+    needs: [quality-gate, integration, ci-red-gate]
     # 20m ceiling: publish flow (~2-4m) + the post-upload verify window
     # (11m, #611) must both fit — 10m would kill a healthy poll mid-window.
     timeout-minutes: 20
@@ -5123,9 +5187,15 @@ jobs:
     #    never hold a Dart package hostage (v1.0.520's push twin: publish
     #    skipped off a red pty-integration shard). The Provider smoke stays a
     #    hard gate (#551): needs.integration.result == 'success'.
+    # 3. gh-2872 (AC4): the publication path is fail-closed while ANY
+    #    whitelisted scope is blocked by an open ci-red issue — pub.dev
+    #    waits for the blockers to be fixed and closed like the rest of
+    #    the publish path (a `publish`-scope blocker skips only this and
+    #    install-pin-bump; builds continue).
     if: >-
       !cancelled() && needs.quality-gate.outputs.dart_ok == 'true' &&
       needs.integration.result == 'success' &&
+      needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     concurrency:
       # push + release events both fire for PAT-pushed tags; serialize the
@@ -5274,7 +5344,7 @@ jobs:
   binaries:
     name: Build native binaries
     runs-on: ${{ matrix.runner }}
-    needs: [release-dedupe, quality-gate]
+    needs: [release-dedupe, quality-gate, ci-red-gate]
     timeout-minutes: 45
     # Tag pushes (annotated, via PAT) and `release: published` events both
     # build the matrix. Since v0.1.370 the daily-publish plan creates
@@ -5330,6 +5400,37 @@ jobs:
             arch: arm64
             archive: tar
     steps:
+      # ── gh-2872 platform scope gate (row-level skip) ──────────────────────
+      # The matrix has no `matrix` context in the job-level `if`, so each
+      # row decides here: a row skips ONLY when its OWN platform scope is
+      # blocked by an open ci-red issue — a macOS blocker never stops the
+      # Linux/Windows rows and vice versa (AC3 independence). The skip is a
+      # plain green `skipped` row (never a failure) so ci-red-report never
+      # files a comment for an intentionally blocked train (AC5). Empty
+      # gate outputs (schedule/dispatch arms, dedupe twins without the
+      # gate, fail-open) leave skip=false — the default arm is today's
+      # behavior.
+      - name: Platform scope gate (gh-2872)
+        id: scope-gate
+        # Explicit bash: the default shell on the windows row is pwsh and
+        # the POSIX parameter expansion below dies there (the same reason
+        # "Verify committed pubspec carries the placeholder" pins bash).
+        shell: bash
+        env:
+          BLOCKED_SCOPES: ${{ needs.ci-red-gate.outputs.blocked_scopes }}
+          BLOCKERS: ${{ needs.ci-red-gate.outputs.blockers }}
+        run: |
+          set -euo pipefail
+          skip=false
+          for s in ${BLOCKED_SCOPES//,/ }; do
+            if [ "$s" = "${{ matrix.os }}" ]; then
+              skip=true
+            fi
+          done
+          if [ "$skip" = "true" ]; then
+            echo "::notice::gh-2872: the ${{ matrix.os }} scope is blocked by an open ci-red issue ($BLOCKERS) — this matrix row skips; other platforms continue. Resume: fix the root cause and close the ci-red issue (docs/ci.md)"
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
       # ── Prepare persistent local git mirrors + mirror checkout (gh-2612) ───
       # The RAW actions/checkout below is BANNED on the self-hosted macos-m5
       # legs: its un-guarded, un-retried full-history `git fetch` stalled
@@ -5346,7 +5447,7 @@ jobs:
       # — both macOS legs are self-hosted fa-m5; the hosted windows/linux
       # legs have no mirror and keep the raw checkout below.
       - name: Update local git mirrors
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && steps.scope-gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
           MIRROR_BASE="$HOME/actions-runner-yoloit/mirror"
@@ -5387,7 +5488,7 @@ jobs:
       # $GITHUB_WORKSPACE at step time — on this box that is the PREVIOUS
       # run's tree, and this step IS the checkout.
       - name: Checkout repository from local mirrors
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && steps.scope-gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
 
@@ -5492,7 +5593,7 @@ jobs:
       # runners, so the raw actions/checkout stays — now gated OFF the
       # self-hosted macOS legs, whose checkout is the mirror-based one above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.os != 'macos'
+        if: matrix.os != 'macos' && steps.scope-gate.outputs.skip != 'true'
         with:
           # Blobless full history: the lazy draft create (gh-1801 rework)
           # builds the release body via scripts/release_notes.sh, whose
@@ -5506,6 +5607,7 @@ jobs:
           filter: blob:none
 
       - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1
+        if: steps.scope-gate.outputs.skip != 'true'
         with:
           # gh-2120: PINNED — the unpinned stable float (3.13.5 -> 3.14.0 on
           # 2026-11-11) changed `dart build cli`'s output layout mid-stream
@@ -5523,6 +5625,7 @@ jobs:
       # because a bot commit bumped the file; that commit path is gone).
       # Guard the placeholder here and stamp the bundle version from the tag.
       - name: Verify committed pubspec carries the placeholder
+        if: steps.scope-gate.outputs.skip != 'true'
         # Explicit bash: the default shell on Windows runners is pwsh and
         # the POSIX test below dies there with a ParserError.
         shell: bash
@@ -5534,8 +5637,10 @@ jobs:
           fi
 
       - run: dart pub get
+        if: steps.scope-gate.outputs.skip != 'true'
 
       - name: Native-assets hook cache
+        if: steps.scope-gate.outputs.skip != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .dart_tool/hooks_runner/shared
@@ -5547,8 +5652,10 @@ jobs:
       # (`Unexpected response code: 504` from the hook's single-attempt
       # fetch, exit 255). Prewarm before it, host-auto targets.
       - uses: ./.github/actions/sqlite3-native-assets-prewarm
+        if: steps.scope-gate.outputs.skip != 'true'
 
       - name: Build CLI bundle
+        if: steps.scope-gate.outputs.skip != 'true'
         shell: bash
         run: |
           # gh-1522: the bundle version rides the TAG (GITHUB_REF_NAME), not
@@ -5570,7 +5677,7 @@ jobs:
           echo "$version" > build/out/bundle/version.txt
 
       - name: Ad-hoc sign CLI binary (macOS)
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && steps.scope-gate.outputs.skip != 'true'
         shell: bash
         run: codesign --force --sign - build/out/bundle/bin/fa
 
@@ -5579,7 +5686,7 @@ jobs:
       # each arch on a native runner, AC8) so install.sh / fa update can
       # ship it beside the binary and image paste never rides Apple Events.
       - name: Build fa-clip pasteboard helper (macOS, gh-2040)
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' && steps.scope-gate.outputs.skip != 'true'
         shell: bash
         run: |
           if [ "${{ matrix.arch }}" = "x64" ]; then
@@ -5599,6 +5706,7 @@ jobs:
       # binaries-pr). The usage marker (cli_help.dart "USAGE") discriminates
       # the real CLI help from a binary that merely prints something.
       - name: Smoke — the binary runs (fa --help)
+        if: steps.scope-gate.outputs.skip != 'true'
         shell: bash
         run: |
           bin="build/out/bundle/bin/fa"
@@ -5608,6 +5716,7 @@ jobs:
           grep -qi "usage" <<<"$out" || { echo "fa --help did not print usage"; exit 1; }
 
       - name: Archive bundle
+        if: steps.scope-gate.outputs.skip != 'true'
         shell: bash
         run: |
           archive_name="fa-${{ matrix.os }}-${{ matrix.arch }}"
@@ -5621,6 +5730,7 @@ jobs:
           ls -lh "$asset"
 
       - name: Upload archive to GitHub Release
+        if: steps.scope-gate.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -5682,7 +5792,7 @@ jobs:
   web-spa:
     name: Build web SPA bundle
     runs-on: ubuntu-latest
-    needs: quality-gate
+    needs: [quality-gate, ci-red-gate]
     timeout-minutes: 30
     # Additive asset: a web-build failure (guard trip, SDK flake) must NOT
     # hold the release hostage — CLI provenance (SHA256SUMS) and the vpinned
@@ -5692,8 +5802,12 @@ jobs:
     # sweep then deterministically finds no zip (success -> signed,
     # failure -> absent — never a half-updated manifest).
     continue-on-error: true
+    # gh-2872: the web asset leg skips when the `web` scope is blocked by an
+    # open ci-red issue; every other scope keeps building (AC3). Blocked
+    # scopes also fail-close the publication path downstream (AC4).
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
+      needs.ci-red-gate.outputs.blocked_web != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -5809,7 +5923,7 @@ jobs:
   build-extension:
     name: Build Chrome extension (release)
     runs-on: ubuntu-latest
-    needs: quality-gate
+    needs: [quality-gate, ci-red-gate]
     timeout-minutes: 30
     # Additive REQUIRED asset, same semantics as web-spa: an SDK flake or
     # vendor-fetch hiccup must NOT hold CLI provenance hostage — the
@@ -5817,9 +5931,12 @@ jobs:
     # publish blocker and strands the draft loudly on the MISSING asset
     # (previous release stays latest). continue-on-error keeps the check
     # green; the failed steps stay visible on the run page.
+    # gh-2872: skips when the `extension` scope is blocked by an open
+    # ci-red issue; other scopes keep building (AC3).
     continue-on-error: true
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
+      needs.ci-red-gate.outputs.blocked_extension != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -5934,15 +6051,19 @@ jobs:
   windows-app:
     name: Build Windows installer
     runs-on: ubuntu-latest
-    needs: [quality-gate]
+    needs: [quality-gate, ci-red-gate]
     timeout-minutes: 150
     # Tag-only, same event shape as web-spa/binaries attach legs; NOT
     # continue-on-error: the installer is in release_required_assets.txt,
     # so a failure here must strand the release as a draft (the
     # release-provenance assert below fails loud on the missing asset —
     # fail-closed, the previous release stays latest).
+    # gh-2872: skips when the `windows` scope is blocked by an open ci-red
+    # issue — no build-windows.yml dispatch, no 45m build; the Linux/macOS
+    # legs continue (AC3).
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
+      needs.ci-red-gate.outputs.blocked_windows != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -6118,10 +6239,14 @@ jobs:
   macos-app:
     name: macOS app set (pre-stage wait)
     runs-on: ubuntu-latest
-    needs: [quality-gate]
+    needs: [quality-gate, ci-red-gate]
     timeout-minutes: 360
+    # gh-2872: skips when the `macos` scope is blocked by an open ci-red
+    # issue (#2866's canonical case) — no build-macos.yml dispatch, no
+    # bounded 360m wait; Linux/Windows legs continue (AC3/UC-1).
     if: >-
       !cancelled() && needs.quality-gate.result == 'success' &&
+      needs.ci-red-gate.outputs.blocked_macos != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -6180,7 +6305,7 @@ jobs:
   release-provenance:
     name: Sign release checksums
     runs-on: ubuntu-latest
-    needs: [binaries, web-spa, build-extension, windows-app, macos-app]
+    needs: [binaries, web-spa, build-extension, windows-app, macos-app, ci-red-gate]
     timeout-minutes: 10
     # gh-2436 (v1.0.782): != 'skipped', NOT == 'success'. A CANCELLED or
     # FAILED binaries stage used to SKIP the publish point (run
@@ -6194,8 +6319,17 @@ jobs:
     # FAILED job IS rerunnable (gh-1899 vessel). When binaries SKIPS
     # (failed quality gate / non-release refs) nothing was built, so
     # provenance still skips: `!= 'skipped'` keeps exactly that arm.
+    # gh-2872 (AC4, fail-closed): when ANY whitelisted scope is blocked
+    # by an open ci-red issue (a required-asset scope missing its asset,
+    # or provenance/publish/quality-gate itself blocked), the
+    # signing/publication path SKIPS with the explicit blocked reason —
+    # no partial release is ever signed or flipped; the train stays
+    # green (skipped, not failed) and train-draft-guard reclaims the
+    # staged draft (D5). An infra-blind gate (continue-on-error, empty
+    # outputs) leaves publish_fail_closed empty ⇒ the job runs as before.
     if: >-
       !cancelled() && needs.binaries.result != 'skipped' &&
+      needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -6336,10 +6470,14 @@ jobs:
   macos-app-gate:
     name: macOS app set on the release (gh-2718 gate)
     runs-on: ubuntu-latest
-    needs: [release-provenance, macos-app]
+    needs: [release-provenance, macos-app, ci-red-gate]
     timeout-minutes: 10
+    # gh-2872: a blocked macos scope (or any fail-closed publication block)
+    # skips the gate alongside the publish point — there is no published
+    # release to assert against (AC4).
     if: >-
       !cancelled() && needs.release-provenance.result == 'success' &&
+      needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -6378,7 +6516,7 @@ jobs:
   # owner runs and unmarked/human drafts stay with the sweeper (E1).
   train-draft-guard:
     name: Train draft lifecycle guard
-    needs: release-provenance
+    needs: [release-provenance, ci-red-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
@@ -6394,7 +6532,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROVENANCE_RESULT: ${{ needs.release-provenance.result }}
-        run: bash scripts/release_train_draft_guard.sh "${GITHUB_REF_NAME}"
+          # gh-2872: an intentionally BLOCKED train (ci-red circuit breaker)
+          # also lands here with PROVENANCE_RESULT=skipped — the publish
+          # point is unreachable (skipped jobs never resurrect on rerun
+          # --failed, and the post-fix train runs on a NEW tag), so the
+          # staged partial draft is deleted, not preserved (D5): no orphan
+          # draft survives to trip the daily sweeper as a red herring.
+          BLOCKED_SCOPES: ${{ needs.ci-red-gate.outputs.blocked_scopes }}
+          BLOCKERS: ${{ needs.ci-red-gate.outputs.blockers }}
+        run: |
+          if [ -n "$BLOCKED_SCOPES" ]; then
+            echo "::notice::gh-2872: this train ran with blocked scope(s) [$BLOCKED_SCOPES] ($BLOCKERS) — release-provenance skipped fail-closed, so the staged draft for ${GITHUB_REF_NAME} is reclaimed by the guard (a post-fix train publishes a NEW tag's draft; docs/ci.md)"
+          fi
+          bash scripts/release_train_draft_guard.sh "${GITHUB_REF_NAME}"
 
   # gh-1832 AC3: post-publish smoke. Probes (1) EVERY releases/(latest/)?
   # download/ URL the fa1.dev landing page exposes (site/index.html) and
@@ -6405,10 +6555,14 @@ jobs:
   release-asset-smoke:
     name: Release asset smoke (landing links + required set)
     runs-on: ubuntu-latest
-    needs: release-provenance
+    needs: [release-provenance, ci-red-gate]
     timeout-minutes: 10
+    # gh-2872: with the publication path fail-closed (any blocked required
+    # asset scope) there is no freshly published release to probe — skip
+    # with the explicit blocked reason alongside provenance (AC4).
     if: >-
       !cancelled() && needs.release-provenance.result == 'success' &&
+      needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       github.event_name == 'release')
     permissions:
@@ -6433,7 +6587,7 @@ jobs:
   install-pin-bump:
     name: Advance vpinned marker
     runs-on: ubuntu-latest
-    needs: release-provenance
+    needs: [release-provenance, ci-red-gate]
     timeout-minutes: 10
     # always(): when release-provenance FAILS (e.g. the binaries/signature
     # upload race), plain needs-gating leaves this job SKIPPED — and a
@@ -6444,8 +6598,14 @@ jobs:
     # provenance gate (check_install_pin.sh with FA_PIN_TARGET) fails the
     # job loudly instead of moving the marker — and a FAILED job IS part of
     # rerun --failed, so the recovery cascade reaches it.
+    # gh-2872 (AC4): when the publication path is intentionally blocked
+    # (publish_fail_closed), provenance SKIPPED — an unreachable publish
+    # point, not a rerunnable failure — so the marker must not move and
+    # running pin_release.sh would only red the train (and comment on the
+    # blocker issue, AC5 spam). Skip instead, explicitly.
     if: >-
-      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      always() && needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:
@@ -6458,13 +6618,21 @@ jobs:
   installer-smoke:
     name: Installer smoke
     runs-on: ${{ matrix.runner }}
-    needs: [binaries, release-provenance]
+    needs: [binaries, release-provenance, ci-red-gate]
     timeout-minutes: 15
     # Depends on binaries — no !cancelled() needed here: the skip chain is
     # already broken upstream by the binaries job's own guard (fa#456).
+    # gh-2872 (AC4): the smoke installs from the CURRENT latest — with the
+    # publication path fail-closed (provenance skipped on blocked scopes)
+    # it must not probe the PREVIOUS release and report a false green;
+    # skip with the publication legs. The `provenance == success` check is
+    # behavior-neutral today (provenance could not skip while binaries
+    # succeeded before the gate) and closes the blocked arm.
     if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      github.event_name == 'release'
+      needs.release-provenance.result == 'success' &&
+      needs.ci-red-gate.outputs.publish_fail_closed != 'true' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      github.event_name == 'release')
     permissions:
       contents: read
     strategy:
@@ -6828,6 +6996,12 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     steps:
+      # gh-2872: the scope classifier lives in scripts/ — a shallow,
+      # blobless checkout inside the job's existing budget.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
       - name: File or update the red-run issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6842,12 +7016,38 @@ jobs:
           # dropped. List every red leg with its conclusion.
           failed=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.name) [\(.conclusion)]"] | join(", ")')
+          # gh-2872: the machine-readable scope marker. The same rows feed
+          # scripts/ci_red_scopes.sh (the ONE normalization table, shared
+          # with the gate reader): every issue body AND comment this job
+          # writes carries `<!-- fa-ci-red-scopes {...} -->` so the
+          # ci-red-gate preflight can skip exactly the blocked scope's legs
+          # on later trains. Runner labels resolve the ambiguous matrix
+          # display names (`Build native binaries` ×5). No classifiable
+          # scope ⇒ no marker (fail-open; the gate's legacy fallback still
+          # reads this text). Skipped legs are never collected here — an
+          # intentionally blocked train files nothing (AC5).
+          rows=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {n: .name, l: ((.labels // []) | join(","))}]')
+          scopes=$(printf '%s' "$rows" | bash scripts/ci_red_scopes.sh rows-to-scopes)
+          marker=''
+          if [ "$scopes" != '[]' ]; then
+            jobs_json=$(printf '%s' "$rows" | jq -c '[.[].n]')
+            marker="$(bash scripts/ci_red_scopes.sh marker "$scopes" "$RUN_ID" "$jobs_json")"
+          fi
           title="[ci-red] $REF failed"
           url="https://github.com/$REPO/actions/runs/$RUN_ID"
           body="**Failed/cancelled jobs:** ${failed:-unknown}
           **Run:** $url
 
           Auto-filed by the ci-red-report leg; assignee ai-teammate. Closes manually when the ref goes green."
+          if [ -n "$marker" ]; then
+            # Continuation lines stay inside the run block's scalar indent;
+            # the leading spaces land in the issue body before the comment
+            # — harmless HTML, and the gate's sed extractor matches
+            # mid-line. Keep the marker on its OWN line (parser contract).
+            body="${body}
+          ${marker}"
+          fi
           existing=$(gh issue list --repo "$REPO" --state open --label ci-red \
             --json number --jq ".[0].number // empty")
           if [ -n "$existing" ]; then
