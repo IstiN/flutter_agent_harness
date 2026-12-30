@@ -12,6 +12,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show VoiceTurnState;
 
 import '../providers/voice_presets.dart';
+import '../strings/fa_ui_strings.dart';
 import 'fa_voice_settings_popover.dart';
 
 /// What a [FaVoiceLiveOverlay] header says for each [VoiceTurnState].
@@ -194,6 +195,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final strings = FaUiStrings.of(context);
     final setupNeeded = needsAsrModel || needsTtsModel;
     final active =
         !setupNeeded &&
@@ -230,7 +232,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
           ),
         ],
         Semantics(
-          label: 'Voice live session',
+          label: strings.voiceLiveSemanticsTitle,
           child: Material(
             type: MaterialType.transparency,
             child: Container(
@@ -274,8 +276,8 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                       Expanded(
                         child: Text(
                           setupNeeded
-                              ? 'Choose voice models'
-                              : faVoiceLiveStateLabel(state),
+                              ? strings.voiceLiveChooseModels
+                              : strings.voiceLiveStateLabel(state),
                           key: const ValueKey('voice-live-state'),
                           style: theme.textTheme.titleSmall?.copyWith(
                             color: scheme.onSurface,
@@ -293,7 +295,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                       ),
                       if (onChooseModels != null || _hasVoiceSettings)
                         IconButton(
-                          tooltip: 'Voice chat settings',
+                          tooltip: strings.voiceLiveSettingsTooltip,
                           key: const ValueKey('voice-live-models'),
                           onPressed: () {
                             if (_hasVoiceSettings && !compact) {
@@ -311,7 +313,9 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                         ),
                       if (onMute != null)
                         IconButton(
-                          tooltip: muted ? 'Unmute' : 'Mute',
+                          tooltip: muted
+                              ? strings.voiceLiveUnmuteTooltip
+                              : strings.voiceLiveMuteTooltip,
                           key: const ValueKey('voice-live-mute'),
                           onPressed: onMute,
                           icon: Icon(
@@ -321,7 +325,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                         ),
                       if (onClose != null)
                         IconButton(
-                          tooltip: 'End voice chat',
+                          tooltip: strings.voiceLiveEndTooltip,
                           key: const ValueKey('voice-live-close'),
                           onPressed: onClose,
                           icon: Icon(
@@ -337,6 +341,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                     if (setupNeeded)
                       _VoiceSetupCard(
                         theme: theme,
+                        strings: strings,
                         needsAsrModel: needsAsrModel,
                         needsTtsModel: needsTtsModel,
                         onChooseAsrModel: onChooseAsrModel,
@@ -360,7 +365,7 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                             const SizedBox(width: 10),
                             Semantics(
                               button: true,
-                              label: 'Voice input',
+                              label: strings.voiceLiveVoiceInputSemantics,
                               child: InkWell(
                                 key: const ValueKey('voice-live-mic'),
                                 customBorder: const CircleBorder(),
@@ -457,10 +462,8 @@ class _FaVoiceLiveOverlayBodyState extends State<_FaVoiceLiveOverlayBody> {
                     const SizedBox(height: 8),
                     Text(
                       setupNeeded
-                          ? 'Choose ASR and TTS models to go live — voice is '
-                                'steered into the active chat session'
-                          : 'Voice chat subagent is listening — heavy tasks go '
-                                'to the main agent',
+                          ? strings.voiceLiveFooterSetup
+                          : strings.voiceLiveFooterListening,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -511,7 +514,7 @@ class _LivePill extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Text(
-            'LIVE',
+            FaUiStrings.of(context).voiceLiveBadge,
             style: theme.textTheme.labelSmall?.copyWith(
               color: color,
               fontWeight: FontWeight.w700,
@@ -688,6 +691,7 @@ class FaVoiceWaveformPainter extends CustomPainter {
 class _VoiceSetupCard extends StatelessWidget {
   const _VoiceSetupCard({
     required this.theme,
+    required this.strings,
     required this.needsAsrModel,
     required this.needsTtsModel,
     this.onChooseAsrModel,
@@ -695,6 +699,7 @@ class _VoiceSetupCard extends StatelessWidget {
   });
 
   final ThemeData theme;
+  final FaUiStrings strings;
   final bool needsAsrModel;
   final bool needsTtsModel;
   final VoidCallback? onChooseAsrModel;
@@ -720,7 +725,7 @@ class _VoiceSetupCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Voice needs models',
+                  strings.voiceLiveSetupTitle,
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: scheme.onSurface,
                     fontWeight: FontWeight.w600,
@@ -731,9 +736,7 @@ class _VoiceSetupCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Pick a speech-to-text model for your voice and a text-to-speech '
-            'model for spoken replies. Voice is steered into the active chat '
-            'session.',
+            strings.voiceLiveSetupBody,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.25,
@@ -742,8 +745,8 @@ class _VoiceSetupCard extends StatelessWidget {
           if (needsAsrModel) ...[
             const SizedBox(height: 10),
             _VoiceModelChoice(
-              label: 'Speech-to-text (ASR)',
-              buttonLabel: 'Choose ASR model',
+              label: strings.voiceLiveAsrLabel,
+              buttonLabel: strings.voiceLiveAsrAction,
               buttonKey: const ValueKey('voice-live-choose-asr'),
               icon: Icons.mic_none_rounded,
               onPressed: onChooseAsrModel,
@@ -753,8 +756,8 @@ class _VoiceSetupCard extends StatelessWidget {
           if (needsTtsModel) ...[
             const SizedBox(height: 10),
             _VoiceModelChoice(
-              label: 'Text-to-speech (TTS)',
-              buttonLabel: 'Choose TTS model',
+              label: strings.voiceLiveTtsLabel,
+              buttonLabel: strings.voiceLiveTtsAction,
               buttonKey: const ValueKey('voice-live-choose-tts'),
               icon: Icons.record_voice_over_outlined,
               onPressed: onChooseTtsModel,

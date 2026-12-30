@@ -1,5 +1,6 @@
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show VoiceTurnState;
 import 'package:flutter_test/flutter_test.dart';
@@ -85,8 +86,7 @@ void main() {
   testWidgets('setup state offers ASR/TTS model pickers', (tester) async {
     var asr = 0;
     var tts = 0;
-    var models = 0;
-    await tester.pumpWidget(
+    var models = 0;    await tester.pumpWidget(
       _host(
         FaVoiceLiveOverlay(
           state: VoiceTurnState.idle,
@@ -160,5 +160,82 @@ void main() {
     expect(pickedLanguage, 'ru');
     await tester.tap(find.byKey(const ValueKey('voice-live-voice-reset')));
     expect(reset, 1);
+  });
+
+  testWidgets('ru locale renders Russian labels and semantics (gh-2865)', (
+    tester,
+  ) async {
+    Future<void> pumpRu(Widget child) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ru'),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('en'), Locale('ru')],
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Scaffold(body: Center(child: child)),
+        ),
+      );
+    }
+
+    await pumpRu(
+      FaVoiceLiveOverlay(
+        state: VoiceTurnState.listening,
+        onMicTap: () {},
+        onMute: () {},
+        onClose: () {},
+        onChooseModels: () {},
+      ),
+    );
+    expect(find.text('Слушаю…'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.text('Выберите модели голоса'), findsNothing);
+    // English leak audit: none of today's English chrome labels remain.
+    expect(find.text('Listening…'), findsNothing);
+    expect(find.text('Voice live session'), findsNothing);
+    final semantics = tester.getSemantics(find.byType(Semantics).first);
+    expect(semantics.label, 'Голосовая сессия');
+
+    await pumpRu(
+      const FaVoiceLiveOverlay(
+        state: VoiceTurnState.idle,
+        needsAsrModel: true,
+        needsTtsModel: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Выберите модели голоса'), findsOneWidget);
+    expect(find.text('Голосу нужны модели'), findsOneWidget);
+    expect(find.text('Распознавание речи (ASR)'), findsOneWidget);
+    expect(find.text('Выбрать модель ASR'), findsOneWidget);
+    expect(find.text('Синтез речи (TTS)'), findsOneWidget);
+    expect(find.text('Выбрать модель TTS'), findsOneWidget);
+    expect(find.text('Choose ASR model'), findsNothing);
+    expect(find.text('Voice needs models'), findsNothing);
+  });
+
+  testWidgets('en locale keeps the existing chrome labels (gh-2865)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('en'), Locale('ru')],
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Center(
+            child: FaVoiceLiveOverlay(
+              state: VoiceTurnState.listening,
+              onMicTap: () {},
+              onMute: () {},
+              onClose: () {},
+              onChooseModels: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Listening…'), findsOneWidget);
+    expect(find.text('Слушаю…'), findsNothing);
   });
 }
