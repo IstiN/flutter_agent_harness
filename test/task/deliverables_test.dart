@@ -37,23 +37,23 @@ _Rig _rig({
 ToolCall _call(String name, Map<String, dynamic> args) =>
     ToolCall(id: 'c1', name: name, arguments: args);
 
-void main() {
+void main() async {
   group('flow A — reply envelope (UT-01/UT-02, E1)', () {
-    test('cap-1 and cap deliver directly with no artifact', () {
+    test('cap-1 and cap deliver directly with no artifact', () async {
       for (final len in [199, 200]) {
         final rig = _rig(cap: 200);
         final body = 'a' * len;
-        final record = rig.capture.deliverReply('kid', body);
+        final record = await rig.capture.deliverReply('kid', body);
         expect(record, isNull, reason: 'len $len must stay direct');
         expect(rig.store.availableIds, isEmpty);
         expect(rig.manager['kid']!.deliverables, isEmpty);
       }
     });
 
-    test('cap+1 stores the artifact and delivers a bounded envelope', () {
+    test('cap+1 stores the artifact and delivers a bounded envelope', () async {
       final rig = _rig(cap: 200);
       final body = 'a' * 201;
-      final record = rig.capture.deliverReply('kid', body);
+      final record = await rig.capture.deliverReply('kid', body);
       expect(record, isNotNull);
       final envelope = rig.capture.envelopeText(record!);
       // Pointer + status overhead count toward the cap (AC2): the envelope
@@ -68,47 +68,50 @@ void main() {
       expect(rig.manager['kid']!.deliverables, contains(record));
     });
 
-    test('huge body still produces a cap-bounded envelope (E1)', () {
+    test('huge body still produces a cap-bounded envelope (E1)', () async {
       final rig = _rig(cap: 100);
-      final record = rig.capture.deliverReply('kid', 'b' * 9000)!;
+      final record = (await rig.capture.deliverReply('kid', 'b' * 9000))!;
       final envelope = rig.capture.envelopeText(record);
       expect(envelope.length, lessThanOrEqualTo(100));
       expect(rig.store.get(record.outputId!), 'b' * 9000);
     });
 
-    test('unicode body is not corrupted at the excerpt boundary (E1)', () {
-      final rig = _rig(cap: 80);
-      // The excerpt cut (cap − overhead = 25) lands INSIDE the first
-      // emoji's surrogate pair (code units 24–25).
-      final body = '${'x' * 24}${'🔵' * 10}${'y' * 100}';
-      expect(body.length, greaterThan(80));
-      final record = rig.capture.deliverReply('kid', body)!;
-      final envelope = rig.capture.envelopeText(record);
-      expect(envelope.length, lessThanOrEqualTo(80));
-      // No lone low surrogate in the delivered excerpt.
-      for (var i = 0; i < envelope.length; i++) {
-        final unit = envelope.codeUnitAt(i);
-        final isLoneLow = unit >= 0xDC00 && unit <= 0xDFFF;
-        final prevHigh =
-            i > 0 &&
-            envelope.codeUnitAt(i - 1) >= 0xD800 &&
-            envelope.codeUnitAt(i - 1) <= 0xDBFF;
-        expect(
-          isLoneLow && !prevHigh,
-          isFalse,
-          reason: 'lone surrogate at $i of $envelope',
-        );
-      }
-      // The full redacted body stays byte-exact behind the pointer.
-      expect(rig.store.get(record.outputId!), body);
-    });
+    test(
+      'unicode body is not corrupted at the excerpt boundary (E1)',
+      () async {
+        final rig = _rig(cap: 80);
+        // The excerpt cut (cap − overhead = 25) lands INSIDE the first
+        // emoji's surrogate pair (code units 24–25).
+        final body = '${'x' * 24}${'🔵' * 10}${'y' * 100}';
+        expect(body.length, greaterThan(80));
+        final record = (await rig.capture.deliverReply('kid', body))!;
+        final envelope = rig.capture.envelopeText(record);
+        expect(envelope.length, lessThanOrEqualTo(80));
+        // No lone low surrogate in the delivered excerpt.
+        for (var i = 0; i < envelope.length; i++) {
+          final unit = envelope.codeUnitAt(i);
+          final isLoneLow = unit >= 0xDC00 && unit <= 0xDFFF;
+          final prevHigh =
+              i > 0 &&
+              envelope.codeUnitAt(i - 1) >= 0xD800 &&
+              envelope.codeUnitAt(i - 1) <= 0xDBFF;
+          expect(
+            isLoneLow && !prevHigh,
+            isFalse,
+            reason: 'lone surrogate at $i of $envelope',
+          );
+        }
+        // The full redacted body stays byte-exact behind the pointer.
+        expect(rig.store.get(record.outputId!), body);
+      },
+    );
 
-    test('impossible cap is an explicit configuration error (AC8)', () {
+    test('impossible cap is an explicit configuration error (AC8)', () async {
       final rig = _rig(cap: 8);
       // The error fires BEFORE anything is persisted — no artifact, no
       // orphan id content, no malformed pointer.
       expect(
-        () => rig.capture.deliverReply('kid', 'z' * 100),
+        () async => rig.capture.deliverReply('kid', 'z' * 100),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -128,39 +131,45 @@ void main() {
   });
 
   group('flow A — resolution (UT-02/UT-08)', () {
-    test('the pointer resolves to the full redacted report with status', () {
-      final rig = _rig(
-        cap: 100,
-        redact: (text) => text.replaceAll(_secret, '***'),
-      );
-      final body =
-          'report with $_secret inside'
-          ', padded well beyond the delivery cap for the artifact path';
-      expect(body.length, greaterThan(100));
-      final record = rig.capture.deliverReply('kid', body)!;
-      final resolution = resolveAgentUrl(
-        'agent://${record.outputId}',
-        rig.store,
-      );
-      expect(
-        resolution.content,
-        'report with *** inside, padded well beyond the delivery cap for the artifact path',
-      );
-      expect(resolution.notes.single, contains('deliverable: complete'));
-      expect(resolution.notes.single, contains('child kid'));
-    });
+    test(
+      'the pointer resolves to the full redacted report with status',
+      () async {
+        final rig = _rig(
+          cap: 100,
+          redact: (text) => text.replaceAll(_secret, '***'),
+        );
+        final body =
+            'report with $_secret inside'
+            ', padded well beyond the delivery cap for the artifact path';
+        expect(body.length, greaterThan(100));
+        final record = (await rig.capture.deliverReply('kid', body))!;
+        final resolution = resolveAgentUrl(
+          'agent://${record.outputId}',
+          rig.store,
+        );
+        expect(
+          resolution.content,
+          'report with *** inside, padded well beyond the delivery cap for the artifact path',
+        );
+        expect(resolution.notes.single, contains('deliverable: complete'));
+        expect(resolution.notes.single, contains('child kid'));
+      },
+    );
 
-    test('plain stored outputs resolve without an artifact note (REG-04)', () {
-      final rig = _rig(cap: 50);
-      rig.store.put('Plain', 'hello');
-      final resolution = resolveAgentUrl('agent://Plain', rig.store);
-      expect(resolution.content, 'hello');
-      expect(resolution.notes, isEmpty);
-      expect(
-        () => resolveAgentUrl('agent://missing', rig.store),
-        throwsA(isA<AgentUrlException>()),
-      );
-    });
+    test(
+      'plain stored outputs resolve without an artifact note (REG-04)',
+      () async {
+        final rig = _rig(cap: 50);
+        rig.store.put('Plain', 'hello');
+        final resolution = resolveAgentUrl('agent://Plain', rig.store);
+        expect(resolution.content, 'hello');
+        expect(resolution.notes, isEmpty);
+        expect(
+          () => resolveAgentUrl('agent://missing', rig.store),
+          throwsA(isA<AgentUrlException>()),
+        );
+      },
+    );
   });
 
   group('flow B — salvage capture (UT-03/UT-04, E2)', () {
@@ -231,41 +240,44 @@ void main() {
   });
 
   group('redaction and failure (UT-06/UT-09, E5/E6)', () {
-    test('redaction runs before persistence — no raw canary anywhere', () {
-      var order = <String>[];
-      final rig = _rig(
-        cap: 80,
-        redact: (text) {
-          order.add('redact');
-          return text.replaceAll(_secret, '***');
-        },
-      );
-      final body = '$_secret ${'report ' * 20}';
-      final record = rig.capture.deliverReply('kid', body)!;
-      order.add('store:${rig.store.get(record.outputId!)}');
-      // The redactor saw the text before anything was stored: the only
-      // stored bytes are the redacted ones.
-      expect(order.first, 'redact');
-      expect(rig.store.get(record.outputId!), isNot(contains(_secret)));
-      final envelope = rig.capture.envelopeText(record);
-      expect(envelope, isNot(contains(_secret)));
-      // The secret sits INSIDE the excerpt window here — scan a PREFIX
-      // too: a full-string contains can pass while the window still leaks
-      // the canary head (review hardening).
-      expect(envelope, isNot(contains(_secret.substring(0, 10))));
-      // The envelope excerpt is derived from the STORED redacted text
-      // (I3): byte-for-byte the resolution head, never raw payload text.
-      expect(
-        envelope.split('…').first,
-        rig.store
-            .get(record.outputId!)!
-            .substring(0, envelope.split('…').first.length),
-      );
-      // Metadata carries no body.
-      final meta = rig.store.artifactMeta(record.outputId!);
-      expect(meta!.chars, greaterThan(0));
-      expect(meta.childId, 'kid');
-    });
+    test(
+      'redaction runs before persistence — no raw canary anywhere',
+      () async {
+        var order = <String>[];
+        final rig = _rig(
+          cap: 80,
+          redact: (text) {
+            order.add('redact');
+            return text.replaceAll(_secret, '***');
+          },
+        );
+        final body = '$_secret ${'report ' * 20}';
+        final record = (await rig.capture.deliverReply('kid', body))!;
+        order.add('store:${rig.store.get(record.outputId!)}');
+        // The redactor saw the text before anything was stored: the only
+        // stored bytes are the redacted ones.
+        expect(order.first, 'redact');
+        expect(rig.store.get(record.outputId!), isNot(contains(_secret)));
+        final envelope = rig.capture.envelopeText(record);
+        expect(envelope, isNot(contains(_secret)));
+        // The secret sits INSIDE the excerpt window here — scan a PREFIX
+        // too: a full-string contains can pass while the window still leaks
+        // the canary head (review hardening).
+        expect(envelope, isNot(contains(_secret.substring(0, 10))));
+        // The envelope excerpt is derived from the STORED redacted text
+        // (I3): byte-for-byte the resolution head, never raw payload text.
+        expect(
+          envelope.split('…').first,
+          rig.store
+              .get(record.outputId!)!
+              .substring(0, envelope.split('…').first.length),
+        );
+        // Metadata carries no body.
+        final meta = rig.store.artifactMeta(record.outputId!);
+        expect(meta!.chars, greaterThan(0));
+        expect(meta.childId, 'kid');
+      },
+    );
 
     test(
       'a throwing redactor yields no artifact, no pointer, no raw write',
@@ -273,7 +285,7 @@ void main() {
         final rig = _rig(cap: 30, redact: (text) => throw StateError('boom'));
         // Flow A: the tool layer catches this and reports artifact-unavailable.
         expect(
-          () => rig.capture.deliverReply('kid', 'x' * 100),
+          () async => rig.capture.deliverReply('kid', 'x' * 100),
           throwsA(isA<StateError>()),
         );
         expect(rig.store.availableIds, isEmpty);
@@ -289,23 +301,23 @@ void main() {
   });
 
   group('chunk ledger and manifest verdicts (UT-10, E4/E9/E10)', () {
-    test('ordered parts + manifest rule complete', () {
+    test('ordered parts + manifest rule complete', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'part zero',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'part one',
         reportId: 'r1',
         partIndex: 1,
       );
-      rig.capture.deliverReply(
+      await rig.capture.deliverReply(
         'kid',
         'manifest for r1',
         reportId: 'r1',
@@ -317,16 +329,16 @@ void main() {
       expect(manifest.render(), contains('complete (2 parts)'));
     });
 
-    test('missing parts rule the manifest incomplete', () {
+    test('missing parts rule the manifest incomplete', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'part zero',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverReply(
+      await rig.capture.deliverReply(
         'kid',
         'manifest',
         reportId: 'r1',
@@ -337,23 +349,23 @@ void main() {
       expect(manifest.missingParts, [1, 2]);
     });
 
-    test('duplicates and out-of-order parts cannot hide (E10)', () {
+    test('duplicates and out-of-order parts cannot hide (E10)', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'b',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverReply(
+      await rig.capture.deliverReply(
         'kid',
         'manifest',
         reportId: 'r1',
@@ -364,16 +376,16 @@ void main() {
       expect(manifest.render(), contains('duplicate'));
     });
 
-    test('out-of-order arrival marks the manifest incomplete', () {
+    test('out-of-order arrival marks the manifest incomplete', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a',
         reportId: 'r1',
         partIndex: 1,
       );
-      rig.capture.deliverReply(
+      await rig.capture.deliverReply(
         'kid',
         'manifest',
         reportId: 'r1',
@@ -384,16 +396,16 @@ void main() {
       expect(manifest.render(), contains('out of order'));
     });
 
-    test('a manifest without a declared count is incomplete', () {
+    test('a manifest without a declared count is incomplete', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverReply('kid', 'manifest', reportId: 'r1');
+      await rig.capture.deliverReply('kid', 'manifest', reportId: 'r1');
       final manifest = rig.manager['kid']!.deliverables.last;
       expect(manifest.manifestComplete, isFalse);
       expect(manifest.render(), contains('INCOMPLETE'));
@@ -409,7 +421,10 @@ void main() {
         );
         final partial = rig.manager['kid']!.deliverables.single;
         // The child recovers with a content-free stub reply.
-        final stubRecord = rig.capture.deliverReply('kid', 'delivered the map');
+        final stubRecord = await rig.capture.deliverReply(
+          'kid',
+          'delivered the map',
+        );
         expect(stubRecord, isNull, reason: 'a short stub stays direct');
         final records = rig.manager['kid']!.deliverables;
         expect(records, hasLength(1));
@@ -430,7 +445,7 @@ void main() {
           'kid',
           _call('reply', {'message': 'partial ' * 30}),
         );
-        final complete = rig.capture.deliverReply('kid', 'full ' * 40)!;
+        final complete = (await rig.capture.deliverReply('kid', 'full ' * 40))!;
         expect(complete.status, AgentArtifactStatus.complete);
         final records = rig.manager['kid']!.deliverables;
         expect(records, hasLength(2));
@@ -445,9 +460,9 @@ void main() {
       },
     );
 
-    test('a plain short reply with no failure records nothing (E9)', () {
+    test('a plain short reply with no failure records nothing (E9)', () async {
       final rig = _rig();
-      final record = rig.capture.deliverReply('kid', 'short answer');
+      final record = await rig.capture.deliverReply('kid', 'short answer');
       expect(record, isNull);
       expect(rig.manager['kid']!.deliverables, isEmpty);
       expect(rig.manager['kid']!.hadTruncatedDeliverable, isFalse);
@@ -455,9 +470,9 @@ void main() {
   });
 
   group('render coverage (every record form)', () {
-    test('artifact complete without report id', () {
+    test('artifact complete without report id', () async {
       final rig = _rig(cap: 200);
-      final record = rig.capture.deliverReply('kid', 'x' * 250)!;
+      final record = (await rig.capture.deliverReply('kid', 'x' * 250))!;
       expect(
         record.render(),
         'deliverable complete: agent://${record.outputId} '
@@ -476,9 +491,9 @@ void main() {
       expect(line, contains('agent://'));
     });
 
-    test('chunk direct and chunk via artifact', () {
+    test('chunk direct and chunk via artifact', () async {
       final rig = _rig(cap: 200);
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'small part',
@@ -489,7 +504,7 @@ void main() {
         rig.manager['kid']!.deliverables.single.render(),
         contains('part 0: delivered directly (10 chars)'),
       );
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'h' * 250,
@@ -506,9 +521,9 @@ void main() {
       );
     });
 
-    test('hostile report ids render as single clean lines', () {
+    test('hostile report ids render as single clean lines', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'part text',
@@ -521,44 +536,54 @@ void main() {
       expect(line, contains('r1_INJECTED_ x_'));
     });
 
-    test('manifest complete / incomplete with note / missing parts', () {
+    test('manifest complete / incomplete with note / missing parts', () async {
       final rig = _rig();
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverAgentMessage(
+      await rig.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a2',
         reportId: 'r1',
         partIndex: 0,
       );
-      rig.capture.deliverReply('kid', 'm', reportId: 'r1', reportParts: 3);
+      await rig.capture.deliverReply(
+        'kid',
+        'm',
+        reportId: 'r1',
+        reportParts: 3,
+      );
       final line = rig.manager['kid']!.deliverables.last.render();
       expect(line, contains('INCOMPLETE'));
       expect(line, contains('duplicate part(s)'));
       expect(line, contains('missing parts [1, 2]'));
 
       final clean = _rig();
-      clean.capture.deliverAgentMessage(
+      await clean.capture.deliverAgentMessage(
         childId: 'kid',
         target: 'main',
         body: 'a',
         reportId: 'r2',
         partIndex: 0,
       );
-      clean.capture.deliverReply('kid', 'm', reportId: 'r2', reportParts: 1);
+      await clean.capture.deliverReply(
+        'kid',
+        'm',
+        reportId: 'r2',
+        reportParts: 1,
+      );
       expect(
         clean.manager['kid']!.deliverables.last.render(),
         'report r2 manifest: complete (1 parts)',
       );
 
       final noCount = _rig();
-      noCount.capture.deliverReply('kid', 'm', reportId: 'r3');
+      await noCount.capture.deliverReply('kid', 'm', reportId: 'r3');
       expect(
         noCount.manager['kid']!.deliverables.last.render(),
         contains('manifest does not declare the part count'),
@@ -567,10 +592,10 @@ void main() {
   });
 
   group('same-session scoping (E11)', () {
-    test('cross-session and A2A targets are never captured', () {
+    test('cross-session and A2A targets are never captured', () async {
       final rig = _rig();
       expect(
-        rig.capture.deliverAgentMessage(
+        await rig.capture.deliverAgentMessage(
           childId: 'kid',
           target: 'far@othermachine',
           body: 'x' * 500,
@@ -578,7 +603,7 @@ void main() {
         isNull,
       );
       expect(
-        rig.capture.deliverAgentMessage(
+        await rig.capture.deliverAgentMessage(
           childId: 'kid',
           target: 'othersession/main',
           body: 'x' * 500,
