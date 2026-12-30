@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T17:33:18.288Z",
+  "ticketKey": "gh-2863",
+  "headSha": "d61cd8380decda35253101f911a642642d38449a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:c2121cdf1cbe7e72",
+      "size": 1162
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:758e5bf9376870f5",
+      "size": 112
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:6a4b793af5d47afd",
+      "size": 99257
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:85344a9ea8b61261",
+      "size": 376486
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:a05d9633307a801f",
+      "size": 769
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:7f947305165af4ec",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9af6d5fe5e42df18",
+      "size": 13554
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:3cc175febe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:77b1bc6995eb43e2",
+      "size": 516
+    },
+    "request.md": {
+      "hash": "fnv1a64:07b8e3860f00c3a5",
+      "size": 15608
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:22efd736c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:9bc9f587eb30966a",
+      "size": 15778
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:07b8e3860f00c3a5",
+      "size": 15608
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:33f6094b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: orphan golden snapshots hard-fail the golden gate — ticket AC6 explicitly requires \"no orphan snapshots\"**\n\nThis PR deletes the two gh-2865 ru-locale golden tests from\n`voice_chat_panel_golden_test.dart` but leaves their committed PNGs behind.\nVerified mechanically against this branch:\n\n```\n$ python3 -c \"...find_orphan_snapshots()...\"\ntotal orphans: 2\nvoice orphans: ['voice_chat_panel_ru.png', 'voice_chat_panel_ru_empty.png']\n```\n\n`scripts/check_goldens.py` hard-fails on orphans (`main()` → `fail(...)`),\nand the pre-commit hook runs it for every `flutter_app` change\n(`scripts/pre-commit:106`, `check_goldens.py --quick`). The next commit on\nthis branch will be rejected by the hook, and ticket AC6 pins\n\"`scripts/check_goldens.py` promoted (**no orphan snapshots**)\".\n\n**Why the tests should come back rather than the PNGs be deleted:**\n`voice_chat_panel_ru` / `voice_chat_panel_ru_empty` were gh-2865's\nru-locale pixel coverage for the voice panel (\"all surfaces, ru + en\nparity\"). The bare `VoiceChatPanelView` is untouched by this PR and has no\n`FaSurface`, so the file's new `debugFaGlassAlwaysFake = true` setUp does\nnot affect their pixels — restoring the two tests keeps gh-2865's coverage\nand satisfies AC6. Note the partial revert also needs:\n`Locale` back in the `dart:material` show list, and `MediaModelsStore`\nback in the `fa_ui` show list (both were dropped from the import lines).\n\nIf dropping the ru goldens was an intentional owner decision, the minimal\nfix is deleting both PNGs under `flutter_app/test/goldens/goldens/` —\neither way `check_goldens.py` must be green before merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:43907e91",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: after the narrow→wide fold the presented Voice Chat is invisible and non-interactive (AC5/E5)**\n\n`foldNarrowPresentationIntoWide` resets `presentationReveal.value = 0` and\nnothing ever forwards it again — `presentationReveal.forward()` is called\nonly from `presentSurface()`, and the fold path never invokes it. On the\nwide shell the docked slot renders `SizedBox(width: width * reveal)` with\n`Opacity(opacity: reveal)` and `IgnorePointer(ignoring: reveal < .02)`\n(`wide_layout_shell_panels.dart:52-71`), so at `reveal = 0` the presented\napp is zero-width, fully transparent, and pointer-transparent.\n\nVerified with a scratch widget test on this branch (open narrow chat →\npresent voice → resize 390×844 → 1280×800, `pumpAndSettle`):\n\n```\nExpected: <1>\n  Actual: <0>\nvoice-chat-start must be hit-testable (visible) after the fold;\nreveal=0.0 slot=Size(0.0, 800.0)\n```\n\nA live call keeps running in a surface the user cannot see or tap — the\nexact defect class this ticket exists to fix, and a regression: before\nthis PR the narrow→wide path kept `fullScreen = true`, so the wide body\npainted the surface full-screen. Ticket AC5/E5 (core tier) pins\n\"Resize/orientation narrow↔wide … Surface remains visible … visible in the\nappropriate layer\".\n\nThe shipped resize test passes because `find.byKey(...)` /\n`findsOneWidget` match invisible widgets — it never asserts visibility.\n\n**Fix:** in the fold's post-frame callback (where\n`narrowPresentationFoldPending` is cleared), when `appPresentation != null`\nre-run `presentSurface()` so the reveal is forwarded and the epoch/sidebar\npresentation contract is reused — or `presentationReveal.forward()`\nequivalently. Then strengthen the resize test with a `hitTestable()`\nassertion (and ideally a golden) so an invisible slot can't pass again."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:0b581a9f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: hardcoded `'Voice models'` regresses the gh-2865 ru localization**\n\nThe move of `_presentVoiceChatApp` → `presentVoiceChatApp` into this\nextension replaced the localized secondary-menu label:\n\n```dart\n// before (wide_layout_shell.dart, since gh-2865 / PR #2868):\npanelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu,\n// after (this PR):\npanelSecondaryMenuLabel: 'Voice models',\n```\n\n`app_ru.arb:1881` still carries `voiceChatVoiceModelsMenu` =\n«Модели голоса», and after this move **no lib code uses the key anymore**\n— on ru locale the Voice Chat panel's secondary menu silently regresses to\nEnglish, breaking the ru + en parity gh-2865 delivered for \"all surfaces\".\nThe two ru golden tests that would have caught this are deleted in the\nsame PR (see the orphan-snapshot thread).\n\n**Fix:** restore\n`panelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu` (the\n`manifest_i18n.dart` import is already present in this file)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:8fcbd311",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: AC3 pins \"system back routes to the top Voice surface first\" (hook `IT-VOICE-NARROW-BACK-*`) — no test covers it**\n\nThe behavior is implemented, via the existing chrome pop veto:\nthe layer hosts `JsAppView` with `panelChrome != null`, so its\n`PopScope(canPop: false)` (`js_app_view.dart:1267-1271`) vetoes the layer\nroute pop and `_onAppPopInvoked(false, …)` calls `chrome.onClose()`\n(`js_app_view.dart:1215-1223`) → `dismissPresentedSurface` → the narrow\ndelegate (close lifecycle). That satisfies AC3's routing requirement, and\nback → close (not minimize) is a defensible reading of the open question —\nit matches the existing embedded-chrome back contract.\n\nBut nothing on this branch exercises that chain on the layer route: the\nnew suite covers close/minimize/resize/launcher/wide, not back. One\nwidget test (`tester.binding.handlePopRoute()` or `Navigator.maybePop`\nwhile the layer is up → layer gone, `ChatScreen` on stage, close\nlifecycle applied) would pin the behavior this ticket's AC3 names and\nguard it against future chrome changes. Note the owner was asked to\nchoose back = minimize vs back = close (ticket open question 1) — worth\nstamping whichever is chosen in that same test."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:e5250375",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🚨 orphan golden snapshots — fixed by restoring the tests\n\nThe two gh-2865 ru golden tests are restored verbatim from `fa3026f4` in\n`flutter_app/test/goldens/voice_chat_panel_golden_test.dart`\n(`voice_chat_panel_ru`, `voice_chat_panel_ru_empty`), with `Locale` back in\nthe `flutter/material.dart` show list — exactly the partial revert the\nthread proposed. `MediaModelsStore` needed no import change: the file uses\nthe un-prefixed `import 'package:fa_ui/fa_ui.dart' as fa_ui;`, so\n`fa_ui.MediaModelsStore` already resolves.\n\nVerification on this branch:\n\n- committed PNGs match the restored tests' sizes (`voice_chat_panel_ru`\n  1280×800 = `goldenSizeDesktop`, `voice_chat_panel_ru_empty` 390×844 =\n  `goldenSizePhone`) — both restored tests pass locally;\n- `python3 scripts/check_goldens.py --quick` → `✅ Golden snapshots\n  present, no orphans` (AC6's \"no orphan snapshots\" pin).\n\nNote: the remaining golden-file pixel drifts on Linux runners\n(`voice_chat_app_chrome` 1.03%, `voice_chat_narrow_overlay` 2.01%) are the\npre-existing host-locked macOS-baseline class (issue #177 E5), unchanged by\nthis fix and gated by macOS CI."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:0927eecc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🚨 invisible presented app after the narrow→wide fold — fixed (TDD)\n\nRED first: the resize test in\n`flutter_app/test/wide_layout_shell_voice_route_test.dart` now ends with\nthe `hitTestable()` assertion this thread asked for and failed exactly as\nyour scratch test measured, on this branch:\n\n```\nExpected: exactly one matching candidate\n  Actual: Found 0 widgets with key [<'voice-chat-start'>] (considering\nonly hit-testable widgets with a RenderBox)\n```\n\nGREEN: `foldNarrowPresentationIntoWide`\n(`wide_layout_shell_voice_route.dart`) now re-arms the reveal in the fold's\npost-frame callback — the same place `narrowPresentationFoldPending` is\ncleared — reusing the presentation contract as suggested:\n\n```dart\nsetState(() => narrowPresentationFoldPending = false);\nif (appPresentation != null) presentSurface();\n```\n\n`presentSurface()` forwards `presentationReveal` (and snaps to 1 under\nreduce-motion), so the docked slot leaves `reveal=0` and the live call is\nvisible and interactive again. No behavior change on any other path: the\nhook fires only when a presentation is actually active after the fold.\n\nVerification: the strengthened resize test passes (6/6 in the route\nsuite), and the full canonical suite is green on the final revision (5614\npassed, 0 failed, 125 skipped)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:e5dfbc23",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### ⚠️ hardcoded 'Voice models' — localized label restored\n\n`wide_layout_shell_voice_route.dart:161` is back to\n\n```dart\npanelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu,\n```\n\n(the `manifest_i18n.dart` import was indeed already present). ru surfaces\nresolve «Модели голоса» again, restoring the gh-2865 ru + en parity.\n\nThis also fixes the owned CI red in the same lap: the `Flutter app tests\n(shard 1/2)` failure was `voice_chat_l10n_leak_test.dart` — \"the shell\nmounts the localized Voice models menu label\" (`Expected: true / Actual:\n<false>`) — the guard test catching exactly this regression.\n\nOne mechanical test adjustment was needed for the guard: it greps the\nPHYSICAL file `lib/ui/widgets/wide_layout_shell.dart`, while the label now\nlives in the shell's part file `wide_layout_shell_voice_route.dart` after\nthe reviewed move. The test now scans both files (and the part file joined\n`_auditedFiles`, so future hardcoded chrome there is caught too). The leak\nsuite passes 3/3."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:25207069",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 💡 AC3 system-back test — added (opportunistic pickup, same file)\n\nNew test in `flutter_app/test/wide_layout_shell_voice_route_test.dart`:\n**\"system back routes to the voice layer and closes it (AC3)\"**.\n\nIt drives the real chain you described, via\n`tester.binding.handlePopRoute()` with the layer up: the layer-hosted\n`JsAppView` chrome pop veto (`canPop: false`) turns the back into\n`chrome.onClose` → `dismissPresentedSurface` → the narrow close delegate.\nAssertions:\n\n- the layer route is gone (`narrowVoiceLayerKey` finds nothing);\n- the covering `ChatScreen` is on stage again;\n- the surface is gone ENTIRELY (`voice-chat-start` with\n  `skipOffstage: false` finds nothing) — pinning **back = close**, not\n  back = minimize (a minimized call would stay mounted offstage; the\n  minimize test above covers that path).\n\nThe test comment records ticket open question 1 explicitly: back = close\nis the shipped contract (matching the existing embedded-chrome back\nbehavior) until the owner picks otherwise — if the owner later chooses\nminimize, flipping the delegate call updates this test's last assertion.\n\nGreen with the rest of the suite (6/6 route tests; canonical suite 5614\npassed / 0 failed on the final revision)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:81b89133",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The route-layer approach is right and the core repro is genuinely fixed (AC1/AC2/AC4 covered by tests + new narrow golden), but two blocking defects ship: the committed ru golden PNGs from gh-2865 are now orphans (hard-fails `scripts/check_goldens.py`, violating AC6's \"no orphan snapshots\"), and after a narrow→wide resize the presented Voice Chat collapses to a zero-width, `Opacity(0)` slot — verified `reveal=0.0`, not hit-testable — leaving a live call invisible (AC5/E5). One important regression: the moved presentation code hardcodes `'Voice models'`, dropping the gh-2865 ru localization key.\n\n**Key Issues**:\n1. 🚨 Orphan goldens `voice_chat_panel_ru.png` + `voice_chat_panel_ru_empty.png` — tests deleted, PNGs kept; pre-commit `check_goldens.py --quick` hard-fails (AC6).\n2. 🚨 `foldNarrowPresentationIntoWide` sets `presentationReveal.value = 0` and nothing forwards it — invisible, non-interactive presented app after narrow→wide (AC5/E5).\n3. ⚠️ `panelSecondaryMenuLabel: 'Voice models'` replaces `processL10n().voiceChatVoiceModelsMenu` — ru parity regression on a gh-2865 surface.\n4. 💡 AC3's system-back hook (`IT-VOICE-NARROW-BACK-*`) has no test; the implemented chain (chrome pop veto → `onClose`) is unverified by CI.\n\n**Next Steps**:\n1. Restore the two ru golden tests (keep `Locale` + `MediaModelsStore` in the import show lists) — or, if intentionally dropped, delete both PNGs; `check_goldens.py` must be green.\n2. Forward the reveal after the fold (`presentSurface()` in the fold's post-frame when a presentation is active) and assert `hitTestable()` in the resize test.\n3. Restore `processL10n().voiceChatVoiceModelsMenu`.\n4. Add a system-back widget test on the layer (and stamp the owner's back=minimize/close decision in it).\n\n**Digest** (not blocking): `wide_layout_shell.dart` `setState` override funnels every shell rebuild through a post-frame layer refresh — works, but watch layer rebuild churn; AC7's keyboard-inset/short-viewport case (E7) is untested."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:c3f7a62c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 9047614f7a267df265d40028fffa9328b5164cad — run 52785191494 still queued at 2026-12-30T16:10:55.735Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
