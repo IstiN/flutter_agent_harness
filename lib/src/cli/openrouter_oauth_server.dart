@@ -299,7 +299,12 @@ Future<void> openAuthUrlWithStatus({
 
 /// Opens [url] in the user's default browser.
 ///
-/// Uses `open` on macOS, `xdg-open` on Linux, and `start` on Windows.
+/// Uses `open` on macOS, `xdg-open` on Linux, and `cmd /c start` on
+/// Windows — `start` is a cmd.exe builtin, so `Process.run('start', …)`
+/// throws ProcessException on every Windows invocation (gh-2821: no
+/// browser ever opened for CodeMie SSO or any other OAuth flow). The
+/// Windows URL is passed pre-quoted: Dart's argument quoting only wraps
+/// spaces/tabs, and cmd splits an unquoted `&` into a second command.
 ///
 /// The result means "launch ATTEMPTED" (the command was invoked and exited
 /// 0), never "a browser window opened": SSH, headless, and
@@ -308,26 +313,39 @@ Future<void> openAuthUrlWithStatus({
 /// this result — the OAuth/SSO flows print the URL in every outcome
 /// (gh-1450); this boolean only chooses the accompanying hint line.
 Future<bool> openBrowser(String url) async {
-  String executable;
-  List<String> args;
-  if (Platform.isMacOS) {
-    executable = 'open';
-    args = [url];
-  } else if (Platform.isLinux) {
-    executable = 'xdg-open';
-    args = [url];
-  } else if (Platform.isWindows) {
-    executable = 'start';
-    args = ['', url];
-  } else {
-    return false;
-  }
+  final command = browserLaunchCommand(url);
+  if (command == null) return false;
   try {
-    final result = await Process.run(executable, args);
+    final result = await Process.run(command.executable, command.args);
     return result.exitCode == 0;
   } on Object {
     return false;
   }
+}
+
+/// The executable + args to spawn for a browser launch.
+typedef BrowserLaunchCommand = ({String executable, List<String> args});
+
+/// The executable + args [openBrowser] runs to open [url] on the current
+/// platform (null where no launch strategy exists). The platform flags are
+/// injectable so tests on any host can pin every branch — the repo's
+/// standard seam pattern ([shouldLaunchBrowser]'s `isLinux`, etc.).
+BrowserLaunchCommand? browserLaunchCommand(
+  String url, {
+  bool? isMacOS,
+  bool? isLinux,
+  bool? isWindows,
+}) {
+  if (isMacOS ?? Platform.isMacOS) {
+    return (executable: 'open', args: [url]);
+  }
+  if (isLinux ?? Platform.isLinux) {
+    return (executable: 'xdg-open', args: [url]);
+  }
+  if (isWindows ?? Platform.isWindows) {
+    return (executable: 'cmd', args: ['/c', 'start', '', '"$url"']);
+  }
+  return null;
 }
 
 /// Runs the full automatic OAuth flow for the CLI: starts a localhost server,
