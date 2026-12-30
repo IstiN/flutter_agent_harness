@@ -96,9 +96,7 @@ class VoiceChatSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           child: Text(
-            'The live voice-chat subagent uses these models. The routing '
-            'model only speaks and forwards heavy tasks to the main agent; '
-            'transcription = Same as main sends audio directly.',
+            FaUiStrings.of(context).voiceChatSectionDescription,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.35,
@@ -280,7 +278,8 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
         : <FaVoicePreset>[
             FaVoicePreset(
               id: override?.voice ?? 'default',
-              label: override?.voice ?? 'Default',
+              label: override?.voice ?? FaUiStrings.of(context)
+                  .voiceSettingsDefaultVoice,
             ),
           ];
     final slot =
@@ -304,7 +303,12 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('Speed', style: theme.textTheme.labelLarge)),
+              Expanded(
+                child: Text(
+                  FaUiStrings.of(context).voiceSettingsSpeed,
+                  style: theme.textTheme.labelLarge,
+                ),
+              ),
               Text(
                 '${speed.toStringAsFixed(1)}x',
                 key: const ValueKey('voice-speed-value'),
@@ -360,22 +364,32 @@ class _VoiceTuningPanelState extends State<_VoiceTuningPanel> {
           const SizedBox(height: 12),
           Row(
             children: [
-              const Expanded(child: Text('Language')),
+              Expanded(
+                child: Text(FaUiStrings.of(context).voiceSettingsLanguage),
+              ),
               DropdownButton<String>(
                 key: const ValueKey('voice-language'),
                 value: language,
                 underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 'auto', child: Text('Auto-detect')),
-                  DropdownMenuItem(value: 'en', child: Text('English')),
-                  DropdownMenuItem(value: 'ru', child: Text('Русский')),
-                  DropdownMenuItem(value: 'es', child: Text('Español')),
-                  DropdownMenuItem(value: 'fr', child: Text('Français')),
-                  DropdownMenuItem(value: 'de', child: Text('Deutsch')),
-                  DropdownMenuItem(value: 'pt', child: Text('Português')),
-                  DropdownMenuItem(value: 'it', child: Text('Italiano')),
-                  DropdownMenuItem(value: 'zh', child: Text('中文')),
-                  DropdownMenuItem(value: 'ja', child: Text('日本語')),
+                items: [
+                  for (final code in const [
+                    'auto',
+                    'en',
+                    'ru',
+                    'es',
+                    'fr',
+                    'de',
+                    'pt',
+                    'it',
+                    'zh',
+                    'ja',
+                  ])
+                    DropdownMenuItem(
+                      value: code,
+                      child: Text(
+                        FaUiStrings.of(context).voiceLanguageName(code),
+                      ),
+                    ),
                 ],
                 onChanged: (value) {
                   if (value == null) return;

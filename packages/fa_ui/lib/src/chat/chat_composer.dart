@@ -1616,7 +1616,7 @@ class ChatComposerState extends State<ChatComposer>
               tooltip: showStop
                   ? strings.chatAbortTooltip
                   : showVoice
-                  ? 'Start voice chat'
+                  ? strings.chatVoiceChatStart
                   : (_isStreaming
                         ? strings.chatSteerTooltip
                         : strings.chatSendTooltip),
@@ -1633,6 +1633,7 @@ class ChatComposerState extends State<ChatComposer>
   /// accent fill means a call is active — tapping it ends the call.
   Widget _buildVoiceChatButton(BuildContext context) {
     final palette = fahChatColorsOf(context);
+    final strings = FaChatStrings.of(context);
     final active = widget.voiceChatActive;
     return Container(
       key: const ValueKey('voice-live-toggle'),
@@ -1647,7 +1648,9 @@ class ChatComposerState extends State<ChatComposer>
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 36, height: 36),
         style: _compactControlStyle(),
-        tooltip: active ? 'Voice chat on' : 'Start voice chat',
+        tooltip: active
+            ? strings.chatVoiceChatOn
+            : strings.chatVoiceChatStart,
         onPressed: widget.onVoiceChat,
         icon: Icon(
           Icons.graphic_eq_rounded,
