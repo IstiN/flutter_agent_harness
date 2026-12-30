@@ -706,10 +706,10 @@ packages:
     dependency: "direct overridden"
     description:
       name: flutter_agent_memory
-      sha256: "9242ae158b5e0bae59beca5a5a3de3fe1e1c77e7f239ba7f35dd83260c85c9e3"
+      sha256: e0490d64ba190ecc6f5926cfd9c76f71036c1ac428417c63a7d2c353011f917c
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.1"
+    version: "0.3.2"
   flutter_chat_core:
     dependency: "direct main"
     description:
