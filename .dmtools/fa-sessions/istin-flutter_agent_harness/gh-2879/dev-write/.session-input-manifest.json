@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T21:21:02.097Z",
+  "ticketKey": "gh-2879",
+  "headSha": "4f40012e75f3bdcfa9bd8efb4ae3c634fdb165a4",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:a0af191dcfbe84f6",
+      "size": 1662
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:2cce2e64be69215f",
+      "size": 113
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:1186f06997f6368b",
+      "size": 51854
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:bcceb613158ef503",
+      "size": 80678
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:76a4952f2b35fca6",
+      "size": 334
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:65c5dbd23cae76ac",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:966dabab071c5250",
+      "size": 862
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:5d0e8295e204a167",
+      "size": 843
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:2d6a92915cbacac3",
+      "size": 3329
+    },
+    "request.md": {
+      "hash": "fnv1a64:795e7fce5a3ecabf",
+      "size": 4245
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f73ca41bb4b4bbcd",
+      "size": 376
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:76a7fd68c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:07b9b4979b57df32",
+      "size": 4334
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:795e7fce5a3ecabf",
+      "size": 4245
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer b3f08d07c3f9d7add158c68dd6594c069c3e0c5f — run 52824375488 still queued at 2026-12-30T21:09:56.571Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:f6da3bad",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer b3f08d07c3f9d7add158c68dd6594c069c3e0c5f — run 52824375488 still queued at 2026-12-30T21:09:56.571Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
