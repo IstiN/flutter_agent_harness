@@ -293,8 +293,7 @@ _Selector _selector(Map<String, dynamic> arguments) {
 
   return (
     serviceIndex: serviceIndex,
-    serviceName:
-        text(arguments['serviceName']) ?? text(arguments['service']),
+    serviceName: text(arguments['serviceName']) ?? text(arguments['service']),
     serviceType: text(arguments['serviceType']),
   );
 }
@@ -305,7 +304,8 @@ _Selector _selector(Map<String, dynamic> arguments) {
 String? _selectorError(Map<String, dynamic> arguments) {
   final rawIndex = arguments['serviceIndex'];
   if (rawIndex == null) return null;
-  if (rawIndex is num || (rawIndex is String && int.tryParse(rawIndex) != null)) {
+  if (rawIndex is num ||
+      (rawIndex is String && int.tryParse(rawIndex) != null)) {
     return null;
   }
   return 'Error: serviceIndex must be an integer (got "$rawIndex").';
@@ -320,10 +320,7 @@ bool _hasSelector(_Selector selector) =>
 
 /// One resolved write target inside an accessory: the service plus the
 /// concrete characteristic that carries the control.
-typedef _Endpoint = ({
-  HomeServiceInfo service,
-  String characteristicType,
-});
+typedef _Endpoint = ({HomeServiceInfo service, String characteristicType});
 
 /// The channel-bound selector fields derived from an endpoint.
 typedef _EndpointTarget = ({
@@ -492,11 +489,7 @@ _TargetResolution _resolvePowerTarget(
       );
     }
     return (
-      endpoint: (
-        serviceIndex: null,
-        serviceName: null,
-        serviceType: null,
-      ),
+      endpoint: (serviceIndex: null, serviceName: null, serviceType: null),
       error: null,
     );
   }
@@ -522,19 +515,31 @@ String? _validateTargets(Map<String, dynamic> arguments) {
 }
 
 /// The raw presence flags of the `home_set` control targets.
-typedef _TargetFlags = ({
-  bool brightness,
-  bool temperature,
-  bool position,
-  bool active,
-  bool input,
-  bool hue,
-  bool saturation,
-  bool color,
-  bool colorGroup,
-});
+class _TargetFlags {
+  final bool brightness;
+  final bool temperature;
+  final bool position;
+  final bool active;
+  final bool input;
+  final bool hue;
+  final bool saturation;
+  final bool color;
+  final bool colorGroup;
 
-_TargetFlags _targetFlags(Map<String, dynamic> arguments) => (
+  const _TargetFlags({
+    required this.brightness,
+    required this.temperature,
+    required this.position,
+    required this.active,
+    required this.input,
+    required this.hue,
+    required this.saturation,
+    required this.color,
+    required this.colorGroup,
+  });
+}
+
+_TargetFlags _targetFlags(Map<String, dynamic> arguments) => _TargetFlags(
   brightness: arguments['brightness'] != null,
   temperature: arguments['temperature'] != null,
   position: arguments['position'] != null,
@@ -689,7 +694,7 @@ Future<String?> _applyColorTarget(
   final hasSaturation = arguments['saturation'] != null;
   final hasColor = arguments['color'] != null;
   if (!hasHue && !hasSaturation && !hasColor) return null;
-  final ({double hue, double saturation}) color = hasColor
+  final HomeColor color = hasColor
       ? homeColorHex(arguments['color'])
       : (
           hue: homeHue(arguments['hue'] as num?),
@@ -931,7 +936,8 @@ _InputTarget _resolveInputTarget(
         identifier: null,
         endpoint: null,
         name: null,
-        error: 'No input "$name" on ${accessory.name} — available inputs: '
+        error:
+            'No input "$name" on ${accessory.name} — available inputs: '
             '$available.',
       );
     }
@@ -943,7 +949,8 @@ _InputTarget _resolveInputTarget(
         identifier: null,
         endpoint: null,
         name: null,
-        error: 'Several inputs match "$name" on ${accessory.name} — pass '
+        error:
+            'Several inputs match "$name" on ${accessory.name} — pass '
             'the input identifier instead ($listed).',
       );
     }
@@ -954,7 +961,8 @@ _InputTarget _resolveInputTarget(
         identifier: null,
         endpoint: null,
         name: inputName,
-        error: 'Input "$inputName" on ${accessory.name} has no identifier — '
+        error:
+            'Input "$inputName" on ${accessory.name} has no identifier — '
             'cannot select it.',
       );
     }
@@ -967,7 +975,12 @@ _InputTarget _resolveInputTarget(
     filter: (service) => homeServiceKind(service) == 'television',
   );
   if (tv.error != null) {
-    return (identifier: identifier, endpoint: null, name: inputName, error: tv.error);
+    return (
+      identifier: identifier,
+      endpoint: null,
+      name: inputName,
+      error: tv.error,
+    );
   }
   return (
     identifier: identifier,
@@ -1121,25 +1134,18 @@ List<String> _renderAccessory(HomeAccessory accessory) {
     final state = endpoints.isEmpty ? null : homeServiceState(endpoints.single);
     final parts = <String>[
       if (accessory.isOn case final isOn?)
-        isOn
-        ? 'on'
-        : 'off'
+        isOn ? 'on' : 'off'
       else if (state?.power case final power?)
-        power
-        ? 'on'
-        : 'off'
+        power ? 'on' : 'off'
       else if (state?.active case final active?)
-        active
-        ? 'on'
-        : 'off',
+        active ? 'on' : 'off',
       if (accessory.brightness case final brightness?)
         'brightness $brightness%'
       else if (state?.brightness case final brightness?)
         'brightness $brightness%',
       if (accessory.targetTemperature case final celsius?)
         'target ${celsius.toStringAsFixed(1)}°C',
-      if (state?.currentPosition ?? state?.targetPosition
-          case final position?)
+      if (state?.currentPosition ?? state?.targetPosition case final position?)
         'position ${_num(position)}%',
       if (state?.hue != null)
         'hue ${_num(state!.hue!)}°'
@@ -1178,9 +1184,7 @@ List<String> _serviceStateParts(HomeServiceInfo service) {
   return [
     if (state.power case final power?) power ? 'on' : 'off',
     if (state.power == null && state.active != null)
-      state.active!
-      ? 'on'
-      : 'off',
+      state.active! ? 'on' : 'off',
     if (state.brightness case final brightness?) 'brightness $brightness%',
     if (state.currentPosition ?? state.targetPosition case final position?)
       'position ${_num(position)}%',
@@ -1204,7 +1208,9 @@ String _inputSummary(HomeAccessory accessory) => accessory.services
     .where((service) => homeServiceKind(service) == 'input')
     .map((service) {
       final identifier = _inputIdentifier(service);
-      final name = service.name.isEmpty ? 'input ${service.index}' : service.name;
+      final name = service.name.isEmpty
+          ? 'input ${service.index}'
+          : service.name;
       return identifier == null ? name : '$name ($identifier)';
     })
     .join(', ');

@@ -190,10 +190,9 @@ bool homeSameType(String requested, String actual) {
   return homeSameUuid(left, right);
 }
 
-bool _hasCharacteristic(HomeServiceInfo service, String type) =>
-    service.characteristics.any(
-      (characteristic) => homeSameType(type, characteristic.type),
-    );
+bool _hasCharacteristic(HomeServiceInfo service, String type) => service
+    .characteristics
+    .any((characteristic) => homeSameType(type, characteristic.type));
 
 Object? _characteristicValue(HomeServiceInfo service, String type) {
   for (final characteristic in service.characteristics) {
@@ -207,33 +206,46 @@ Object? _characteristicValue(HomeServiceInfo service, String type) {
 /// Per-service endpoint state derived from the service's characteristics
 /// (see [homeServiceState]). Every field is null when the service does not
 /// carry (or has not read) that characteristic.
-typedef HomeServiceState = ({
-  bool? power,
-  int? brightness,
-  double? hue,
-  double? saturation,
-  double? colorTemperature,
-  double? currentPosition,
-  double? targetPosition,
-  bool? obstructionDetected,
-  bool? active,
-  int? activeIdentifier,
-  int? identifier,
-});
+class HomeServiceState {
+  final bool? power;
+  final int? brightness;
+  final double? hue;
+  final double? saturation;
+  final double? colorTemperature;
+  final double? currentPosition;
+  final double? targetPosition;
+  final bool? obstructionDetected;
+  final bool? active;
+  final int? activeIdentifier;
+  final int? identifier;
+
+  const HomeServiceState({
+    this.power,
+    this.brightness,
+    this.hue,
+    this.saturation,
+    this.colorTemperature,
+    this.currentPosition,
+    this.targetPosition,
+    this.obstructionDetected,
+    this.active,
+    this.activeIdentifier,
+    this.identifier,
+  });
+}
 
 /// Derives the endpoint state of [service] from its characteristics.
 HomeServiceState homeServiceState(HomeServiceInfo service) {
   final on = _characteristicValue(service, hkOn);
   final obstruction = _characteristicValue(service, hkObstructionDetected);
-  return (
+  return HomeServiceState(
     power: on is bool ? on : null,
     brightness: (_characteristicValue(service, hkBrightness) as num?)?.toInt(),
     hue: (_characteristicValue(service, hkHue) as num?)?.toDouble(),
     saturation: (_characteristicValue(service, hkSaturation) as num?)
         ?.toDouble(),
-    colorTemperature: (_characteristicValue(service, hkColorTemperature)
-            as num?)
-        ?.toDouble(),
+    colorTemperature:
+        (_characteristicValue(service, hkColorTemperature) as num?)?.toDouble(),
     currentPosition: (_characteristicValue(service, hkCurrentPosition) as num?)
         ?.toDouble(),
     targetPosition: (_characteristicValue(service, hkTargetPosition) as num?)
@@ -242,9 +254,8 @@ HomeServiceState homeServiceState(HomeServiceInfo service) {
     active: _characteristicValue(service, hkActive) is bool
         ? _characteristicValue(service, hkActive) as bool
         : null,
-    activeIdentifier: (_characteristicValue(service, hkActiveIdentifier)
-            as num?)
-        ?.toInt(),
+    activeIdentifier:
+        (_characteristicValue(service, hkActiveIdentifier) as num?)?.toInt(),
     identifier: (_characteristicValue(service, hkIdentifier) as num?)?.toInt(),
   );
 }
@@ -259,8 +270,7 @@ Map<String, Object?> homeServiceStateMap(HomeServiceInfo service) {
     if (state.saturation != null) 'saturation': state.saturation,
     if (state.colorTemperature != null)
       'colorTemperature': state.colorTemperature,
-    if (state.currentPosition != null)
-      'currentPosition': state.currentPosition,
+    if (state.currentPosition != null) 'currentPosition': state.currentPosition,
     if (state.targetPosition != null) 'targetPosition': state.targetPosition,
     if (state.obstructionDetected != null)
       'obstructionDetected': state.obstructionDetected,
@@ -384,11 +394,7 @@ HomeServiceResolution resolveHomeService(
     }
     return (
       service: null,
-      error: homeAmbiguousEndpointsError(
-        accessory,
-        withCharacteristic,
-        label,
-      ),
+      error: homeAmbiguousEndpointsError(accessory, withCharacteristic, label),
     );
   }
   final selected = accessory.services
@@ -404,7 +410,8 @@ HomeServiceResolution resolveHomeService(
   if (selected.isEmpty) {
     return (
       service: null,
-      error: 'service not found on ${accessory.name} '
+      error:
+          'service not found on ${accessory.name} '
           '(serviceIndex: $serviceIndex, serviceName: $serviceName, '
           'serviceType: $serviceType)',
     );
@@ -420,7 +427,8 @@ HomeServiceResolution resolveHomeService(
     final service = selected.first;
     return (
       service: null,
-      error: 'service "${service.name}" (idx ${service.index}) has no '
+      error:
+          'service "${service.name}" (idx ${service.index}) has no '
           '"$label" characteristic',
     );
   }
@@ -438,13 +446,12 @@ bool _matchesSelector(
   int? serviceIndex,
   String? serviceName,
   String? serviceType,
-}) =>
-    homeMatchesServiceSelector(
-      service,
-      serviceIndex: serviceIndex,
-      serviceName: serviceName,
-      serviceType: serviceType,
-    );
+}) => homeMatchesServiceSelector(
+  service,
+  serviceIndex: serviceIndex,
+  serviceName: serviceName,
+  serviceType: serviceType,
+);
 
 /// Whether [service] satisfies the endpoint selector (all parts optional,
 /// combined with AND): exact index, exact name (case-insensitive), type
@@ -519,8 +526,7 @@ HomeServiceInfo _parseService(Map<dynamic, dynamic> map, int fallbackIndex) {
     type: map['type']?.toString() ?? '',
     name: map['name']?.toString() ?? '',
     characteristics: [
-      for (final characteristic
-          in map['characteristics'] as List? ?? const [])
+      for (final characteristic in map['characteristics'] as List? ?? const [])
         if (characteristic is Map)
           (
             type: characteristic['type']?.toString() ?? '',
@@ -719,13 +725,15 @@ double homeSaturation(num? value) {
   return saturation;
 }
 
+/// The HomeKit color pair [homeColorHex] derives from a hex `#rrggbb`
+/// value: [hue] in degrees 0–360, [saturation] in percent 0–100.
+typedef HomeColor = ({double hue, double saturation});
+
 /// Converts a `#rgb`/`#rrggbb` color to the HomeKit (hue, saturation) pair.
 /// Throws a [StateError] on anything else.
-({double hue, double saturation}) homeColorHex(Object? value) {
+HomeColor homeColorHex(Object? value) {
   final text = value?.toString().trim() ?? '';
-  final match = RegExp(
-    r'^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$',
-  ).firstMatch(text);
+  final match = RegExp(r'^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$').firstMatch(text);
   if (match == null) {
     throw StateError('color must be a #rrggbb hex value (got "$text")');
   }
