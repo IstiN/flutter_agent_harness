@@ -52,18 +52,6 @@
   "issue-2773": [
     {
       "leg": "dev",
-      "at": "2026-12-16T10:48:47Z",
-      "prompt": 332479,
-      "completion": 84739,
-      "total": 417218,
-      "cacheRead": 19136960,
-      "requests": 156,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "49771337658"
-    },
-    {
-      "leg": "dev",
       "at": "2026-12-16T11:09:47Z",
       "prompt": 415716,
       "completion": 8074,
@@ -2249,6 +2237,20 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52721907562"
+    }
+  ],
+  "issue-2864": [
+    {
+      "leg": "dev",
+      "at": "2026-12-30T11:06:15Z",
+      "prompt": 1806308,
+      "completion": 108815,
+      "total": 1915123,
+      "cacheRead": 49600064,
+      "requests": 354,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52728071882"
     }
   ]
 }
