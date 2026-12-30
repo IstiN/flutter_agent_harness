@@ -735,6 +735,18 @@ class AgentCli {
               parent: await session.getMetadata(),
             );
           },
+          // gh-2855: oversized reports spill to a REAL file under
+          // `.fah/deliverables/<sessionId>/` and the parent notice names
+          // the absolute path — the same decorated env every fs-touching
+          // tool rides, so a cube sandbox clamps the write like any other.
+          // Null session id (pre-open spill) degrades truthfully to the
+          // agent:// artifact fallback (AC4).
+          deliverableFileWriter: (content, outputId) => writeDeliverableFile(
+            coreToolEnv,
+            session?.cachedId,
+            outputId,
+            content,
+          ),
           // gh-2632 rework: every task child's assistant turn folds into
           // the leg's `token usage:` meter — the exit line aggregates the
           // WHOLE run (children included), not just the parent loop.

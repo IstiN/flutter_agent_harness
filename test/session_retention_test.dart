@@ -484,6 +484,59 @@ void main() {
       expect(report.freedBytes, greaterThan(report.rootFreedBytes));
     });
 
+    test('gh-2855: the deliverables dir dies with the session unit', () async {
+      final doomed = await seedSession(
+        createdAt: daysAgo(90),
+        sizeBytes: 100,
+        lastUsed: daysAgo(2),
+      );
+      final survivor = await seedSession(
+        createdAt: daysAgo(90),
+        sizeBytes: 100,
+        lastUsed: daysAgo(1),
+      );
+      await env.writeFile(
+        '/work/.fah/deliverables/$doomed/kid-report.md',
+        'full report',
+      );
+      await env.writeFile(
+        '/work/.fah/deliverables/$survivor/other-report.md',
+        'keep me',
+      );
+      // An outside-root dir the sweep must never touch (E8 guard).
+      await env.writeFile(
+        '/work/.fah/deliverables/unrelated-session/x.md',
+        'unrelated',
+      );
+      final usage = await sweeper().usage();
+      final report = await sweeper(
+        retention: SessionRetentionConfig(
+          maxTotalBytes: usage.totalBytes - 10,
+          minAgeDays: 0,
+        ),
+      ).sweep(dryRun: false);
+      expect(report.deletions.single.sessionId, doomed);
+      expect(
+        (await env.exists('/work/.fah/deliverables/$doomed')).valueOrNull,
+        isFalse,
+        reason: 'the doomed session deliverables dir is removed',
+      );
+      expect(
+        (await env.exists(
+          '/work/.fah/deliverables/$survivor/other-report.md',
+        )).valueOrNull,
+        isTrue,
+        reason: 'the survivor deliverables stay',
+      );
+      expect(
+        (await env.exists(
+          '/work/.fah/deliverables/unrelated-session/x.md',
+        )).valueOrNull,
+        isTrue,
+        reason: 'unrelated deliverables outside the unit are never touched',
+      );
+    });
+
     test('E2: a session that becomes live mid-sweep is skipped', () async {
       final a = await seedSession(
         createdAt: daysAgo(90),

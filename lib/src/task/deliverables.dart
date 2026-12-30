@@ -30,7 +30,9 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
+import '../env/execution_env.dart';
 import '../prompts/prompts.g.dart'
     show taskReportSizeContractPrompt, taskPureChunkContractPrompt;
 import '../types.dart' show ToolCall;
@@ -45,6 +47,56 @@ import 'subagent_manager.dart';
 /// The allowlist is the I1 boundary: no other tool's arguments are ever
 /// inspected, persisted, or delivered by this path.
 const Set<String> deliverableToolNames = {'reply', 'agent_message'};
+
+/// Characters never allowed in a deliverable filename: path separators,
+/// Windows-hostile punctuation, and control characters (gh-2855 AC6).
+final RegExp _unsafeDeliverableFileChars = RegExp(r'[\\/:*?"<>|\r\n\x00-\x1f]');
+
+/// Sanitizes an output id (child-chosen allocation base plus the id
+/// allocator's suffix) into ONE deterministic filename segment strictly
+/// under the deliverables dir (gh-2855 AC6): every unsafe character
+/// becomes `_`, and the degenerate forms (`.` / `..` / empty) collapse to
+/// `_`. Replacement (not rejection) keeps the name deterministic across
+/// repeats, and removing every separator makes traversal impossible by
+/// construction.
+String sanitizeDeliverableFileStem(String outputId) {
+  final stem = outputId.replaceAll(_unsafeDeliverableFileChars, '_');
+  if (stem.isEmpty || stem == '.' || stem == '..') return '_';
+  return stem;
+}
+
+/// The canonical deliverable path for one spilled artifact, RELATIVE to
+/// the session cwd: `.fah/deliverables/<sanitized sessionId>/`
+/// `<sanitized outputId>.md`. Both segments sanitize through
+/// [sanitizeDeliverableFileStem] — the result can never name a path
+/// outside `.fah/deliverables/<sessionId>/` (AC6). Hosts resolve it
+/// against the session cwd and report the ABSOLUTE form in the parent
+/// notice.
+String deliverableRelativePath(String sessionId, String outputId) =>
+    '.fah/deliverables/'
+    '${sanitizeDeliverableFileStem(sessionId)}/'
+    '${sanitizeDeliverableFileStem(outputId)}.md';
+
+/// Writes [content] to the canonical deliverables path for
+/// [sessionId]/[outputId] through [env] and answers the ABSOLUTE path,
+/// or null (AC4): no session id is known yet, the write failed, or the
+/// absolute resolution failed. The host-facing half of the gh-2855
+/// writer seam — composition roots wire
+/// `(content, outputId) => writeDeliverableFile(env, sessionId, outputId,
+/// content)`; the core never imports `dart:io`.
+Future<String?> writeDeliverableFile(
+  ExecutionEnv env,
+  String? sessionId,
+  String outputId,
+  String content,
+) async {
+  if (sessionId == null || sessionId.isEmpty) return null;
+  final relative = deliverableRelativePath(sessionId, outputId);
+  final written = await env.writeBinaryFile(relative, utf8.encode(content));
+  if (written.isErr) return null;
+  final absolute = await env.absolutePath(relative);
+  return absolute.valueOrNull;
+}
 
 /// The parent-session custom record type carrying one durable spilled
 /// artifact per record (gh-1956, AC6): a resumed session re-seeds its
@@ -82,6 +134,7 @@ final class DeliverableRecord {
     this.partIndex,
     required this.chars,
     this.bytes,
+    this.filePath,
   }) : kind = DeliverableRecordKind.artifact,
        partCount = null,
        missingParts = const [],
@@ -98,6 +151,7 @@ final class DeliverableRecord {
   }) : kind = DeliverableRecordKind.chunk,
        status = null,
        bytes = null,
+       filePath = null,
        partCount = null,
        missingParts = const [],
        verdictNote = '',
@@ -118,6 +172,7 @@ final class DeliverableRecord {
        outputId = null,
        partIndex = null,
        bytes = null,
+       filePath = null,
        manifestVerdict = complete;
 
   final DeliverableRecordKind kind;
@@ -161,6 +216,13 @@ final class DeliverableRecord {
   /// optional — backward compatibility for the published API).
   final int? bytes;
 
+  /// The ABSOLUTE path of the on-disk full report (gh-2855): the spill
+  /// file the parent `read`s instead of resolving `agent://`. Null when
+  /// no file was written — a host with no writer seam, a failed write, or
+  /// a legacy record built before gh-2855. The parent-visible envelope
+  /// and render lines name it only when it exists (never a false path).
+  final String? filePath;
+
   /// Whether a manifest record ruled the report complete (all declared
   /// parts observed, none duplicated, none out of order).
   bool get manifestComplete => manifestVerdict ?? false;
@@ -179,15 +241,16 @@ final class DeliverableRecord {
   /// "complete" — a parent skimming result lines must not read one
   /// stored part as "report complete" (review, issue #1829).
   String _renderArtifact() {
+    final size = '($chars chars${bytes == null ? '' : ', $bytes bytes'})';
     if (partIndex != null) {
       return 'report ${reportId!} part ${partIndex!} stored '
-          '(over budget): agent://$outputId '
-          '($chars chars${bytes == null ? '' : ', $bytes bytes'})';
+          '(over budget): agent://$outputId $size'
+          '${filePath == null ? '' : '; full report: $filePath'}';
     }
     return 'deliverable ${status!.name}'
         '${reportId == null ? '' : ' (report $reportId)'}: '
-        'agent://$outputId '
-        '($chars chars${bytes == null ? '' : ', $bytes bytes'})';
+        'agent://$outputId $size'
+        '${filePath == null ? '' : '; full report: $filePath'}';
   }
 
   String _renderChunk() =>
@@ -282,10 +345,12 @@ final class DeliverableCapture {
     bool Function()? autoSpill,
     Future<void> Function(Map<String, dynamic> artifact)? persistArtifact,
     Future<List<Map<String, dynamic>>> Function()? restoreArtifacts,
+    Future<String?> Function(String content, String outputId)? fileWriter,
   }) : _redact = redact,
        _autoSpill = autoSpill,
        _persistArtifact = persistArtifact,
-       _restoreArtifacts = restoreArtifacts;
+       _restoreArtifacts = restoreArtifacts,
+       _writeFile = fileWriter;
 
   /// The session output store backing `agent://` resolution.
   final AgentOutputStore store;
@@ -305,6 +370,15 @@ final class DeliverableCapture {
 
   /// The durable-artifact source backing [ensureRestored] after a resume.
   final Future<List<Map<String, dynamic>>> Function()? _restoreArtifacts;
+
+  /// The file-spill seam (gh-2855): writes the FULL REDACTED text under
+  /// the canonical deliverables path for [outputId] and answers the
+  /// ABSOLUTE path, or null on any failure / a host with no filesystem.
+  /// The core never touches `dart:io` — hosts wire the writer at the
+  /// composition root (see [writeDeliverableFile]); a null/failed write
+  /// degrades truthfully to the `agent://` artifact fallback, and no path
+  /// is ever advertised for a file that does not exist.
+  final Future<String?> Function(String content, String outputId)? _writeFile;
 
   /// Whether oversized replies auto-spill (the default path, gh-1956).
   bool get spillEnabled => _autoSpill?.call() ?? true;
@@ -346,6 +420,7 @@ final class DeliverableCapture {
           : AgentArtifactStatus.complete;
       final childId = row['childId'];
       final chars = row['chars'];
+      final filePath = row['filePath'];
       store.restoreOutput(
         id,
         content,
@@ -357,6 +432,7 @@ final class DeliverableCapture {
               : null,
           chars: chars is int ? chars : content.length,
           bytes: utf8.encode(content).length,
+          filePath: filePath is String ? filePath : null,
         ),
       );
     }
@@ -364,14 +440,16 @@ final class DeliverableCapture {
 
   /// Appends one durable row for a completed spill (best-effort: a
   /// failed write is swallowed — the in-session artifact and its pointer
-  /// are already live; only the post-resume lifetime was lost).
+  /// are already live; only the post-resume lifetime was lost). [filePath]
+  /// (gh-2855) rides the row so a resumed session still sees the path.
   void _persistRow(
     String id,
     String redacted,
     AgentArtifactStatus status,
     String childId,
-    String? reportId,
-  ) {
+    String? reportId, {
+    String? filePath,
+  }) {
     final sink = _persistArtifact;
     if (sink == null) return;
     unawaited(
@@ -381,6 +459,7 @@ final class DeliverableCapture {
         'status': status.name,
         'childId': childId,
         'reportId': ?reportId,
+        'filePath': ?filePath,
         'chars': redacted.length,
       }).catchError((Object error) {
         // Best-effort stays best-effort (the in-session artifact and its
@@ -409,9 +488,11 @@ final class DeliverableCapture {
 
   /// Records an artifact: content is ALREADY redacted. When
   /// [checkEnvelopeFit] is true, throws [StateError] BEFORE anything is
-  /// written when the cap cannot hold the envelope (AC8). Store failures
-  /// propagate — the caller degrades, never a raw fallback.
-  DeliverableRecord _persist({
+  /// recorded when the cap cannot hold the envelope (AC8) — re-checked
+  /// with the resolved file path after the spill write and before any
+  /// store/meta/durable record (gh-2855). Store failures propagate — the
+  /// caller degrades, never a raw fallback.
+  Future<DeliverableRecord> _persist({
     required String childId,
     required String redacted,
     required AgentArtifactStatus status,
@@ -419,7 +500,7 @@ final class DeliverableCapture {
     int? partIndex,
     String idBase = 'report',
     bool checkEnvelopeFit = true,
-  }) {
+  }) async {
     final id = store.allocateId('$childId-$idBase');
     // The UTF-8 byte count is computed ONCE here and threaded through
     // every consumer (gh-1956 review): the fit check, the artifact meta,
@@ -428,12 +509,31 @@ final class DeliverableCapture {
     final bytes = utf8.encode(redacted).length;
     if (checkEnvelopeFit) {
       final overhead =
-          _statusLine(status, id, redacted.length, bytes).length + 2;
+          _statusLine(status, id, redacted.length, bytes, null).length + 2;
       if (overhead >= cap) {
         throw StateError(
           'maxReplyChars ($cap) cannot hold a deliverable envelope '
           '(overhead $overhead) — raise the cap; refusing to emit a '
           'malformed pointer',
+        );
+      }
+    }
+    // gh-2855: the file spill runs BEFORE any recording — a failed or
+    // unwired write leaves [filePath] null (the agent:// artifact
+    // fallback stays truthful), and only a SUCCESSFUL write ever yields
+    // a path. A resolved path that cannot fit the envelope raises the
+    // same explicit StateError before store/meta/row/record — nothing is
+    // persisted, and the orphan file stays inert inside the deliverables
+    // dir (cleaned with the session unit).
+    final filePath = await _spillFile(redacted, id);
+    if (checkEnvelopeFit && filePath != null) {
+      final overhead =
+          _statusLine(status, id, redacted.length, bytes, filePath).length + 2;
+      if (overhead >= cap) {
+        throw StateError(
+          'maxReplyChars ($cap) cannot hold a deliverable envelope with '
+          'the resolved report path (overhead $overhead) — raise the '
+          'cap; refusing to emit a malformed pointer',
         );
       }
     }
@@ -444,11 +544,12 @@ final class DeliverableCapture {
       chars: redacted.length,
       bytes: bytes,
       reportId: reportId,
+      filePath: filePath,
     );
     store.recordArtifact(id, meta);
     // gh-1956 AC6: one durable row per spill — best-effort, after the
     // in-session artifact is live.
-    _persistRow(id, redacted, status, childId, reportId);
+    _persistRow(id, redacted, status, childId, reportId, filePath: filePath);
     return DeliverableRecord.artifact(
       childId: childId,
       outputId: id,
@@ -457,26 +558,48 @@ final class DeliverableCapture {
       partIndex: partIndex,
       chars: redacted.length,
       bytes: bytes,
+      filePath: filePath,
     );
+  }
+
+  /// Writes [redacted] through the writer seam (gh-2855). Any seam throw
+  /// degrades to null — a failed write never blocks the artifact
+  /// fallback and never produces a path claim (AC4).
+  Future<String?> _spillFile(String redacted, String id) async {
+    final writer = _writeFile;
+    if (writer == null) return null;
+    try {
+      return await writer(redacted, id);
+    } on Object {
+      return null;
+    }
   }
 
   /// The envelope status line for a stored deliverable (deterministic, so
   /// the fit check can run BEFORE anything is persisted). Carries the
   /// completeness marker with the char AND byte count (gh-1956); [bytes]
   /// arrives precomputed by the caller (gh-1956 review — one encode per
-  /// spill, not one per line).
+  /// spill, not one per line). A non-null [filePath] (gh-2855) appends the
+  /// explicit `[full report: <abs path> (N chars, M bytes)]` line the
+  /// parent `read`s — the agent:// reference stays as the secondary,
+  /// internally-resolvable form.
   String _statusLine(
     AgentArtifactStatus status,
     String id,
     int chars,
     int bytes,
-  ) => switch (status) {
-    AgentArtifactStatus.complete =>
-      '[deliverable complete: agent://$id ($chars chars, $bytes bytes)]',
-    AgentArtifactStatus.partial =>
-      '[deliverable PARTIAL — salvaged from an output-truncated call: '
-          'agent://$id ($chars chars, $bytes bytes)]',
-  };
+    String? filePath,
+  ) {
+    final line = switch (status) {
+      AgentArtifactStatus.complete =>
+        '[deliverable complete: agent://$id ($chars chars, $bytes bytes)]',
+      AgentArtifactStatus.partial =>
+        '[deliverable PARTIAL — salvaged from an output-truncated call: '
+            'agent://$id ($chars chars, $bytes bytes)]',
+    };
+    if (filePath == null) return line;
+    return '$line\n[full report: $filePath ($chars chars, $bytes bytes)]';
+  }
 
   /// Core flow A for the `reply` channel: when [body] fits the budget,
   /// returns null (direct delivery, byte-identical, no artifact — AC1);
@@ -488,12 +611,12 @@ final class DeliverableCapture {
   /// Throws [StateError] when the cap cannot hold a valid envelope — an
   /// explicit size/configuration error raised BEFORE anything is
   /// persisted, never a malformed pointer (AC8).
-  DeliverableRecord? deliverReply(
+  Future<DeliverableRecord?> deliverReply(
     String childId,
     String body, {
     String? reportId,
     int? reportParts,
-  }) {
+  }) async {
     final cleanReportId = _cleanReportId(reportId);
     _recordManifest(
       childId,
@@ -507,7 +630,7 @@ final class DeliverableCapture {
     if (!spillEnabled) return null;
     if (body.length <= cap) return null;
     final redacted = _redactOrThrow(body);
-    final record = _persist(
+    final record = await _persist(
       childId: childId,
       redacted: redacted,
       status: AgentArtifactStatus.complete,
@@ -523,13 +646,13 @@ final class DeliverableCapture {
   /// the existing bare capping because they cannot resolve a same-session
   /// `agent://` pointer (E11). Returns null for in-budget bodies too
   /// (direct delivery, after ledger observation).
-  DeliverableRecord? deliverAgentMessage({
+  Future<DeliverableRecord?> deliverAgentMessage({
     required String childId,
     required String target,
     required String body,
     String? reportId,
     int? partIndex,
-  }) {
+  }) async {
     if (!_isSameSession(target)) return null;
     final cleanReportId = _cleanReportId(reportId);
     if (cleanReportId != null && partIndex != null) {
@@ -551,7 +674,7 @@ final class DeliverableCapture {
     if (!spillEnabled) return null;
     if (body.length <= cap) return null;
     final redacted = _redactOrThrow(body);
-    final record = _persist(
+    final record = await _persist(
       childId: childId,
       redacted: redacted,
       status: AgentArtifactStatus.complete,
@@ -592,7 +715,7 @@ final class DeliverableCapture {
       final redacted = _redactOrThrow(text);
       // No envelope fit check: a partial artifact is delivered via the
       // result's pointer line, not through a bounded envelope.
-      final record = _persist(
+      final record = await _persist(
         childId: childId,
         redacted: redacted,
         status: AgentArtifactStatus.partial,
@@ -619,9 +742,12 @@ final class DeliverableCapture {
   /// No envelope-fit check: the record rides the deliverables render lines,
   /// not a bounded envelope. Throws through — the resume fails with a
   /// NAMED error rather than losing the reply silently (E5).
-  DeliverableRecord persistCarriedReply(String childId, String body) {
+  Future<DeliverableRecord> persistCarriedReply(
+    String childId,
+    String body,
+  ) async {
     final redacted = _redactOrThrow(body);
-    final record = _persist(
+    final record = await _persist(
       childId: childId,
       redacted: redacted,
       status: AgentArtifactStatus.complete,
@@ -716,15 +842,38 @@ final class DeliverableCapture {
     // only in-harness case); a legacy externally-built record falls back
     // to one encode here.
     final bytes = record.bytes ?? utf8.encode(stored).length;
+    // gh-2855: the file path rides the meta/record; a record with no
+    // path (write failure, no-FS host) falls back to a fresh resolve
+    // against the meta so restore-rounded records keep naming the file.
+    final filePath =
+        record.filePath ?? store.artifactMeta(record.outputId!)?.filePath;
     final statusLine = _statusLine(
       record.status!,
       record.outputId!,
       record.chars,
       bytes,
+      filePath,
     );
-    final excerptEnd = _naturalExcerptEnd(stored, cap - statusLine.length - 2);
+    // gh-2855 AC4 (UC-4): on a host that WIRES the writer seam but whose
+    // write failed, the envelope says so explicitly — the parent never
+    // waits on a path line that will not come and falls back to the
+    // agent:// pointer / chunk protocol. Hosts with no writer stay
+    // byte-identical to the legacy envelope (no file concept there).
+    final unavailable = filePath == null && _writeFile != null
+        ? '\n[full report file unavailable — write failed; use '
+              'agent://${record.outputId} or the chunk protocol]'
+        : '';
+    final excerptEnd = _naturalExcerptEnd(
+      stored,
+      // Clamp: a tiny maxReplyChars with a wired-but-failed writer can
+      // drive the budget negative (review gh-2856) — the envelope then
+      // degrades to `…` + status + unavailable lines instead of throwing
+      // a RangeError that escapes as a FALSE "could not be stored safely"
+      // reply error (gh-2855 AC4 / UC-4 truthful degradation).
+      math.max(0, cap - statusLine.length - unavailable.length - 2),
+    );
     final excerpt = stored.substring(0, excerptEnd);
-    return '$excerpt…\n$statusLine';
+    return '$excerpt…\n$statusLine$unavailable';
   }
 
   /// The excerpt end for the envelope: surrogate-pair safe (never a cut
@@ -734,6 +883,10 @@ final class DeliverableCapture {
   /// any line break within an eighth, else the bounded raw cut. The
   /// windows guarantee at least 3/4 of the excerpt budget survives.
   static int _naturalExcerptEnd(String text, int max) {
+    // A non-positive budget (tiny maxReplyChars + overhead lines) has no
+    // excerpt at all — early-return before the negative `hardEnd - 1`
+    // lastIndexOf (review gh-2856).
+    if (max <= 0) return 0;
     final hardEnd = _safeExcerptEnd(text, max);
     if (hardEnd >= text.length) return hardEnd;
     const paragraph = '\n\n';
@@ -756,6 +909,7 @@ final class DeliverableCapture {
 
   /// The largest excerpt end ≤ [max] that does not split a surrogate pair.
   static int _safeExcerptEnd(String text, int max) {
+    if (max <= 0) return 0;
     var end = max < text.length ? max : text.length;
     if (end > 0 &&
         end < text.length &&

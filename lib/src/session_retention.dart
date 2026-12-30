@@ -708,12 +708,18 @@ final class SessionRetentionSweeper {
     if (usageDir != null) {
       bytes += await _dirBytes(usageDir.path, notes);
     }
-    // Workspace spills are freed with the session but live outside the
-    // root — reported, never counted toward the cap.
+    // Workspace spills + deliverables are freed with the session but live
+    // outside the root — reported, never counted toward the cap.
     var spillBytes = 0;
     if (cleanWorkspaceSpills && header.cwd.isNotEmpty) {
       spillBytes = await _dirBytes(
         '${header.cwd}/.fah/spills/$sessionId',
+        notes,
+      );
+      // gh-2855: spilled subagent reports live beside the spills under
+      // the same workspace-sidecar model.
+      spillBytes += await _dirBytes(
+        '${header.cwd}/.fah/deliverables/$sessionId',
         notes,
       );
     }
@@ -1176,10 +1182,13 @@ final class SessionRetentionSweeper {
       await _fs.remove('$dir/.tools/${session.sessionId}.yaml', force: true);
     }
     await _removeTree('$_root/${session.sessionId}');
-    // Workspace spills `<cwd>/.fah/spills/<sid>/`.
+    // Workspace spills `<cwd>/.fah/spills/<sid>/` and spilled subagent
+    // reports `<cwd>/.fah/deliverables/<sid>/` (gh-2855) die with the
+    // session unit — same guards, same model.
     final cwd = session.cwd;
     if (cleanWorkspaceSpills && cwd != null && cwd.isNotEmpty) {
       await _removeTree('$cwd/.fah/spills/${session.sessionId}');
+      await _removeTree('$cwd/.fah/deliverables/${session.sessionId}');
     }
   }
 
