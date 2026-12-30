@@ -789,6 +789,92 @@ void main() {
     ],
   );
 
+
+  /// Multi-endpoint accessory carrying every state part the endpoint
+  /// listing renders: light key, curtain, TV power + input.
+  final studioWall = HomeAccessory(
+    id: 'a-studio',
+    name: 'Studio Wall',
+    room: 'Studio',
+    homeName: 'My Home',
+    category: 'lightbulb',
+    reachable: true,
+    isOn: null,
+    brightness: null,
+    targetTemperature: null,
+    services: [
+      svc(hkLightbulbService, 'Front', 0, [
+        (type: hkOn, value: true, readable: true, writable: true),
+        (type: hkBrightness, value: 70, readable: true, writable: true),
+        (type: hkHue, value: 30.0, readable: true, writable: true),
+        (type: hkSaturation, value: 50.0, readable: true, writable: true),
+        (
+          type: hkColorTemperature,
+          value: 300.0,
+          readable: true,
+          writable: true,
+        ),
+      ]),
+      svc(hkWindowCoveringService, 'Blind', 1, [
+        (type: hkCurrentPosition, value: 40, readable: true, writable: false),
+        (type: hkTargetPosition, value: 40, readable: true, writable: true),
+      ]),
+      svc(hkTelevisionService, 'TV', 2, [
+        (type: hkActive, value: false, readable: true, writable: true),
+        (type: hkActiveIdentifier, value: 2, readable: true, writable: true),
+      ]),
+    ],
+  );
+
+  /// An `Active`-only TV service (no `On`) switched on: the endpoint
+  /// listing derives `on` from `Active` when `On` is absent.
+  final activeOnlyTv = HomeAccessory(
+    id: 'a-tvon',
+    name: 'Living Room TV',
+    room: 'Living Room',
+    homeName: 'My Home',
+    category: 'television',
+    reachable: true,
+    isOn: null,
+    brightness: null,
+    targetTemperature: null,
+    services: [
+      svc(hkTelevisionService, 'TV', 0, [
+        (type: hkActive, value: true, readable: true, writable: true),
+        (type: hkActiveIdentifier, value: 2, readable: true, writable: true),
+      ]),
+      svc(hkSwitchService, 'Soundbar relay', 1, [
+        (type: hkOn, value: true, readable: true, writable: true),
+      ]),
+    ],
+  );
+
+  /// Multi-service thermostat: exactly one endpoint carries
+  /// `TargetTemperature`, so the flat selector-less write still resolves.
+  final wallThermostat = HomeAccessory(
+    id: 'a-wallthermo',
+    name: 'Wall Thermostat',
+    room: 'Hall',
+    homeName: 'My Home',
+    category: 'thermostat',
+    reachable: true,
+    isOn: null,
+    brightness: null,
+    targetTemperature: null,
+    services: [
+      svc(hkThermostatService, 'Thermostat', 0, [
+        (
+          type: hkTargetTemperature,
+          value: 21.0,
+          readable: true,
+          writable: true,
+        ),
+      ]),
+      svc(hkSwitchService, 'Display relay', 1, [
+        (type: hkOn, value: true, readable: true, writable: true),
+      ]),
+    ],
+  );
   group('service endpoints: home_devices', () {
     test('renders every key of a multi-gang switch', () async {
       final tool = homeDevicesTool(FakeHomeApi(accessories: [twoGang]));
@@ -1190,6 +1276,164 @@ void main() {
       );
       expect(home.writeCalls, isEmpty);
       expect(_textOf(result), contains('hue'));
+    });
+    test('renders every endpoint state part of a multi-endpoint accessory',
+        () async {
+      final tool = homeDevicesTool(FakeHomeApi(accessories: [studioWall]));
+      final text = _textOf(await tool.execute(const {}, null, null));
+      expect(text, contains('Studio Wall (lightbulb, id: a-studio):'));
+      expect(
+        text,
+        contains(
+          '- Front (idx 0) — on, brightness 70%, hue 30°, '
+          'saturation 50%, colorTemperature 300',
+        ),
+      );
+      expect(text, contains('- Blind (idx 1) — position 40%'));
+      expect(text, contains('- TV (idx 2) — off, input 2'));
+    });
+
+    test('an Active-only TV service renders `on` without an On '
+        'characteristic', () async {
+      final tool = homeDevicesTool(FakeHomeApi(accessories: [activeOnlyTv]));
+      final text = _textOf(await tool.execute(const {}, null, null));
+      expect(text, contains('- TV (idx 0) — on, input 2'));
+    });
+
+    test('temperature writes through the single matching endpoint', () async {
+      final home = FakeHomeApi(accessories: [wallThermostat]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Wall Thermostat', 'temperature': 22.5},
+        null,
+        null,
+      );
+      expect(home.temperatureCalls, [
+        (
+          id: 'a-wallthermo',
+          celsius: 22.5,
+          name: 'Wall Thermostat',
+          room: 'Hall',
+          serviceIndex: 0,
+          serviceName: 'Thermostat',
+          serviceType: hkThermostatService,
+        ),
+      ]);
+      expect(
+        _textOf(result),
+        contains('Set Wall Thermostat (Hall) to 22.5°C'),
+      );
+    });
+
+    test('brightness on a selected endpoint without it answers a targeted '
+        'error', () async {
+      final home = FakeHomeApi(accessories: [twoGang]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'brightness': 40, 'serviceIndex': 0},
+        null,
+        null,
+      );
+      expect(home.brightnessCalls, isEmpty);
+      expect(
+        _textOf(result),
+        contains('service "Left" (idx 0) has no "brightness" control'),
+      );
+    });
+
+    test('temperature on a selected endpoint without it answers a targeted '
+        'error', () async {
+      final home = FakeHomeApi(accessories: [twoGang]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'temperature': 22, 'serviceIndex': 0},
+        null,
+        null,
+      );
+      expect(home.temperatureCalls, isEmpty);
+      expect(
+        _textOf(result),
+        contains('service "Left" (idx 0) has no "temperature" control'),
+      );
+    });
+
+    test('temperature on a legacy accessory without the control is '
+        'reported', () async {
+      final home = FakeHomeApi();
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Porch Switch', 'temperature': 22},
+        null,
+        null,
+      );
+      expect(home.temperatureCalls, isEmpty);
+      expect(
+        _textOf(result),
+        contains('Porch Switch has no target-temperature control'),
+      );
+    });
+
+    test('position on a selected endpoint without it answers a targeted '
+        'error', () async {
+      final home = FakeHomeApi(accessories: [twoGang]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'position': 50, 'serviceIndex': 1},
+        null,
+        null,
+      );
+      expect(home.writeCalls, isEmpty);
+      expect(
+        _textOf(result),
+        contains('service "Right" (idx 1) has no "position" control'),
+      );
+    });
+
+    test('active on a selected endpoint without on/off answers a targeted '
+        'error', () async {
+      final home = FakeHomeApi(accessories: [twoGang]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'active': true, 'serviceIndex': 0},
+        null,
+        null,
+      );
+      expect(home.powerCalls, isEmpty);
+      expect(
+        _textOf(result),
+        contains('service "Left" (idx 0) has no "on/off" control'),
+      );
+    });
+
+    test('a non-boolean active is rejected loudly', () async {
+      final home = FakeHomeApi(accessories: [tvAccessory]);
+      final tool = homeSetTool(home);
+      await expectLater(
+        tool.execute(
+          const {'match': 'Apple TV', 'active': 'yes'},
+          null,
+          null,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(home.powerCalls, isEmpty);
+    });
+
+    test('color together with hue is a validation error (AC6)', () async {
+      final home = FakeHomeApi(accessories: [strip]);
+      final tool = homeSetTool(home);
+      final result = await tool.execute(
+        const {
+          'match': 'Лента',
+          'color': '#ff8800',
+          'hue': 120,
+          'saturation': 50,
+        },
+        null,
+        null,
+      );
+      expect(home.writeCalls, isEmpty);
+      expect(_textOf(result), contains('not both'));
     });
   });
 }

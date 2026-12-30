@@ -362,68 +362,108 @@ _TargetResolution _resolveEndpoint(
   final candidates = accessory.services
       .where((service) => filter == null || filter(service))
       .toList();
-  if (_hasSelector(selector)) {
-    final selected = candidates
-        .where(
-          (service) => homeMatchesServiceSelector(
-            service,
-            serviceIndex: selector.serviceIndex,
-            serviceName: selector.serviceName,
-            serviceType: selector.serviceType,
-          ),
+  return _hasSelector(selector)
+      ? _resolveSelectedEndpoint(
+          accessory,
+          candidates: candidates,
+          types: types,
+          label: label,
+          selector: selector,
         )
-        .toList();
-    if (selected.isEmpty) {
-      return (
-        endpoint: null,
-        error: 'service not found on ${accessory.name} '
-            '(${_selectorArgs(selector)})',
-      );
-    }
-    for (final service in selected) {
-      for (final type in types) {
-        if (service.characteristics.any(
-          (characteristic) => homeSameType(type, characteristic.type),
-        )) {
-          return (endpoint: _targetOf((service: service, characteristicType: type)), error: null);
-        }
-      }
-    }
+      : _resolveUnselectedEndpoint(
+          accessory,
+          candidates: candidates,
+          types: types,
+          label: label,
+        );
+}
+
+/// The selector-guided path: the selector must match at least one
+/// candidate service; the first selected service carrying one of [types]
+/// wins, and a selection without the control answers a targeted error.
+_TargetResolution _resolveSelectedEndpoint(
+  HomeAccessory accessory, {
+  required List<HomeServiceInfo> candidates,
+  required List<String> types,
+  required String label,
+  required _Selector selector,
+}) {
+  final selected = candidates
+      .where(
+        (service) => homeMatchesServiceSelector(
+          service,
+          serviceIndex: selector.serviceIndex,
+          serviceName: selector.serviceName,
+          serviceType: selector.serviceType,
+        ),
+      )
+      .toList();
+  if (selected.isEmpty) {
+    return (
+      endpoint: null,
+      error:
+          'service not found on ${accessory.name} '
+          '(${_selectorArgs(selector)})',
+    );
+  }
+  final endpoint = _firstEndpointOf(selected, types);
+  if (endpoint == null) {
     final service = selected.first;
     return (
       endpoint: null,
-      error: 'service "${service.name}" (idx ${service.index}) has no '
+      error:
+          'service "${service.name}" (idx ${service.index}) has no '
           '"$label" control',
     );
   }
+  return (endpoint: _targetOf(endpoint), error: null);
+}
+
+/// The selector-less path: exactly one candidate service may carry one of
+/// [types] — several matchers answer the ambiguity error listing every
+/// endpoint (never a first-match), none answers "no control".
+_TargetResolution _resolveUnselectedEndpoint(
+  HomeAccessory accessory, {
+  required List<HomeServiceInfo> candidates,
+  required List<String> types,
+  required String label,
+}) {
   final matches = <_Endpoint>[];
   for (final service in candidates) {
-    for (final type in types) {
-      if (service.characteristics.any(
-        (characteristic) => homeSameType(type, characteristic.type),
-      )) {
-        matches.add((service: service, characteristicType: type));
-        break;
-      }
-    }
+    final endpoint = _firstEndpointOf([service], types);
+    if (endpoint != null) matches.add(endpoint);
   }
   if (matches.isEmpty) {
-    return (
-      endpoint: null,
-      error: '${accessory.name} has no $label control.',
-    );
+    return (endpoint: null, error: '${accessory.name} has no $label control.');
   }
   if (matches.length == 1) {
     return (endpoint: _targetOf(matches.single), error: null);
   }
   return (
     endpoint: null,
-    error: homeAmbiguousEndpointsError(
-      accessory,
-      [for (final match in matches) match.service],
-      label,
-    ),
+    error: homeAmbiguousEndpointsError(accessory, [
+      for (final match in matches) match.service,
+    ], label),
   );
+}
+
+/// The first endpoint of [services] carrying one of [types]
+/// (preference-ordered: the first type a service carries wins), `null`
+/// when none does.
+_Endpoint? _firstEndpointOf(
+  Iterable<HomeServiceInfo> services,
+  List<String> types,
+) {
+  for (final service in services) {
+    for (final type in types) {
+      if (service.characteristics.any(
+        (characteristic) => homeSameType(type, characteristic.type),
+      )) {
+        return (service: service, characteristicType: type);
+      }
+    }
+  }
+  return null;
 }
 
 String _endpointName(HomeAccessory accessory, _EndpointTarget endpoint) {
@@ -475,38 +515,77 @@ _TargetResolution _resolvePowerTarget(
 /// documented pairing being brightness together with a color (hue +
 /// saturation, or `color`). `null` when the arguments are valid.
 String? _validateTargets(Map<String, dynamic> arguments) {
-  final hasBrightness = arguments['brightness'] != null;
-  final hasTemperature = arguments['temperature'] != null;
-  final hasPosition = arguments['position'] != null;
-  final hasActive = arguments['active'] != null;
-  final hasInput = arguments['input'] != null;
-  final hasHue = arguments['hue'] != null;
-  final hasSaturation = arguments['saturation'] != null;
-  final hasColor = arguments['color'] != null;
-  final colorGroup = hasHue || hasSaturation || hasColor;
-  if (!hasBrightness &&
-      !hasTemperature &&
-      !hasPosition &&
-      !hasActive &&
-      !hasInput &&
-      !colorGroup) {
-    return 'Error: exactly one control target is required — brightness, '
-        'temperature, position, hue+saturation (or color), active, input.';
-  }
+  final flags = _targetFlags(arguments);
+  return _missingTargetError(flags) ??
+      _exclusiveTargetError(flags) ??
+      _colorPairingError(flags);
+}
+
+/// The raw presence flags of the `home_set` control targets.
+typedef _TargetFlags = ({
+  bool brightness,
+  bool temperature,
+  bool position,
+  bool active,
+  bool input,
+  bool hue,
+  bool saturation,
+  bool color,
+  bool colorGroup,
+});
+
+_TargetFlags _targetFlags(Map<String, dynamic> arguments) => (
+  brightness: arguments['brightness'] != null,
+  temperature: arguments['temperature'] != null,
+  position: arguments['position'] != null,
+  active: arguments['active'] != null,
+  input: arguments['input'] != null,
+  hue: arguments['hue'] != null,
+  saturation: arguments['saturation'] != null,
+  color: arguments['color'] != null,
+  colorGroup:
+      arguments['hue'] != null ||
+      arguments['saturation'] != null ||
+      arguments['color'] != null,
+);
+
+/// Rule 1: at least one control target must be present.
+String? _missingTargetError(_TargetFlags flags) =>
+    [
+      flags.brightness,
+      flags.temperature,
+      flags.position,
+      flags.active,
+      flags.input,
+      flags.colorGroup,
+    ].every((has) => !has)
+    ? 'Error: exactly one control target is required — brightness, '
+          'temperature, position, hue+saturation (or color), active, input.'
+    : null;
+
+/// Rule 2: the exclusive targets (temperature / position / active / input)
+/// reject any second target — brightness may only pair with a color.
+String? _exclusiveTargetError(_TargetFlags flags) {
   final exclusive = [
-    hasTemperature,
-    hasPosition,
-    hasActive,
-    hasInput,
+    flags.temperature,
+    flags.position,
+    flags.active,
+    flags.input,
   ].where((has) => has).length;
-  if (exclusive > 1 || (exclusive == 1 && (hasBrightness || colorGroup))) {
+  if (exclusive > 1 ||
+      (exclusive == 1 && (flags.brightness || flags.colorGroup))) {
     return 'Error: exactly one control target per call — brightness may '
         'only pair with a color (hue+saturation or color).';
   }
-  if (hasColor && (hasHue || hasSaturation)) {
+  return null;
+}
+
+/// Rule 3: `color` excludes `hue`+`saturation`, and hue needs saturation.
+String? _colorPairingError(_TargetFlags flags) {
+  if (flags.color && (flags.hue || flags.saturation)) {
     return 'Error: pass `color` OR `hue`+`saturation`, not both.';
   }
-  if (hasHue != hasSaturation) {
+  if (flags.hue != flags.saturation) {
     return 'Error: hue and saturation must be passed together (or a single '
         '`color` hex instead).';
   }
@@ -523,205 +602,281 @@ Future<String> _applyTargets(
 ) async {
   final selector = _selector(arguments);
   final notes = <String>[];
+  final error =
+      await _applyBrightnessTarget(
+        home,
+        accessory,
+        arguments,
+        selector,
+        notes,
+      ) ??
+      await _applyColorTarget(home, accessory, arguments, selector, notes) ??
+      await _applyTemperatureTarget(
+        home,
+        accessory,
+        arguments,
+        selector,
+        notes,
+      ) ??
+      await _applyPositionTarget(home, accessory, arguments, selector, notes) ??
+      await _applyActiveTarget(home, accessory, arguments, selector, notes) ??
+      await _applyInputTarget(home, accessory, arguments, notes);
+  if (error != null) return error;
+  return 'Set ${accessory.name} (${accessory.room}) to ${notes.join(', ')}.'
+      '${_unreachableNote(accessory)}';
+}
 
-  final hasBrightness = arguments['brightness'] != null;
-  final hasTemperature = arguments['temperature'] != null;
-  final hasPosition = arguments['position'] != null;
-  final hasActive = arguments['active'] != null;
-  final hasInput = arguments['input'] != null;
-  final hasColor = arguments['color'] != null;
+/// Applies the `brightness` target when present: the legacy flat write
+/// (payload without services) or the resolved service-endpoint write.
+/// Returns the error text, `null` on success (a note is appended).
+Future<String?> _applyBrightnessTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  _Selector selector,
+  List<String> notes,
+) async {
+  if (arguments['brightness'] == null) return null;
+  final value = homeBrightness(arguments['brightness'] as num?);
+  if (accessory.services.isEmpty) {
+    // Legacy payload without services: write by accessory id/type, the
+    // flat state is the capability check.
+    if (accessory.brightness == null) {
+      return 'Error: ${accessory.name} has no brightness control.';
+    }
+    await home.setBrightness(
+      id: accessory.id,
+      value: value,
+      name: accessory.name,
+      room: accessory.room,
+    );
+  } else {
+    final resolution = _resolveEndpoint(
+      accessory,
+      types: const [hkBrightness],
+      label: 'brightness',
+      selector: selector,
+    );
+    if (resolution.error != null) {
+      return 'Error: ${resolution.error}';
+    }
+    final endpoint = resolution.endpoint!;
+    await home.setBrightness(
+      id: accessory.id,
+      value: value,
+      name: accessory.name,
+      room: accessory.room,
+      serviceIndex: endpoint.serviceIndex,
+      serviceName: endpoint.serviceName,
+      serviceType: endpoint.serviceType,
+    );
+  }
+  notes.add('$value% brightness');
+  return null;
+}
+
+/// Applies the color target when present (`color` hex, or `hue` +
+/// `saturation`): writes both characteristics through the resolved
+/// service endpoint. Returns the error text, `null` on success.
+Future<String?> _applyColorTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  _Selector selector,
+  List<String> notes,
+) async {
   final hasHue = arguments['hue'] != null;
   final hasSaturation = arguments['saturation'] != null;
-
-  if (hasBrightness) {
-    final value = homeBrightness(arguments['brightness'] as num?);
-    if (accessory.services.isEmpty) {
-      // Legacy payload without services: write by accessory id/type, the
-      // flat state is the capability check.
-      if (accessory.brightness == null) {
-        return 'Error: ${accessory.name} has no brightness control.';
-      }
-      await home.setBrightness(
-        id: accessory.id,
-        value: value,
-        name: accessory.name,
-        room: accessory.room,
-      );
-    } else {
-      final resolution = _resolveEndpoint(
-        accessory,
-        types: const [hkBrightness],
-        label: 'brightness',
-        selector: selector,
-      );
-      if (resolution.error != null) {
-        return 'Error: ${resolution.error}';
-      }
-      final endpoint = resolution.endpoint!;
-      await home.setBrightness(
-        id: accessory.id,
-        value: value,
-        name: accessory.name,
-        room: accessory.room,
-        serviceIndex: endpoint.serviceIndex,
-        serviceName: endpoint.serviceName,
-        serviceType: endpoint.serviceType,
-      );
-    }
-    notes.add('$value% brightness');
-  }
-
-  if (hasHue || hasSaturation || hasColor) {
-    final ({double hue, double saturation}) color = hasColor
-        ? homeColorHex(arguments['color'])
-        : (
+  final hasColor = arguments['color'] != null;
+  if (!hasHue && !hasSaturation && !hasColor) return null;
+  final ({double hue, double saturation}) color = hasColor
+      ? homeColorHex(arguments['color'])
+      : (
           hue: homeHue(arguments['hue'] as num?),
           saturation: homeSaturation(arguments['saturation'] as num?),
         );
-    final hue = color.hue;
-    final saturation = color.saturation;
+  final hue = color.hue;
+  final saturation = color.saturation;
+  final resolution = _resolveEndpoint(
+    accessory,
+    types: const [hkHue, hkSaturation],
+    label: 'hue',
+    selector: selector,
+  );
+  if (resolution.error != null) {
+    return 'Error: ${resolution.error}';
+  }
+  final endpoint = resolution.endpoint!;
+  await home.writeCharacteristic(
+    id: accessory.id,
+    type: hkHue,
+    value: hue,
+    name: accessory.name,
+    room: accessory.room,
+    serviceIndex: endpoint.serviceIndex,
+    serviceName: endpoint.serviceName,
+    serviceType: endpoint.serviceType,
+  );
+  await home.writeCharacteristic(
+    id: accessory.id,
+    type: hkSaturation,
+    value: saturation,
+    name: accessory.name,
+    room: accessory.room,
+    serviceIndex: endpoint.serviceIndex,
+    serviceName: endpoint.serviceName,
+    serviceType: endpoint.serviceType,
+  );
+  notes.add('color hue ${_num(hue)}°, saturation ${_num(saturation)}%');
+  return null;
+}
+
+/// Applies the `temperature` target when present: the legacy flat write
+/// (payload without services) or the resolved service-endpoint write.
+/// Returns the error text, `null` on success (a note is appended).
+Future<String?> _applyTemperatureTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  _Selector selector,
+  List<String> notes,
+) async {
+  if (arguments['temperature'] == null) return null;
+  final celsius = homeTemperature(arguments['temperature'] as num?);
+  if (accessory.services.isEmpty) {
+    // Legacy payload without services: write by accessory id/type.
+    if (accessory.targetTemperature == null) {
+      return 'Error: ${accessory.name} has no target-temperature control.';
+    }
+    await home.setTargetTemperature(
+      id: accessory.id,
+      celsius: celsius,
+      name: accessory.name,
+      room: accessory.room,
+    );
+  } else {
     final resolution = _resolveEndpoint(
       accessory,
-      types: const [hkHue, hkSaturation],
-      label: 'hue',
+      types: const [hkTargetTemperature],
+      label: 'temperature',
       selector: selector,
     );
     if (resolution.error != null) {
       return 'Error: ${resolution.error}';
     }
     final endpoint = resolution.endpoint!;
-    await home.writeCharacteristic(
+    await home.setTargetTemperature(
       id: accessory.id,
-      type: hkHue,
-      value: hue,
+      celsius: celsius,
       name: accessory.name,
       room: accessory.room,
       serviceIndex: endpoint.serviceIndex,
       serviceName: endpoint.serviceName,
       serviceType: endpoint.serviceType,
     );
-    await home.writeCharacteristic(
-      id: accessory.id,
-      type: hkSaturation,
-      value: saturation,
-      name: accessory.name,
-      room: accessory.room,
-      serviceIndex: endpoint.serviceIndex,
-      serviceName: endpoint.serviceName,
-      serviceType: endpoint.serviceType,
-    );
-    notes.add(
-      'color hue ${_num(hue)}°, saturation ${_num(saturation)}%',
-    );
   }
+  notes.add('${celsius.toStringAsFixed(1)}°C');
+  return null;
+}
 
-  if (hasTemperature) {
-    final celsius = homeTemperature(arguments['temperature'] as num?);
-    if (accessory.services.isEmpty) {
-      // Legacy payload without services: write by accessory id/type.
-      if (accessory.targetTemperature == null) {
-        return 'Error: ${accessory.name} has no target-temperature control.';
-      }
-      await home.setTargetTemperature(
-        id: accessory.id,
-        celsius: celsius,
-        name: accessory.name,
-        room: accessory.room,
-      );
-    } else {
-      final resolution = _resolveEndpoint(
-        accessory,
-        types: const [hkTargetTemperature],
-        label: 'temperature',
-        selector: selector,
-      );
-      if (resolution.error != null) {
-        return 'Error: ${resolution.error}';
-      }
-      final endpoint = resolution.endpoint!;
-      await home.setTargetTemperature(
-        id: accessory.id,
-        celsius: celsius,
-        name: accessory.name,
-        room: accessory.room,
-        serviceIndex: endpoint.serviceIndex,
-        serviceName: endpoint.serviceName,
-        serviceType: endpoint.serviceType,
-      );
-    }
-    notes.add('${celsius.toStringAsFixed(1)}°C');
+/// Applies the `position` target when present: writes `TargetPosition`
+/// through the resolved service endpoint. Returns the error text, `null`
+/// on success (a note is appended).
+Future<String?> _applyPositionTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  _Selector selector,
+  List<String> notes,
+) async {
+  if (arguments['position'] == null) return null;
+  final position = homePosition(arguments['position'] as num?);
+  final resolution = _resolveEndpoint(
+    accessory,
+    types: const [hkTargetPosition],
+    label: 'position',
+    selector: selector,
+  );
+  if (resolution.error != null) {
+    return 'Error: ${resolution.error}';
   }
+  final endpoint = resolution.endpoint!;
+  await home.writeCharacteristic(
+    id: accessory.id,
+    type: hkTargetPosition,
+    value: position,
+    name: accessory.name,
+    room: accessory.room,
+    serviceIndex: endpoint.serviceIndex,
+    serviceName: endpoint.serviceName,
+    serviceType: endpoint.serviceType,
+  );
+  notes.add('position ${_num(position)}%');
+  return null;
+}
 
-  if (hasPosition) {
-    final position = homePosition(arguments['position'] as num?);
-    final resolution = _resolveEndpoint(
-      accessory,
-      types: const [hkTargetPosition],
-      label: 'position',
-      selector: selector,
-    );
-    if (resolution.error != null) {
-      return 'Error: ${resolution.error}';
-    }
-    final endpoint = resolution.endpoint!;
-    await home.writeCharacteristic(
-      id: accessory.id,
-      type: hkTargetPosition,
-      value: position,
-      name: accessory.name,
-      room: accessory.room,
-      serviceIndex: endpoint.serviceIndex,
-      serviceName: endpoint.serviceName,
-      serviceType: endpoint.serviceType,
-    );
-    notes.add('position ${_num(position)}%');
+/// Applies the `active` target when present: `setPower` through the
+/// resolved service endpoint. Returns the error text, `null` on success
+/// (a note is appended). Throws [StateError] on a non-boolean value.
+Future<String?> _applyActiveTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  _Selector selector,
+  List<String> notes,
+) async {
+  final active = arguments['active'];
+  if (active == null) return null;
+  if (active is! bool) {
+    throw StateError('active must be true or false');
   }
-
-  if (hasActive) {
-    final active = arguments['active'];
-    if (active is! bool) {
-      throw StateError('active must be true or false');
-    }
-    final resolution = _resolveEndpoint(
-      accessory,
-      types: const [hkActive],
-      label: 'on/off',
-      selector: selector,
-    );
-    if (resolution.error != null) {
-      return 'Error: ${resolution.error}';
-    }
-    final endpoint = resolution.endpoint!;
-    await home.setPower(
-      id: accessory.id,
-      on: active,
-      name: accessory.name,
-      room: accessory.room,
-      serviceIndex: endpoint.serviceIndex,
-      serviceName: endpoint.serviceName,
-      serviceType: endpoint.serviceType,
-    );
-    notes.add('power ${active ? 'on' : 'off'}');
+  final resolution = _resolveEndpoint(
+    accessory,
+    types: const [hkActive],
+    label: 'on/off',
+    selector: selector,
+  );
+  if (resolution.error != null) {
+    return 'Error: ${resolution.error}';
   }
+  final endpoint = resolution.endpoint!;
+  await home.setPower(
+    id: accessory.id,
+    on: active,
+    name: accessory.name,
+    room: accessory.room,
+    serviceIndex: endpoint.serviceIndex,
+    serviceName: endpoint.serviceName,
+    serviceType: endpoint.serviceType,
+  );
+  notes.add('power ${active ? 'on' : 'off'}');
+  return null;
+}
 
-  if (hasInput) {
-    final input = _resolveInputTarget(accessory, arguments);
-    if (input.error != null) return 'Error: ${input.error}';
-    await home.writeCharacteristic(
-      id: accessory.id,
-      type: hkActiveIdentifier,
-      value: input.identifier!,
-      name: accessory.name,
-      room: accessory.room,
-      serviceIndex: input.endpoint!.serviceIndex,
-      serviceName: input.endpoint!.serviceName,
-      serviceType: input.endpoint!.serviceType,
-    );
-    notes.add(input.name == null ? 'input ${input.identifier}' : input.name!);
-  }
-
-  return 'Set ${accessory.name} (${accessory.room}) to ${notes.join(', ')}.'
-      '${_unreachableNote(accessory)}';
+/// Applies the `input` target when present: writes the resolved
+/// identifier as `ActiveIdentifier` through the `Television` service.
+/// Returns the error text, `null` on success (a note is appended).
+Future<String?> _applyInputTarget(
+  HomeApi home,
+  HomeAccessory accessory,
+  Map<String, dynamic> arguments,
+  List<String> notes,
+) async {
+  if (arguments['input'] == null) return null;
+  final input = _resolveInputTarget(accessory, arguments);
+  if (input.error != null) return 'Error: ${input.error}';
+  await home.writeCharacteristic(
+    id: accessory.id,
+    type: hkActiveIdentifier,
+    value: input.identifier!,
+    name: accessory.name,
+    room: accessory.room,
+    serviceIndex: input.endpoint!.serviceIndex,
+    serviceName: input.endpoint!.serviceName,
+    serviceType: input.endpoint!.serviceType,
+  );
+  notes.add(input.name == null ? 'input ${input.identifier}' : input.name!);
+  return null;
 }
 
 String _num(double value) => value == value.roundToDouble()
