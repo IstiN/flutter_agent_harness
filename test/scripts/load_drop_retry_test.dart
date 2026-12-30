@@ -50,6 +50,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:test/test.dart';
 
 const scriptPath = 'scripts/load_drop_retry.sh';
@@ -193,10 +194,21 @@ case "\$MODE" in
   backoff-drop-once)
     echo 'Failed to load "test/cli/a_drop_test.dart": Connection reset by peer, uri=http://127.0.0.1:6/f/ws'
     exit 1 ;;
-  wedge-abandon|wedge-abandon-rerun-red)
+  wedge-abandon|wedge-abandon-rerun-red|wedge-abandon-coverage)
     # gh-2381 AC20/AC21: the engine-abandonment wedge — the reporter
     # records healthy + a suite whose test STARTED but never finished,
     # then sustained exit-handshake spam and the process never exits.
+    # gh-2879 rework (run 528406899 PTY shard 2/3): the wedge-abandon-
+    # coverage variant also writes per-suite coverage files — one valid,
+    # one 0-byte and one mid-write truncated — the exact state a SIGKILL
+    # lands mid-coverage-write. Only the COV-carrying invocation writes
+    # them (AC20/AC21 leave the coverage dir alone).
+    if [ -n "\${COV:-}" ]; then
+      mkdir -p "\$COV"
+      printf '%s\n' '{"hits":{"lib/src/cli/agent_cli_steering.dart":[1,2]}}' > "\$COV/valid.json"
+      : > "\$COV/truncated.json"
+      printf '{"hits":' > "\$COV/truncated-midwrite.json"
+    fi
     printf '%s\n' '{"type":"suite","suite":{"id":1,"path":"test/healthy_test.dart","platform":"vm"}}' > "\$main"
     printf '%s\n' '{"type":"suite","suite":{"id":2,"path":"test/countdown_test.dart","platform":"vm"}}' >> "\$main"
     printf '%s\n' '{"type":"testStart","test":{"id":10,"name":"healthy case","suiteID":1,"groupIDs":[]},"time":0}' >> "\$main"
@@ -267,6 +279,7 @@ Future<ProcessResult> runWrapper(
   String targets = 'test/cli/first_test.dart test/cli/second_test.dart',
   Map<String, String> env = const {},
   String? pathPrefix,
+  String? coverageDir,
 }) async {
   final stub = File('$tmp/stub_runner.sh')..writeAsStringSync(stubRunner(tmp));
   return Process.run(
@@ -281,6 +294,7 @@ Future<ProcessResult> runWrapper(
       '--exclude-tags',
       'integration',
       '--concurrency=4',
+      if (coverageDir != null) '--coverage=$coverageDir',
       '--file-reporter=json:$tmp/main.json',
       targets,
     ],
@@ -583,8 +597,7 @@ void main() {
     final r = await runWrapper(
       tmp.path,
       mode: 'wedge-abandon',
-      targets:
-          'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
       env: {'LOAD_DROP_RETRY_SPAM_LIMIT': '2'},
     );
     expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
@@ -622,8 +635,7 @@ void main() {
     final r = await runWrapper(
       tmp.path,
       mode: 'wedge-abandon-rerun-red',
-      targets:
-          'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
       env: {
         'LOAD_DROP_RETRY_SPAM_LIMIT': '2',
         'LOAD_DROP_RETRY_MAX_RERUNS': '1',
@@ -979,5 +991,75 @@ esac
           'has no -f; add the --version feature detect + -l branch (issue '
           '#2404): $offenders',
     );
+  });
+
+  test('gh-2879 rework (run 528406899 PTY shard 2/3): the wedge-killed '
+      'attempt leaves truncated per-suite coverage json behind — the '
+      'wrapper prunes the unparsable files so coverage:format_coverage '
+      'cannot wedge the whole job; valid suites survive', () async {
+    // The owned CI failure's exact shape: attempt 1 wedges and the
+    // watchdog SIGKILLs the runner mid-coverage-write; the retry heals
+    // every test (131/131 green), but the shard's `if: always()` lcov
+    // step parses EVERY json in coverage/ and died on the truncated
+    // file: `FormatException: Unexpected end of input (at character 1)`
+    // in HitMap.parseFiles → exit 255 → job red despite zero test
+    // failures. The wrapper owns the kill, so it owns the cleanup.
+    final cov = '${tmp.path}/coverage';
+    final r = await runWrapper(
+      tmp.path,
+      mode: 'wedge-abandon-coverage',
+      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      env: {'LOAD_DROP_RETRY_SPAM_LIMIT': '2', 'COV': cov},
+      coverageDir: cov,
+    );
+    expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
+    expect(r.stderr, contains('healed'));
+    // The kill landed mid-coverage-write: the 0-byte and mid-write suite
+    // jsons are unparsable — pruned.
+    expect(
+      File('$cov/truncated.json').existsSync(),
+      isFalse,
+      reason: '0-byte suite json pruned',
+    );
+    expect(
+      File('$cov/truncated-midwrite.json').existsSync(),
+      isFalse,
+      reason: 'mid-write truncated suite json pruned',
+    );
+    expect(r.stderr, contains('pruned 2'));
+    // The valid suite's hits survive — the lcov merge keeps them.
+    expect(File('$cov/valid.json').existsSync(), isTrue);
+    expect(File('$cov/valid.json').readAsStringSync(), contains('"hits"'));
+  });
+
+  test('gh-2879 rework: the coverage prune is scoped to the wrapped leg — '
+      'no --coverage flag, nothing in the dir is touched', () async {
+    // The wrapper may only clean the sink ITS dart test leg writes into
+    // (the --coverage=<dir> flag in CMD): without the flag the dir is
+    // not the runner's sink and the wrapper never touches it.
+    final cov = '${tmp.path}/coverage';
+    Directory(cov).createSync();
+    File('$cov/valid.json').writeAsStringSync('{"hits":{}}');
+    File('$cov/not-ours.json').writeAsStringSync('{"hits":');
+    final r = await runWrapper(tmp.path, mode: 'ok');
+    expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
+    expect(r.stderr, isNot(contains('pruned')));
+    expect(File('$cov/valid.json').existsSync(), isTrue);
+    expect(File('$cov/not-ours.json').existsSync(), isTrue);
+  });
+
+  test('gh-2879 rework: a GREEN run with the coverage flag still prunes a '
+      'corrupt suite json — the wedge kill is not the only truncation '
+      'source', () async {
+    final cov = '${tmp.path}/coverage';
+    Directory(cov).createSync();
+    File('$cov/valid.json').writeAsStringSync('{"hits":{}}');
+    File('$cov/corrupt.json').writeAsStringSync('{"hits":');
+    final r = await runWrapper(tmp.path, mode: 'ok', coverageDir: cov);
+    expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
+    expect(r.stderr, contains('pruned 1'));
+    expect(File('$cov/corrupt.json').existsSync(), isFalse);
+    expect(File('$cov/valid.json').existsSync(), isTrue);
+    expect(File('$cov/valid.json').readAsStringSync(), contains('"hits"'));
   });
 }
