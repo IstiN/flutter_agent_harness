@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T13:00:34.649Z",
+  "ticketKey": "gh-2865",
+  "headSha": "67e2b30db79dc386bf0aecdf2f9278877b9b3108",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:63741c5cc12b04b9",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:adcf2d4fbebfaaaa",
+      "size": 10969
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:f311ab864035fec7",
+      "size": 486
+    },
+    "request.md": {
+      "hash": "fnv1a64:037a2474dbb76076",
+      "size": 31918
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e9556daec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:48bcc99370b54f64",
+      "size": 32158
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:037a2474dbb76076",
+      "size": 31918
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:e1dfa686",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the mandatory ARB translation gate (ticket AC8 / G1) is not generic**\n\nPinning the 23 new `voiceChat*` keys is good, but the ticket marks this gate **non-negotiable** and explicit about its shape: *\"the ARB gate iterates all template keys generically (future keys cannot bypass it)\"* and the identical-ru/en allowlist must be *\"explicit, commented, and contains no Voice Chat keys\"* (`input/gh-2865/ticket.md`, AC8; gate spec G1 items 2–4). The header comment here itself concedes the generic half is delegated to `l10n_guard_test.dart`, which only checks key-set + placeholder parity (unchanged from main).\n\nWhat is missing today, verified against this diff:\n\n1. **ru == en detection** — no test fails when English copy is pasted into `app_ru.arb`. I counted the baseline: exactly **16** non-`@` keys are currently identical (`appTitle`, `approvalModeYolo`, `chatSearchShortcut`, `sidebarProviderAnthropic/Google`, `settingsPresetOllama/Openrouter`, … — none of them Voice Chat keys), i.e. the allowlist the ticket describes is precisely derivable, but it does not exist in the suite. AC8's negative control *\"putting English copy into `app_ru.arb`\"* passes green today for all 1154−23 keys.\n2. **Generic empty/whitespace-only ru value check** — blanking a ru value keeps key-set parity, so only the 23 pinned keys would fail; AC8 requires *\"deleting/blanking any Russian ARB value\"* to fail.\n3. **gen-l10n drift check** — the generated `app_localizations*.dart` files happen to be in sync in this PR (verified against the ARBs), but nothing regenerates/compares them, so AC4/G1's \"`gen-l10n` drift is checked too\" is unenforced.\n\nFix: extend this file (or `l10n_guard_test.dart`) to iterate **all** non-`@` template keys — missing ru key, empty ru value, placeholder-set parity, ru ≠ en unless in a commented `identicalAllowlist` with the 16 baseline keys — plus a gen-l10n drift check. Future keys then cannot bypass the gate, per AC8."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:5ab12d69",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the fa_ui voice-string gate is hand-maintained — ticket AC8 / G2 requires generic discovery**\n\nAC8 (ticket.md, non-negotiable): *\"the `fa_ui` gate discovers voice string members generically rather than relying on a hand-maintained optional list.\"* Everything added here is value pins: the new tests in `fa_ui_strings_test.dart` and `voice_surfaces_localization_test.dart` enumerate concrete members by hand. Compile-time enforcement only guarantees a Russian override **exists** — not that it is non-empty, placeholder-complete, or actually Russian.\n\nConcretely: add a new getter to `FaUiStrings` (say `voiceLiveCountdown`) with an English or empty `FaUiStringsRu` override, and the whole suite stays green. That is exactly AC8's negative control *\"omitting a new `FaUiStrings`/`FaChatStrings` Russian voice member … makes the suite fail with an identifying message\"*, and it does not hold today. There is no source-scan anywhere in `packages/fa_ui/test` (no test reads the abstract classes to build a member registry).\n\nFix (the ticket's proposed shape): add a discovery guard test (e.g. `voice_i18n_guard_test.dart`) that scans the `FaUiStrings` / `FaChatStrings` abstract sources for voice members (`voice*`, `voiceChat*`, `voiceLive*`, `voiceSettings*`, `voiceTransport*`, `chatVoiceChat*`) and, per discovered member, asserts on `FaUiStringsRu`/`FaChatStringsRu`: non-empty, interpolated arguments present, and ru ≠ en unless listed in a small **commented** `identicalAllowlist`. Note `voiceLiveBadge` is already ru == en (`LIVE`) — allowed by the ticket's open-question 4 proposal, but it must sit in that allowlist explicitly once the gate exists. Keep the current value pins as the G4 smoke layer; the discovery test is what makes the gate future-proof."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:c67899a8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 1 — BLOCKING: the mandatory ARB translation gate (ticket AC8 / G1) is not generic\n\n**Fixed** — commit `6d68f2b3` + `6ab5ef25` (branch `ai/gh-2865`).\n\n`flutter_app/test/voice_chat_l10n_test.dart` now carries a generic\n**G1 — generic ru translation gate (gh-2865 AC8)** group that iterates **every**\nnon-`@` key in `app_en.arb` (1154 keys today; no per-key list), failing with an\nidentifying reason per ticket rule:\n\n1. missing ru key → fails (reason names the key);\n2. ru value not a string / empty / whitespace-only → fails;\n3. placeholder sets `{name}` differ en↔ru → fails (Dart `Set` equality is\n   identity-based, so the gate compares by content);\n4. ru value byte-identical to English → fails unless the key is in the\n   **commented `identicalAllowlist`** — exactly the 16 baseline keys derived\n   from the current ARBs (`appTitle`, `approvalModeYolo`,\n   `appsPermissionHomekit/Llm`, `chatSearchShortcut`, `keysAddNameHint`,\n   `mediaModelsOverrideSummary`, `networkAddAgentFormatDap/Env`,\n   `settingsDapNameHint`, `settingsPresetOllama/Openrouter`,\n   `settingsProviderModelSummary`, `sidebarProviderAnthropic/Google`,\n   `unpackedLoadIdLine`), each with an inline reason; **no Voice Chat key is in\n   the allowlist** (asserted indirectly: all 22 `voiceChat*` keys are glossary-\n   pinned in the same file, and the allowlist contains none);\n5. orphan `app_ru.arb` keys → fails (exact key parity both directions);\n6. `flutter gen-l10n` drift → the gate hashes `lib/l10n/`, runs\n   `flutter gen-l10n`, and fails if the generated output changed.\n\n**Negative controls executed** (each mutation re-run against the gate, then\nreverted):\n\n| Mutation | Result |\n|---|---|\n| English copy into `app_ru.arb` (`voiceChatToolLabel: \"Tool\"`) | fails, names `voiceChatToolLabel` |\n| ru value blanked (`\" \"`) | fails, names `voiceChatToolLabel` |\n| ru placeholder dropped (`Вы → адресат`) | fails, names `voiceChatYouToAgent` |\n| orphan ru key (`zzOrphanKey`) | fails, names `zzOrphanKey` |\n| new en-only key (`zzFutureKey`) | fails, names `zzFutureKey` |\n| stale generated output | fails, drift reason |\n\nGreen on the final revision: 7/7 tests in the file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:d1b3a2b5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 2 — BLOCKING: the fa_ui voice-string gate is hand-maintained (ticket AC8 / G2)\n\n**Fixed** — commit `6ab5ef25` (branch `ai/gh-2865`): new\n`packages/fa_ui/test/voice_i18n_guard_test.dart`.\n\nThe gate **discovers** voice members generically by source-scanning the\nabstract classes — the region from `abstract class FaUiStrings` /\n`abstract class FaChatStrings` to the next class — extracting every\n`String get …;` / `String …(…);` member whose name starts with `voice` /\n`chatVoice` (34 FaUiStrings + 2 FaChatStrings members today). A hand-written\n**registry** maps each discovered member to an invoker; the gate then asserts\nper member, on `FaUiStringsEn`/`FaUiStringsRu` and\n`FaChatStringsEn`/`FaChatStringsRu`:\n\n- **coverage is exact** — a discovered member without a registry entry fails\n  naming it (\"add them to voice_i18n_guard_test.dart AND give\n  FaUiStringsRu a real Russian override\"), and a stale registry entry for a\n  removed member fails too — so a new voice member cannot silently skip the\n  Russian assertion (Dart cannot invoke members reflectively; the registry\n  invoker is the enforcement point);\n- **non-empty** Russian value;\n- **ru ≠ en** unless the member is in the commented `_identicalAllowlist`\n  (`voiceLiveBadge` → `LIVE` international on-air token; `voiceLanguageName`\n  → language endonyms identical by design) — both with inline reasons;\n- **argument parity** — method invokers pass a sentinel argument\n  (`ZzSentinelArg`); if the English override interpolates it, the Russian one\n  must too (catches translations that drop an argument).\n\nThe abstract-without-override negative control stays compile-time (a missing\n`FaUiStringsRu` override cannot compile); the existing scope-override\n(`FaUiStringsScope` wins) and G4 value-pin smoke tests are unchanged and keep\nrunning alongside.\n\n**Negative controls executed** (mutations re-run against the gate, then\nreverted):\n\n| Mutation | Result |\n|---|---|\n| new abstract getter `voiceLiveCountdown`, no registry entry | fails, coverage reason names the member |\n| `voiceLiveCountdown` registered, `FaUiStringsRu` returns `'Countdown'` | fails, untranslated reason |\n| `voiceLiveCountdown` registered, `FaUiStringsRu` returns `''` | fails, empty reason |\n\nGreen on the final revision: 2/2 tests in the file (fa_ui suite: all\nnon-golden tests green; the golden drift failures are the documented\nenvironmental SDK 3.50.4 baseline — identical at the base commit)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:23c54bf4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The localization itself is well executed — every Voice Chat surface resolves through `context.l10n`/`FaUiStrings`/`FaChatStrings`, en/ru ARB parity and generated code are in sync, sentinel/data-integrity and ru widget+golden tests land, and all targeted tests pass (fa_ui 25/25, app 15/15). Three blockers: the PR is red on the repo's changelog-entry CI gate, and the ticket's non-negotiable AC8 gates are delivered as hand-maintained tripwires instead of the required generic ARB / fa_ui discovery gates.\n\n**Key Issues**:\n- 🚨 CI red — no `changelog/entries/*.md`: `python3 scripts/check_changelog_entry.py --base origin/main --head HEAD --pr-context true` fails with `::error::` (docs/agents/commits-releases.md:40). This user-facing PR needs its own entry file (or an owner-granted `no-changelog` label).\n- 🚨 AC8/G1 — ARB gate not generic: no ru==en detection with the commented 16-key `identicalAllowlist`, no generic empty-ru-value check, no gen-l10n drift check. English copy in `app_ru.arb` passes the suite today (`flutter_app/test/voice_chat_l10n_test.dart`, thread attached).\n- 🚨 AC8/G2 — fa_ui gate not discovery-based: all ru assertions are hand-pinned, so a new voice member with a missing/wrong Russian override cannot fail the suite (`packages/fa_ui/test/fa_ui_strings_test.dart`, thread attached).\n\n**Next Steps**:\n1. Add `changelog/entries/2865-voice-chat-ru-localization.md`.\n2. Make the ARB gate iterate all template keys (missing/empty ru, placeholder parity, ru≠en unless the 16-key allowlist) + a gen-l10n drift check.\n3. Add the fa_ui source-scan gate discovering voice members from `FaUiStrings`/`FaChatStrings` (ru non-empty, ru≠en, commented allowlist: `LIVE`/ASR/TTS tokens).\n\nDigest: `fa_voice_live_overlay.dart` — barrel-exported public `faVoiceLiveStateLabel` was removed; zero in-repo references remain (flag only if an external host pinned it) · `voiceLiveBadge` ru == en (`LIVE` — matches the ticket proposal; document in the G2 allowlist) · voice preset traits stay English (documented second-tier owner decision in `voice_chat_l10n_leak_test.dart` header)."
+    }
+  ]
+}
