@@ -158,7 +158,7 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
                 const {},
               ),
               nativeBody: (_) => buildVoiceChatPanelView(),
-              panelSecondaryMenuLabel: 'Voice models',
+              panelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu,
               panelSecondaryMenuIcon: FaIconThemeData().resolve(
                 FaSemanticIcon.tune,
               ),
@@ -350,6 +350,11 @@ extension WideLayoutShellVoiceRoute on WideLayoutShellState {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !narrowPresentationFoldPending) return;
       setState(() => narrowPresentationFoldPending = false);
+      // AC5/E5: the fold parked the reveal at 0 for the reparenting frame;
+      // re-arm the wide dock's entrance now that the wide body owns the
+      // surface again — otherwise a live call stays invisible (zero-width,
+      // Opacity(0), pointer-transparent) after narrow→wide.
+      if (appPresentation != null) presentSurface();
     });
   }
 }

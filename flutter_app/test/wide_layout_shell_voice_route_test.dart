@@ -221,6 +221,43 @@ void main() {
     expect(find.byKey(narrowVoiceLayerKey), findsNothing);
     expect(find.byKey(const ValueKey('voice-chat-start')), findsOneWidget);
     expect(find.byType(ChatScreen), findsOneWidget);
+    // AC5/E5: the folded surface must be VISIBLE and interactive in the
+    // wide dock — presentationReveal is forwarded after the fold, so the
+    // slot is not left at reveal=0 (zero-width, Opacity(0), pointer-
+    // transparent) with the live call still running inside it.
+    expect(
+      find.byKey(const ValueKey('voice-chat-start')).hitTestable(),
+      findsOneWidget,
+      reason:
+          'after the narrow→wide fold the presented Voice Chat must be '
+          'hit-testable (visible), not parked at presentationReveal=0',
+    );
+  });
+
+  testWidgets('system back routes to the voice layer and closes it (AC3)', (
+    tester,
+  ) async {
+    final state = await pumpNarrowChat(tester);
+    state.openVoiceChatPanelFor('design-session');
+    await tester.pumpAndSettle();
+    expect(find.byKey(narrowVoiceLayerKey), findsOneWidget);
+
+    // AC3 (IT-VOICE-NARROW-BACK-*): with the layer up, the system back
+    // gesture routes to the top Voice surface first. The layer hosts the
+    // panel chrome, so the chrome pop veto (JsAppView canPop:false) turns
+    // the back into chrome.onClose → the close lifecycle. Ticket open
+    // question 1: back = close is the shipped contract until the owner
+    // picks minimize.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(narrowVoiceLayerKey), findsNothing);
+    expect(find.byType(ChatScreen), findsOneWidget);
+    // Closed, not minimized: the surface is gone entirely (a minimized
+    // call stays mounted offstage — see the minimize test above).
+    expect(
+      find.byKey(const ValueKey('voice-chat-start'), skipOffstage: false),
+      findsNothing,
+    );
   });
 
   testWidgets('narrow launcher open keeps the shell surface, close returns', (
