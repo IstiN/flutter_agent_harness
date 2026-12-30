@@ -468,10 +468,18 @@ final class ConnectorAutoStart {
   /// expands `%var%`/`%1`-style words even inside quotes). The outer
   /// `cmd /c "…"` quoting uses the doubled-quote form `cmd /c ""…" …"`
   /// so `cmd`'s quote stripping yields the intended inner command line.
+  ///
+  /// The file is written UTF-8 without BOM (Dart's default), and `cmd`
+  /// decodes each batch line in the ACTIVE console codepage, re-reading
+  /// the file line by line — so the second line switches to UTF-8
+  /// (`chcp 65001 >nul`) before any line that may carry non-ASCII bytes
+  /// (ticket E1: localized profile paths). Requires Windows 10+ semantics;
+  /// the daemon inherits the codepage harmlessly.
   String buildWindowsStartupScript() {
     final args = programArguments.map(_windowsQuote).join(' ');
     final log = _windowsQuote(logFile.path);
     return '@echo off\n'
+        'chcp 65001 >nul\n'
         'rem fa Machine Connector daemon (per-user logon autostart; '
         '`fa network login`).\n'
         'rem Removed by `fa network logout`; the daemon enforces its own '

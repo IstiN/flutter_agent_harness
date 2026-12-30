@@ -10,6 +10,7 @@
 /// home directory is touched.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/io.dart';
@@ -1142,6 +1143,33 @@ void main() {
         // The doubled form is what cmd collapses back to a literal `%`
         // when it reads the batch file.
         expect(script.contains(r'a%1b'), isFalse);
+      });
+
+      test('E1 round-trip: non-ASCII paths survive the logon decode', () {
+        // cmd decodes each batch line in the ACTIVE console codepage and
+        // cmd re-reads the file line by line, so the codepage must be
+        // switched to UTF-8 (chcp 65001) BEFORE any line carrying
+        // non-ASCII bytes; the definition is written UTF-8 without BOM
+        // (Dart default) — without the switch a localized profile path
+        // (e.g. C:\Users\Jürgen\…) mojibakes at parse time, the launch
+        // fails at the next logon and the daemon never starts while
+        // `fa network status` keeps reporting installed.
+        final script = win(
+          fa: r'C:\Users\Jürgen\fa.exe',
+        ).buildWindowsStartupScript();
+        expect(script, contains('chcp 65001 >nul'));
+        // The switch happens before the first line that carries the
+        // non-ASCII bytes.
+        expect(script.indexOf('chcp'), lessThan(script.indexOf('fa.exe')));
+        // The baked path itself stays verbatim (UTF-8 round-trip — the
+        // bytes Dart wrote are exactly the bytes cmd will decode).
+        expect(script, contains(r'"C:\Users\Jürgen\fa.exe"'));
+        expect(utf8.decode(utf8.encode(script)), script);
+        // The codepage line precedes the launch line and is silent.
+        final chcpLine = script
+            .split('\n')
+            .firstWhere((l) => l.contains('chcp'));
+        expect(chcpLine, 'chcp 65001 >nul');
       });
     });
 

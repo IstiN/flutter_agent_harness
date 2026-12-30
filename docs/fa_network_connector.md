@@ -446,8 +446,8 @@ the code (fa_network law).
   (injectable transport; reconnect/resume). **Pure Dart — no
   `dart:io`; native transport behind `lib/io.dart`.**
 - Desktop daemon: existing loopback hub + upstream module; run modes:
-  daemon (LaunchAgent / systemd user service / Windows logon task —
-  never elevated), in-process (app/mobile), SW mini (extension).
+  daemon (LaunchAgent / systemd user service / Windows Startup-folder
+  launcher — never elevated), in-process (app/mobile), SW mini (extension).
   `fa connector run|status|stop|restart`. After `fa update`, the
   automatic update, or `install.sh` replaces the executable, the NEW `fa`
   performs a best-effort `restart` of an already-active managed daemon
