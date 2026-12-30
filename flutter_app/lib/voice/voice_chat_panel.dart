@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
@@ -73,10 +74,15 @@ class VoiceChatPanelView extends StatelessWidget {
                 : constraints.maxWidth >= 300
                 ? 2
                 : 1;
+            // Narrow surfaces swap labeled header buttons for icon-only
+            // actions: FaButton labels never wrap, so a squeezed label
+            // overflows (E2 — long Russian chrome must fit 390px).
+            final compactHeader = constraints.maxWidth < 460;
             final stage = _VoiceAgentStage(
               key: const ValueKey('voice-stage'),
               entry: anchor,
               hub: hub,
+              compactHeader: compactHeader,
               onStartGroupCall: hub.startGroupCall,
               onOpenSlotSettings: onOpenSlotSettings,
               onOpenModelsSettings: onOpenModelsSettings,
@@ -92,7 +98,7 @@ class VoiceChatPanelView extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'VOICE AGENTS',
+                              context.l10n.voiceChatAgentsHeading,
                               key: const ValueKey('voiceAgentsHeading'),
                               style: Theme.of(context).textTheme.labelSmall
                                   ?.copyWith(
@@ -103,20 +109,34 @@ class VoiceChatPanelView extends StatelessWidget {
                             ),
                           ),
                           if (agents.any((agent) => agent.service.isActive))
-                            FaButton(
-                              key: const ValueKey('voice-agents-mute-all'),
-                              onPressed: hub.toggleMuteAll,
-                              icon: FaIconThemeData.of(context).resolve(
-                                hub.allActiveMuted
-                                    ? FaSemanticIcon.mic
-                                    : FaSemanticIcon.micOff,
+                            if (compactHeader)
+                              FaIconButton(
+                                key: const ValueKey('voice-agents-mute-all'),
+                                onPressed: hub.toggleMuteAll,
+                                tooltip: hub.allActiveMuted
+                                    ? context.l10n.voicePanelUnmuteAll
+                                    : context.l10n.voicePanelMuteAll,
+                                icon: FaIconThemeData.of(context).resolve(
+                                  hub.allActiveMuted
+                                      ? FaSemanticIcon.mic
+                                      : FaSemanticIcon.micOff,
+                                ),
+                              )
+                            else
+                              FaButton(
+                                key: const ValueKey('voice-agents-mute-all'),
+                                onPressed: hub.toggleMuteAll,
+                                icon: FaIconThemeData.of(context).resolve(
+                                  hub.allActiveMuted
+                                      ? FaSemanticIcon.mic
+                                      : FaSemanticIcon.micOff,
+                                ),
+                                label: hub.allActiveMuted
+                                    ? context.l10n.voicePanelUnmuteAll
+                                    : context.l10n.voicePanelMuteAll,
+                                variant: FaButtonVariant.ghost,
+                                dense: true,
                               ),
-                              label: hub.allActiveMuted
-                                  ? context.l10n.voicePanelUnmuteAll
-                                  : context.l10n.voicePanelMuteAll,
-                              variant: FaButtonVariant.ghost,
-                              dense: true,
-                            ),
                         ],
                       ),
                     ),
@@ -201,7 +221,7 @@ class _VoiceEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'Voice agents',
+              context.l10n.voiceChatAgentsTitle,
               key: const ValueKey('voiceChatEmptyTitle'),
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
@@ -209,8 +229,7 @@ class _VoiceEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Start a voice call from any chat session — it opens here as '
-              'its own voice agent, bound to that session.',
+              context.l10n.voiceChatEmptyBody,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -233,24 +252,28 @@ class _VoiceEmptyState extends StatelessWidget {
   }
 }
 
-String _agentStatus(VoiceAgentEntry entry) {
+String _agentStatus(AppLocalizations l10n, VoiceAgentEntry entry) {
   final service = entry.service;
   if (!service.isActive) {
-    return service.needsModelSetup ? 'Needs models' : 'Idle';
+    return service.needsModelSetup
+        ? l10n.voiceChatStatusNeedsModels
+        : l10n.voiceChatStatusIdle;
   }
   final runningTool = service.toolActivities
       .where((activity) => activity.running)
       .firstOrNull;
-  if (service.playbackPaused) return 'Paused';
-  if (runningTool != null) return 'Running ${runningTool.name}…';
+  if (service.playbackPaused) return l10n.voiceChatStatusPaused;
+  if (runningTool != null) {
+    return l10n.voiceChatStatusRunningTool(runningTool.name);
+  }
   if (service.micSuspended && service.state == VoiceTurnState.listening) {
-    return 'In call';
+    return l10n.voiceChatStatusInCall;
   }
   return switch (service.state) {
-    VoiceTurnState.idle => 'Starting…',
-    VoiceTurnState.listening => 'Listening…',
-    VoiceTurnState.thinking => 'Thinking…',
-    VoiceTurnState.speaking => 'Speaking',
+    VoiceTurnState.idle => l10n.voiceChatStatusStarting,
+    VoiceTurnState.listening => l10n.voiceChatStatusListening,
+    VoiceTurnState.thinking => l10n.voiceChatStatusThinking,
+    VoiceTurnState.speaking => l10n.voiceChatStatusSpeaking,
   };
 }
 
@@ -336,7 +359,7 @@ class _VoiceAgentCard extends StatelessWidget {
                           ],
                           Flexible(
                             child: Text(
-                              _agentStatus(entry),
+                              _agentStatus(context.l10n, entry),
                               key: ValueKey(
                                 'voice-agent-status-${entry.sessionId}',
                               ),
@@ -569,11 +592,11 @@ class _VoiceSharedTranscript extends StatelessWidget {
   final ColorScheme scheme;
   final ThemeData theme;
 
-  List<_VoiceSharedLine> _lines() {
+  List<_VoiceSharedLine> _lines(AppLocalizations l10n) {
     final lines = <_VoiceSharedLine>[];
     for (final entry in hub.agents) {
-      _appendAgentLines(lines, entry);
-      _appendToolLines(lines, entry);
+      _appendAgentLines(l10n, lines, entry);
+      _appendToolLines(l10n, lines, entry);
     }
     lines.sort((a, b) {
       final byTime = a.at.compareTo(b.at);
@@ -587,12 +610,16 @@ class _VoiceSharedTranscript extends StatelessWidget {
     return lines;
   }
 
-  void _appendToolLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+  void _appendToolLines(
+    AppLocalizations l10n,
+    List<_VoiceSharedLine> lines,
+    VoiceAgentEntry entry,
+  ) {
     for (final activity in entry.service.toolActivities) {
       lines.add(
         _VoiceSharedLine(
           sessionId: entry.sessionId,
-          speaker: 'Tool',
+          speaker: l10n.voiceChatToolLabel,
           text: activity.name,
           isUser: false,
           at: activity.at ?? DateTime.now(),
@@ -602,23 +629,28 @@ class _VoiceSharedTranscript extends StatelessWidget {
     }
   }
 
-  void _appendAgentLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+  void _appendAgentLines(
+    AppLocalizations l10n,
+    List<_VoiceSharedLine> lines,
+    VoiceAgentEntry entry,
+  ) {
     for (final line in entry.service.transcriptLines) {
       lines.add(
         _VoiceSharedLine(
           sessionId: entry.sessionId,
-          speaker: line.role == 'user' ? 'You' : entry.title,
+          speaker: line.role == 'user' ? l10n.voiceChatYou : entry.title,
           text: line.text,
           isUser: line.role == 'user',
           at: line.at,
         ),
       );
     }
-    final live = _liveLineFor(entry, lines);
+    final live = _liveLineFor(l10n, entry, lines);
     if (live != null) lines.add(live);
   }
 
   _VoiceSharedLine? _liveLineFor(
+    AppLocalizations l10n,
     VoiceAgentEntry entry,
     List<_VoiceSharedLine> lines,
   ) {
@@ -627,7 +659,7 @@ class _VoiceSharedTranscript extends StatelessWidget {
     if (_hasLiveLine(lines, entry.sessionId, liveTranscript)) return null;
     return _VoiceSharedLine(
       sessionId: entry.sessionId,
-      speaker: 'You → ${entry.title}',
+      speaker: l10n.voiceChatYouToAgent(entry.title),
       text: liveTranscript,
       isUser: true,
       at: DateTime.now(),
@@ -650,18 +682,15 @@ class _VoiceSharedTranscript extends StatelessWidget {
   }
 
   bool _sameLiveLine(_VoiceSharedLine line, String sessionId, String live) =>
-      line.sessionId == sessionId &&
-      line.isUser &&
-      line.text.trim() == live;
+      line.sessionId == sessionId && line.isUser && line.text.trim() == live;
 
   @override
   Widget build(BuildContext context) {
-    final lines = _lines();
+    final lines = _lines(context.l10n);
     if (lines.isEmpty) {
       return Center(
         child: Text(
-          'Call transcript will appear here — the shared dialogue of '
-          'all voice agents in this call.',
+          context.l10n.voiceChatTranscriptEmpty,
           key: const ValueKey('voice-chat-transcript-empty'),
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -868,7 +897,7 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'RECENT VOICE SESSIONS',
+            context.l10n.voiceChatRecentSessionsHeading,
             style: theme.textTheme.labelSmall?.copyWith(
               letterSpacing: 0.9,
               fontWeight: FontWeight.w700,
@@ -943,6 +972,7 @@ class _VoiceAgentStage extends StatefulWidget {
     super.key,
     required this.entry,
     required this.hub,
+    this.compactHeader = false,
     this.onStartGroupCall,
     this.onOpenSlotSettings,
     this.onOpenModelsSettings,
@@ -950,6 +980,10 @@ class _VoiceAgentStage extends StatefulWidget {
 
   final VoiceAgentEntry entry;
   final VoiceAgentsHub hub;
+
+  /// Narrow-surface flag: swaps the labeled settings button for an
+  /// icon-only action (FaButton labels never wrap — E2).
+  final bool compactHeader;
   final VoidCallback? onStartGroupCall;
   final VoiceSlotSettingsOpener? onOpenSlotSettings;
   final VoiceModelsSettingsOpener? onOpenModelsSettings;
@@ -1118,8 +1152,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
     final store = _agent.mediaModelsStore;
     if (store == null) return;
     final current =
-        store.voiceSessionSettings(_sessionId) ??
-        const VoiceSessionSettings();
+        store.voiceSessionSettings(_sessionId) ?? const VoiceSessionSettings();
     unawaited(store.setVoiceSessionSettings(_sessionId, change(current)));
   }
 
@@ -1188,14 +1221,18 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Shared transcript',
+                      context.l10n.voiceChatSharedTranscript,
                       key: const ValueKey('voice-chat-stage-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      'All voice agents in this call',
+                      context.l10n.voiceChatSharedTranscriptSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1204,14 +1241,28 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                 ),
               ),
               const SizedBox(width: 8),
-              FaButton(
-                key: ValueKey('voice-chat-settings-$_sessionId'),
-                onPressed: () => setState(() => _showSettings = !_showSettings),
-                icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.tune),
-                label: context.l10n.voicePanelVoiceSettings,
-                variant: FaButtonVariant.ghost,
-                dense: true,
-              ),
+              if (widget.compactHeader)
+                FaIconButton(
+                  key: ValueKey('voice-chat-settings-$_sessionId'),
+                  onPressed: () =>
+                      setState(() => _showSettings = !_showSettings),
+                  tooltip: context.l10n.voicePanelVoiceSettings,
+                  icon: FaIconThemeData.of(
+                    context,
+                  ).resolve(FaSemanticIcon.tune),
+                )
+              else
+                FaButton(
+                  key: ValueKey('voice-chat-settings-$_sessionId'),
+                  onPressed: () =>
+                      setState(() => _showSettings = !_showSettings),
+                  icon: FaIconThemeData.of(
+                    context,
+                  ).resolve(FaSemanticIcon.tune),
+                  label: context.l10n.voicePanelVoiceSettings,
+                  variant: FaButtonVariant.ghost,
+                  dense: true,
+                ),
             ],
           ),
           if (service.error != null && service.error!.isNotEmpty) ...[
@@ -1310,7 +1361,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'You',
+                    context.l10n.voiceChatYou,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -1581,98 +1632,99 @@ class _VoiceToolActivityList extends StatelessWidget {
       key: ValueKey('voice-chat-tools-$sessionId'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final activity in shown) _buildCard(theme, scheme, activity),
+        for (final activity in shown)
+          _buildCard(context, theme, scheme, activity),
       ],
     );
   }
 
   Widget _buildCard(
+    BuildContext context,
     ThemeData theme,
     ColorScheme scheme,
     VoiceToolActivity activity,
   ) {
     return Container(
-            key: ValueKey('voice-chat-tool-$sessionId-${activity.id}'),
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: scheme.surface.withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: _activityBorder(scheme, activity)),
+      key: ValueKey('voice-chat-tool-$sessionId-${activity.id}'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: _activityBorder(scheme, activity)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: FaIcon(
+              _activityIcon(activity),
+              size: 16,
+              color: _activityColor(scheme, activity),
             ),
-            child: Row(
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: FaIcon(
-                    _activityIcon(activity),
-                    size: 16,
-                    color: _activityColor(scheme, activity),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            _activityLabel(activity),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: _activityLabelColor(scheme, activity),
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              activity.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
+                Row(
+                  children: [
+                    Text(
+                      _activityLabel(context.l10n, activity),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: _activityLabelColor(scheme, activity),
+                        fontWeight: FontWeight.w700,
                       ),
-                      if (activity.summary.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            activity.summary,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontFamily: 'monospace',
-                              fontSize: 11.5,
-                            ),
-                          ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        activity.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
-                      if (!activity.running && activity.result.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            activity.result,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: _activityResultColor(scheme, activity),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (activity.summary.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      activity.summary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontFamily: 'monospace',
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                if (!activity.running && activity.result.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      activity.result,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: _activityResultColor(scheme, activity),
+                      ),
+                    ),
+                  ),
               ],
             ),
-          );
+          ),
+        ],
+      ),
+    );
   }
 }
-
 
 Color _activityBorder(ColorScheme scheme, VoiceToolActivity activity) {
   if (activity.running) return scheme.primary.withValues(alpha: 0.7);
@@ -1692,10 +1744,10 @@ Color _activityColor(ColorScheme scheme, VoiceToolActivity activity) {
   return scheme.onSurfaceVariant;
 }
 
-String _activityLabel(VoiceToolActivity activity) {
-  if (activity.running) return 'Running tool';
-  if (activity.isError) return 'Tool failed';
-  return 'Tool';
+String _activityLabel(AppLocalizations l10n, VoiceToolActivity activity) {
+  if (activity.running) return l10n.voiceChatToolRunningLabel;
+  if (activity.isError) return l10n.voiceChatToolFailedLabel;
+  return l10n.voiceChatToolLabel;
 }
 
 Color _activityLabelColor(ColorScheme scheme, VoiceToolActivity activity) =>
@@ -1837,8 +1889,7 @@ class _VoiceSettingsDialogBodyState extends State<_VoiceSettingsDialogBody> {
     final store = _agent.mediaModelsStore;
     if (store == null) return;
     final current =
-        store.voiceSessionSettings(_sessionId) ??
-        const VoiceSessionSettings();
+        store.voiceSessionSettings(_sessionId) ?? const VoiceSessionSettings();
     unawaited(store.setVoiceSessionSettings(_sessionId, change(current)));
   }
 
@@ -1862,7 +1913,6 @@ class _VoiceSettingsDialogBodyState extends State<_VoiceSettingsDialogBody> {
     widget.onClose();
     unawaited(widget.onOpenModelsSettings!(_agent));
   }
-
 }
 
 class _CallControl extends StatelessWidget {

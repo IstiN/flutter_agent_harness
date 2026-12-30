@@ -1856,5 +1856,37 @@
   "voicePanelMute": "Выключить микрофон",
   "voicePanelUnmute": "Включить микрофон",
   "voiceChatAppName": "Голосовой чат",
-  "voiceChatAppDescription": "Голосовые агенты для каждой основной сессии"
+  "voiceChatAppDescription": "Голосовые агенты для каждой основной сессии",
+  "voiceChatAgentsHeading": "ГОЛОСОВЫЕ АГЕНТЫ",
+  "voiceChatAgentsTitle": "Голосовые агенты",
+  "voiceChatEmptyBody": "Начните голосовой звонок из любого чата — он откроется здесь как отдельный голосовой агент, привязанный к этой сессии.",
+  "voiceChatStatusNeedsModels": "Нужны модели",
+  "voiceChatStatusIdle": "Ожидание",
+  "voiceChatStatusPaused": "Пауза",
+  "voiceChatStatusRunningTool": "Выполняется {tool}…",
+  "@voiceChatStatusRunningTool": {
+    "placeholders": {
+      "tool": {}
+    }
+  },
+  "voiceChatStatusInCall": "В звонке",
+  "voiceChatStatusStarting": "Запуск…",
+  "voiceChatStatusListening": "Слушаю…",
+  "voiceChatStatusThinking": "Думаю…",
+  "voiceChatStatusSpeaking": "Говорю",
+  "voiceChatYou": "Вы",
+  "voiceChatYouToAgent": "Вы → {agent}",
+  "@voiceChatYouToAgent": {
+    "placeholders": {
+      "agent": {}
+    }
+  },
+  "voiceChatTranscriptEmpty": "Здесь появится транскрипт звонка — общий диалог всех голосовых агентов.",
+  "voiceChatSharedTranscript": "Общий транскрипт",
+  "voiceChatSharedTranscriptSubtitle": "Все голосовые агенты в этом звонке",
+  "voiceChatRecentSessionsHeading": "НЕДАВНИЕ ГОЛОСОВЫЕ СЕССИИ",
+  "voiceChatToolLabel": "Инструмент",
+  "voiceChatToolRunningLabel": "Выполняется инструмент",
+  "voiceChatToolFailedLabel": "Ошибка инструмента",
+  "voiceChatVoiceModelsMenu": "Модели голоса"
 }

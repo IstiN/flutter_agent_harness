@@ -3,6 +3,8 @@
 // in the LICENSE file.
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show VoiceTurnState;
 
 /// The UI strings of every fa_ui widget.
 ///
@@ -33,6 +35,106 @@ abstract class FaUiStrings {
 
   /// Title of the "Voice chat" settings section.
   String get voiceChatSectionTitle;
+
+  /// Description under the "Voice chat" settings section title.
+  String get voiceChatSectionDescription;
+
+  /// Slider label for the speaking speed (popover + settings section).
+  String get voiceSettingsSpeed;
+
+  /// Label for the voice language selector (popover + settings section).
+  String get voiceSettingsLanguage;
+
+  /// The language selector's "auto" entry (locale hint resolved server-side).
+  String get voiceSettingsAutoDetect;
+
+  /// Link/button opening the voice ASR/TTS model settings.
+  String get voiceSettingsModels;
+
+  /// Button clearing this session's voice overrides.
+  String get voiceSettingsReset;
+
+  /// Tooltip on a voice preset's sample-play button.
+  String get voiceSettingsPreviewTooltip;
+
+  /// Fallback card label when no voice preset is known.
+  String get voiceSettingsDefaultVoice;
+
+  /// Endonym or localized label for a voice language [code]; unknown codes
+  /// pass through unchanged.
+  String voiceLanguageName(String code);
+
+  /// The live overlay's per-turn state label.
+  String voiceLiveStateLabel(VoiceTurnState state);
+
+  /// Semantics label wrapping the whole live overlay.
+  String get voiceLiveSemanticsTitle;
+
+  /// Semantics label of the overlay's push-to-talk button.
+  String get voiceLiveVoiceInputSemantics;
+
+  /// Overlay headline when ASR/TTS models are missing.
+  String get voiceLiveChooseModels;
+
+  /// Tooltip on the overlay's settings (tune) button.
+  String get voiceLiveSettingsTooltip;
+
+  /// Tooltip on the overlay's mute button.
+  String get voiceLiveMuteTooltip;
+
+  /// Tooltip on the overlay's unmute button.
+  String get voiceLiveUnmuteTooltip;
+
+  /// Tooltip on the overlay's end-call button.
+  String get voiceLiveEndTooltip;
+
+  /// The live badge text.
+  String get voiceLiveBadge;
+
+  /// Setup-card title when ASR/TTS models are missing.
+  String get voiceLiveSetupTitle;
+
+  /// Setup-card body copy.
+  String get voiceLiveSetupBody;
+
+  /// Setup-card label for the ASR row.
+  String get voiceLiveAsrLabel;
+
+  /// Setup-card button opening the ASR picker.
+  String get voiceLiveAsrAction;
+
+  /// Setup-card label for the TTS row.
+  String get voiceLiveTtsLabel;
+
+  /// Setup-card button opening the TTS picker.
+  String get voiceLiveTtsAction;
+
+  /// Overlay footer while models are missing.
+  String get voiceLiveFooterSetup;
+
+  /// Overlay footer while the call is live.
+  String get voiceLiveFooterListening;
+
+  /// Heading of the voice-transport block in the media-slot editor.
+  String get voiceTransportTitle;
+
+  /// The transport chip picking automatic streaming.
+  String get voiceTransportAuto;
+
+  /// The transport chip forcing streaming.
+  String get voiceTransportStreaming;
+
+  /// The transport chip forcing HTTP (non-streaming).
+  String get voiceTransportNonStreaming;
+
+  /// Help copy under the transport chips.
+  String get voiceTransportHelp;
+
+  /// Picker tile reusing the voice router role's model for a media slot.
+  String get voiceTransportSameAsRouter;
+
+  /// AppBar subtitle of a recorded voice call's detail page.
+  String voiceCallDetailSubtitle(String duration);
 
   /// Settings section title above the provider list.
   String get settingsProvidersSectionTitle;
@@ -358,6 +460,132 @@ class FaUiStringsEn extends FaUiStrings {
 
   @override
   String get voiceChatSectionTitle => 'Voice chat';
+  @override
+  String get voiceChatSectionDescription =>
+      'The live voice-chat subagent uses these models. The routing model '
+      'only speaks and forwards heavy tasks to the main agent; '
+      'transcription = Same as main sends audio directly.';
+
+  @override
+  String get voiceSettingsSpeed => 'Speed';
+
+  @override
+  String get voiceSettingsLanguage => 'Language';
+
+  @override
+  String get voiceSettingsAutoDetect => 'Auto-detect';
+
+  @override
+  String get voiceSettingsModels => 'Voice models';
+
+  @override
+  String get voiceSettingsReset => 'Reset';
+
+  @override
+  String get voiceSettingsPreviewTooltip => 'Preview voice';
+
+  @override
+  String get voiceSettingsDefaultVoice => 'Default';
+
+  @override
+  String voiceLanguageName(String code) => switch (code) {
+    'auto' => 'Auto-detect',
+    'en' => 'English',
+    'ru' => 'Русский',
+    'es' => 'Español',
+    'fr' => 'Français',
+    'de' => 'Deutsch',
+    'pt' => 'Português',
+    'it' => 'Italiano',
+    'zh' => '中文',
+    'ja' => '日本語',
+    _ => code,
+  };
+
+  @override
+  String voiceLiveStateLabel(VoiceTurnState state) => switch (state) {
+    VoiceTurnState.idle => 'Idle',
+    VoiceTurnState.listening => 'Listening…',
+    VoiceTurnState.thinking => 'Thinking…',
+    VoiceTurnState.speaking => 'Speaking',
+  };
+
+  @override
+  String get voiceLiveSemanticsTitle => 'Voice live session';
+
+  @override
+  String get voiceLiveVoiceInputSemantics => 'Voice input';
+
+  @override
+  String get voiceLiveChooseModels => 'Choose voice models';
+
+  @override
+  String get voiceLiveSettingsTooltip => 'Voice chat settings';
+
+  @override
+  String get voiceLiveMuteTooltip => 'Mute';
+
+  @override
+  String get voiceLiveUnmuteTooltip => 'Unmute';
+
+  @override
+  String get voiceLiveEndTooltip => 'End voice chat';
+
+  @override
+  String get voiceLiveBadge => 'LIVE';
+
+  @override
+  String get voiceLiveSetupTitle => 'Voice needs models';
+
+  @override
+  String get voiceLiveSetupBody =>
+      'Pick a speech-to-text model for your voice and a text-to-speech '
+      'model for spoken replies. Voice is steered into the active chat '
+      'session.';
+
+  @override
+  String get voiceLiveAsrLabel => 'Speech-to-text (ASR)';
+
+  @override
+  String get voiceLiveAsrAction => 'Choose ASR model';
+
+  @override
+  String get voiceLiveTtsLabel => 'Text-to-speech (TTS)';
+
+  @override
+  String get voiceLiveTtsAction => 'Choose TTS model';
+
+  @override
+  String get voiceLiveFooterSetup =>
+      'Choose ASR and TTS models to go live — voice is steered into the '
+      'active chat session';
+
+  @override
+  String get voiceLiveFooterListening =>
+      'Voice chat subagent is listening — heavy tasks go to the main agent';
+
+  @override
+  String get voiceTransportTitle => 'Voice transport';
+
+  @override
+  String get voiceTransportAuto => 'Auto';
+
+  @override
+  String get voiceTransportStreaming => 'Streaming';
+
+  @override
+  String get voiceTransportNonStreaming => 'Non-streaming';
+
+  @override
+  String get voiceTransportHelp =>
+      'Auto picks the AIIN WebSocket for AIIN speech/transcribe models; '
+      'Streaming forces it; Non-streaming uses HTTP.';
+
+  @override
+  String get voiceTransportSameAsRouter => 'Same as voice router model';
+
+  @override
+  String voiceCallDetailSubtitle(String duration) => 'Voice call · $duration';
 
   String get settingsProvidersSectionTitle => 'Providers';
   @override
@@ -617,6 +845,136 @@ class FaUiStringsRu extends FaUiStrings {
 
   @override
   String get voiceChatSectionTitle => 'Голосовой чат';
+  @override
+  String get voiceChatSectionDescription =>
+      'Живой сабагент голосового чата использует эти модели. Модель '
+      'маршрутизации только говорит и передаёт сложные задачи основному '
+      'агенту; транскрипция = «Как основное подключение» отправляет звук '
+      'напрямую.';
+
+  @override
+  String get voiceSettingsSpeed => 'Скорость';
+
+  @override
+  String get voiceSettingsLanguage => 'Язык';
+
+  @override
+  String get voiceSettingsAutoDetect => 'Автоопределение';
+
+  @override
+  String get voiceSettingsModels => 'Модели голоса';
+
+  @override
+  String get voiceSettingsReset => 'Сбросить';
+
+  @override
+  String get voiceSettingsPreviewTooltip => 'Прослушать голос';
+
+  @override
+  String get voiceSettingsDefaultVoice => 'По умолчанию';
+
+  @override
+  String voiceLanguageName(String code) => switch (code) {
+    'auto' => 'Автоопределение',
+    'en' => 'English',
+    'ru' => 'Русский',
+    'es' => 'Español',
+    'fr' => 'Français',
+    'de' => 'Deutsch',
+    'pt' => 'Português',
+    'it' => 'Italiano',
+    'zh' => '中文',
+    'ja' => '日本語',
+    _ => code,
+  };
+
+  @override
+  String voiceLiveStateLabel(VoiceTurnState state) => switch (state) {
+    VoiceTurnState.idle => 'Ожидание',
+    VoiceTurnState.listening => 'Слушаю…',
+    VoiceTurnState.thinking => 'Думаю…',
+    VoiceTurnState.speaking => 'Говорю',
+  };
+
+  @override
+  String get voiceLiveSemanticsTitle => 'Голосовая сессия';
+
+  @override
+  String get voiceLiveVoiceInputSemantics => 'Голосовой ввод';
+
+  @override
+  String get voiceLiveChooseModels => 'Выберите модели голоса';
+
+  @override
+  String get voiceLiveSettingsTooltip => 'Настройки голосового чата';
+
+  @override
+  String get voiceLiveMuteTooltip => 'Выключить микрофон';
+
+  @override
+  String get voiceLiveUnmuteTooltip => 'Включить микрофон';
+
+  @override
+  String get voiceLiveEndTooltip => 'Завершить голосовой чат';
+
+  @override
+  String get voiceLiveBadge => 'LIVE';
+
+  @override
+  String get voiceLiveSetupTitle => 'Голосу нужны модели';
+
+  @override
+  String get voiceLiveSetupBody =>
+      'Выберите модель распознавания речи для вашего голоса и модель '
+      'синтеза речи для ответов. Голос направляется в активный чат.';
+
+  @override
+  String get voiceLiveAsrLabel => 'Распознавание речи (ASR)';
+
+  @override
+  String get voiceLiveAsrAction => 'Выбрать модель ASR';
+
+  @override
+  String get voiceLiveTtsLabel => 'Синтез речи (TTS)';
+
+  @override
+  String get voiceLiveTtsAction => 'Выбрать модель TTS';
+
+  @override
+  String get voiceLiveFooterSetup =>
+      'Выберите модели ASR и TTS, чтобы выйти в эфир, — голос направляется '
+      'в активную сессию чата';
+
+  @override
+  String get voiceLiveFooterListening =>
+      'Сабагент голосового чата слушает — сложные задачи уходят основному '
+      'агенту';
+
+  @override
+  String get voiceTransportTitle => 'Голосовой транспорт';
+
+  @override
+  String get voiceTransportAuto => 'Авто';
+
+  @override
+  String get voiceTransportStreaming => 'Потоковый';
+
+  @override
+  String get voiceTransportNonStreaming => 'Без потока';
+
+  @override
+  String get voiceTransportHelp =>
+      '«Авто» выбирает WebSocket AIIN для моделей речи/транскрипции AIIN; '
+      '«Потоковый» включает его принудительно; «Без потока» использует '
+      'HTTP.';
+
+  @override
+  String get voiceTransportSameAsRouter =>
+      'Как у голосовой модели маршрутизации';
+
+  @override
+  String voiceCallDetailSubtitle(String duration) =>
+      'Голосовой звонок · $duration';
 
   String get settingsProvidersSectionTitle => 'Провайдеры';
   @override
@@ -778,7 +1136,7 @@ class FaUiStringsRu extends FaUiStrings {
   @override
   String get mediaModelsVoiceLabel => 'Голос (необязательно)';
   @override
-  String get mediaModelsVoiceHint => 'provider voice name';
+  String get mediaModelsVoiceHint => 'имя голоса провайдера';
   @override
   String get mediaModelsSlotImageGeneration => 'Генерация изображений';
   @override

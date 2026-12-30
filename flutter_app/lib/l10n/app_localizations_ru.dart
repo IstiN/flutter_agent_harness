@@ -3978,4 +3978,77 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get voiceChatAppDescription =>
       'Голосовые агенты для каждой основной сессии';
+
+  @override
+  String get voiceChatAgentsHeading => 'ГОЛОСОВЫЕ АГЕНТЫ';
+
+  @override
+  String get voiceChatAgentsTitle => 'Голосовые агенты';
+
+  @override
+  String get voiceChatEmptyBody =>
+      'Начните голосовой звонок из любого чата — он откроется здесь как отдельный голосовой агент, привязанный к этой сессии.';
+
+  @override
+  String get voiceChatStatusNeedsModels => 'Нужны модели';
+
+  @override
+  String get voiceChatStatusIdle => 'Ожидание';
+
+  @override
+  String get voiceChatStatusPaused => 'Пауза';
+
+  @override
+  String voiceChatStatusRunningTool(Object tool) {
+    return 'Выполняется $tool…';
+  }
+
+  @override
+  String get voiceChatStatusInCall => 'В звонке';
+
+  @override
+  String get voiceChatStatusStarting => 'Запуск…';
+
+  @override
+  String get voiceChatStatusListening => 'Слушаю…';
+
+  @override
+  String get voiceChatStatusThinking => 'Думаю…';
+
+  @override
+  String get voiceChatStatusSpeaking => 'Говорю';
+
+  @override
+  String get voiceChatYou => 'Вы';
+
+  @override
+  String voiceChatYouToAgent(Object agent) {
+    return 'Вы → $agent';
+  }
+
+  @override
+  String get voiceChatTranscriptEmpty =>
+      'Здесь появится транскрипт звонка — общий диалог всех голосовых агентов.';
+
+  @override
+  String get voiceChatSharedTranscript => 'Общий транскрипт';
+
+  @override
+  String get voiceChatSharedTranscriptSubtitle =>
+      'Все голосовые агенты в этом звонке';
+
+  @override
+  String get voiceChatRecentSessionsHeading => 'НЕДАВНИЕ ГОЛОСОВЫЕ СЕССИИ';
+
+  @override
+  String get voiceChatToolLabel => 'Инструмент';
+
+  @override
+  String get voiceChatToolRunningLabel => 'Выполняется инструмент';
+
+  @override
+  String get voiceChatToolFailedLabel => 'Ошибка инструмента';
+
+  @override
+  String get voiceChatVoiceModelsMenu => 'Модели голоса';
 }

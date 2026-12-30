@@ -3935,4 +3935,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voiceChatAppDescription => 'Voice agents for every main session';
+
+  @override
+  String get voiceChatAgentsHeading => 'VOICE AGENTS';
+
+  @override
+  String get voiceChatAgentsTitle => 'Voice agents';
+
+  @override
+  String get voiceChatEmptyBody =>
+      'Start a voice call from any chat session — it opens here as its own voice agent, bound to that session.';
+
+  @override
+  String get voiceChatStatusNeedsModels => 'Needs models';
+
+  @override
+  String get voiceChatStatusIdle => 'Idle';
+
+  @override
+  String get voiceChatStatusPaused => 'Paused';
+
+  @override
+  String voiceChatStatusRunningTool(Object tool) {
+    return 'Running $tool…';
+  }
+
+  @override
+  String get voiceChatStatusInCall => 'In call';
+
+  @override
+  String get voiceChatStatusStarting => 'Starting…';
+
+  @override
+  String get voiceChatStatusListening => 'Listening…';
+
+  @override
+  String get voiceChatStatusThinking => 'Thinking…';
+
+  @override
+  String get voiceChatStatusSpeaking => 'Speaking';
+
+  @override
+  String get voiceChatYou => 'You';
+
+  @override
+  String voiceChatYouToAgent(Object agent) {
+    return 'You → $agent';
+  }
+
+  @override
+  String get voiceChatTranscriptEmpty =>
+      'Call transcript will appear here — the shared dialogue of all voice agents in this call.';
+
+  @override
+  String get voiceChatSharedTranscript => 'Shared transcript';
+
+  @override
+  String get voiceChatSharedTranscriptSubtitle =>
+      'All voice agents in this call';
+
+  @override
+  String get voiceChatRecentSessionsHeading => 'RECENT VOICE SESSIONS';
+
+  @override
+  String get voiceChatToolLabel => 'Tool';
+
+  @override
+  String get voiceChatToolRunningLabel => 'Running tool';
+
+  @override
+  String get voiceChatToolFailedLabel => 'Tool failed';
+
+  @override
+  String get voiceChatVoiceModelsMenu => 'Voice models';
 }

@@ -20,7 +20,7 @@ import 'package:fa/ui/apps/messenger_app_panel.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
-import 'package:flutter/material.dart' show Icons, SizedBox;
+import 'package:flutter/material.dart' show Icons, Locale, SizedBox;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -256,5 +256,60 @@ void main() {
     );
     await tester.runAsync(() => team.liveA.stop());
     await expectGolden(tester, 'voice_chat_app_chrome');
+  });
+
+  testWidgets('ru locale — русский ростер и общий транскрипт (gh-2865)', (
+    tester,
+  ) async {
+    final team = await _pumpPanel(tester);
+    await tester.runAsync(() => team.liveA.start());
+    await pumpGolden(
+      tester,
+      SizedBox(
+        width: 1280,
+        height: 800,
+        child: VoiceChatPanelView(hub: team.hub),
+      ),
+      size: goldenSizeDesktop,
+      theme: buildFahTheme(),
+      locale: const Locale('ru'),
+      wrap: (child) => child,
+    );
+    await tester.runAsync(() => team.liveA.stop());
+    await expectGolden(tester, 'voice_chat_panel_ru');
+  });
+
+  testWidgets('ru locale — пустое состояние на телефоне (gh-2865)', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final storeA = fa_ui.MediaModelsStore.inMemory();
+    await storeA.setOverride(
+      fa_ui.MediaSlot.audioTts,
+      const fa_ui.MediaSlotOverride(
+        providerKind: 'openai-completions',
+        baseUrl: 'https://example.com/v1',
+        modelId: 'kokoro-82m',
+        voice: 'af_heart',
+        voiceSpeed: 1.0,
+      ),
+    );
+    final agentA = _service(env, storeA, 'sess-empty');
+    final hub = VoiceAgentsHub();
+    addTearDown(hub.detach);
+    addTearDown(agentA.dispose);
+    await pumpGolden(
+      tester,
+      SizedBox(
+        width: 390,
+        height: 844,
+        child: VoiceChatPanelView(hub: hub, onStartActiveVoice: () {}),
+      ),
+      size: goldenSizePhone,
+      theme: buildFahTheme(),
+      locale: const Locale('ru'),
+      wrap: (child) => child,
+    );
+    await expectGolden(tester, 'voice_chat_panel_ru_empty');
   });
 }

@@ -6946,6 +6946,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Voice agents for every main session'**
   String get voiceChatAppDescription;
+
+  /// No description provided for @voiceChatAgentsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'VOICE AGENTS'**
+  String get voiceChatAgentsHeading;
+
+  /// No description provided for @voiceChatAgentsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice agents'**
+  String get voiceChatAgentsTitle;
+
+  /// No description provided for @voiceChatEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a voice call from any chat session — it opens here as its own voice agent, bound to that session.'**
+  String get voiceChatEmptyBody;
+
+  /// No description provided for @voiceChatStatusNeedsModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs models'**
+  String get voiceChatStatusNeedsModels;
+
+  /// No description provided for @voiceChatStatusIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Idle'**
+  String get voiceChatStatusIdle;
+
+  /// No description provided for @voiceChatStatusPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get voiceChatStatusPaused;
+
+  /// No description provided for @voiceChatStatusRunningTool.
+  ///
+  /// In en, this message translates to:
+  /// **'Running {tool}…'**
+  String voiceChatStatusRunningTool(Object tool);
+
+  /// No description provided for @voiceChatStatusInCall.
+  ///
+  /// In en, this message translates to:
+  /// **'In call'**
+  String get voiceChatStatusInCall;
+
+  /// No description provided for @voiceChatStatusStarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting…'**
+  String get voiceChatStatusStarting;
+
+  /// No description provided for @voiceChatStatusListening.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening…'**
+  String get voiceChatStatusListening;
+
+  /// No description provided for @voiceChatStatusThinking.
+  ///
+  /// In en, this message translates to:
+  /// **'Thinking…'**
+  String get voiceChatStatusThinking;
+
+  /// No description provided for @voiceChatStatusSpeaking.
+  ///
+  /// In en, this message translates to:
+  /// **'Speaking'**
+  String get voiceChatStatusSpeaking;
+
+  /// No description provided for @voiceChatYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get voiceChatYou;
+
+  /// No description provided for @voiceChatYouToAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'You → {agent}'**
+  String voiceChatYouToAgent(Object agent);
+
+  /// No description provided for @voiceChatTranscriptEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Call transcript will appear here — the shared dialogue of all voice agents in this call.'**
+  String get voiceChatTranscriptEmpty;
+
+  /// No description provided for @voiceChatSharedTranscript.
+  ///
+  /// In en, this message translates to:
+  /// **'Shared transcript'**
+  String get voiceChatSharedTranscript;
+
+  /// No description provided for @voiceChatSharedTranscriptSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'All voice agents in this call'**
+  String get voiceChatSharedTranscriptSubtitle;
+
+  /// No description provided for @voiceChatRecentSessionsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'RECENT VOICE SESSIONS'**
+  String get voiceChatRecentSessionsHeading;
+
+  /// No description provided for @voiceChatToolLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Tool'**
+  String get voiceChatToolLabel;
+
+  /// No description provided for @voiceChatToolRunningLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Running tool'**
+  String get voiceChatToolRunningLabel;
+
+  /// No description provided for @voiceChatToolFailedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Tool failed'**
+  String get voiceChatToolFailedLabel;
+
+  /// No description provided for @voiceChatVoiceModelsMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice models'**
+  String get voiceChatVoiceModelsMenu;
 }
 
 class _AppLocalizationsDelegate
