@@ -205,13 +205,90 @@ HeadlessDrainAction headlessJobDrainAction({
 }
 
 /// The cause clause of the drain's detach line (gh-1459): the wall-clock
-/// ceiling when it spent the budget, the 10-round cap when the loop
-/// exhausted while the ceiling still had one — never a misattribution.
-/// Pure — unit-tested directly.
+/// ceiling when it spent the budget, the defensive reaction cap when the
+/// loop exhausted while the ceiling still had one — never a
+/// misattribution. Pure — unit-tested directly.
 String headlessDrainDetachCause({
   required int drainMs,
-  required bool roundCapEnded,
-}) => roundCapEnded ? 'round cap (10 rounds)' : 'drain ceiling ($drainMs ms)';
+  required bool reactionCapEnded,
+}) => reactionCapEnded
+    ? 'reaction cap ($headlessDrainReactionCap reactions)'
+    : 'drain ceiling ($drainMs ms)';
+
+/// The defensive reaction-turn safety cap of the headless drain
+/// (gh-2869 I3): the loop's ONLY iteration bound, counted in actual
+/// reaction runs started (a settled job's or a steered liveness
+/// notice's reaction turn) — never raw timer wakes, early OS wakes, or
+/// probe-skipped quiet crossings. It exists so a pathological synthetic
+/// clock/test double (or a genuinely runaway reaction loop) fails fast
+/// instead of hanging; the wall-clock `shellJobDrainMs` deadline stays
+/// the primary bound and the cap cannot fire during normal
+/// `shellJobDrainMs`/`shellJobQuietMs` operation: it scales above
+/// `ceil(drainMs / quietMs) + maxJobs` for every supported cadence
+/// (30m at 1m ≈ 29 crossings + settles < 64).
+const int headlessDrainReactionCap = 64;
+
+/// The early-wake tolerance of the drain's forward sleep (gh-2869 I2):
+/// a wake landing this close to its boundary counts as arrived. Real
+/// OS timers undershoot `Future.delayed(d)` by 1–20 ms on the wall
+/// clock (monotonic kernel timer vs CLOCK_REALTIME slack/NTP slew);
+/// treating that as arrival keeps one boundary from spinning through
+/// unconsumed loop iterations (AC1 covers wakes 1..25 ms early).
+const int headlessDrainEarlyWakeToleranceMs = 25;
+
+/// The boundary one headless-drain forward sleep targets (gh-2869 I2):
+/// `now + wake` — the next quiet crossing or the deadline, whichever
+/// [headlessDrainRoundSleep]'s `wakeIn` bound made nearer — except the
+/// clamped instant wake with NO due crossing ([steerDue] false, the
+/// run-38120494810 zero-spin clamp), which sleeps the remaining ceiling
+/// and so targets [deadline] itself. A due instant steer wake targets
+/// `now`: the boundary is already reached and the crossing is consumed
+/// right after the round. Pure — unit-tested directly.
+DateTime headlessDrainSleepBoundary({
+  required DateTime now,
+  required Duration wake,
+  required bool steerDue,
+  required DateTime deadline,
+}) => wake <= Duration.zero && !steerDue ? deadline : now.add(wake);
+
+/// Whether a wake landed at (or tolerably within
+/// [headlessDrainEarlyWakeToleranceMs] of) its [boundary] (gh-2869 I2):
+/// an OS timer waking `Future.delayed(d)` a few ms early must never
+/// leave the drain spinning unconsumed iterations — the boundary counts
+/// as reached and the pending crossing is consumed on cadence. A wake
+/// beyond the tolerance is NOT arrived: the caller re-sleeps the
+/// strictly-positive remainder `boundary - after`. Pure — unit-tested
+/// directly.
+bool headlessDrainBoundaryReached({
+  required DateTime after,
+  required DateTime boundary,
+}) => !after.isBefore(
+  boundary.subtract(
+    const Duration(milliseconds: headlessDrainEarlyWakeToleranceMs),
+  ),
+);
+
+/// The quiet-threshold bucket of a job's [elapsedMs] reading (gh-1459
+/// ask #4): `elapsedMs ~/ quietMs`, with two edge clauses. A
+/// non-positive [quietMs] disables liveness (bucket 0). And with an
+/// [earlyWakeToleranceMs] (gh-2869 I2 coherent arrival), a reading
+/// sitting within the tolerance of the NEXT threshold counts that
+/// threshold as crossed — the same tolerance the drain's forward sleep
+/// uses to declare its boundary reached, so an OS timer waking a few ms
+/// early consumes the bucket on cadence instead of spinning an
+/// unconsumed round. The caller passes its raw reading (negative
+/// allowed — a fake clock sitting behind `startedAt` clamps to 0).
+/// Pure — unit-tested directly.
+int headlessLivenessBucket({
+  required int elapsedMs,
+  required int quietMs,
+  int earlyWakeToleranceMs = 0,
+}) {
+  if (quietMs <= 0) return 0;
+  final nudged = elapsedMs + earlyWakeToleranceMs;
+  if (nudged <= 0) return 0;
+  return nudged ~/ quietMs;
+}
 
 /// The ceiling sleep of one headless drain round (gh-1459): [wake] — the
 /// pure `wakeIn` bound — unless it is a non-positive instant wake with NO
@@ -320,8 +397,8 @@ String headlessDrainActiveNoticeText({
   final ceilingLine = drainMs > 0
       ? 'If the drain ceiling '
             '(${headlessLivenessElapsedText(Duration(milliseconds: drainMs))}) '
-            'or its round cap is reached first, the job detaches (keeps '
-            'running) and the run exits without its result.'
+            'is reached first, the job detaches (keeps running) and the '
+            'run exits without its result.'
       : 'Shell-job draining is disabled (headless.shellJobDrainMs: 0).';
   return '<system-notice>\n'
       'Background shell-job drain active: ${jobIds.length} job(s) still '
