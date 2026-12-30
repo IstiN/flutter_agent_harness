@@ -4,7 +4,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
-import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/services/host_balance.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
@@ -93,6 +92,7 @@ import 'wide_layout_shell_presentation_surface.dart';
 import 'wide_layout_shell_sidebar.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_drive.dart';
+import 'wide_layout_shell_voice_route.dart';
 
 typedef ServiceConfig = ({AgentService service, AgentConfig config});
 
@@ -357,7 +357,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// The presented-surface reveal: JS apps AND Files dock in the right
   /// pane through one animated entrance/exit (~200ms, FaMotion ease) —
   /// never an instant pop.
-  static const _presentationRevealDuration = Duration(milliseconds: 200);
+  /// Internal: shared across the wide_layout_shell facade files.
+  static const presentationRevealDuration = Duration(milliseconds: 200);
 
   /// Fallback width for a floating presentation, which overlays the chat
   /// instead of sharing the wide row's available space.
@@ -417,7 +418,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
-  Map<String, String> _jsonlNames = const {};
+  /// Internal: shared across the wide_layout_shell facade files.
+  Map<String, String> jsonlNames = const {};
 
   /// Lazily loaded session-title store when the host did not inject one
   /// (the wide shell's boot path doesn't) — powers custom titles + rename.
@@ -610,7 +612,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// swap instantly; this controller animates the pane's geometry.
   late final AnimationController presentationReveal = AnimationController(
     vsync: this,
-    duration: _presentationRevealDuration,
+    duration: presentationRevealDuration,
     value: 0,
   );
 
@@ -621,6 +623,51 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Whether any presented content is mounted (mid-animation included).
   bool get presentationMounted =>
       appPresentation != null || filesPresentation != null;
+
+  /// The full-screen route surfacing the presented app above a covering
+  /// narrow root route (gh-2863): the shell's Stack sits BELOW any pushed
+  /// route, so on phones the presented Voice Chat rides a route layer.
+  /// Null = the shell's own Stack owns the surface (wide / no cover).
+  Route<void>? narrowPresentationRoute;
+
+  /// One-frame suppressor while the route layer folds into the wide body
+  /// (gh-2863): the live view unmounts with the route and recomposes from
+  /// the wide body next frame — reparenting across the resize frame
+  /// mutates render objects mid-layout.
+  bool narrowPresentationFoldPending = false;
+
+  /// The route layer's content refresh handle — the shell's setState
+  /// funnel keeps the narrow route layer in sync with presentation state.
+  void Function()? narrowPresentationRefresh;
+
+  /// The route layer's fade-out handle — minimize/close run it before
+  /// removing the layer. Owned by the layer's host (its own controller:
+  /// the shell's reveal ticker is muted under covering routes).
+  Future<void> Function()? narrowPresentationFadeOut;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _scheduleNarrowPresentationRefresh();
+  }
+
+  /// The narrow presentation route layer mirrors the shell's presentation
+  /// state (gh-2863). Deferred to the end of the frame: the shell's
+  /// setState also runs while the layer is being torn down
+  /// (removeRoute/fold), when the host element may already be deactivated —
+  /// a synchronous setState there would throw mid-teardown.
+  void _scheduleNarrowPresentationRefresh() {
+    final refresh = narrowPresentationRefresh;
+    if (refresh == null) return;
+    if (_narrowPresentationRefreshScheduled) return;
+    _narrowPresentationRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _narrowPresentationRefreshScheduled = false;
+      refresh();
+    });
+  }
+
+  bool _narrowPresentationRefreshScheduled = false;
 
   /// Internal: shared across the wide_layout_shell facade files.
   ChatListEntry? activeNetworkEntry;
@@ -769,7 +816,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (factory != null) return factory();
     return LocalChatListAdapter(
       manager: widget.manager,
-      sessionInfoNames: _jsonlNames,
+      sessionInfoNames: jsonlNames,
       readPersistedNames: false,
       namesStore: widget.sessionNamesStore ?? namesStore,
       titleBuilder: (id, createdAt, isSubagent) {
@@ -934,11 +981,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     }
     final changed =
         !_samePersistedSessions(persistedSessions, all) ||
-        !_sameNames(_jsonlNames, names);
+        !_sameNames(jsonlNames, names);
     if (!changed) return;
     setState(() {
       persistedSessions = all;
-      _jsonlNames = names;
+      jsonlNames = names;
     });
     // The row list and the active transcript must settle from the SAME
     // fresh snapshot: refreshing the projection in the background left
@@ -1034,7 +1081,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final names = widget.sessionNamesStore ?? namesStore;
     final custom = names?.titleFor(active.id)?.trim();
     if (custom != null && custom.isNotEmpty) return custom;
-    final jsonl = _jsonlNames[active.id]?.trim();
+    final jsonl = jsonlNames[active.id]?.trim();
     if (jsonl != null && jsonl.isNotEmpty) return jsonl;
     final entry = chatController.localEntryFor(active.id);
     if (entry != null && entry.isSubagent) return entry.title;
@@ -1214,12 +1261,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
       return;
     }
     _voiceLiveActiveId = session.id;
-    _voiceLiveFor(session);
+    voiceLiveFor(session);
   }
 
   /// The shell-owned live voice controller for [session] (one per main
   /// session; reused while the session object is unchanged).
-  VoiceLiveService _voiceLiveFor(FlutterManagedSession session) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  VoiceLiveService voiceLiveFor(FlutterManagedSession session) {
     final existing = _voiceLives[session.id];
     if (existing != null &&
         identical(_voiceLiveSessions[session.id], session)) {
@@ -1239,185 +1287,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
       );
     }
     return live;
-  }
-
-  /// Display title for a voice agent's main session (same precedence as
-  /// [sessionDisplayTitle], generalized to any local session id).
-  String voiceAgentTitle(String sessionId) {
-    final names = widget.sessionNamesStore ?? namesStore;
-    final custom = names?.titleFor(sessionId)?.trim();
-    if (custom != null && custom.isNotEmpty) return custom;
-    final jsonl = _jsonlNames[sessionId]?.trim();
-    if (jsonl != null && jsonl.isNotEmpty) return jsonl;
-    final folder = voiceAgentFolder(sessionId);
-    if (folder.isNotEmpty) return folder;
-    final entry = chatController.localEntryFor(sessionId);
-    if (entry != null && entry.title.trim().isNotEmpty) return entry.title;
-    final createdAt = widget.manager.sessions
-        .where((s) => s.id == sessionId)
-        .firstOrNull
-        ?.createdAt;
-    return derivedSessionTitle(context, id: sessionId, createdAt: createdAt);
-  }
-
-  /// Project-folder basename of [sessionId]'s main session, when it is
-  /// bound to a real folder (empty string = personal/unbound).
-  String voiceAgentFolder(String sessionId) {
-    final session = widget.manager.sessions
-        .where((s) => s.id == sessionId)
-        .firstOrNull;
-    final cwd = session?.service.currentSessionCwd ?? session?.service.env.cwd;
-    if (cwd == null || cwd.trim().isEmpty) return '';
-    final name = p.basename(cwd);
-    if (name == '/' || name == '.' || name.isEmpty) return '';
-    return name;
-  }
-
-  /// Registers/selects the voice agent for [sessionId] and opens the native
-  /// Voice Chat app as a normal presented app — the SAME app chrome and
-  /// behaviour as every other app (minimize/full/pin/close/overflow in the
-  /// header, Duo rail, running-apps dock, quick apps). It is a native
-  /// Flutter body, not a JSR app.
-  void openVoiceChatPanelFor(String sessionId) {
-    if (!mounted) return;
-    var resolvedId = sessionId;
-    // A subagent session (including a persisted voice-call child opened
-    // from Recent Voice Sessions) is NOT a main session and must never be
-    // registered as a voice agent; resolve its parent main session instead.
-    final entry = chatController.localEntryFor(sessionId);
-    if (entry?.isSubagent ?? false) {
-      final parentId = entry?.parentId;
-      if (parentId == null) return;
-      resolvedId = parentId;
-    }
-    final session = widget.manager.sessions
-        .where((s) => s.id == resolvedId)
-        .firstOrNull;
-    if (session == null) return;
-    final live = _voiceLiveFor(session);
-    voiceAgentsHub.register(
-      sessionId: session.id,
-      title: voiceAgentTitle(session.id),
-      folder: voiceAgentFolder(session.id),
-      service: live,
-      agentService: session.service,
-    );
-    unawaited(_presentVoiceChatApp(session));
-  }
-
-  JsAppInfo get _voiceChatAppInfo => JsAppInfo(
-    id: voiceChatPanelAppId,
-    name: processL10n().voiceChatAppName,
-    description: processL10n().voiceChatAppDescription,
-    icon: '🎙️',
-    nameText: LocalizedText.parse('Voice Chat', const {
-      'en': 'Voice Chat',
-      'ru': 'Голосовой чат',
-    }),
-    declaredPermissions: AppPermissions.fromJson(const {}),
-  );
-
-  /// Presents the native Voice Chat app through the presentation pipeline
-  /// shared with JSR apps, inheriting its chrome and behaviour 1:1.
-  Future<void> _presentVoiceChatApp(FlutterManagedSession session) async {
-    if (!mounted) return;
-    panelRegistry.closeDock(PanelDock.right);
-    final samePanel = panelRegistry.placementFor(voiceChatPanelAppId);
-    if (samePanel != null) panelRegistry.close(voiceChatPanelAppId);
-    final app = _voiceChatAppInfo;
-    setState(() {
-      if (section == WideShellSection.apps &&
-          FaDuoControlRail.widthOf(context) > 0) {
-        section = WideShellSection.chats;
-      }
-      final current = appPresentation;
-      if (current?.app.id == app.id) {
-        current!.fullScreen = isNarrow;
-      } else {
-        current?.fullScreen = false;
-        filesPresentation = null;
-        final existing = runningApps
-            .where((presentation) => presentation.app.id == app.id)
-            .firstOrNull;
-        final presentation =
-            existing ??
-            MessengerAppPresentation(
-              app: app,
-              service: session.service,
-              appService: session.service,
-              permissionsStore: AppPermissionsStore(
-                session.service.env,
-                const {},
-              ),
-              nativeBody: (_) => buildVoiceChatPanelView(),
-              panelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu,
-              panelSecondaryMenuIcon: FaIconThemeData().resolve(
-                FaSemanticIcon.tune,
-              ),
-              onPanelSecondaryMenu: openVoiceChatModelsSettings,
-            );
-        if (existing == null) runningApps.add(presentation);
-        presentation.fullScreen = isNarrow;
-        appPresentation = presentation;
-      }
-    });
-    presentSurface();
-  }
-
-  /// Opens the Voice Chat app for the active chat session without
-  /// starting a call (used by the launcher's Voice Chat tile).
-  void openVoiceChatForActiveSession() {
-    final active = widget.manager.active;
-    if (active == null) return;
-    _openVoiceChatFor(active);
-  }
-
-  void _openVoiceChatFor(FlutterManagedSession active) {
-    final entry = chatController.localEntryFor(active.id);
-    final parent = _voiceParentOf(entry);
-    if (parent != null) {
-      openVoiceChatPanelFor(parent.id);
-      return;
-    }
-    if (_isSubagentEntry(entry)) {
-      // No loaded parent: keep the current roster; never register the
-      // child as an agent.
-      unawaited(_presentVoiceChatApp(active));
-      return;
-    }
-    openVoiceChatPanelFor(active.id);
-  }
-
-  /// Empty-state CTA in the Voice Chat panel: registers the active chat
-  /// session's voice agent, opens the panel and starts its call.
-  void startVoiceForActiveSession() {
-    final active = widget.manager.active;
-    if (active == null) return;
-    _startVoiceFor(active);
-  }
-
-  void _startVoiceFor(FlutterManagedSession active) {
-    final entry = chatController.localEntryFor(active.id);
-    final parent = _voiceParentOf(entry);
-    if (parent != null) {
-      startVoiceForActiveSessionFor(parent);
-      return;
-    }
-    if (!_isSubagentEntry(entry)) startVoiceForActiveSessionFor(active);
-  }
-
-  FlutterManagedSession? _voiceParentOf(ChatListEntry? entry) {
-    final parentId = entry?.parentId;
-    if (parentId == null) return null;
-    return widget.manager.sessions.where((s) => s.id == parentId).firstOrNull;
-  }
-
-  bool _isSubagentEntry(ChatListEntry? entry) => entry?.isSubagent ?? false;
-
-  void startVoiceForActiveSessionFor(FlutterManagedSession active) {
-    final live = _voiceLiveFor(active);
-    openVoiceChatPanelFor(active.id);
-    if (!live.isActive) unawaited(live.toggle());
   }
 
   void _subscribeToActiveService() {
@@ -1522,8 +1391,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
-    if (wasNarrow == true && !narrow && narrowChatRoute != null) {
+    if (wasNarrow == true && !narrow) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        // The presentation route layer folds first: it sits ABOVE the chat
+        // route and its embedded chrome vetoes pops (gh-2863).
+        foldNarrowPresentationIntoWide();
         _foldNarrowChatIntoWide();
       });
     }
@@ -2013,6 +1885,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
     presentationEpoch++;
     final epoch = presentationEpoch;
     presentation.fullScreen = false;
+    if (narrowPresentationRoute != null) {
+      if (await minimizePresentedAppOverNarrowRoute(presentation, epoch)) {
+        return;
+      }
+      // Not mounted anymore — the delegate's epoch guard declined.
+      return;
+    }
     if (FaMotion.reduceMotionOf(context)) {
       presentationReveal.value = 0;
     } else {
@@ -2035,6 +1914,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final closingApp = appPresentation;
     presentationEpoch++;
     final epoch = presentationEpoch;
+    if (narrowPresentationRoute != null) {
+      if (await dismissPresentedSurfaceOverNarrowRoute(closingApp, epoch)) {
+        return;
+      }
+      // Not mounted anymore — the delegate's epoch guard declined.
+      return;
+    }
     if (FaMotion.reduceMotionOf(context)) {
       presentationReveal.value = 0;
     } else {
