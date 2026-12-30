@@ -210,7 +210,8 @@ void _renderResultBody(
 /// (`_cleanReportId` in deliverables.dart) defuses for child-chosen ids).
 final RegExp _envelopeMarkerLine = RegExp(
   r'^\s*\[(?:explicit reply(?: end)?|deliverable[ :]|'
-  r'completed_without_reply|Full output:|Truncated output:)',
+  r'completed_without_reply|Full output:|Truncated output:|'
+  r'full report:)',
 );
 
 /// Defuses line-leading envelope markers in untrusted child text: the
@@ -351,6 +352,7 @@ final class TaskToolConfig {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.deliverableFileWriter,
     this.onChildTurnUsage,
   }) : semaphore = Semaphore(normalizeConcurrencyLimit(maxConcurrent)),
        outputs = outputs ?? AgentOutputStore(),
@@ -466,6 +468,13 @@ final class TaskToolConfig {
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
 
+  /// The file-spill writer (gh-2855): writes the full redacted report to
+  /// the canonical deliverables path and answers the ABSOLUTE path, or
+  /// null on failure / a host with no filesystem. Null keeps the pure
+  /// in-memory `agent://` delivery (AC4 degradation).
+  final Future<String?> Function(String content, String outputId)?
+  deliverableFileWriter;
+
   /// Per-turn child usage sink (gh-2632 rework): rides the executor's
   /// billing path so the host folds every child assistant turn's raw
   /// usage into the leg's `token usage:` meter. Null = no sink.
@@ -503,6 +512,7 @@ final class TaskToolConfig {
     replyAutoSpill: replyAutoSpill,
     deliverableArtifactSink: deliverableArtifactSink,
     deliverableArtifactSource: deliverableArtifactSource,
+    deliverableFileWriter: deliverableFileWriter,
     onChildTurnUsage: onChildTurnUsage,
   );
 }

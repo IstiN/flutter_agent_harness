@@ -628,8 +628,9 @@ AgentTool _replyTool(
         'REPORT SIZE: per-message budget ${manager.maxReplyChars} chars — '
         'you may send one complete reply even when it is larger: the '
         'harness auto-spills it (the full text is stored as an agent:// '
-        'artifact; the parent gets an excerpt + pointer + completeness, '
-        'and this tool result names the reference). Manual chunking '
+        'artifact AND written to a session file; the parent gets an '
+        'excerpt + completeness + the file path it can read, and this '
+        'tool result names the reference). Manual chunking '
         '(ordered agent_message parts with report_id + 0-based '
         'part_index, more=false on the last, then a final manifest reply '
         'carrying report_id + report_parts) is the FALLBACK for when '
@@ -683,7 +684,7 @@ AgentTool _replyTool(
       if (deliverable != null) await deliverable.ensureRestored();
       if (deliverable != null) {
         try {
-          final record = deliverable.deliverReply(
+          final record = await deliverable.deliverReply(
             id,
             message,
             reportId: reportId,
@@ -776,7 +777,8 @@ AgentTool _agentMessageTool(
         'queues are rejected.\n\n'
         'REPORT SIZE: budget ${manager.maxReplyChars} chars — oversized '
         'same-session bodies auto-spill (stored as an agent:// artifact '
-        'and delivered as a bounded envelope). Manual chunking (ordered '
+        'and a session file, delivered as a bounded envelope that names '
+        'the file path). Manual chunking (ordered '
         'report_id + part_index parts) is the FALLBACK for when '
         'auto-spill is unavailable. See REPORT SIZE CONTRACT in your '
         'system prompt.',
@@ -843,7 +845,11 @@ AgentTool _agentMessageTool(
       // gh-1956 AC6: restore before any delivery decision so resumed ids
       // stay reserved.
       if (deliverable != null) await deliverable.ensureRestored();
-      final (body, artifactNote, deliverError) = _applyDeliverableEnvelope(
+      final (
+        body,
+        artifactNote,
+        deliverError,
+      ) = await _applyDeliverableEnvelope(
         deliverable,
         manager: manager,
         childId: fromId,
@@ -899,7 +905,7 @@ String? _validateMessageSend(
 /// the durable-deliverable envelope when the capture stored an artifact.
 /// Returns the body to queue, the artifact note for the tool result, and a
 /// tool-result error line when storage failed closed (E5).
-StringStringStringTriple _applyDeliverableEnvelope(
+Future<StringStringStringTriple> _applyDeliverableEnvelope(
   DeliverableCapture? deliverable, {
   required SubagentManager manager,
   required String childId,
@@ -907,10 +913,10 @@ StringStringStringTriple _applyDeliverableEnvelope(
   required String message,
   required String? reportId,
   required int? partIndex,
-}) {
+}) async {
   if (deliverable == null) return (message, '', null);
   try {
-    final record = deliverable.deliverAgentMessage(
+    final record = await deliverable.deliverAgentMessage(
       childId: childId,
       target: target,
       body: message,
