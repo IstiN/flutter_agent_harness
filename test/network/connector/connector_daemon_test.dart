@@ -36,6 +36,44 @@ Future<void> _waitFor(
   }
 }
 
+/// Seals and delivers one inbound device DM addressed `<agent>@<deviceId>`
+/// with the payload [sessionId] — the shape a sender produces for an
+/// `agent_message` to `<agent>@<deviceId>`.
+Future<void> _deliverDm(
+  FakeDeviceServer server, {
+  required DeviceDmKeyProvider dmKeys,
+  required String deviceId,
+  required String agent,
+  required String msgId,
+  String? sessionId,
+  String userId = 'u-2',
+  String network = 'net-personal',
+}) async {
+  final agentKey = await dmKeys.loadOrCreate('$agent@$deviceId');
+  final userKey = await X25519().newKeyPair();
+  final channel = 'dm:user:$userId:$agent@$deviceId';
+  final ciphertext = await hubSealFanet1(
+    senderDhKeyPair: userKey,
+    recipientDhPubkey: await agentKey.keyPair.extractPublicKey(),
+    frameId: msgId,
+    aadTarget: channel,
+    plaintext: wrapDeviceDmText('hello', sessionId: sessionId, threaded: true),
+  );
+  server.deliverTo(
+    deviceId: deviceId,
+    mail: NetworkEnvelope(
+      kind: NetworkEnvelopeKind.mail,
+      msgId: msgId,
+      network: network,
+      channel: channel,
+      from: 'user:$userId',
+      to: '$agent@$deviceId',
+      ts: '2026-11-24T12:05:00.000Z',
+      ciphertext: ciphertext,
+    ),
+  );
+}
+
 void main() {
   test(
     'ConnectorDaemonState validates JSON round-trip and rejects bad input',
@@ -252,99 +290,94 @@ void main() {
     },
   );
 
-  test(
-    'gh-2570: a DM fanned out on the SENDER remote dm channel decodes and '
-    'is acked (live incident: mymac frame looped unacked)',
-    () async {
-      final server = FakeDeviceServer()
-        ..seedDevice(
-          'dev-mac-1',
-          deviceToken: 'tok-device-1',
-          networks: const ['net-personal'],
-        );
-      final tmp = await Directory.systemTemp.createTemp('fa_connector_test_');
-      addTearDown(() async {
-        server.dropAll();
-        if (await tmp.exists()) await tmp.delete(recursive: true);
-      });
-      const device = NetworkDeviceCredentials(
-        deviceId: 'dev-mac-1',
+  test('gh-2570: a DM fanned out on the SENDER remote dm channel decodes and '
+      'is acked (live incident: mymac frame looped unacked)', () async {
+    final server = FakeDeviceServer()
+      ..seedDevice(
+        'dev-mac-1',
         deviceToken: 'tok-device-1',
-        personalNetworkId: 'net-personal',
+        networks: const ['net-personal'],
       );
-      final keyStore = MemoryDeviceDmKeyStore();
-      final host = MultiSessionConnectorHost(
-        device: device,
-        baseUrl: 'https://network.fa1.dev',
-        ticketProvider: () async => 'ticket-1',
-        transport: server.transport,
-        dmKeyStore: keyStore,
-        rosterDebounce: const Duration(milliseconds: 20),
-        catalogPollInterval: Duration.zero,
-      );
-      final stateFile = File('${tmp.path}/connector.json');
-      final daemon = ConnectorDaemonServer(host: host, stateFile: stateFile);
-      await daemon.start();
-      addTearDown(daemon.stop);
-      await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    final tmp = await Directory.systemTemp.createTemp('fa_connector_test_');
+    addTearDown(() async {
+      server.dropAll();
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    });
+    const device = NetworkDeviceCredentials(
+      deviceId: 'dev-mac-1',
+      deviceToken: 'tok-device-1',
+      personalNetworkId: 'net-personal',
+    );
+    final keyStore = MemoryDeviceDmKeyStore();
+    final host = MultiSessionConnectorHost(
+      device: device,
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-1',
+      transport: server.transport,
+      dmKeyStore: keyStore,
+      rosterDebounce: const Duration(milliseconds: 20),
+      catalogPollInterval: Duration.zero,
+    );
+    final stateFile = File('${tmp.path}/connector.json');
+    final daemon = ConnectorDaemonServer(host: host, stateFile: stateFile);
+    await daemon.start();
+    addTearDown(daemon.stop);
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
 
-      final receivedB = <CliNetworkDm>[];
-      final clientB = SharedConnectorPresenceClient(
-        stateFile: stateFile,
-        deviceId: 'dev-mac-1',
-      );
-      addTearDown(clientB.stop);
-      await clientB.startSession(
-        CliNetworkSession(
-          sessionId: 'sess-beta',
-          mailboxPrefix: 'beta',
-          dmSink: (dm) async => receivedB.add(dm),
-        ),
-      );
-      final dmKeys = DeviceDmKeyProvider(keyStore);
-      final betaKey = await dmKeys.loadExisting('beta@dev-mac-1');
-      expect(betaKey, isNotNull);
+    final receivedB = <CliNetworkDm>[];
+    final clientB = SharedConnectorPresenceClient(
+      stateFile: stateFile,
+      deviceId: 'dev-mac-1',
+    );
+    addTearDown(clientB.stop);
+    await clientB.startSession(
+      CliNetworkSession(
+        sessionId: 'sess-beta',
+        mailboxPrefix: 'beta',
+        dmSink: (dm) async => receivedB.add(dm),
+      ),
+    );
+    final dmKeys = DeviceDmKeyProvider(keyStore);
+    final betaKey = await dmKeys.loadExisting('beta@dev-mac-1');
+    expect(betaKey, isNotNull);
 
-      // The server fans a DM out on the SENDER's channel (mymac's device id
-      // in the route), not the recipient's. `to` names the local agent.
-      const channel = 'dm:user:u-1:sender@dev-remote-9';
-      final userKey = await X25519().newKeyPair();
-      final ciphertext = await hubSealFanet1(
-        senderDhKeyPair: userKey,
-        recipientDhPubkey: await betaKey!.keyPair.extractPublicKey(),
-        frameId: 'dm-remote-1',
-        aadTarget: channel,
-        plaintext: wrapDeviceDmText(
-          'hello from mymac',
-          sessionId: 'sess-beta',
-          threaded: true,
-        ),
-      );
-      server.deliverTo(
-        deviceId: 'dev-mac-1',
-        mail: NetworkEnvelope(
-          kind: NetworkEnvelopeKind.mail,
-          msgId: 'dm-remote-1',
-          network: 'net-personal',
-          channel: channel,
-          from: 'sender@dev-remote-9',
-          to: 'beta@dev-mac-1',
-          ts: '2026-12-05T10:00:00.000Z',
-          ciphertext: ciphertext,
-        ),
-      );
+    // The server fans a DM out on the SENDER's channel (mymac's device id
+    // in the route), not the recipient's. `to` names the local agent.
+    const channel = 'dm:user:u-1:sender@dev-remote-9';
+    final userKey = await X25519().newKeyPair();
+    final ciphertext = await hubSealFanet1(
+      senderDhKeyPair: userKey,
+      recipientDhPubkey: await betaKey!.keyPair.extractPublicKey(),
+      frameId: 'dm-remote-1',
+      aadTarget: channel,
+      plaintext: wrapDeviceDmText(
+        'hello from mymac',
+        sessionId: 'sess-beta',
+        threaded: true,
+      ),
+    );
+    server.deliverTo(
+      deviceId: 'dev-mac-1',
+      mail: NetworkEnvelope(
+        kind: NetworkEnvelopeKind.mail,
+        msgId: 'dm-remote-1',
+        network: 'net-personal',
+        channel: channel,
+        from: 'sender@dev-remote-9',
+        to: 'beta@dev-mac-1',
+        ts: '2026-12-05T10:00:00.000Z',
+        ciphertext: ciphertext,
+      ),
+    );
 
-      await _waitFor(() => receivedB.length == 1);
-      expect(receivedB.single.mail.text, 'hello from mymac');
-      await _waitFor(
-        () => server.received.any(
-          (e) =>
-              e.kind == NetworkEnvelopeKind.ack && e.refId == 'dm-remote-1',
-        ),
-      );
-    },
-  );
-
+    await _waitFor(() => receivedB.length == 1);
+    expect(receivedB.single.mail.text, 'hello from mymac');
+    await _waitFor(
+      () => server.received.any(
+        (e) => e.kind == NetworkEnvelopeKind.ack && e.refId == 'dm-remote-1',
+      ),
+    );
+  });
 
   test(
     'name-only DM (no sessionId) wakes the sleeping session by alias',
@@ -473,6 +506,191 @@ void main() {
       );
     },
   );
+
+  test('a refused DM target is never silent: the ::warning carries the '
+      'concrete reason and the receipt stays queued (gh-253)', () async {
+    final server = FakeDeviceServer()
+      ..seedDevice(
+        'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        networks: const ['net-personal'],
+      );
+    addTearDown(server.dropAll);
+    final rosterClient = DeviceEnrollmentClient(
+      httpClient: MockClient((request) async => http.Response('{}', 200)),
+    );
+    final woke = <String>[];
+    final logs = <String>[];
+    final keyStore = MemoryDeviceDmKeyStore();
+    final catalogRows = <SessionCatalogEntry>[
+      SessionCatalogEntry(
+        id: 'sess-sleep',
+        title: 'Sleeping Session',
+        sessionName: 'sleep',
+        cwd: '/tmp/sleep',
+        lastActiveAt: DateTime.utc(2026, 11, 24, 12, 0),
+        live: false,
+      ),
+      // A FOLDED ambiguity: two rows whose names collapse together.
+      SessionCatalogEntry(
+        id: 'sess-dup-a',
+        title: 'Dup A',
+        sessionName: 'Dup',
+        cwd: '/tmp/dup-a',
+        lastActiveAt: DateTime.utc(2026, 11, 24, 12, 1),
+        live: false,
+      ),
+      SessionCatalogEntry(
+        id: 'sess-dup-b',
+        title: 'Dup B',
+        sessionName: 'dup',
+        cwd: '/tmp/dup-b',
+        lastActiveAt: DateTime.utc(2026, 11, 24, 12, 2),
+        live: false,
+      ),
+    ];
+    final host = MultiSessionConnectorHost(
+      device: const NetworkDeviceCredentials(
+        deviceId: 'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        personalNetworkId: 'net-personal',
+      ),
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-2',
+      transport: server.transport,
+      rosterClient: rosterClient,
+      catalogStore: _StaticCatalogStore(() => catalogRows),
+      dmKeyStore: keyStore,
+      rosterDebounce: const Duration(milliseconds: 10),
+      catalogPollInterval: Duration.zero,
+      wakeLauncher: ({required cwd, required sessionId, sessionName}) async {
+        woke.add(sessionId);
+        return null;
+      },
+      onLog: logs.add,
+    );
+    addTearDown(host.dispose);
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+
+    String? warningFor(String msgId) => logs
+        .where((line) => line.startsWith('::warning') && line.contains(msgId))
+        .firstOrNull;
+
+    // 1. Unknown alias: nothing in the catalog matches the typed name.
+    await _deliverDm(
+      server,
+      dmKeys: DeviceDmKeyProvider(keyStore),
+      deviceId: 'dev-mac-2',
+      agent: 'nobody',
+      msgId: 'dm-warn-1',
+    );
+    await _waitFor(() => warningFor('dm-warn-1') != null);
+    expect(warningFor('dm-warn-1'), contains("no session matches 'nobody'"));
+
+    // 2. Ambiguity judged AFTER folding: DUP collapses Dup and dup.
+    await _deliverDm(
+      server,
+      dmKeys: DeviceDmKeyProvider(keyStore),
+      deviceId: 'dev-mac-2',
+      agent: 'DUP',
+      msgId: 'dm-warn-2',
+    );
+    await _waitFor(() => warningFor('dm-warn-2') != null);
+    expect(warningFor('dm-warn-2'), contains("matches=2"));
+
+    // 3. Unknown payload sessionId on a name the catalog DOES carry.
+    await _deliverDm(
+      server,
+      dmKeys: DeviceDmKeyProvider(keyStore),
+      deviceId: 'dev-mac-2',
+      agent: 'sleep',
+      msgId: 'dm-warn-3',
+      sessionId: 'sess-missing',
+    );
+    await _waitFor(() => warningFor('dm-warn-3') != null);
+    expect(
+      warningFor('dm-warn-3'),
+      contains("unknown session id 'sess-missing'"),
+    );
+
+    // A refusal never wakes anyone and never delivers: every refused DM
+    // still gets its honest queued receipt (one outbound mail each).
+    expect(woke, isEmpty);
+    await _waitFor(
+      () =>
+          logs
+              .where(
+                (line) =>
+                    line.contains('hop=frame_tx ') &&
+                    line.contains('kind=mail'),
+              )
+              .length >=
+          3,
+    );
+  });
+
+  test('a resolved-but-not-listening DM stays on the plain queued receipt: '
+      'no refusal warning (gh-253)', () async {
+    final server = FakeDeviceServer()
+      ..seedDevice(
+        'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        networks: const ['net-personal'],
+      );
+    addTearDown(server.dropAll);
+    final rosterClient = DeviceEnrollmentClient(
+      httpClient: MockClient((request) async => http.Response('{}', 200)),
+    );
+    final logs = <String>[];
+    final keyStore = MemoryDeviceDmKeyStore();
+    final catalogRows = <SessionCatalogEntry>[
+      SessionCatalogEntry(
+        id: 'sess-sleep',
+        title: 'Sleeping Session',
+        sessionName: 'sleep',
+        cwd: '/tmp/sleep',
+        lastActiveAt: DateTime.utc(2026, 11, 24, 12, 0),
+        live: false,
+      ),
+    ];
+    // No wakeLauncher: the target resolves, nobody can wake it — the
+    // queued receipt is the honest answer, NOT a resolver refusal.
+    final host = MultiSessionConnectorHost(
+      device: const NetworkDeviceCredentials(
+        deviceId: 'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        personalNetworkId: 'net-personal',
+      ),
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-2',
+      transport: server.transport,
+      rosterClient: rosterClient,
+      catalogStore: _StaticCatalogStore(() => catalogRows),
+      dmKeyStore: keyStore,
+      rosterDebounce: const Duration(milliseconds: 10),
+      catalogPollInterval: Duration.zero,
+      onLog: logs.add,
+    );
+    addTearDown(host.dispose);
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    await _deliverDm(
+      server,
+      dmKeys: DeviceDmKeyProvider(keyStore),
+      deviceId: 'dev-mac-2',
+      agent: 'sleep',
+      msgId: 'dm-quiet-1',
+    );
+    // The queued receipt went out; the warning decision already happened
+    // by then (it precedes the reply in the sink).
+    await _waitFor(
+      () => logs.any(
+        (line) => line.contains('hop=frame_tx ') && line.contains('kind=mail'),
+      ),
+    );
+    expect(logs.where((line) => line.startsWith('::warning')), isEmpty);
+  });
 
   test('[dm-trace] one inbound DM and its reply produce the full hop chain '
       'under their msgIds (docs/dm-tracing.md)', () async {
