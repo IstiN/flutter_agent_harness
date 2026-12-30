@@ -1574,19 +1574,17 @@ jobs:
           done
           echo "✅ wasm_run FFI symbols are exported"
 
-          # cupertino_http trampolines (_NativeCupertinoHttp_*) live in a
-          # static pod framework nothing native references; without the
-          # Podfile force_load the Release link drops them and every network
-          # call fails at runtime ('No asset with id package:cupertino_http/
-          # src/native_cupertino_bindings.dart found'). Gate on it here so a
-          # broken IPA never reaches TestFlight again.
-          CUPERTINO_COUNT=$(echo "$EXPORTS" | grep -c " __NativeCupertinoHttp_" || true)
-          echo "cupertino_http _NativeCupertinoHttp_* exports in binary: $CUPERTINO_COUNT"
-          if [ "$CUPERTINO_COUNT" -eq 0 ]; then
-            echo "::error::no _NativeCupertinoHttp_* symbols exported from the app binary — networking via NSURLSession would fail at runtime"
-            exit 1
-          fi
-          echo "✅ cupertino_http FFI symbols are exported"
+          # cupertino_http needed an IPA export gate while it shipped as a
+          # static ffiPlugin pod (2.x): the Release link dead-stripped its
+          # unreferenced _NativeCupertinoHttp_* trampolines and every
+          # NSURLSession call failed at runtime. Since cupertino_http 3.x
+          # (gh-2875) the package is a native-assets build-hook package —
+          # no pod, no _NativeCupertinoHttp_* symbols; hook/build.dart
+          # compiles src/native_cupertino_bindings.m and the Flutter build
+          # links the resulting code asset itself, so a broken link fails
+          # the build loudly instead of silently at runtime. The gate has
+          # nothing left to grep for; the fix (>=3.1.0, dart-lang/http#1894)
+          # is pinned by test/cupertino_http_version_guard_test.dart.
           rm -rf "$CHECK_DIR"
 
       - name: Cleanup
