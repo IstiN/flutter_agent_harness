@@ -86,12 +86,11 @@ class _RealTimerRouter {
 }
 
 /// A [Shell] + [BackgroundShell] whose background jobs self-settle
-/// successfully after [settleAfter] of REAL wall time (a real OS timer
+/// successfully after [_settleAfter] of REAL wall time (a real OS timer
 /// wakes them) — the drain must ride real `Future.delayed` jitter.
 class _RealTimerShell implements Shell, BackgroundShell {
-  _RealTimerShell({this.settleAfter = const Duration(milliseconds: 900)});
+  static const _settleAfter = Duration(milliseconds: 900);
 
-  final Duration settleAfter;
   final jobs = <_RealTimerJob>[];
 
   @override
@@ -117,7 +116,7 @@ class _RealTimerShell implements Shell, BackgroundShell {
   }) async {
     final job = _RealTimerJob(id: id, command: command, logPath: logPath);
     jobs.add(job);
-    Timer(settleAfter, () => job.finish(0));
+    Timer(_settleAfter, () => job.finish(0));
     return Ok(job);
   }
 }
