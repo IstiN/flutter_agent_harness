@@ -263,8 +263,9 @@ void main() {
       // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live) + 1
       // gh-2838 ci-red recovery recipe (n_1039_fffc) = 708 live; +1
       // gh-2794 addition (n_1040_01ba) with 1 superseded tombstone
-      // (n_0668_2d3d) — net live count unchanged = 708 live.
-      expect(notes.length, 708, reason: '708 unique live ids');
+      // (n_0668_2d3d) — net live count unchanged = 708 live; +1 gh-2874
+      // HomeKit UUID reference note (n_1041_e5c5) = 709 live.
+      expect(notes.length, 709, reason: '709 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,

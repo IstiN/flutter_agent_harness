@@ -4,6 +4,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:fa/services/app_log.dart';
@@ -23,6 +24,12 @@ final class MethodChannelHomeApi implements HomeApi {
   const MethodChannelHomeApi();
 
   static const _channel = MethodChannel('fah/home');
+
+  /// Test seam: opens the platform gate ([homePlatformSupported] is a
+  /// `Platform.isIOS` read that cannot be stubbed) so the channel plumbing
+  /// runs on every test runner. Null = the real check.
+  @visibleForTesting
+  static bool? platformGateForTest;
 
   @override
   Future<bool> get isAvailable async => homePlatformSupported;
@@ -112,6 +119,9 @@ final class MethodChannelHomeApi implements HomeApi {
     required Object value,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
     _ensureSupported();
     try {
@@ -121,6 +131,9 @@ final class MethodChannelHomeApi implements HomeApi {
         'value': value,
         'name': ?name,
         'room': ?room,
+        'serviceIndex': ?serviceIndex,
+        'serviceName': ?serviceName,
+        'serviceType': ?serviceType,
       });
       AppLog.i('home', 'writeCharacteristic $type → ok ($id)');
     } on MissingPluginException {
@@ -169,6 +182,9 @@ final class MethodChannelHomeApi implements HomeApi {
     required bool on,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
     _ensureSupported();
     try {
@@ -177,6 +193,9 @@ final class MethodChannelHomeApi implements HomeApi {
         'on': on,
         'name': ?name,
         'room': ?room,
+        'serviceIndex': ?serviceIndex,
+        'serviceName': ?serviceName,
+        'serviceType': ?serviceType,
       });
     } on MissingPluginException {
       throw _unsupported();
@@ -189,6 +208,9 @@ final class MethodChannelHomeApi implements HomeApi {
     required int value,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
     _ensureSupported();
     try {
@@ -197,6 +219,9 @@ final class MethodChannelHomeApi implements HomeApi {
         'value': value,
         'name': ?name,
         'room': ?room,
+        'serviceIndex': ?serviceIndex,
+        'serviceName': ?serviceName,
+        'serviceType': ?serviceType,
       });
     } on MissingPluginException {
       throw _unsupported();
@@ -209,6 +234,9 @@ final class MethodChannelHomeApi implements HomeApi {
     required double celsius,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
     _ensureSupported();
     try {
@@ -217,6 +245,9 @@ final class MethodChannelHomeApi implements HomeApi {
         'celsius': celsius,
         'name': ?name,
         'room': ?room,
+        'serviceIndex': ?serviceIndex,
+        'serviceName': ?serviceName,
+        'serviceType': ?serviceType,
       });
     } on MissingPluginException {
       throw _unsupported();
@@ -253,44 +284,15 @@ final class MethodChannelHomeApi implements HomeApi {
     }
   }
 
-  static HomeAccessory _parseAccessory(Map<dynamic, dynamic> map) {
-    return HomeAccessory(
-      id: map['id']?.toString() ?? '',
-      name: map['name']?.toString() ?? '(unnamed)',
-      room: map['room']?.toString() ?? '',
-      homeName: map['homeName']?.toString() ?? '',
-      category: map['category']?.toString() ?? '',
-      reachable: map['reachable'] == true,
-      isOn: map['isOn'] as bool?,
-      brightness: (map['brightness'] as num?)?.round(),
-      targetTemperature: (map['targetTemperature'] as num?)?.toDouble(),
-      services: [
-        for (final service in map['services'] as List? ?? const [])
-          if (service is Map) _parseService(service),
-      ],
-    );
-  }
-
-  static HomeServiceInfo _parseService(Map<dynamic, dynamic> map) {
-    return (
-      type: map['type']?.toString() ?? '',
-      name: map['name']?.toString() ?? '',
-      characteristics: [
-        for (final characteristic
-            in map['characteristics'] as List? ?? const [])
-          if (characteristic is Map)
-            (
-              type: characteristic['type']?.toString() ?? '',
-              value: characteristic['value'] as Object?,
-              readable: characteristic['readable'] == true,
-              writable: characteristic['writable'] == true,
-            ),
-      ],
-    );
-  }
+  /// Payload parsing lives in [parseHomeAccessoryMap] (pure, shared with
+  /// the bridge and tests).
+  static HomeAccessory _parseAccessory(Map<dynamic, dynamic> map) =>
+      parseHomeAccessoryMap(map);
 
   static void _ensureSupported() {
-    if (!homePlatformSupported) throw _unsupported();
+    if (!(platformGateForTest ?? homePlatformSupported)) {
+      throw _unsupported();
+    }
   }
 
   static StateError _unsupported() =>

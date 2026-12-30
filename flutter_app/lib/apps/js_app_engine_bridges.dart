@@ -171,17 +171,24 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
   /// name, primary, roomCount, accessoryCount}]}`, `rooms` {homeId?} →
   /// `{rooms: [{id, name, homeName, accessoryCount}]}`, `list` {homeId?,
   /// roomId?} → `{accessories: [...]}` (each with the flat isOn/brightness/
-  /// targetTemperature conveniences plus a `services` array of {type, name,
-  /// characteristics: [{type, value?, readable, writable}]}), `read` {id} →
-  /// `{accessory: ...}` with fresh values, `write` {id, type, value} →
-  /// `{written: true}` (ANY writable characteristic by HomeKit type
-  /// string), `scenes` {homeId?} → `{scenes: [{id, name, homeName,
+  /// targetTemperature conveniences plus an ordered `services` array of
+  /// {index, type, name, state, characteristics: [{type, value?, readable,
+  /// writable}]}, where `state` carries the per-service endpoint state:
+  /// power/brightness/hue/saturation/colorTemperature/currentPosition/
+  /// targetPosition/active/activeIdentifier/identifier/obstructionDetected),
+  /// `read` {id} → `{accessory: ...}` with fresh values, `write` {id, type,
+  /// value} → `{written: true}` (ANY writable characteristic by HomeKit
+  /// type string), `scenes` {homeId?} → `{scenes: [{id, name, homeName,
   /// actionCount, executing}]}`, `executeScene` {id} → `{executed: true}`,
   /// and the thin aliases `setPower` {id, on}, `setBrightness` {id, value},
   /// `setTemperature` {id, celsius}. Every write accepts optional
   /// {name, room} narrowing for duplicate bridge ids (see
-  /// [HomeApi.setPower]). List sizes and failures are mirrored
-  /// into [AppLog] under the `home` tag.
+  /// [HomeApi.setPower]) and the optional service selector
+  /// {serviceIndex, serviceName, serviceType} to address one endpoint of a
+  /// multi-service accessory (gh-2874); without a selector exactly one
+  /// service may carry the characteristic, otherwise the native side
+  /// answers an explicit ambiguous error listing the endpoints. List sizes
+  /// and failures are mirrored into [AppLog] under the `home` tag.
   Future<Map<String, Object?>> _homeCall(
     String action,
     Map<String, Object?> args,
@@ -282,6 +289,9 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       value: value,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'written': true};
   }
@@ -324,6 +334,9 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       on: on,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'on': on};
   }
@@ -338,6 +351,9 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       value: value,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'brightness': value};
   }
@@ -352,11 +368,15 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       celsius: celsius,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'temperature': celsius};
   }
   /// One accessory as the bridge map: the flat conveniences plus the full
-  /// service/characteristic breakdown.
+  /// service/characteristic breakdown (each service carries its `index`
+  /// selector identity and the derived endpoint `state`).
   Map<String, Object?> _homeAccessoryMap(HomeAccessory accessory) => {
     'id': accessory.id,
     'name': accessory.name,
@@ -371,8 +391,10 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     'services': [
       for (final service in accessory.services)
         {
+          'index': service.index,
           'type': service.type,
           'name': service.name,
+          'state': homeServiceStateMap(service),
           'characteristics': [
             for (final characteristic in service.characteristics)
               {
@@ -395,6 +417,17 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
   String? _optionalString(Map<String, Object?> args, String key) {
     final value = (args[key] ?? '').toString();
     return value.isEmpty ? null : value;
+  }
+
+  /// An optional int argument (service selectors); a non-int value is a
+  /// caller bug and throws.
+  int? _optionalIndex(Map<String, Object?> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is num) return value.toInt();
+    final parsed = int.tryParse(value.toString());
+    if (parsed == null) throw StateError('$key must be an integer');
+    return parsed;
   }
   /// The permission gate every `jsr.fa.home.*` bridge call shares: the
   /// `homekit` permission, a platform backend, and OS access.
