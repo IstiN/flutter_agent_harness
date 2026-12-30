@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T03:39:54.066Z",
+  "ticketKey": "gh-2495",
+  "headSha": "a209bdb3b50480d8d84fb9b8cc9c9de6b6fd9fde",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:be997b0f1061d147",
+      "size": 2740
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:9ca9345355649d8e",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:95ffb5002917c6ec",
+      "size": 7865
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:47626df74ec649ef",
+      "size": 3262
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:58d503b7f79018db",
+      "size": 598
+    },
+    "request.md": {
+      "hash": "fnv1a64:3c9bfddcff6ede62",
+      "size": 2219
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:061fea624071670b",
+      "size": 803
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:38459422c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:525a12793104a4f9",
+      "size": 2293
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:3c9bfddcff6ede62",
+      "size": 2219
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KTVnr",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/agent/poll_guard.dart:72",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the no-op tick classifier admits piped commands — `|` is never rejected**\n\nThe doc contract on this file (`poll_guard.dart:63`) says a tick segment must have\n\"no redirections (`>`), no command substitution (`$`), no pipes\" — and the inline\ncomment at line 71 even states \"only redirection, substitution and pipes can make a\nsegment substantive\". But pipes are checked **nowhere**:\n\n- the fast-fail scan at line 72 covers only `[><$`]` — no `|`;\n- `isNoOpTickCommand` splits on `;`, `&&`, `||`, `\\n` — a single `|` is not a\n  separator, so it stays inside one segment;\n- `_isNoOpSegment` accepts **any** tail for `echo`/`printf`/`true`/`:` (only the\n  `sleep` case checks its tail).\n\nSo `echo tick | tee -a /tmp/ticks.log`, `printf 'y' | tee /tmp/flag`, or\n`echo ping | nc -q1 health.internal` all classify as `bash:tick` — commands that\nwrite files or hit the network count as \"no-information\" poll cycles. A cycle doing\nreal piped work whose *text* result is unchanged advances the streak, and at the\ndefault abort threshold (6) the run ends with `StopReason.error` — a false-positive\nabort of legitimate work, the exact false-positive class the ticket AC guards\nagainst (\"a legitimate watch loop … is not flagged\").\n\nSuggested fix: since `||` is already split away as a separator, any surviving `|`\ninside a segment is a pipe — reject it, e.g. after splitting:\n\n```dart\nif (segments.any((s) => s.contains('|'))) return false;\n```\n\n(or check the tails of the `echo`/`printf`/`true`/`:` cases the way the `sleep`\ncase does). Please add a classifier test for `printf y | tee /tmp/f` → `isFalse`."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KTVpi",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/agent/poll_guard.dart:237",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: a poller that alternates its read mix resets the streak every cycle and never escalates**\n\nThe cycle identity is the exact sorted shape set (`poll_guard.dart:237`: `shapeKey\n== _lastShape`). A degenerate loop that alternates `bash_job status` and\n`bash_job output` (or any two mixes) across cycles flips the shape key every turn,\nso `_streak` restarts at 1 forever — the guard silently under-detects a poll loop\nthat costs the same unbounded provider turns the ticket names, and the signature\nalso flips (status vs output result text differ), so even a shape-only ring would\nnot catch it.\n\nCheap fix: keep a small ring (size 2–3) of recent `(shapeKey, signature)` pairs and\ncompare the incoming cycle against **any** of them instead of only the immediately\nprevious one — strict alternation then advances the streak. Not required for the\nticket's observed pattern (stable mix, already caught and tested) — this closes the\nneighboring variant."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:b23dad65",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the no-op tick classifier admits piped commands — `|` is never rejected**\n\nThe doc contract on this file (`poll_guard.dart:63`) says a tick segment must have\n\"no redirections (`>`), no command substitution (`$`), no pipes\" — and the inline\ncomment at line 71 even states \"only redirection, substitution and pipes can make a\nsegment substantive\". But pipes are checked **nowhere**:\n\n- the fast-fail scan at line 72 covers only `[><$`]` — no `|`;\n- `isNoOpTickCommand` splits on `;`, `&&`, `||`, `\\n` — a single `|` is not a\n  separator, so it stays inside one segment;\n- `_isNoOpSegment` accepts **any** tail for `echo`/`printf`/`true`/`:` (only the\n  `sleep` case checks its tail).\n\nSo `echo tick | tee -a /tmp/ticks.log`, `printf 'y' | tee /tmp/flag`, or\n`echo ping | nc -q1 health.internal` all classify as `bash:tick` — commands that\nwrite files or hit the network count as \"no-information\" poll cycles. A cycle doing\nreal piped work whose *text* result is unchanged advances the streak, and at the\ndefault abort threshold (6) the run ends with `StopReason.error` — a false-positive\nabort of legitimate work, the exact false-positive class the ticket AC guards\nagainst (\"a legitimate watch loop … is not flagged\").\n\nSuggested fix: since `||` is already split away as a separator, any surviving `|`\ninside a segment is a pipe — reject it, e.g. after splitting:\n\n```dart\nif (segments.any((s) => s.contains('|'))) return false;\n```\n\n(or check the tails of the `echo`/`printf`/`true`/`:` cases the way the `sleep`\ncase does). Please add a classifier test for `printf y | tee /tmp/f` → `isFalse`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:492a0d54",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: a poller that alternates its read mix resets the streak every cycle and never escalates**\n\nThe cycle identity is the exact sorted shape set (`poll_guard.dart:237`: `shapeKey\n== _lastShape`). A degenerate loop that alternates `bash_job status` and\n`bash_job output` (or any two mixes) across cycles flips the shape key every turn,\nso `_streak` restarts at 1 forever — the guard silently under-detects a poll loop\nthat costs the same unbounded provider turns the ticket names, and the signature\nalso flips (status vs output result text differ), so even a shape-only ring would\nnot catch it.\n\nCheap fix: keep a small ring (size 2–3) of recent `(shapeKey, signature)` pairs and\ncompare the incoming cycle against **any** of them instead of only the immediately\nprevious one — strict alternation then advances the streak. Not required for the\nticket's observed pattern (stable mix, already caught and tested) — this closes the\nneighboring variant."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:46a5007f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer adc67d95e8653afb76fee569a550c48a4e6c1ede — run 52647269523 still queued at 2026-12-30T01:50:26.710Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:5b834a30",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The anti-poll guard is the right shape (id-agnostic cycle identity + normalized state signature, complement-folded with the gh-2461 guard, steering/disabled-config paths tested; 40 focused tests pass locally, analyze clean). One ⚠️ blocks: the no-op tick classifier admits piped commands (`echo x | tee f`, `printf y | nc host`), so substantive work can count as poll evidence and a legitimate run can be aborted with `StopReason.error` at cycle 6.\n\n**Key Issues**:\n- ⚠️ `isNoOpTickCommand` documents \"no pipes\" but never checks `|` — piped mutating/network commands classify as no-op ticks (`poll_guard.dart:72`, `:92`).\n\n**Next Steps**:\n1. Reject surviving single pipes after separator split; add a `printf y | tee /tmp/f` → `isFalse` classifier test.\n2. Ranked digest (below thread threshold, no rework required):\n   - `docs/agents/sdk-subsystems.md:398` (+ `docs/agents/cli.md:7`, `docs/bench.md`) — the END-TURN/polling docs never mention the new enforcing guard; add a sentence (💡).\n   - `lib/src/agent/agent_loop.dart:144-151` et al. — 7 typedef churn hunks are formatter-version drift; no CI format gate covers them and the next hook commit self-heals them back — consider dropping to shrink the diff (🪶).\n   - `lib/src/agent/agent_loop.dart:1120-1145` — the 6-cycle abort tier also fires in the interactive REPL; ticket.md says \"no forced behavior where a human drives\" — confirm interactive abort is intended (steering reset mitigates) (💡 question)."
+    }
+  ]
+}
