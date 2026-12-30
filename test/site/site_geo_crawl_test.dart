@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../scripts/site_markdown.dart' as md;
 import '../site_test_support.dart';
 
 /// URL path → file under [root], mirroring GitHub Pages' static serving.
@@ -36,10 +37,9 @@ void main() {
   setUpAll(() async {
     siteRoot = await resolveSiteRoot();
     sitemap = File('${siteRoot.path}/sitemap.xml').readAsStringSync();
-    locs = RegExp(r'<loc>(https://fa1\.dev[^<]+)</loc>')
-        .allMatches(sitemap)
-        .map((m) => m.group(1)!)
-        .toList();
+    locs = RegExp(
+      r'<loc>(https://fa1\.dev[^<]+)</loc>',
+    ).allMatches(sitemap).map((m) => m.group(1)!).toList();
 
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     origin = 'http://127.0.0.1:${server.port}';
@@ -106,11 +106,20 @@ void main() {
       final (status, body, _) = await get('/blog/');
       expect(status, 200);
       expect(body, isNot(contains('Loading')));
-      expect(
-        body,
-        contains('We burned 40 billion tokens'),
-        reason: 'the post list is server-rendered (gh-1476 G1)',
-      );
+      final posts =
+          jsonDecode(
+                File('${siteRoot.path}/blog/posts.json').readAsStringSync(),
+              )
+              as List;
+      expect(posts, isNotEmpty);
+      for (final post in posts) {
+        final title = (post as Map)['title'] as String;
+        expect(
+          body,
+          contains(const HtmlEscape().convert(title)),
+          reason: 'post list must be server-rendered for $title (gh-1476 G1)',
+        );
+      }
     });
 
     test('every blog post page serves its full text without JS', () async {
@@ -122,16 +131,28 @@ void main() {
         if (!mdFile.existsSync()) continue;
         final (status, body, _) = await get('/blog/$slug/');
         expect(status, 200, reason: '/blog/$slug/');
-        // Distinctive strings straight from the markdown source.
+        // Post-agnostic assertions: every frontmatter title and first H2
+        // must be in the raw HTML (no hardcoded fixture text from one post).
         final src = mdFile.readAsStringSync();
-        for (final needle in ['## The bill', 'Kimi K3']) {
-          expect(src, contains(needle), reason: 'fixture sanity: $needle');
+        final title = md.parseFrontmatter(src)['title'] ?? '';
+        expect(title, isNotEmpty, reason: '$slug must declare a title');
+        expect(
+          body,
+          contains(const HtmlEscape().convert(title)),
+          reason: 'post page must contain its title without JS ($slug)',
+        );
+        final firstH2 = RegExp(
+          r'^##\s+(.+)$',
+          multiLine: true,
+        ).firstMatch(src)?.group(1);
+        if (firstH2 != null && !firstH2.contains('`')) {
           expect(
             body,
-            contains(needle),
-            reason: 'post page must contain `$needle` without JS',
+            contains(const HtmlEscape().convert(firstH2)),
+            reason: 'post page must contain `$firstH2` without JS ($slug)',
           );
         }
+        expect(body, contains('<article class="post-body"'));
         expect(body, isNot(contains('fetch(')));
       }
     });
@@ -320,10 +341,9 @@ void main() {
     );
 
     test('sitemap lastmod values are real dates', () {
-      final lastmods = RegExp(r'<lastmod>(\d{4}-\d{2}-\d{2})</lastmod>')
-          .allMatches(sitemap)
-          .map((m) => m.group(1)!)
-          .toList();
+      final lastmods = RegExp(
+        r'<lastmod>(\d{4}-\d{2}-\d{2})</lastmod>',
+      ).allMatches(sitemap).map((m) => m.group(1)!).toList();
       expect(lastmods.length, locs.length);
     });
   });

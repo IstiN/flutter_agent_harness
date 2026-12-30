@@ -1,5 +1,13 @@
 [
   {
+    "slug": "2026-12-30-fa-vs-genkit-dart",
+    "title": "Fa vs Genkit Dart — a client-side agent harness vs a backend flow framework (with receipts)",
+    "date": "2026-12-30",
+    "description": "A side-by-side comparison of Flutter Agent Harness (Fa) and Genkit Dart 1.0.3 — where the code runs, what ships in the box, and the source/docs receipts for every claim.",
+    "author": "Uladimir Klyshevich",
+    "tags": "[fa, agents, genkit, dart, comparison]"
+  },
+  {
     "slug": "2026-09-20-we-burned-40-billion-tokens",
     "title": "We burned 40 billion tokens (~$20k) building a harness. Am I crazy?",
     "date": "2026-09-20",
