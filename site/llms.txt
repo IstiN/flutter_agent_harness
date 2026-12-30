@@ -189,6 +189,10 @@ See the on-page FAQ for the same answers with anchors:
   40B tokens, 3 months, zero human-written lines of code — the honest
   receipt for building >_Fa: the money, the features, and what it
   actually cost.
+- [Fa vs Genkit Dart — a client-side agent harness vs a backend flow framework (with receipts)](https://fa1.dev/blog/2026-12-30-fa-vs-genkit-dart/):
+  side-by-side comparison with source/docs links: runtime boundary,
+  agent-loop primitives, tools, compaction/sessions, codegen,
+  observability, and key handling.
 
 ## Docs
 
