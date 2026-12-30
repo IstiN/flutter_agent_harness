@@ -88,6 +88,8 @@ const _coverage = <String, String>{
       'test/goldens/sessions_glyph_golden_test.dart',
   'lib/ui/widgets/wide_layout_shell.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  'lib/ui/widgets/wide_layout_shell_voice_route.dart':
+      'test/goldens/voice_chat_panel_golden_test.dart',
   'lib/ui/activity/activity_surface.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/chats/chat_list_panel.dart':
