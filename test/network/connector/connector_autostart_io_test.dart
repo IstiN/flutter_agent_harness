@@ -20,10 +20,15 @@ void main() {
   late _FakeRunner runner;
   late List<Duration> sleeps;
 
+  /// Detached daemon spawns (`fa connector run` on Windows) recorded by the
+  /// injected spawner — never a real process.
+  late List<(String, List<String>)> spawns;
+
   setUp(() async {
     home = await Directory.systemTemp.createTemp('fa_autostart_test_');
     runner = _FakeRunner();
     sleeps = [];
+    spawns = [];
   });
 
   tearDown(() async {
@@ -39,8 +44,10 @@ void main() {
     List<String> Function()? faArgs,
     bool isMacOS = true,
     bool isLinux = false,
+    bool isWindows = false,
     String? uid = '501',
     bool resolveUidWithId = false,
+    Object? spawnError,
   }) => ConnectorAutoStart(
     homeDirectory: home.path,
     runProcess: runner.run,
@@ -51,6 +58,11 @@ void main() {
     sleep: (d) async => sleeps.add(d),
     isMacOS: isMacOS,
     isLinux: isLinux,
+    isWindows: isWindows,
+    spawnDetached: (exe, args) async {
+      if (spawnError != null) throw spawnError;
+      spawns.add((exe, args));
+    },
   );
 
   File plist() => File(
@@ -71,6 +83,49 @@ void main() {
     unit().parent.createSync(recursive: true);
     unit().writeAsStringSync(content);
   }
+
+  // ── Windows (gh-2861) helpers ──────────────────────────────────────────
+
+  /// `<home>/AppData/Roaming/…/Startup/dev.fa.connector.cmd`.
+  File startupScript() => File(
+    '${home.path}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/'
+    'Startup/${ConnectorAutoStart.startupScriptName}',
+  );
+
+  void writeStartupScript(String content) {
+    startupScript().parent.createSync(recursive: true);
+    startupScript().writeAsStringSync(content);
+  }
+
+  /// The shared daemon's state file (`connector_daemon_io.dart`).
+  File daemonState() => File('${home.path}/.fah/network/connector.json');
+
+  /// Pre-creates a daemon state file the way a running daemon would; the
+  /// token is deliberately recognizable — the generated Windows definition
+  /// must never carry it.
+  void writeDaemonState({
+    required int pid,
+    String token = 'statefile-token-9',
+  }) {
+    daemonState().parent.createSync(recursive: true);
+    daemonState().writeAsStringSync(
+      '{"pid":$pid,"port":7801,"token":"$token","deviceId":"dev-1",'
+      '"baseUrl":"https://network.example"}',
+    );
+  }
+
+  /// The `tasklist /FO CSV` row for [fa] at [pid] (lowercase-insensitive
+  /// image-name column), or the no-match answer.
+  String tasklistRow(String fa, int pid) =>
+      '"${fa.split(RegExp(r'[\\/]')).last}","$pid","Console","1","12,345 K"';
+
+  /// Windows-normalized form of a POSIX-style test path.
+  String winPath(String p) => p.replaceAll('/', r'\');
+
+  /// Every detached daemon spawn as `<exe> <args…>` (records with list
+  /// fields never compare structurally, so flatten them for expectations).
+  List<String> spawnCommands() =>
+      spawns.map((s) => '${s.$1} ${s.$2.join(' ')}').toList();
 
   /// Every `launchctl`/`systemctl` invocation as `<exe> <args…>`.
   List<String> commands() =>
@@ -1002,6 +1057,429 @@ void main() {
     );
   });
 
+  group('windows (Startup folder) — gh-2861', () {
+    // RED prediction (2026-12 leg): these fail to compile first —
+    // `AutoStartServiceManager.windowsStartup`, `isWindows`, `spawnDetached`,
+    // `startupScriptName` / `startupScriptFile` and
+    // `buildWindowsStartupScript` do not exist yet.
+    ConnectorAutoStart win({
+      String fa = r'C:\Program Files\fa\fa.exe',
+      List<String> Function()? faArgs,
+      Object? spawnError,
+    }) => autostart(
+      fa: fa,
+      faArgs: faArgs,
+      isMacOS: false,
+      isLinux: false,
+      isWindows: true,
+      spawnError: spawnError,
+    );
+
+    test('dispatch: the Windows flag selects the Startup mechanism, no '
+        'process spawned, mac/linux unchanged', () {
+      expect(win().serviceManager, AutoStartServiceManager.windowsStartup);
+      // The platform booleans stay mutually exclusive in practice; the
+      // mac/linux checks keep their precedence on their own hosts.
+      expect(autostart().serviceManager, AutoStartServiceManager.launchd);
+      expect(
+        autostart(isMacOS: false, isLinux: true).serviceManager,
+        AutoStartServiceManager.systemd,
+      );
+      expect(autostart(isMacOS: false, isLinux: false).serviceManager, isNull);
+      expect(win().isInstalled, isFalse);
+      expect(runner.calls, isEmpty);
+    });
+
+    test('startupScriptFile lives in the per-user Startup folder', () {
+      expect(win().startupScriptFile.path, startupScript().path);
+      expect(
+        win().startupScriptFile.path,
+        contains('Start Menu/Programs/Startup'),
+      );
+    });
+
+    group('buildWindowsStartupScript', () {
+      test('release install: quoted exe, connector run, log redirect', () {
+        final script = win().buildWindowsStartupScript();
+        expect(script, startsWith('@echo off\n'));
+        expect(
+          script,
+          contains(
+            'start "fa connector" /min cmd /c '
+            '""C:\\Program Files\\fa\\fa.exe" "connector" "run" >> '
+            '"${winPath(logPath())}" 2>&1"',
+          ),
+        );
+        // The daemon's own reconnect/lock keeps it alive; the script only
+        // launches it at logon.
+        expect(script, contains('single-instance lock'));
+      });
+
+      test('source checkout: dart + bin/fah.dart argv shape preserved', () {
+        final script = win(
+          fa: r'C:\dart\dart.exe',
+          faArgs: () => [r'C:\repo\bin\fah.dart'],
+        ).buildWindowsStartupScript();
+        expect(
+          script,
+          contains(
+            '""C:\\dart\\dart.exe" "C:\\repo\\bin\\fah.dart" '
+            '"connector" "run"',
+          ),
+        );
+      });
+
+      test('POSIX-style paths survive normalization to backslashes', () {
+        final script = win(fa: '/opt/fa/fa.exe').buildWindowsStartupScript();
+        expect(script, contains('""\\opt\\fa\\fa.exe"'));
+      });
+
+      test('batch-escapes % (expands %1/%var% in a batch file)', () {
+        final script = win(
+          fa: r'C:\Users\a%1b\fa.exe',
+        ).buildWindowsStartupScript();
+        expect(script, contains('"C:\\Users\\a%%1b\\fa.exe"'));
+        // The doubled form is what cmd collapses back to a literal `%`
+        // when it reads the batch file.
+        expect(script.contains(r'a%1b'), isFalse);
+      });
+    });
+
+    group('installAndStart', () {
+      test(
+        'fresh install: writes the script, spawns the daemon detached',
+        () async {
+          final r = await win().installAndStart();
+
+          expect(
+            r,
+            isA<AutoStartInstalled>()
+                .having(
+                  (x) => x.serviceManager,
+                  'manager',
+                  AutoStartServiceManager.windowsStartup,
+                )
+                .having((x) => x.definitionChanged, 'changed', isTrue),
+          );
+          expect(r.managedByWindowsStartup, isTrue);
+          expect(r.managedByLaunchd, isFalse);
+          expect(r.managedBySystemd, isFalse);
+          expect(
+            startupScript().readAsStringSync(),
+            win().buildWindowsStartupScript(),
+          );
+          expect(startupScript().parent.existsSync(), isTrue);
+          // No state file → no probe, no scheduler process at all; the only
+          // effect is the definition plus one detached daemon spawn.
+          expect(runner.calls, isEmpty);
+          expect(spawnCommands(), [
+            r'C:\Program Files\fa\fa.exe connector run',
+          ]);
+          expect(win().isInstalled, isTrue);
+        },
+      );
+
+      test('idempotent: unchanged script + live daemon → already running, '
+          'no rewrite, no spawn (E5)', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        writeDaemonState(pid: 4242);
+        runner.script('tasklist', [
+          (1, 0, '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n', ''),
+        ]);
+
+        final r = await win().installAndStart();
+
+        expect(r, isA<AutoStartAlreadyRunning>());
+        expect(
+          (r as AutoStartAlreadyRunning).serviceManager,
+          AutoStartServiceManager.windowsStartup,
+        );
+        expect(spawns, isEmpty);
+        expect(runner.calls.map((c) => c.$1), ['tasklist']);
+      });
+
+      test('unchanged script, daemon down → definition not rewritten, '
+          'daemon spawned', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+
+        final r = await win().installAndStart();
+
+        expect(
+          r,
+          isA<AutoStartInstalled>().having(
+            (x) => x.definitionChanged,
+            'changed',
+            isFalse,
+          ),
+        );
+        expect(spawnCommands(), [r'C:\Program Files\fa\fa.exe connector run']);
+      });
+
+      test(
+        'upgrade (fa moved): changed script restarts the live daemon once',
+        () async {
+          writeStartupScript(
+            win(fa: r'C:\old\fa.exe').buildWindowsStartupScript(),
+          );
+          writeDaemonState(pid: 4242);
+          runner.script('tasklist', [
+            (1, 0, '${tasklistRow(r'C:\old\fa.exe', 4242)}\r\n', ''),
+            (1, 0, '${tasklistRow(r'C:\old\fa.exe', 4242)}\r\n', ''),
+          ]);
+          runner.script('taskkill', [(1, 0, '', '')]);
+
+          final r = await win().installAndStart();
+
+          expect(
+            r,
+            isA<AutoStartInstalled>().having(
+              (x) => x.definitionChanged,
+              'changed',
+              isTrue,
+            ),
+          );
+          expect(spawnCommands(), [
+            r'C:\Program Files\fa\fa.exe connector run',
+          ]);
+          expect(
+            runner.calls.map((c) => '${c.$1} ${c.$2.join(' ')}').toList(),
+            contains('taskkill /PID 4242 /F'),
+          );
+        },
+      );
+
+      test(
+        'non-Windows-absolute executable → failed, nothing written',
+        () async {
+          for (final fa in ['fa.exe', '/usr/local/bin/fa']) {
+            final r = await win(fa: fa).installAndStart();
+            expect(r, isA<AutoStartFailed>());
+            expect(r.toString(), contains('absolute Windows path'));
+            expect(startupScript().existsSync(), isFalse);
+          }
+          expect(spawns, isEmpty);
+          expect(runner.calls, isEmpty);
+        },
+      );
+    });
+
+    group('stopAndUninstall', () {
+      test('removes the script and stops the live daemon; a decoy Startup '
+          'file is never touched', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        final decoy = File('${startupScript().parent.path}/other-tool.cmd')
+          ..writeAsStringSync('@echo off\r\n');
+        writeDaemonState(pid: 4242);
+        runner.script('tasklist', [
+          (1, 0, '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n', ''),
+        ]);
+        runner.script('taskkill', [(1, 0, '', '')]);
+
+        final r = await win().stopAndUninstall();
+
+        expect(r, isA<AutoStartUninstalled>());
+        expect((r as AutoStartUninstalled).wasInstalled, isTrue);
+        expect(startupScript().existsSync(), isFalse);
+        expect(decoy.existsSync(), isTrue);
+        expect(spawns, isEmpty);
+        expect(runner.calls.map((c) => '${c.$1} ${c.$2.join(' ')}').toList(), [
+          'tasklist /FI PID eq 4242 /NH /FO CSV',
+          'taskkill /PID 4242 /F',
+        ]);
+      });
+
+      test(
+        'second logout is a no-op (wasInstalled: false, no process)',
+        () async {
+          final r = await win().stopAndUninstall();
+          expect(
+            r,
+            isA<AutoStartUninstalled>().having(
+              (x) => x.wasInstalled,
+              'wasInstalled',
+              isFalse,
+            ),
+          );
+          expect(r.toString(), contains('nothing to remove'));
+          expect(runner.calls, isEmpty);
+          expect(spawns, isEmpty);
+        },
+      );
+
+      test('stale state (dead pid): probe no-match → never taskkilled, '
+          'script still removed', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        writeDaemonState(pid: 9999);
+        runner.script('tasklist', [
+          (
+            1,
+            0,
+            'INFO: No tasks are running which match the specified '
+                'criteria.\r\n',
+            '',
+          ),
+        ]);
+
+        final r = await win().stopAndUninstall();
+
+        expect((r as AutoStartUninstalled).wasInstalled, isTrue);
+        expect(startupScript().existsSync(), isFalse);
+        expect(runner.calls.map((c) => c.$1), ['tasklist']);
+        expect(spawns, isEmpty);
+      });
+
+      test(
+        'probe failure (throwing runner) still removes the definition',
+        () async {
+          writeStartupScript(win().buildWindowsStartupScript());
+          writeDaemonState(pid: 4242);
+          runner.script('tasklist', [() => throw StateError('boom')]);
+
+          final r = await win().stopAndUninstall();
+
+          expect((r as AutoStartUninstalled).wasInstalled, isTrue);
+          expect(startupScript().existsSync(), isFalse);
+          expect(runner.calls.map((c) => c.$1), ['tasklist']);
+        },
+      );
+    });
+
+    group('isServiceActive', () {
+      test(
+        'installed + live daemon (state pid, tasklist match) → true',
+        () async {
+          writeDaemonState(pid: 4242);
+          runner.script('tasklist', [
+            (
+              1,
+              0,
+              '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n',
+              '',
+            ),
+          ]);
+          expect(await win().isServiceActive(), isTrue);
+        },
+      );
+
+      test(
+        'image-name mismatch (reused pid of another program) → false',
+        () async {
+          writeDaemonState(pid: 4242);
+          runner.script('tasklist', [
+            (1, 0, '"chrome.exe","4242","Console","1","99,999 K"\r\n', ''),
+          ]);
+          expect(await win().isServiceActive(), isFalse);
+        },
+      );
+
+      test('no state file → false without spawning anything', () async {
+        expect(await win().isServiceActive(), isFalse);
+        expect(runner.calls, isEmpty);
+      });
+
+      test('corrupt state file → false', () async {
+        writeDaemonState(pid: 1);
+        daemonState().writeAsStringSync('{not json');
+        expect(await win().isServiceActive(), isFalse);
+      });
+
+      test(
+        'tasklist exit code alone never decides; stdout content does',
+        () async {
+          writeDaemonState(pid: 4242);
+          // tasklist exits 0 even when the filter matches nothing.
+          runner.script('tasklist', [
+            (
+              1,
+              0,
+              'INFO: No tasks are running which match the specified '
+                  'criteria.\r\n',
+              '',
+            ),
+          ]);
+          expect(await win().isServiceActive(), isFalse);
+        },
+      );
+    });
+
+    group('restartIfActive', () {
+      test('no definition → null (leave alone)', () async {
+        expect(await win().restartIfActive(), isNull);
+        expect(runner.calls, isEmpty);
+        expect(spawns, isEmpty);
+      });
+
+      test('installed but daemon down → null (stays stopped)', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        expect(await win().restartIfActive(), isNull);
+        expect(runner.calls, isEmpty);
+        expect(spawns, isEmpty);
+      });
+
+      test('installed + live daemon → taskkill + detached respawn', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        writeDaemonState(pid: 4242);
+        runner.script('tasklist', [
+          (1, 0, '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n', ''),
+        ]);
+        runner.script('taskkill', [(1, 0, '', '')]);
+
+        final r = await win().restartIfActive();
+
+        expect(r?.managedByWindowsStartup, isTrue);
+        expect(r.toString(), contains('restarted'));
+        expect(spawnCommands(), [r'C:\Program Files\fa\fa.exe connector run']);
+      });
+
+      test('taskkill failure is an explicit value, never thrown', () async {
+        writeStartupScript(win().buildWindowsStartupScript());
+        writeDaemonState(pid: 4242);
+        runner.script('tasklist', [
+          (1, 0, '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n', ''),
+        ]);
+        runner.script('taskkill', [(1, 1, '', 'access denied')]);
+
+        final r = await win().restartIfActive();
+
+        expect(r, isA<AutoStartFailed>());
+        expect(r.toString(), contains('taskkill'));
+        expect(spawns, isEmpty);
+      });
+    });
+
+    group('failures are values (AC4)', () {
+      test('detached spawn failure → AutoStartFailed, definition stays for '
+          'the next logon', () async {
+        final r = await win(
+          spawnError: ProcessException('fa.exe', []),
+        ).installAndStart();
+        expect(r, isA<AutoStartFailed>());
+        expect(r.toString(), contains('failed to start'));
+        expect(startupScript().existsSync(), isTrue);
+        expect(spawns, isEmpty);
+      });
+    });
+
+    test('AC5: the definition never carries a secret (state-file token '
+        'byte-scan)', () async {
+      const token = 'statefile-token-9';
+      writeDaemonState(pid: 4242, token: token);
+      // The live-daemon probe runs as part of the install; the daemon is
+      // alive with the changed launcher → one stop + respawn.
+      runner.script('tasklist', [
+        (1, 0, '${tasklistRow(r'C:\Program Files\fa\fa.exe', 4242)}\r\n', ''),
+      ]);
+      runner.script('taskkill', [(1, 0, '', '')]);
+      await win().installAndStart();
+      final script = startupScript().readAsStringSync();
+      expect(script.contains(token), isFalse);
+      expect(script.toLowerCase().contains('token'), isFalse);
+      // No elevation, no stored credentials, no machine-wide scope.
+      expect(script.contains('/RL'), isFalse);
+      expect(script.contains('runas'), isFalse);
+    });
+  });
+
   group('AutoStartResult', () {
     test('is sealed, every case has a readable toString', () {
       final List<AutoStartResult> all = [
@@ -1084,6 +1562,20 @@ void main() {
         'autostart: not installed',
       );
       expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.windowsStartup,
+          installed: true,
+        ),
+        'autostart: windows-startup dev.fa.connector.cmd',
+      );
+      expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.windowsStartup,
+          installed: false,
+        ),
+        'autostart: not installed',
+      );
+      expect(
         networkAutostartStatusLine(null, installed: false),
         'autostart: unsupported',
       );
@@ -1099,6 +1591,7 @@ void main() {
       for (final manager in [
         AutoStartServiceManager.launchd,
         AutoStartServiceManager.systemd,
+        AutoStartServiceManager.windowsStartup,
         null,
       ]) {
         for (final installed in [true, false]) {
