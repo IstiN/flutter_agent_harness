@@ -12,7 +12,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_lease_registry.dart';
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
+import 'package:fa/services/session_listing.dart' show mergeSessionsAcrossRoots;
 
 final class FlutterManagedSession {
   /// Creates a managed session. [createdAt] defaults to now (fresh session);
@@ -77,6 +79,7 @@ final class SessionDeleteException implements Exception {
         'is not in the '
         'session store (stale row — nothing was deleted)',
   });
+
   /// The id that could not be deleted.
   final String sessionId;
 
@@ -100,7 +103,8 @@ final class SessionArchiveException implements Exception {
   /// Creates the exception.
   SessionArchiveException(
     this.sessionId, {
-    this.reason = 'is not in the session store (stale row — nothing was '
+    this.reason =
+        'is not in the session store (stale row — nothing was '
         'archived)',
   });
 
@@ -123,6 +127,7 @@ final class SessionArchiveException implements Exception {
 final class SessionDrivenElsewhereException implements Exception {
   /// Creates the exception.
   SessionDrivenElsewhereException(this.lease);
+
   /// The owner's live lease (banner material).
   final SessionLease lease;
 
@@ -143,6 +148,7 @@ final class SessionDrivenElsewhereException implements Exception {
 final class LeaseRefusedException implements Exception {
   /// Creates the exception.
   LeaseRefusedException(this.reason);
+
   /// Which enforcement leg failed.
   final LeaseRefuseReason reason;
 
@@ -197,4 +203,77 @@ SessionMetadata _withParentLink(SessionMetadata metadata, String parent) {
     sizeBytes: metadata.sizeBytes,
     metadata: {...?metadata.metadata, 'parent': parent},
   );
+}
+
+/// The archived-only rows across the session roots, merged across roots
+/// like the normal listing (the archive/restore resolver's and the
+/// Settings section's source). [sessionsRoot] is the manager's own root
+/// (read through its [repo]); other roots open fresh repos on [env].
+Future<List<SessionMetadata>> listArchivedAcrossRoots({
+  required List<String> roots,
+  required String sessionsRoot,
+  required JsonlSessionRepo repo,
+  required ExecutionEnv env,
+}) async {
+  if (roots.length <= 1) {
+    return repo.listArchived();
+  }
+  return mergeSessionsAcrossRoots(
+    roots: roots,
+    listRoot: (root) async => root == sessionsRoot
+        ? repo.listArchived()
+        : JsonlSessionRepo(fs: env, sessionsRoot: root).listArchived(),
+  );
+}
+
+/// The fresh archive-target row (gh-2864): a live slot's own file when
+/// it matches, otherwise the fresh listing of BOTH partitions (an
+/// archived session is invisible to the default listing, so restore
+/// searches both; a live session's fresh row wins over the caller's
+/// cached metadata). [listActive]/[listArchived] are the fresh sources.
+Future<SessionMetadata?> resolveArchiveTargetRow(
+  String id,
+  SessionMetadata? metadata, {
+  required String? livePath,
+  required ExecutionEnv env,
+  required Future<List<SessionMetadata>> Function() listActive,
+  required Future<List<SessionMetadata>> Function() listArchived,
+}) async {
+  if (livePath != null && livePath.isNotEmpty) {
+    final rows = [...await listActive(), ...await listArchived()];
+    final fresh = rows.where((m) => m.id == id).firstOrNull;
+    if (fresh != null) return fresh;
+    // The live file exists even when the listing has not caught up
+    // (a brand-new unsaved chat): fall back to the caller-supplied
+    // row when it points at the same live file.
+    if (metadata?.path == livePath) return metadata;
+    final info = await env.exists(livePath);
+    if (info.valueOrNull == true) {
+      return SessionMetadata(
+        id: id,
+        createdAt: DateTime.now(),
+        cwd: env.cwd,
+        path: livePath,
+      );
+    }
+    return null;
+  }
+  final rows = [...await listActive(), ...await listArchived()];
+  final fresh = rows.where((m) => m.id == id).firstOrNull;
+  return fresh ?? (metadata?.path.isNotEmpty == true ? metadata : null);
+}
+
+/// Opens [resolved] windowed and appends the `session_archived` record
+/// ([archived]) — the idempotence check and the append, the manager's
+/// `_setSessionArchivedFlag` write leg. Storage failures propagate.
+Future<void> appendSessionArchivedFlag(
+  JsonlSessionRepo repo,
+  SessionMetadata resolved,
+  bool archived,
+) async {
+  final session = await repo.open(resolved, windowed: true);
+  if (await session.resolveArchived() == archived) {
+    return; // idempotent: already in the target state (UC-5)
+  }
+  await session.appendArchived(archived);
 }
