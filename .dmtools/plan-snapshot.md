@@ -6,7 +6,7 @@ Data/sentinels stay verbatim. Glossary pinned in the ticket.
 
 ## Tasks
 
-- [ ] **T1 — App ARB: add `voiceChat*` keys (en + ru), regenerate l10n.**
+- [x] **T1 — App ARB: add `voiceChat*` keys (en + ru), regenerate l10n.**
   what: append the pinned-glossary keys (agents heading, empty title/body,
   9 status keys incl. `voiceChatStatusRunningTool(tool)`, You, You→{agent},
   transcript empty, shared-transcript title/subtitle, recent-sessions
@@ -14,7 +14,7 @@ Data/sentinels stay verbatim. Glossary pinned in the ticket.
   `flutter_app/lib/l10n/app_en.arb` AND `app_ru.arb`; run `flutter gen-l10n`.
   verify: `flutter test test/l10n_guard_test.dart` green (key parity +
   placeholder parity + keys-exist checks).
-- [ ] **T2 — fa_ui strings: voice getters on `FaUiStrings` + `FaChatStrings`.**
+- [x] **T2 — fa_ui strings: voice getters on `FaUiStrings` + `FaChatStrings`.**
   what: add abstract getters/methods to `FaUiStrings` (live-overlay labels,
   settings popover, section description/default, media voice transport,
   call-detail subtitle) and `FaChatStrings` (composer voice tooltips);
@@ -22,7 +22,7 @@ Data/sentinels stay verbatim. Glossary pinned in the ticket.
   `FaChatStringsRu`; fix untranslated `mediaModelsVoiceHint` ru value.
   verify: `flutter analyze` in packages/fa_ui clean; extended
   `test/fa_ui_strings_test.dart` (ru/en values + scope override) green.
-- [ ] **T3 — FaVoiceLiveOverlay localized.**
+- [x] **T3 — FaVoiceLiveOverlay localized.**
   what: replace hardcoded labels/semantics/tooltips/setup-card/footer copy
   with `FaUiStrings.of(context)`; state label via a strings method (keep
   `faVoiceLiveStateLabel` top-level fn).
