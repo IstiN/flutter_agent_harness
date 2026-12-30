@@ -8,6 +8,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import '../providers/voice_presets.dart';
+import '../strings/fa_ui_strings.dart';
 
 /// Grok-style per-session voice settings popover shown above the live voice
 /// bar: Speed slider, two-column voice cards (with sample previews when the
@@ -122,6 +123,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final strings = FaUiStrings.of(context);
     final speed = widget.voiceSpeed.clamp(0.5, 2.0).toDouble();
     return Material(
       type: MaterialType.transparency,
@@ -147,7 +149,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
             Row(
               children: [
                 Text(
-                  'Speed',
+                  strings.voiceSettingsSpeed,
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -213,7 +215,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
             Row(
               children: [
                 Text(
-                  'Language',
+                  strings.voiceSettingsLanguage,
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -227,7 +229,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
                     for (final language in _languages())
                       DropdownMenuItem(
                         value: language,
-                        child: Text(_languageLabel(language)),
+                        child: Text(strings.voiceLanguageName(language)),
                       ),
                   ],
                   onChanged: (value) {
@@ -246,7 +248,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
                       key: const ValueKey('voice-live-open-models'),
                       onPressed: widget.onOpenModels,
                       icon: const Icon(Icons.tune_rounded, size: 16),
-                      label: const Text('Voice models'),
+                      label: Text(strings.voiceSettingsModels),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
@@ -259,7 +261,7 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                       ),
-                      child: const Text('Reset'),
+                      child: Text(strings.voiceSettingsReset),
                     ),
                 ],
               ),
@@ -272,20 +274,6 @@ class _FaVoiceSettingsPopoverState extends State<FaVoiceSettingsPopover> {
 
   static bool _sameVoice(String? a, String b) =>
       a != null && a.toLowerCase() == b.toLowerCase();
-
-  static String _languageLabel(String language) => switch (language) {
-    'auto' => 'Auto-detect',
-    'en' => 'English',
-    'ru' => 'Русский',
-    'es' => 'Español',
-    'fr' => 'Français',
-    'de' => 'Deutsch',
-    'pt' => 'Português',
-    'it' => 'Italiano',
-    'zh' => '中文',
-    'ja' => '日本語',
-    _ => language,
-  };
 }
 
 class _VoiceChoiceCard extends StatelessWidget {
@@ -406,7 +394,9 @@ class _VoiceChoiceCard extends StatelessWidget {
                       height: 26,
                     ),
                     iconSize: 17,
-                    tooltip: 'Preview voice',
+                    tooltip: FaUiStrings.of(
+                      context,
+                    ).voiceSettingsPreviewTooltip,
                     color: selected ? scheme.primary : scheme.onSurfaceVariant,
                     icon: Icon(
                       playing ? Icons.stop_rounded : Icons.play_arrow_rounded,

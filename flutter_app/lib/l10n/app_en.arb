@@ -2711,5 +2711,37 @@
   "voicePanelMute": "Mute",
   "voicePanelUnmute": "Unmute",
   "voiceChatAppName": "Voice Chat",
-  "voiceChatAppDescription": "Voice agents for every main session"
+  "voiceChatAppDescription": "Voice agents for every main session",
+  "voiceChatAgentsHeading": "VOICE AGENTS",
+  "voiceChatAgentsTitle": "Voice agents",
+  "voiceChatEmptyBody": "Start a voice call from any chat session — it opens here as its own voice agent, bound to that session.",
+  "voiceChatStatusNeedsModels": "Needs models",
+  "voiceChatStatusIdle": "Idle",
+  "voiceChatStatusPaused": "Paused",
+  "voiceChatStatusRunningTool": "Running {tool}…",
+  "@voiceChatStatusRunningTool": {
+    "placeholders": {
+      "tool": {}
+    }
+  },
+  "voiceChatStatusInCall": "In call",
+  "voiceChatStatusStarting": "Starting…",
+  "voiceChatStatusListening": "Listening…",
+  "voiceChatStatusThinking": "Thinking…",
+  "voiceChatStatusSpeaking": "Speaking",
+  "voiceChatYou": "You",
+  "voiceChatYouToAgent": "You → {agent}",
+  "@voiceChatYouToAgent": {
+    "placeholders": {
+      "agent": {}
+    }
+  },
+  "voiceChatTranscriptEmpty": "Call transcript will appear here — the shared dialogue of all voice agents in this call.",
+  "voiceChatSharedTranscript": "Shared transcript",
+  "voiceChatSharedTranscriptSubtitle": "All voice agents in this call",
+  "voiceChatRecentSessionsHeading": "RECENT VOICE SESSIONS",
+  "voiceChatToolLabel": "Tool",
+  "voiceChatToolRunningLabel": "Running tool",
+  "voiceChatToolFailedLabel": "Tool failed",
+  "voiceChatVoiceModelsMenu": "Voice models"
 }
