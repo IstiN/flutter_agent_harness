@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/voice_live_service.dart';
@@ -92,7 +93,7 @@ class VoiceChatPanelView extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'VOICE AGENTS',
+                              context.l10n.voiceChatAgentsHeading,
                               key: const ValueKey('voiceAgentsHeading'),
                               style: Theme.of(context).textTheme.labelSmall
                                   ?.copyWith(
@@ -201,7 +202,7 @@ class _VoiceEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'Voice agents',
+              context.l10n.voiceChatAgentsTitle,
               key: const ValueKey('voiceChatEmptyTitle'),
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
@@ -209,8 +210,7 @@ class _VoiceEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Start a voice call from any chat session — it opens here as '
-              'its own voice agent, bound to that session.',
+              context.l10n.voiceChatEmptyBody,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -233,24 +233,28 @@ class _VoiceEmptyState extends StatelessWidget {
   }
 }
 
-String _agentStatus(VoiceAgentEntry entry) {
+String _agentStatus(AppLocalizations l10n, VoiceAgentEntry entry) {
   final service = entry.service;
   if (!service.isActive) {
-    return service.needsModelSetup ? 'Needs models' : 'Idle';
+    return service.needsModelSetup
+        ? l10n.voiceChatStatusNeedsModels
+        : l10n.voiceChatStatusIdle;
   }
   final runningTool = service.toolActivities
       .where((activity) => activity.running)
       .firstOrNull;
-  if (service.playbackPaused) return 'Paused';
-  if (runningTool != null) return 'Running ${runningTool.name}…';
+  if (service.playbackPaused) return l10n.voiceChatStatusPaused;
+  if (runningTool != null) {
+    return l10n.voiceChatStatusRunningTool(runningTool.name);
+  }
   if (service.micSuspended && service.state == VoiceTurnState.listening) {
-    return 'In call';
+    return l10n.voiceChatStatusInCall;
   }
   return switch (service.state) {
-    VoiceTurnState.idle => 'Starting…',
-    VoiceTurnState.listening => 'Listening…',
-    VoiceTurnState.thinking => 'Thinking…',
-    VoiceTurnState.speaking => 'Speaking',
+    VoiceTurnState.idle => l10n.voiceChatStatusStarting,
+    VoiceTurnState.listening => l10n.voiceChatStatusListening,
+    VoiceTurnState.thinking => l10n.voiceChatStatusThinking,
+    VoiceTurnState.speaking => l10n.voiceChatStatusSpeaking,
   };
 }
 
@@ -336,7 +340,7 @@ class _VoiceAgentCard extends StatelessWidget {
                           ],
                           Flexible(
                             child: Text(
-                              _agentStatus(entry),
+                              _agentStatus(context.l10n, entry),
                               key: ValueKey(
                                 'voice-agent-status-${entry.sessionId}',
                               ),
@@ -569,11 +573,11 @@ class _VoiceSharedTranscript extends StatelessWidget {
   final ColorScheme scheme;
   final ThemeData theme;
 
-  List<_VoiceSharedLine> _lines() {
+  List<_VoiceSharedLine> _lines(AppLocalizations l10n) {
     final lines = <_VoiceSharedLine>[];
     for (final entry in hub.agents) {
-      _appendAgentLines(lines, entry);
-      _appendToolLines(lines, entry);
+      _appendAgentLines(l10n, lines, entry);
+      _appendToolLines(l10n, lines, entry);
     }
     lines.sort((a, b) {
       final byTime = a.at.compareTo(b.at);
@@ -587,12 +591,16 @@ class _VoiceSharedTranscript extends StatelessWidget {
     return lines;
   }
 
-  void _appendToolLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+  void _appendToolLines(
+    AppLocalizations l10n,
+    List<_VoiceSharedLine> lines,
+    VoiceAgentEntry entry,
+  ) {
     for (final activity in entry.service.toolActivities) {
       lines.add(
         _VoiceSharedLine(
           sessionId: entry.sessionId,
-          speaker: 'Tool',
+          speaker: l10n.voiceChatToolLabel,
           text: activity.name,
           isUser: false,
           at: activity.at ?? DateTime.now(),
@@ -602,23 +610,28 @@ class _VoiceSharedTranscript extends StatelessWidget {
     }
   }
 
-  void _appendAgentLines(List<_VoiceSharedLine> lines, VoiceAgentEntry entry) {
+  void _appendAgentLines(
+    AppLocalizations l10n,
+    List<_VoiceSharedLine> lines,
+    VoiceAgentEntry entry,
+  ) {
     for (final line in entry.service.transcriptLines) {
       lines.add(
         _VoiceSharedLine(
           sessionId: entry.sessionId,
-          speaker: line.role == 'user' ? 'You' : entry.title,
+          speaker: line.role == 'user' ? l10n.voiceChatYou : entry.title,
           text: line.text,
           isUser: line.role == 'user',
           at: line.at,
         ),
       );
     }
-    final live = _liveLineFor(entry, lines);
+    final live = _liveLineFor(l10n, entry, lines);
     if (live != null) lines.add(live);
   }
 
   _VoiceSharedLine? _liveLineFor(
+    AppLocalizations l10n,
     VoiceAgentEntry entry,
     List<_VoiceSharedLine> lines,
   ) {
@@ -627,7 +640,7 @@ class _VoiceSharedTranscript extends StatelessWidget {
     if (_hasLiveLine(lines, entry.sessionId, liveTranscript)) return null;
     return _VoiceSharedLine(
       sessionId: entry.sessionId,
-      speaker: 'You → ${entry.title}',
+      speaker: l10n.voiceChatYouToAgent(entry.title),
       text: liveTranscript,
       isUser: true,
       at: DateTime.now(),
@@ -656,12 +669,11 @@ class _VoiceSharedTranscript extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lines = _lines();
+    final lines = _lines(context.l10n);
     if (lines.isEmpty) {
       return Center(
         child: Text(
-          'Call transcript will appear here — the shared dialogue of '
-          'all voice agents in this call.',
+          context.l10n.voiceChatTranscriptEmpty,
           key: const ValueKey('voice-chat-transcript-empty'),
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -868,7 +880,7 @@ class _VoiceRecentSessionsState extends State<_VoiceRecentSessions> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'RECENT VOICE SESSIONS',
+            context.l10n.voiceChatRecentSessionsHeading,
             style: theme.textTheme.labelSmall?.copyWith(
               letterSpacing: 0.9,
               fontWeight: FontWeight.w700,
@@ -1188,14 +1200,14 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Shared transcript',
+                      context.l10n.voiceChatSharedTranscript,
                       key: const ValueKey('voice-chat-stage-title'),
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      'All voice agents in this call',
+                      context.l10n.voiceChatSharedTranscriptSubtitle,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1310,7 +1322,7 @@ class _VoiceAgentStageState extends State<_VoiceAgentStage> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'You',
+                    context.l10n.voiceChatYou,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -1581,12 +1593,14 @@ class _VoiceToolActivityList extends StatelessWidget {
       key: ValueKey('voice-chat-tools-$sessionId'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final activity in shown) _buildCard(theme, scheme, activity),
+        for (final activity in shown)
+          _buildCard(context, theme, scheme, activity),
       ],
     );
   }
 
   Widget _buildCard(
+    BuildContext context,
     ThemeData theme,
     ColorScheme scheme,
     VoiceToolActivity activity,
@@ -1619,7 +1633,7 @@ class _VoiceToolActivityList extends StatelessWidget {
                       Row(
                         children: [
                           Text(
-                            _activityLabel(activity),
+                            _activityLabel(context.l10n, activity),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: _activityLabelColor(scheme, activity),
                               fontWeight: FontWeight.w700,
@@ -1692,10 +1706,10 @@ Color _activityColor(ColorScheme scheme, VoiceToolActivity activity) {
   return scheme.onSurfaceVariant;
 }
 
-String _activityLabel(VoiceToolActivity activity) {
-  if (activity.running) return 'Running tool';
-  if (activity.isError) return 'Tool failed';
-  return 'Tool';
+String _activityLabel(AppLocalizations l10n, VoiceToolActivity activity) {
+  if (activity.running) return l10n.voiceChatToolRunningLabel;
+  if (activity.isError) return l10n.voiceChatToolFailedLabel;
+  return l10n.voiceChatToolLabel;
 }
 
 Color _activityLabelColor(ColorScheme scheme, VoiceToolActivity activity) =>
