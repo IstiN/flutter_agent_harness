@@ -418,9 +418,12 @@ void main() {
 
   /// The never-settling watch shape: the model starts a watch-loop job
   /// and ends its turn. [drainMs] configures the ceiling under test.
+  /// [jitterMs] (gh-2869) makes every sleep wake that many ms before
+  /// its requested wall-clock advance — real OS timer slack.
   Future<(FakeCliIO, _RoutingStream, _DrainShell, int)> watchShape(
-    HeadlessConfig headless,
-  ) async {
+    HeadlessConfig headless, {
+    int jitterMs = 0,
+  }) async {
     final io = FakeCliIO();
     final shell = _DrainShell();
     // gh-1543 hermeticity: the drain's ceiling decision reads the
@@ -459,7 +462,12 @@ void main() {
       streamFunction: stream.call,
       waitingClock: () => clock,
       waitingSleep: (d) {
-        clock = clock.add(d);
+        final advance = jitterMs <= 0
+            ? d
+            : (d > Duration(milliseconds: jitterMs)
+                  ? d - Duration(milliseconds: jitterMs)
+                  : Duration.zero);
+        clock = clock.add(advance);
         return Future<void>.value();
       },
     );
@@ -494,6 +502,40 @@ void main() {
   );
 
   test(
+    'gh-2869 IT-4: a never-settling job under early-wake jitter still '
+    'reaches the shellJobDrainMs ceiling — detaches with `drain ceiling`, '
+    'never hangs, never fires the reaction cap early',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final (io, stream, shell, code) = await watchShape(
+        const HeadlessConfig(shellJobDrainMs: 60),
+        jitterMs: 3,
+      );
+      expect(shell.jobs.single.isRunning, isTrue);
+      expect(code, 0);
+      expect(
+        io.out.toString(),
+        contains('drain ceiling (60 ms)'),
+        reason:
+            'the wall-clock ceiling stays the primary bound under '
+            'jitter (AC4)',
+      );
+      expect(
+        io.out.toString(),
+        isNot(contains('reaction cap')),
+        reason: 'zero reaction turns ran — the defensive cap never fires',
+      );
+      expect(io.out.toString(), contains('1 background job detached'));
+      expect(
+        stream.contexts.length,
+        2,
+        reason: 'no reaction run — the job never settled',
+      );
+      io.close();
+    },
+  );
+
+  test(
     'shellJobDrainMs: 0 disables the drain — a live job detaches '
     'immediately (the pre-gh-1459 behavior as a kill switch)',
     timeout: const Timeout(Duration(seconds: 120)),
@@ -515,33 +557,32 @@ void main() {
   );
 
   test(
-    'the drain ended by the 10-round cap names the cap (not the '
-    'ceiling) — chained background jobs keep every round busy',
+    'gh-2869 I3: only ACTUAL reaction turns exhaust the defensive cap — '
+    'a never-settling job at a 1s quiet cadence drains 64 steered '
+    'liveness turns (64× the old 10-iteration budget) and the detach '
+    'names the reaction cap (not the ceiling)',
     timeout: const Timeout(Duration(seconds: 120)),
     () async {
       final io = FakeCliIO();
       final shell = _DrainShell();
       final stream = _ChainedRouter(
         freshTurns: [
-          // The initial lead run spawns job 1; every settle reaction
-          // spawns the next job (9 chained spawns for 10 rounds).
+          // The initial lead run spawns the job; every liveness notice
+          // run just acknowledges (nothing ever settles).
           toolTurn([
             const ToolCall(
               id: 't1',
               name: 'bash',
-              arguments: {'command': 'stage-1', 'background': true},
+              arguments: {'command': 'gh run watch 42', 'background': true},
             ),
           ]),
-          for (var k = 2; k <= 10; k++)
-            toolTurn([
-              ToolCall(
-                id: 't$k',
-                name: 'bash',
-                arguments: {'command': 'stage-$k', 'background': true},
-              ),
-            ]),
         ],
       );
+      // gh-1543 hermeticity: drive the clock from the sleeps themselves —
+      // every requested sleep advances it by exactly its duration — so
+      // the 64 quiet crossings fly by in milliseconds (same seam as the
+      // ceiling test above).
+      var clock = DateTime.now();
       final cli = AgentCli(
         config: AgentCliConfig(
           model: testModel,
@@ -549,8 +590,8 @@ void main() {
           env: MemoryExecutionEnv(cwd: '/work', shell: shell),
           sessionRoot: '/sessions',
           approvalMode: ApprovalMode.yolo,
-          // A long ceiling and a 1s quiet cadence: the cap, not the
-          // wall clock, ends this drain.
+          // A long ceiling and a 1s quiet cadence: the defensive
+          // reaction cap, not the wall clock, ends this drain.
           headless: const HeadlessConfig(
             shellJobDrainMs: 30 * 60 * 1000,
             shellJobQuietMs: 1000,
@@ -558,33 +599,37 @@ void main() {
         ),
         io: io,
         streamFunction: stream.call,
+        waitingClock: () => clock,
+        waitingSleep: (d) {
+          clock = clock.add(d);
+          return Future<void>.value();
+        },
       );
-      final run = cli.runHeadless('run the staged pipeline');
+      final run = cli.runHeadless('watch the CI run');
       await _waitFor(() => shell.jobs.isNotEmpty, reason: 'job 1 registers');
-      // Rounds 1..9: finish each job as its successor registers — every
-      // round ends with a settle and a fresh live job.
-      for (var k = 0; k < 9; k++) {
-        shell.jobs[k].finish(0);
-        await _waitFor(
-          () => shell.jobs.length == k + 2,
-          reason: 'job ${k + 2} registers (the chained spawn)',
-        );
-      }
-      // Round 10: job 10 never settles; the drain wakes at the 1s
-      // liveness threshold, and the 10-round cap ends the loop while
-      // the 30-minute ceiling still has budget.
+      // The job never settles: every 1s quiet crossing steers ONE
+      // liveness notice into a real reaction turn. The pre-gh-2869 code
+      // detached at 10 RAW loop iterations; now 64 reaction turns must
+      // complete first — and the summary still proves the drain kept
+      // waiting well past the old budget.
       final code = await run;
 
       expect(code, 0);
-      expect(shell.jobs.length, 10);
       final out = io.out.toString();
       expect(
         out,
-        contains('round cap (10 rounds)'),
+        contains('reaction cap (64 reactions)'),
         reason: 'the detach line names the real cause (debuggability)',
       );
       expect(out, isNot(contains('drain ceiling')));
       expect(out, contains('1 background job detached'));
+      expect(
+        stream.contexts.length,
+        greaterThan(60),
+        reason:
+            'every steered liveness notice ran an actual reaction '
+            'turn — the cap counts reactions, never raw timer wakes',
+      );
       io.close();
     },
   );
