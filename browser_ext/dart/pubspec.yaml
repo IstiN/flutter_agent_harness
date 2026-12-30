@@ -15,9 +15,9 @@ environment:
 dependencies:
   flutter_agent_harness:
     path: ../../
-  http: ^1.6.0
+  http: ^1.7.0
   fa_hub_client: ^0.2.8
-  crypto: ^3.0.3
+  crypto: ^3.0.8
   cryptography: ^2.7.0
 
 dev_dependencies:
