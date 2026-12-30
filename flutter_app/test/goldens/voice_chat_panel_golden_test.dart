@@ -14,13 +14,20 @@ import 'package:fa/apps/apps_store.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/session_names_store.dart';
 import 'package:fa/services/voice_live_service.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/apps/messenger_app_panel.dart';
+import 'package:fa/ui/chats/chat_list_entry.dart';
+import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:fa/voice/voice_agents_hub.dart';
 import 'package:fa/voice/voice_chat_panel.dart';
+import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_voice_route.dart';
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
-import 'package:flutter/material.dart' show Icons, Locale, SizedBox;
+import 'package:fa_ui/fa_ui.dart'
+    show FaVisualDirection, buildFaTheme, debugFaGlassAlwaysFake;
+import 'package:flutter/material.dart' show Brightness, Icons, Locale, SizedBox;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -191,6 +198,8 @@ Future<_VoiceTeam> _pumpPanel(WidgetTester tester) async {
 
 void main() {
   setUpAll(ensureGoldenFonts);
+  setUp(() => debugFaGlassAlwaysFake = true);
+  tearDown(() => debugFaGlassAlwaysFake = false);
 
   testWidgets('voice chat panel — teams-style call surface with roster', (
     tester,
@@ -256,6 +265,60 @@ void main() {
     );
     await tester.runAsync(() => team.liveA.stop());
     await expectGolden(tester, 'voice_chat_app_chrome');
+  });
+
+  testWidgets('voice chat narrow overlay covers the chat route (gh-2863)', (
+    tester,
+  ) async {
+    final env = MemoryExecutionEnv();
+    final service = _service(env, fa_ui.MediaModelsStore.inMemory(), 'sess-a')
+      ..messages.add(
+        FahChatMessage(role: 'user', content: 'Open the chat on the phone.'),
+      );
+    final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+      ..addSession('design-session', service);
+    manager.switchTo('design-session');
+    await pumpGolden(
+      tester,
+      WideLayoutShell(
+        manager: manager,
+        sessionNamesStore: SessionNamesStore.inMemory({
+          'design-session': 'Fa 2.0 redesign',
+        }),
+        localChatAdapterFactory: () => StaticChatListAdapter([
+          ChatListEntry(
+            id: ChatEntryId.local('design-session'),
+            kind: ChatListEntryKind.localAgent,
+            title: 'Fa 2.0 redesign',
+            preview: 'The voice app covers the pushed chat route.',
+            folderName: 'fa',
+            folderPath: '/work/fa',
+            createdAt: DateTime.utc(2020, 1, 2, 15, 4),
+            lastActivity: DateTime.utc(2020, 1, 2, 15, 4),
+            localMessageCount: 1,
+          ),
+        ]),
+      ),
+      size: goldenSizePhone,
+      theme: buildFaTheme(
+        direction: FaVisualDirection.glass,
+        brightness: Brightness.dark,
+      ),
+      wrap: (child) => child,
+    );
+    // The owner repro: open the session chat (a route ABOVE the shell),
+    // then tap the composer Voice entry — the panel must cover the chat.
+    await tester.tap(find.text('Fa 2.0 redesign'));
+    await tester.pumpAndSettle();
+    tester
+        .state<WideLayoutShellState>(
+          find.byType(WideLayoutShell, skipOffstage: false),
+        )
+        .openVoiceChatPanelFor('design-session');
+    await tester.pumpAndSettle();
+    expect(find.byKey(narrowVoicePresentationSurfaceKey), findsOneWidget);
+    await expectGolden(tester, 'voice_chat_narrow_overlay');
+    addTearDown(service.dispose);
   });
 
   testWidgets('ru locale — русский ростер и общий транскрипт (gh-2865)', (
