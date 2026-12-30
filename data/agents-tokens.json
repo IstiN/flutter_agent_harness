@@ -2374,5 +2374,19 @@
       "model": "glm-5.3-flash",
       "runId": "52756701969"
     }
+  ],
+  "pr-2870": [
+    {
+      "leg": "rework",
+      "at": "2026-12-30T15:02:25Z",
+      "prompt": 530385,
+      "completion": 42581,
+      "total": 572966,
+      "cacheRead": 8416384,
+      "requests": 112,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52771967350"
+    }
   ]
 }
