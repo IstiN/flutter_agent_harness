@@ -75,6 +75,12 @@ abstract class FaChatStrings {
   String get chatRemoveAttachment;
   String get chatMicTooltip;
   String get chatMicStopTooltip;
+
+  /// Tooltip on the composer's voice-chat launcher button (idle).
+  String get chatVoiceChatStart;
+
+  /// Tooltip on the composer's voice-chat button while a call is active.
+  String get chatVoiceChatOn;
   String get chatMicDenied;
   String get chatMicNotConfiguredTitle;
   String get chatMicNotConfiguredBody;
@@ -283,6 +289,10 @@ class FaChatStringsEn extends FaChatStrings {
   String get chatRemoveAttachment => 'Remove attachment';
   @override
   String get chatMicTooltip => 'Voice input';
+  @override
+  String get chatVoiceChatStart => 'Start voice chat';
+  @override
+  String get chatVoiceChatOn => 'Voice chat on';
   @override
   String get chatMicStopTooltip => 'Stop recording';
   @override
@@ -564,6 +574,10 @@ class FaChatStringsRu extends FaChatStrings {
   String get chatRemoveAttachment => 'Удалить вложение';
   @override
   String get chatMicTooltip => 'Голосовой ввод';
+  @override
+  String get chatVoiceChatStart => 'Начать голосовой чат';
+  @override
+  String get chatVoiceChatOn => 'Голосовой чат включён';
   @override
   String get chatMicStopTooltip => 'Остановить запись';
   @override
