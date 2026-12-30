@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T19:46:39.347Z",
+  "ticketKey": "pr-2877",
+  "headSha": "003795f9d92018ab900aa835c23b5df570d5b939",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9871ae0761552c68",
+      "size": 87
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:5490caefcc14d36a",
+      "size": 40990
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:68e7f7413a813dd8",
+      "size": 350511
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:7d21c9af8eb4b5e8",
+      "size": 571
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:de299a27900c6e4a",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:d7975889c2ce153c",
+      "size": 8095
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:bd5bc0695110202e",
+      "size": 1406
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:055fce53362fec6c",
+      "size": 6692
+    },
+    "request.md": {
+      "hash": "fnv1a64:96810814dc24c285",
+      "size": 6353
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f86141ca7a857565",
+      "size": 739
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e700cc8dc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:95bd86777b117fad",
+      "size": 6453
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:96810814dc24c285",
+      "size": 6353
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KmW1w",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "changelog/entries/2875-dependency-refresh-cupertino-http-3.md:2",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — changelog entry type `chore` is not allowed by the changelog gate**\n\nThe static-gates job fails on this commit (`003795f9`) at the changelog validation step:\n\n```\n##[error]2875-dependency-refresh-cupertino-http-3.md: unknown type 'chore' — allowed: feat, fix, perf, docs, ci, other\n##[error]Process completed with exit code 1.\n```\n\n`changelog/entries/2875-dependency-refresh-cupertino-http-3.md:2` declares `type: chore`, but `scripts/gen_changelog.dart:37` defines the allowed set as `['feat', 'fix', 'perf', 'docs', 'ci', 'other']` — no `chore`. Reproduced locally: `dart scripts/gen_changelog.dart --validate` emits the same `::error::` line.\n\nFix: change the front-matter to `type: fix` (this entry is dominated by the release-blocking TestFlight SIGABRT fix — `fix` is the accurate type; `other` also validates). Keep `scope: deps` and the bullets as-is.\n\nVerification after the fix:\n```bash\ndart scripts/gen_changelog.dart --validate   # must exit 0\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:ff852a73",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — changelog entry type `chore` is not allowed by the changelog gate**\n\nThe static-gates job fails on this commit (`003795f9`) at the changelog validation step:\n\n```\n##[error]2875-dependency-refresh-cupertino-http-3.md: unknown type 'chore' — allowed: feat, fix, perf, docs, ci, other\n##[error]Process completed with exit code 1.\n```\n\n`changelog/entries/2875-dependency-refresh-cupertino-http-3.md:2` declares `type: chore`, but `scripts/gen_changelog.dart:37` defines the allowed set as `['feat', 'fix', 'perf', 'docs', 'ci', 'other']` — no `chore`. Reproduced locally: `dart scripts/gen_changelog.dart --validate` emits the same `::error::` line.\n\nFix: change the front-matter to `type: fix` (this entry is dominated by the release-blocking TestFlight SIGABRT fix — `fix` is the accurate type; `other` also validates). Keep `scope: deps` and the bullets as-is.\n\nVerification after the fix:\n```bash\ndart scripts/gen_changelog.dart --validate   # must exit 0\n```"
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-30:d9bd5ff7",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fork-ownership pass (2026-12-30) — not changing this PR; follow-up tracked in #2878. Every patched dependency now has an IstiN fork with patches on main/default: quickjs_runtime 56187df (0.4.10 + Android link), dart_tui c70dadf (2.0.1), pty2 c90f42e (0.5.8 + pid), flutter_js master 74a11bf (JSC fix), fa_hub_client main 8206ae8 (0.2.11), fa_widgets main 07c8e1e (latest + HomeKit v1.2.0), yoxterm 67474ad (4.1.0), new wasm_run 345b8db (local payload), flutter_inappwebview bfb19e45 (macOS 14.0/Package.swift removed + stubs), dart-git e8ebb5b (pin already 7e1b0547). Planned changes after this PR in #2878: vendor/quickjs_runtime → 0.4.10, vendor/dart_tui → 2.0.1, vendor/pty2 → 0.5.8, fa_widgets_tool pin → 07c8e1e, flutter_js override on master, wasm_run/inappwebview overrides to IstiN forks or synced vendor, dart_git → IstiN/dart-git, plus fork upgrades to upstream latest (dart_tui 3.7.1, pty2 0.10.3, wasm_run 0.2.x, etc.) with patches preserved. Please keep this PR scoped to Tier 0 + Tier 1 as planned; #2878 handles the fork sync and Tier 2."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-30:bd124da5",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Takeover verification pass on 003795f9d9 (blocked label added to pause the factory while auditing):\n\n**Found & fixed**\n- **Debug iOS link bug (real):** PR removed `-Wl,-exported_symbol,__NativeCupertinoHttp_*` from Release/Profile, but all **166** `-Wl,-u,__NativeCupertinoHttp_*` flags remained in the Debug config of `flutter_app/ios/Runner.xcodeproj/project.pbxproj`. With cupertino_http 3.x those symbols do not exist, so the Debug link would fail with undefined symbols. Removed all 166; Podfile post_install now rejects any stale `cupertino_http`/`NativeCupertinoHttp` flag for self-healing; `test/cupertino_http_version_guard_test.dart` gained iOS pbxproj + Podfile guards.\n- **Provenance corpus break (real):** the branch added `.fah/memory/notes/n_1041_236a_1d8c5471.md`; root `test/memory/provenance_record_test.dart` failed (expected 708 live ids, got 709). Removed the unrelated memory note; targeted test passes again.\n- **Tier 2.5 decisions recorded:** added a fork/pin decision table to `docs/dependency-refresh.md` (IstiN forks for quickjs_runtime/dart_tui/pty2/wasm_run/yoxterm/flutter_js/flutter_js_widget_runtime/fa_widgets/dart_git/flutter_inappwebview/flutter_agent_memory/fa_hub_client) and linked the dedicated follow-up **#2878**; this PR stays Tier 0 + Tier 1 as scoped.\n\n**Verification run locally (worktree)**\n- `flutter pub get --enforce-lockfile` ✅; `bash scripts/check_lockfiles.sh` ✅ (after generating `.flutter-plugins-dependencies`).\n- `dart test test/cupertino_http_version_guard_test.dart test/jsr_host_call_pin_guard_test.dart` — 11 passed ✅ (new guards included).\n- Root `dart test --exclude-tags integration` — 18,029 passed; after removing the memory note the only remaining failures are `test/ci_2830_*_gate_test.dart` (macOS `date`-parsing failures; reproduced isolated, same env class, not dependency-related).\n- `flutter_app` targeted tests (apps bridge/theme, settings, jsr executor) ✅ after copying gitignored `.env`; `flutter analyze`: 0 errors (pre-existing 25 warnings/599 infos).\n- `packages/fa_ui`: 1077 passed / 54 golden-pixel failures (Linux golden drift + macOS-authoritative baseline class documented in PR concerns; no non-golden failure).\n- `npm ci --ignore-scripts` in both e2e dirs ✅.\n- Native iOS/macOS xcodebuild not run on this host; the PR's own cutover concerns (build legs, golden-regen label, size-floor reseed) still need CI artifacts.\n\nFork sync + fork upgrades remain **#2878** (not hidden in this PR); PR stays blocked until you/CI decide to unblock."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:13565c0c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One 🚨 BLOCKING: the changelog entry's `type: chore` fails the changelog gate (allowed: feat, fix, perf, docs, ci, other) and is the sole red CI check on `003795f9`. The dependency-refresh substance itself checks out: cupertino_http 3.3.0 resolved in manifest+lock with a RED-first guard test (11/11 pin guards pass locally), both Podfile.locks show only the cupertino_http pod removed with zero pod-version drift (Firebase stays 12.15.0), all vendored/git/exact pins unmoved, and every Tier 2 deferral + the `js 0.6.7` discontinuation trace documented in `docs/dependency-refresh.md`.\n\n**Key Issues**:\n- 🚨 `changelog/entries/2875-dependency-refresh-cupertino-http-3.md:2` — `type: chore` rejected by `scripts/gen_changelog.dart:37` → static gates red (reproduced locally via `dart scripts/gen_changelog.dart --validate`)\n\n**Digest (documented cutover state, no thread needed)**:\n- `flutter_app/ios/Podfile.lock` / `macos/Podfile.lock` — size-floor gates (`ci_2815`/`ci_2817`) will red on the first native-assets build; documented `--reseed` flow in `docs/dependency-refresh.md` § Cutover notes\n- macOS `test/goldens` leg expected red until the `golden-regen` label triggers macOS re-capture (gh-2642 flow); the 14 regenerated fa_ui trajectory-cell PNGs will be superseded by that macOS-authoritative capture\n- iOS/macOS `xcodebuild` with the native-assets hook cannot be verified on Linux — `build-mobile.yml`/`build-macos.yml` legs are the authority\n- fa_ui standalone resolution may float flutter_svg to 2.6.0 while the app graph ships 2.5.1 — recorded decision, revisit when `flutter_launcher_icons` drops its `cli_util` pin\n\n**Next Steps**:\n1. Change the changelog front-matter to `type: fix` and re-run `dart scripts/gen_changelog.dart --validate`\n2. Let CI re-run; expect build-mobile/build-macos legs to exercise the native-assets hook\n3. After CI: apply the `golden-regen` label, then reseed the size-floor manifests from the first build's printed manifest"
+    }
+  ]
+}
