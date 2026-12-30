@@ -5853,10 +5853,17 @@ jobs:
 
       # Full artifact: SW agent (dart2js) + the Flutter panel app embedded,
       # exactly what the landing page's releases/latest/download link
-      # serves. Identical invocation as the PR-time gate leg (gh-1684 AC3)
-      # and the build-macos.yml release leg.
+      # serves. Same pinned SDK and flags as the PR-time gate leg
+      # (gh-1684 AC3), plus the gh-2794 release input (--release-version):
+      # the gate leg stays on the dev path, this release leg stamps the tag.
+      # gh-2794: the release tag is the authoritative version input — the
+      # staged manifest carries the tag's numeric Chrome version (a
+      # malformed/unprovable tag fails the build here, before the size
+      # gate and the attach; never a silent 0.3.0 fallback).
       - name: Build extension zip
-        run: bash scripts/build_browser_ext.sh --with-app
+        run: |
+          bash scripts/build_browser_ext.sh --with-app \
+            --release-version "${GITHUB_REF_NAME}"
 
       # AC1 (#1096) + gh-1684 AC5: one baseline, one enforcement rule — the
       # IDENTICAL invocation the extension-size-gate PR leg and the

@@ -627,17 +627,28 @@ bash scripts/build_browser_ext.sh --with-app  # + flutter web app bundled as bro
 
 The script:
 
-1. Validates `browser_ext/manifest.json` (python3/node/grep fallback).
-2. **dart2js step** — with a Dart SDK on `PATH`: `cd browser_ext/dart &&
+1. Validates `browser_ext/manifest.json` (strict python3).
+2. **Resolves the artifact version (gh-2794)** — `--release-version <tag>`
+   makes the release tag authoritative (a malformed/overflowing tag or a
+   dirty tree fails the build; release workflows wire
+   `--release-version "${GITHUB_REF_NAME}"` in ci.yml's `build-extension`
+   leg). Without the flag the development identity is derived from
+   `git describe --tags --long --dirty`: `v1.0.78-5-g<sha>` → `1.0.78.5`,
+   an exact tag stays `1.0.78`, a shallow/tagless checkout falls back to
+   the declared `0.0.0` dev version with the reason in `version_name`.
+   The resolved value is stamped into the single staged manifest that
+   both `build/fa-extension.zip` and `build/fa-extension/` carry — the
+   source manifest's `0.3.0` placeholder never ships.
+3. **dart2js step** — with a Dart SDK on `PATH`: `cd browser_ext/dart &&
    dart pub get && dart compile js -O2 -o ../sw/agent.js agent_main.dart`
    (side files deleted). Without dart: a prebuilt `sw/agent.js` ships if
    present, else the build warns and produces a scaffold-only zip
    (bridge mode still works; never a build failure — CI always builds
    the agent).
-3. **`--with-app`** — requires flutter: `flutter build web --release`
+4. **`--with-app`** — requires flutter: `flutter build web --release`
    in `flutter_app/`, copies `build/web` into `browser_ext/app/` (a
    gitignored build artifact, never committed).
-4. Zips runtime files into `build/fa-extension.zip` (`manifest.json`,
+5. Zips runtime files into `build/fa-extension.zip` (`manifest.json`,
    `sw/`, `content/`, `panel/`, `icons/` — plus `app/` when built;
    README, `dart/` sources, `test/`, `.map`/`.deps` stay out). Uses
    `zip`, falls back to a python3 `zipfile` script. Green on
@@ -647,6 +658,20 @@ Load: `chrome://extensions` → Developer mode → **Load unpacked** → the
 `browser_ext/` directory (dev checkout; `sw/agent.js` and `app/` are
 gitignored — run the build script first), or load
 `build/fa-extension.zip`. Minimum Chrome 116 (MV3 `sidePanel`).
+
+### Versioning & updates (gh-2794)
+
+Release artifacts carry the release tag's numeric Chrome version
+(`v1.0.78` → `1.0.78`), local and PR builds carry the git-derived
+development version. `chrome://extensions` shows the packaged version.
+
+There is **no browser auto-update**: an unpacked install does not track
+the repository or the GitHub release, and Chrome does not refresh an
+unpacked extension on rebuild. **After every rebuild you must click
+Reload on the extension card in `chrome://extensions`** (the unpacked
+directory is `build/fa-extension/`; loading `browser_ext/` sources
+directly requires the build first, then the same Reload). Store
+publication is a separate manual workflow and out of scope here.
 
 ## Service-worker agent (self-contained)
 
