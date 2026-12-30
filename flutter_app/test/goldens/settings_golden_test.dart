@@ -21,7 +21,9 @@ import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_network_controller.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/context_window_config.dart';
+import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/ui/screens/context_window_settings.dart';
+import 'package:fa/ui/screens/settings_archived_sessions.dart';
 import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/provider_registry.dart';
@@ -467,6 +469,70 @@ void main() {
       tester.view.physicalSize = Size(1280, 800 + position.maxScrollExtent);
       await tester.pump();
       await expectGolden(tester, 'settings_tools_availability');
+    });
+
+    testWidgets('archived sessions section — the restore surface (gh-2864)', (
+      tester,
+    ) async {
+      // Two really archived sessions (real records, real manager): the
+      // section is the Settings → Archived sessions restore surface.
+      final env = MemoryExecutionEnv();
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final manager = FlutterSessionManager(
+        env: env,
+        sessionsRoot: '/sessions',
+        repo: repo,
+      );
+      final archived = <SessionMetadata>[];
+      for (final (id, name) in const [
+        ('aaaaaaaaaaaaaaaaaaaaaaaaaaaag001', 'refactor auth flow'),
+        ('aaaaaaaaaaaaaaaaaaaaaaaaaaaag002', 'release notes draft'),
+      ]) {
+        final session = await repo.create(
+          JsonlSessionCreateOptions(id: id, cwd: '/work'),
+        );
+        await session.appendMessage(UserMessage.text('hello'));
+        await session.appendSessionName(name);
+        final metadata = await session.getMetadata();
+        await manager.archiveSession(metadata.id);
+        archived.add(metadata);
+      }
+
+      tester.view.physicalSize = goldenSizeDesktop;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildFahTheme(),
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              appBar: AppBar(title: Text(context.l10n.settingsTitle)),
+              body: SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      child: ArchivedSessionsSection(manager: manager),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      // The section lists on init: settle the async load with bounded pumps.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('refactor auth flow'), findsOneWidget);
+      expect(find.text('release notes draft'), findsOneWidget);
+      await expectGolden(tester, 'settings_archived_sessions');
     });
 
     testWidgets('providers-first settings list', (tester) async {
