@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -21,13 +22,14 @@ import '../site_test_support.dart';
 /// site/llms.txt (and site/index.html where user-visible) AND add its id
 /// to the matching list below — this guard fails until both exist.
 void main() {
+  late Directory siteRoot;
   late String llms;
   late String index;
   late String robots;
   late String sitemap;
 
   setUpAll(() async {
-    final siteRoot = await resolveSiteRoot();
+    siteRoot = await resolveSiteRoot();
     llms = File('${siteRoot.path}/llms.txt').readAsStringSync();
     index = File('${siteRoot.path}/index.html').readAsStringSync();
     robots = File('${siteRoot.path}/robots.txt').readAsStringSync();
@@ -145,6 +147,23 @@ void main() {
     expect(llms, contains('`fah`'));
     expect(llms, contains('https://fa1.dev/install.sh'));
     expect(llms, contains('dart pub global activate flutter_agent_harness'));
+  });
+
+  test('llms.txt lists every published blog post', () {
+    final posts =
+        jsonDecode(File('${siteRoot.path}/blog/posts.json').readAsStringSync())
+            as List;
+    expect(posts, isNotEmpty);
+    for (final post in posts) {
+      final slug = (post as Map)['slug'] as String;
+      expect(
+        llms,
+        contains('https://fa1.dev/blog/$slug/'),
+        reason:
+            'site/llms.txt must link every blog post so LLM indexers see it '
+            '(missing $slug)',
+      );
+    }
   });
 
   test('llms.txt links the Android APKs (issue #1864)', () {
