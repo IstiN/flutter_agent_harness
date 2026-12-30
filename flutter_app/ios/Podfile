@@ -218,53 +218,21 @@ post_install do |installer|
           # Drop stale wasm_run flags from earlier pod installs.
           ldflags.reject! { |f| f == '-force_load' || f.include?('wasm_run_dart.a') || f.start_with?('-Wl,-exported_symbol,') }
           ldflags << "-Wl,-force_load,#{slice}"
-          # cupertino_http (the NSURLSession-backed HTTP client on iOS)
-          # ships its FFI trampolines (_NativeCupertinoHttp_*) in a static
-          # pod framework. Nothing native references them, so the Release
-          # link dead-strips the archive members and Dart's dlsym lookup
-          # fails at runtime ('No asset with id package:cupertino_http/
-          # src/native_cupertino_bindings.dart found') — every network call
-          # errors out. Same failure class as the wasm_run white screen.
-          #
-          # The fix is -exported_symbol, NOT force_load: an exported symbol
-          # must exist in the output, so ld pulls the defining archive
-          # member AND keeps it in the exports trie (which is what dlsym
-          # reads). force_load of the same archive the pod already links
-          # via -framework would double-include the dummy object
-          # (duplicate PodsDummy_cupertino_http) — and breaking the
-          # -framework flag instead would drop the pod-target build
-          # ordering ('Build input file cannot be found' under gym's
-          # archive build). Both failure modes seen on CI.
-          #
-          # The symbols are derived from the plugin's generated bindings
-          # source (C names gain one Mach-O underscore, hence the extra '_').
-          # Drop cupertino_http force_load flags injected by earlier
-          # Podfile revisions — exported_symbol alone is the fix now.
-          ldflags.reject! { |f| f.include?('cupertino_http') && f.start_with?('-Wl,-force_load') }
-          cupertino_src = File.expand_path(
-            '.symlinks/plugins/cupertino_http/darwin/cupertino_http/Sources/cupertino_http/native_cupertino_bindings.m',
-            __dir__,
-          )
-          cupertino_symbols = File.read(cupertino_src)
-            .scan(/\b_NativeCupertinoHttp_\w+/)
-            .uniq
-            .sort
-          raise "no _NativeCupertinoHttp_* symbols found in #{cupertino_src}" if cupertino_symbols.empty?
-          cupertino_export_flags = cupertino_symbols.map { |s| "-Wl,-exported_symbol,_#{s}" }
-          ldflags.reject! { |f| f.include?('_NativeCupertinoHttp_') }
-          if config.name == 'Debug'
-            # Debug must NOT get -exported_symbol flags: giving any flips ld
-            # into "export only these" mode, which hides the JIT entry point
-            # (main) from the debug host — abort_could_not_find_entry_point
-            # at launch. But WITHOUT any flag the trampoline archive members
-            # are never pulled either (nothing native references them), so
-            # Dart's dlsym fallback fails at runtime even in Debug.
-            # -Wl,-u,<sym> forces the defining members into the link while
-            # leaving the default "export all globals" trie intact.
-            ldflags.concat(cupertino_symbols.map { |s| "-Wl,-u,_#{s}" })
-          else
-            ldflags.concat(cupertino_export_flags)
-          end
+          # cupertino_http needed -u/-exported_symbol link flags while it
+          # shipped as a static ffiPlugin pod (2.x): its trampoline archive
+          # members were unreferenced by native code and the Release link
+          # dead-stripped them (dart-lang/http#1894-class runtime failures).
+          # Since cupertino_http 3.x (gh-2875) the package is a native-assets
+          # build-hook package — no podspec, no pod, no
+          # _NativeCupertinoHttp_* symbols: hook/build.dart compiles
+          # src/native_cupertino_bindings.m and the Flutter build links the
+          # code asset itself; a broken link is now a loud build failure, not
+          # a silent dead-strip. Reject every stale cupertino_http /
+          # _NativeCupertinoHttp_* flag that earlier Podfile revisions wrote
+          # into project files: with 3.x those symbols no longer exist, so a
+          # leftover -Wl,-u/-exported_symbol/-force_load would fail the link
+          # (undefined symbols) instead of silently dead-stripping.
+          ldflags.reject! { |f| f.include?('cupertino_http') || f.include?('NativeCupertinoHttp') }
           ldflags.concat(export_flags) unless config.name == 'Debug'
           config.build_settings[key] = ldflags
         end

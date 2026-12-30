@@ -4,9 +4,6 @@ PODS:
   - audioplayers_darwin (0.0.1):
     - Flutter
     - FlutterMacOS
-  - cupertino_http (0.0.1):
-    - Flutter
-    - FlutterMacOS
   - device_info_plus (0.0.1):
     - Flutter
   - file_selector_ios (0.0.1):
@@ -199,7 +196,6 @@ PODS:
 DEPENDENCIES:
   - app_links (from `.symlinks/plugins/app_links/ios`)
   - audioplayers_darwin (from `.symlinks/plugins/audioplayers_darwin/darwin`)
-  - cupertino_http (from `.symlinks/plugins/cupertino_http/darwin`)
   - device_info_plus (from `.symlinks/plugins/device_info_plus/ios`)
   - file_selector_ios (from `.symlinks/plugins/file_selector_ios/ios`)
   - firebase_analytics (from `.symlinks/plugins/firebase_analytics/ios`)
@@ -247,8 +243,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/app_links/ios"
   audioplayers_darwin:
     :path: ".symlinks/plugins/audioplayers_darwin/darwin"
-  cupertino_http:
-    :path: ".symlinks/plugins/cupertino_http/darwin"
   device_info_plus:
     :path: ".symlinks/plugins/device_info_plus/ios"
   file_selector_ios:
@@ -291,15 +285,14 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/webview_flutter_wkwebview/darwin"
 
 SPEC CHECKSUMS:
-  app_links: a754cbec3c255bd4bbb4d236ecc06f28cd9a7ce8
-  audioplayers_darwin: 835ced6edd4c9fc8ebb0a7cc9e294a91d99917d5
-  cupertino_http: 94ac07f5ff090b8effa6c5e2c47871d48ab7c86c
-  device_info_plus: 21fcca2080fbcd348be798aa36c3e5ed849eefbe
-  file_selector_ios: fb1dd93b450e9c1ac595c0c8cf29cc855ea24d61
+  app_links: 6d01271b3907b0ee7325c5297c75d697c4226c4d
+  audioplayers_darwin: f15e209a3e856d1a7edcf98dc029f484fead2242
+  device_info_plus: bf2e3232933866d73fe290f2942f2156cdd10342
+  file_selector_ios: 8e1d792478f6af248b8b601e3e0f02eb74a19c02
   Firebase: a8539b633d474fbeb654c7043f9c1649e274045b
-  firebase_analytics: eb8345c126a25cd1914597079faf3e64c2e6835f
-  firebase_core: 1c1e250a77e2df9e80bb8bf0875c8b427044a697
-  firebase_crashlytics: 4d38aa785af57b2687a460778303d3b459707192
+  firebase_analytics: 673bb63121902bd55afca59abefb3d4728ef54e8
+  firebase_core: ee2e6c050e05882c2453c21efd082627351c9d38
+  firebase_crashlytics: a04158d76289665e9400653b67cc23c7d8865810
   FirebaseAnalytics: 9c9fa7915fc52ea03077000d5a7b6a8947b2d76e
   FirebaseCore: 2e86a4ea1684d4381707069e4a6d89ac808e901e
   FirebaseCoreExtension: 10d2a627977b39418759ad88ada80fbbd34f1c4f
@@ -309,30 +302,30 @@ SPEC CHECKSUMS:
   FirebaseRemoteConfigInterop: 7e3d57ce4b1e958bb1d15403faa7178f46bbb5b7
   FirebaseSessions: acfe7eadca47cda94ac86592737204581bb1abf6
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
-  flutter_inappwebview_ios: 9cde7869829d54b4110df350f3eedd192c5a4aea
-  flutter_js: 867813c1830e1d9b2c5d547cdb6f61801e2f2145
+  flutter_inappwebview_ios: 4ba92d0d329027e39735ff0c5d5dc8bd4d1ada99
+  flutter_js: 95929d4e146e8ceb1c8e1889d8c2065c5d840076
   GoogleAdsOnDeviceConversion: e3b71da24ff4cf01cf520756ac1c2b93c07b86ff
   GoogleAppMeasurement: a6d37949071d456e9147dac6789c4342e0e7a8c5
   GoogleDataTransport: a24e58982ab3ba2f64d79613e027fe7f57e88539
   GoogleUtilities: 7dc09b3fa9ecb5c2298b952313d14628b61b9da3
-  image_picker_ios: e0ece4aa2a75771a7de3fa735d26d90817041326
-  integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e
+  image_picker_ios: 4f2f91b01abdb52842a8e277617df877e40f905b
+  integration_test: 252f60fa39af5e17c3aa9899d35d908a0721b573
   InternalCollectionsUtilities: af3f471602c4a67cbcb0bee0a80f6f55a33ae453
-  liquid_glass_widgets: b18ae3ebb4ddb3c58b0b8552566362fcc9791e22
+  liquid_glass_widgets: 377199b2f9d270bc0b65d23ddd3d83a1af275534
   nanopb: fad817b59e0457d11a5dfbde799381cd727c1275
   onnxruntime-c: 1f2d53e7109a5f754fa082d2fa2679c0ae0afff5
   onnxruntime-objc: 29d427d05f4331bddfce9aecbaa2f90188fa6ed9
-  onnxruntime_v2: 4efe47858784a1fd65b5fc6d71d179f1d82b029d
-  pasteboard: 3913b69d3f2be214970a8ae94e7e87fe76e47e98
+  onnxruntime_v2: 66663dced251fa61d6acbfd8612ce98a0d289a1b
+  pasteboard: bfa22da3a15aff2c2cd3d5d17bc595439b172895
   PromisesObjC: 752c3227f599e3467650e47ea36f433eeb10c273
   PromisesSwift: 217dea0fd5d2ad65222a109c48698add13cc1c5b
-  shared_preferences_foundation: 7036424c3d8ec98dfe75ff1667cb0cd531ec82bb
+  shared_preferences_foundation: 5086985c1d43c5ba4d5e69a4e8083a389e2909e6
   swift-collections: ba248ecaf44ef500b27d5cf94d304218c89892ff
-  url_launcher_ios: 7a95fa5b60cc718a708b8f2966718e93db0cef1b
-  video_player_avfoundation: 3453f792138786248960ca029747fcd9f318ef52
+  url_launcher_ios: bb13df5870e8c4234ca12609d04010a21be43dfa
+  video_player_avfoundation: e54d03b3b19f64f2c557354f72ce538387541ba6
   wasm_run_flutter: 2f91e8869ddce786e92e3ec99175647fea2284a4
-  webview_flutter_wkwebview: 8ebf4fded22593026f7dbff1fbff31ea98573c8d
+  webview_flutter_wkwebview: 29eb20d43355b48fe7d07113835b9128f84e3af4
 
-PODFILE CHECKSUM: 67423d2c1224256d022e65690fb3b0a22a0ab33d
+PODFILE CHECKSUM: 104620f69553e8efa2e234525496aa55b775f8e9
 
 COCOAPODS: 1.17.0
