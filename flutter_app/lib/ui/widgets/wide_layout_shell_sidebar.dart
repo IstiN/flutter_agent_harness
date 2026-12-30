@@ -10,6 +10,7 @@ import 'wide_layout_shell_panels.dart';
 import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_narrow.dart';
+import 'wide_layout_shell_voice_route.dart';
 
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellSidebar on WideLayoutShellState {
