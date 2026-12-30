@@ -55,6 +55,37 @@ void main() {
       expect(seams.stampsWritten, isEmpty);
     });
 
+    test('UT-WINAUTO-BACKFILL-01: a windowsStartup managed install stamps '
+        'like launchd/systemd do (gh-2861)', () async {
+      final (backfill, seams) = pureBackfill(
+        definitionInstalled: false,
+        stamp: null,
+        install: () async => const AutoStartInstalled(
+          AutoStartServiceManager.windowsStartup,
+          definitionChanged: true,
+        ),
+      );
+      final result = await backfill.ensureInstalled();
+      expect(result, isA<AutostartBackfillInstalled>());
+      expect((result as AutostartBackfillInstalled).definitionManaged, isTrue);
+      expect(seams.installs, 1);
+      expect(seams.stampsWritten, ['1.2.3']);
+    });
+
+    test('UT-WINAUTO-BACKFILL-01b: a windowsStartup failure stays unstamped '
+        'and retryable', () async {
+      final (backfill, seams) = pureBackfill(
+        definitionInstalled: false,
+        stamp: null,
+        install: () async =>
+            const AutoStartFailed('cannot start the connector daemon'),
+      );
+      final result = await backfill.ensureInstalled();
+      expect(result, isA<AutostartBackfillFailed>());
+      expect(seams.installs, 1);
+      expect(seams.stampsWritten, isEmpty);
+    });
+
     test('definition present + stamp matches version: up to date, '
         'installer never called', () async {
       final (backfill, seams) = pureBackfill(
