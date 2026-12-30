@@ -196,6 +196,27 @@ void main() {
       expect(record!.filePath, isNull);
     });
 
+    test(
+      'tiny cap + throwing writer renders the truthful degraded envelope, '
+      'never throws (AC4 — review gh-2856 thread: budget can go <= 0)',
+      () async {
+        final rig = _rig(
+          cap: 150,
+          writeAnswer: (_, _) => throw StateError('disk full'),
+        );
+        final record = await rig.capture.deliverReply('kid', _overCapBody);
+        expect(record, isNotNull);
+        expect(record!.filePath, isNull);
+        // The degradation path must RENDER: a RangeError here escaped into
+        // the reply tool's catch and surfaced as a FALSE "could not be
+        // stored safely" error (the artifact was stored).
+        final envelope = rig.capture.envelopeText(record);
+        expect(envelope, contains('[full report file unavailable'));
+        expect(envelope, contains('agent://${record.outputId}'));
+        expect(envelope, contains('[deliverable complete'));
+      },
+    );
+
     test('kill switch never invokes the writer (E6)', () async {
       final rig = _rig(cap: 200, autoSpill: () => false);
       final record = await rig.capture.deliverReply('kid', _overCapBody);

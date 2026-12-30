@@ -30,6 +30,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import '../env/execution_env.dart';
 import '../prompts/prompts.g.dart'
@@ -864,7 +865,12 @@ final class DeliverableCapture {
         : '';
     final excerptEnd = _naturalExcerptEnd(
       stored,
-      cap - statusLine.length - unavailable.length - 2,
+      // Clamp: a tiny maxReplyChars with a wired-but-failed writer can
+      // drive the budget negative (review gh-2856) — the envelope then
+      // degrades to `…` + status + unavailable lines instead of throwing
+      // a RangeError that escapes as a FALSE "could not be stored safely"
+      // reply error (gh-2855 AC4 / UC-4 truthful degradation).
+      math.max(0, cap - statusLine.length - unavailable.length - 2),
     );
     final excerpt = stored.substring(0, excerptEnd);
     return '$excerpt…\n$statusLine$unavailable';
@@ -877,6 +883,10 @@ final class DeliverableCapture {
   /// any line break within an eighth, else the bounded raw cut. The
   /// windows guarantee at least 3/4 of the excerpt budget survives.
   static int _naturalExcerptEnd(String text, int max) {
+    // A non-positive budget (tiny maxReplyChars + overhead lines) has no
+    // excerpt at all — early-return before the negative `hardEnd - 1`
+    // lastIndexOf (review gh-2856).
+    if (max <= 0) return 0;
     final hardEnd = _safeExcerptEnd(text, max);
     if (hardEnd >= text.length) return hardEnd;
     const paragraph = '\n\n';
@@ -899,6 +909,7 @@ final class DeliverableCapture {
 
   /// The largest excerpt end ≤ [max] that does not split a surrogate pair.
   static int _safeExcerptEnd(String text, int max) {
+    if (max <= 0) return 0;
     var end = max < text.length ? max : text.length;
     if (end > 0 &&
         end < text.length &&
