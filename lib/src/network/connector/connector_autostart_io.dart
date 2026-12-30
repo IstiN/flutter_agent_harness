@@ -15,11 +15,23 @@
 ///   `systemctl --user enable --now`. Without a systemd user session (WSL
 ///   without systemd, containers, SSH without `pam_systemd`) the result is
 ///   [AutoStartUnsupported] — nothing is written.
-/// * Windows and everything else: [AutoStartUnsupported].
+/// * Windows (gh-2861): the per-user Startup-folder launcher script
+///   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\`
+///   + `dev.fa.connector.cmd`, written under [ConnectorAutoStart.homeDirectory].
+///   It starts the daemon minimized at logon with stdout/stderr appended to
+///   the same log file, needs no elevation and no stored password, and is
+///   removed by [ConnectorAutoStart.stopAndUninstall]. The daemon's own
+///   single-per-machine lock makes a duplicate spawn a no-op. A `schtasks`
+///   ONLOGON task is the documented second-tier alternative — it is not
+///   used here because the whole existing seam set (sync `isInstalled`,
+///   byte-compare idempotency, read-only status) maps 1:1 onto a file
+///   definition, while task probing would need async `isInstalled`.
+/// * Everything else: [AutoStartUnsupported].
 ///
 /// Every effect goes through injectable seams — a `Process.run`-shaped
 /// runner, the `fa` executable resolver, the uid resolver, the sleep used
-/// by the launchd retry and the `isMacOS`/`isLinux` platform pair — so unit
+/// by the launchd retry, the detached daemon spawner used by the Windows
+/// install and the `isMacOS`/`isLinux`/`isWindows` platform trio — so unit
 /// tests never spawn a process or touch the real home directory. Exported
 /// only from `lib/io.dart` — never from the pure core barrel.
 library;
@@ -27,6 +39,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'connector_daemon_io.dart' show connectorDaemonStateFile;
+import 'connector_daemon_protocol.dart' show ConnectorDaemonState;
 
 /// `Process.run`-shaped process seam: runs [executable] with [arguments]
 /// and returns the exit code plus both output streams. Implementations are
@@ -51,6 +66,13 @@ typedef FaExecutableArgsResolver = List<String> Function();
 /// `gui/<uid>` domain). Default: `id -u` through the process runner.
 typedef UidResolver = Future<String?> Function();
 
+/// Fire-and-forget daemon spawner for the Windows Startup mechanism: starts
+/// [executable] with [arguments] detached and returns without waiting (the
+/// daemon outlives the caller; its own single-per-machine lock resolves
+/// races). Default: `Process.start(..., mode: ProcessStartMode.detached)`.
+typedef WindowsDetachedSpawner =
+    Future<void> Function(String executable, List<String> arguments);
+
 /// The user service manager that owns the daemon lifecycle on this host.
 enum AutoStartServiceManager {
   /// macOS launchd (`~/Library/LaunchAgents`, `gui/<uid>` domain).
@@ -58,6 +80,11 @@ enum AutoStartServiceManager {
 
   /// Linux systemd user instance (`~/.config/systemd/user`).
   systemd,
+
+  /// Windows per-user Startup folder
+  /// (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`,
+  /// `dev.fa.connector.cmd`) — gh-2861.
+  windowsStartup,
 }
 
 /// Outcome of [ConnectorAutoStart.installAndStart] /
@@ -75,6 +102,10 @@ sealed class AutoStartResult {
   /// True when a systemd user unit owns the daemon lifecycle after this
   /// call (`fa-connector.service` enabled and started).
   bool get managedBySystemd => false;
+
+  /// True when the per-user Windows Startup launcher owns the daemon
+  /// lifecycle after this call (`dev.fa.connector.cmd` in place).
+  bool get managedByWindowsStartup => false;
 
   /// `launchd` or `systemd` when a service manager owns the daemon, null
   /// otherwise.
@@ -110,6 +141,10 @@ final class AutoStartInstalled extends AutoStartResult {
       serviceManager == AutoStartServiceManager.systemd;
 
   @override
+  bool get managedByWindowsStartup =>
+      serviceManager == AutoStartServiceManager.windowsStartup;
+
+  @override
   String toString() =>
       'installed ($serviceManager, definition '
       '${definitionChanged ? 'updated' : 'unchanged'})';
@@ -135,6 +170,10 @@ final class AutoStartRestarted extends AutoStartResult {
       serviceManager == AutoStartServiceManager.systemd;
 
   @override
+  bool get managedByWindowsStartup =>
+      serviceManager == AutoStartServiceManager.windowsStartup;
+
+  @override
   String toString() => 'restarted ($serviceManager)';
 }
 
@@ -152,6 +191,10 @@ final class AutoStartAlreadyRunning extends AutoStartResult {
   @override
   bool get managedBySystemd =>
       serviceManager == AutoStartServiceManager.systemd;
+
+  @override
+  bool get managedByWindowsStartup =>
+      serviceManager == AutoStartServiceManager.windowsStartup;
 
   @override
   String toString() => 'already running ($serviceManager)';
@@ -211,8 +254,11 @@ String networkAutostartStatusLine(
     'autostart: launchd ${ConnectorAutoStart.launchdLabel}',
   (AutoStartServiceManager.systemd, true) =>
     'autostart: systemd ${ConnectorAutoStart.systemdUnitName}',
+  (AutoStartServiceManager.windowsStartup, true) =>
+    'autostart: windows-startup ${ConnectorAutoStart.startupScriptName}',
   (AutoStartServiceManager.launchd, false) ||
-  (AutoStartServiceManager.systemd, false) => 'autostart: not installed',
+  (AutoStartServiceManager.systemd, false) ||
+  (AutoStartServiceManager.windowsStartup, false) => 'autostart: not installed',
   (null, _) => 'autostart: unsupported',
 };
 
@@ -236,7 +282,8 @@ final class ConnectorAutoStart {
   ///   [runProcess]);
   /// * [sleep] — the pause between `launchctl bootstrap` retries
   ///   (default [Future.delayed]);
-  /// * [isMacOS] / [isLinux] — platform pair (default [Platform]).
+  /// * [isMacOS] / [isLinux] / [isWindows] — platform triple
+  ///   (default [Platform]).
   ConnectorAutoStart({
     required this.homeDirectory,
     ConnectorProcessRunner? runProcess,
@@ -246,10 +293,14 @@ final class ConnectorAutoStart {
     Future<void> Function(Duration)? sleep,
     bool? isMacOS,
     bool? isLinux,
+    bool? isWindows,
+    WindowsDetachedSpawner? spawnDetached,
   }) : _runProcess = runProcess ?? Process.run,
        _sleep = sleep ?? Future<void>.delayed,
        _isMacOS = isMacOS ?? Platform.isMacOS,
-       _isLinux = isLinux ?? Platform.isLinux;
+       _isLinux = isLinux ?? Platform.isLinux,
+       _isWindows = isWindows ?? Platform.isWindows,
+       _spawnDetached = spawnDetached ?? _defaultSpawnDetached;
 
   /// The daemon's home directory — every path this class writes lives
   /// under it.
@@ -283,6 +334,16 @@ final class ConnectorAutoStart {
   final Future<void> Function(Duration) _sleep;
   final bool _isMacOS;
   final bool _isLinux;
+  final bool _isWindows;
+  final WindowsDetachedSpawner _spawnDetached;
+
+  /// The detached-spawn default: fire-and-forget, no handle held.
+  static Future<void> _defaultSpawnDetached(
+    String executable,
+    List<String> arguments,
+  ) async {
+    await Process.start(executable, arguments, mode: ProcessStartMode.detached);
+  }
 
   /// The daemon log both service managers redirect stdout/stderr into —
   /// the same file `fa connector run` appends its diagnostics to.
@@ -296,11 +357,31 @@ final class ConnectorAutoStart {
   File get systemdUnitFile =>
       File('$homeDirectory/.config/systemd/user/$systemdUnitName');
 
+  /// Windows Startup-folder launcher script name (gh-2861) — also the
+  /// identity rendered by [networkAutostartStatusLine].
+  static const String startupScriptName = 'dev.fa.connector.cmd';
+
+  /// The `start` console title the launcher uses (kept fixed so the
+  /// definition bytes stay comparable across installs).
+  static const String _windowsTaskTitle = 'fa connector';
+
+  /// `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` under
+  /// [homeDirectory] (the profile root: `%APPDATA%` is always
+  /// `<profile>\AppData\Roaming`).
+  String get windowsStartupFolder =>
+      '$homeDirectory/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/'
+      'Startup';
+
+  /// The Windows launcher script under [homeDirectory].
+  File get startupScriptFile =>
+      File('$windowsStartupFolder/$startupScriptName');
+
   /// The service manager this host uses, null when unsupported — the
-  /// platform pair alone decides (no process is spawned).
+  /// platform trio alone decides (no process is spawned).
   AutoStartServiceManager? get serviceManager {
     if (_isMacOS) return AutoStartServiceManager.launchd;
     if (_isLinux) return AutoStartServiceManager.systemd;
+    if (_isWindows) return AutoStartServiceManager.windowsStartup;
     return null;
   }
 
@@ -309,6 +390,8 @@ final class ConnectorAutoStart {
       ? launchdPlist.existsSync()
       : serviceManager == AutoStartServiceManager.systemd
       ? systemdUnitFile.existsSync()
+      : serviceManager == AutoStartServiceManager.windowsStartup
+      ? startupScriptFile.existsSync()
       : false;
 
   /// What the service manager executes: `[faExecutable, ...faExecutableArgs,
@@ -377,6 +460,33 @@ final class ConnectorAutoStart {
         'WantedBy=default.target\n';
   }
 
+  /// The Windows Startup-folder launcher for this host (the exact bytes
+  /// written to [startupScriptFile]): starts the daemon minimized at logon
+  /// with stdout/stderr appended to [logFile] — the same log identity as
+  /// the launchd plist and the systemd unit. Every baked path is
+  /// backslash-normalized and batch-quoted (`%` doubled: the batch parser
+  /// expands `%var%`/`%1`-style words even inside quotes). The outer
+  /// `cmd /c "…"` quoting uses the doubled-quote form `cmd /c ""…" …"`
+  /// so `cmd`'s quote stripping yields the intended inner command line.
+  ///
+  /// The file is written UTF-8 without BOM (Dart's default), and `cmd`
+  /// decodes each batch line in the ACTIVE console codepage, re-reading
+  /// the file line by line — so the second line switches to UTF-8
+  /// (`chcp 65001 >nul`) before any line that may carry non-ASCII bytes
+  /// (ticket E1: localized profile paths). Requires Windows 10+ semantics;
+  /// the daemon inherits the codepage harmlessly.
+  String buildWindowsStartupScript() {
+    final args = programArguments.map(_windowsQuote).join(' ');
+    final log = _windowsQuote(logFile.path);
+    return '@echo off\n'
+        'chcp 65001 >nul\n'
+        'rem fa Machine Connector daemon (per-user logon autostart; '
+        '`fa network login`).\n'
+        'rem Removed by `fa network logout`; the daemon enforces its own '
+        'single-instance lock.\n'
+        'start "$_windowsTaskTitle" /min cmd /c "$args >> $log 2>&1"\n';
+  }
+
   /// Writes the autostart definition (skipped when unchanged) and starts
   /// the daemon through the service manager. Idempotent — see the class
   /// docs. Never throws.
@@ -387,10 +497,12 @@ final class ConnectorAutoStart {
           return await _installLaunchd();
         case AutoStartServiceManager.systemd:
           return await _installSystemd();
+        case AutoStartServiceManager.windowsStartup:
+          return await _installWindowsStartup();
         case null:
           return const AutoStartUnsupported(
-            'connector autostart is available on macOS (launchd) and Linux '
-            '(systemd --user) only',
+            'connector autostart is available on macOS (launchd), Linux '
+            '(systemd --user) and Windows (Startup folder) only',
           );
       }
     } on Object catch (e) {
@@ -408,10 +520,12 @@ final class ConnectorAutoStart {
           return await _uninstallLaunchd();
         case AutoStartServiceManager.systemd:
           return await _uninstallSystemd();
+        case AutoStartServiceManager.windowsStartup:
+          return await _uninstallWindowsStartup();
         case null:
           return const AutoStartUnsupported(
-            'connector autostart is available on macOS (launchd) and Linux '
-            '(systemd --user) only',
+            'connector autostart is available on macOS (launchd), Linux '
+            '(systemd --user) and Windows (Startup folder) only',
           );
       }
     } on Object catch (e) {
@@ -421,8 +535,9 @@ final class ConnectorAutoStart {
 
   /// Whether the service manager currently has the daemon loaded/active
   /// (`launchctl print gui/<uid>/dev.fa.connector`, `systemctl --user
-  /// is-active`). False on unsupported hosts and on any error. Never
-  /// throws — a probe for `fa connector status`.
+  /// is-active`, on Windows the state-file pid probed through `tasklist`).
+  /// False on unsupported hosts and on any error. Never throws — a probe
+  /// for `fa connector status`.
   Future<bool> isServiceActive() async {
     try {
       switch (serviceManager) {
@@ -432,6 +547,8 @@ final class ConnectorAutoStart {
           return (await _launchctlPrint('gui/$uid')).ok;
         case AutoStartServiceManager.systemd:
           return (await _systemctl('is-active')).ok;
+        case AutoStartServiceManager.windowsStartup:
+          return await _windowsDaemonActive();
         case null:
           return false;
       }
@@ -451,6 +568,8 @@ final class ConnectorAutoStart {
           return await _restartLaunchdIfActive();
         case AutoStartServiceManager.systemd:
           return await _restartSystemdIfActive();
+        case AutoStartServiceManager.windowsStartup:
+          return await _restartWindowsStartupIfActive();
         case null:
           return null;
       }
@@ -688,6 +807,160 @@ final class ConnectorAutoStart {
     }
     return null;
   }
+
+  // ── windows (gh-2861) ─────────────────────────────────────────────────
+
+  /// Installs/updates the Startup launcher and starts the daemon detached
+  /// unless the state-file daemon is already alive. The single-per-machine
+  /// lock makes a duplicate spawn exit again (E5/E8).
+  Future<AutoStartResult> _installWindowsStartup() async {
+    final notAbsolute = _windowsExecutableNotAbsolute();
+    if (notAbsolute != null) return AutoStartFailed(notAbsolute);
+    final wasActive = await _windowsDaemonActive();
+    final changed = await _writeIfChanged(
+      startupScriptFile,
+      buildWindowsStartupScript(),
+    );
+    if (wasActive && !changed) {
+      return const AutoStartAlreadyRunning(
+        AutoStartServiceManager.windowsStartup,
+      );
+    }
+    if (wasActive) {
+      // A changed definition (fa moved after an upgrade) restarts the
+      // running daemon — the launchd bootout+bootstrap / systemd restart
+      // path's Windows shape.
+      final pid = await _windowsDaemonPid();
+      if (pid != null) {
+        final kill = await _run('taskkill', ['/PID', '$pid', '/F']);
+        if (!kill.ok) {
+          return AutoStartFailed(
+            'taskkill /PID $pid /F failed (exit ${kill.exitCode}): '
+            '${kill.describeError()}',
+          );
+        }
+      }
+    }
+    final spawnError = await _spawnDetachedDaemon();
+    if (spawnError != null) {
+      // The launcher stays in place — the next logon starts the daemon.
+      return AutoStartFailed(
+        'failed to start the connector daemon: $spawnError',
+      );
+    }
+    return AutoStartInstalled(
+      AutoStartServiceManager.windowsStartup,
+      definitionChanged: changed,
+    );
+  }
+
+  /// Removes the launcher and stops the daemon it manages. Failures on the
+  /// stop are tolerated (nothing running, stale pid) — exactly like the
+  /// launchd/systemd uninstall paths.
+  Future<AutoStartResult> _uninstallWindowsStartup() async {
+    final script = startupScriptFile;
+    final existed = script.existsSync();
+    final pid = await _windowsDaemonPid();
+    if (pid != null && await _windowsImageAlive(pid)) {
+      await _run('taskkill', ['/PID', '$pid', '/F']);
+    }
+    if (existed) await script.delete();
+    return AutoStartUninstalled(wasInstalled: existed);
+  }
+
+  /// Windows branch of [restartIfActive]: restart the running daemon by
+  /// killing the state-file pid and respawning detached. Only an installed
+  /// AND active daemon is touched.
+  Future<AutoStartResult?> _restartWindowsStartupIfActive() async {
+    if (!isInstalled) return null;
+    final pid = await _windowsDaemonPid();
+    if (pid == null || !(await _windowsImageAlive(pid))) return null;
+    final kill = await _run('taskkill', ['/PID', '$pid', '/F']);
+    if (!kill.ok) {
+      return AutoStartFailed(
+        'taskkill /PID $pid /F failed (exit ${kill.exitCode}): '
+        '${kill.describeError()}',
+      );
+    }
+    final spawnError = await _spawnDetachedDaemon();
+    if (spawnError != null) {
+      return AutoStartFailed(
+        'failed to start the connector daemon: $spawnError',
+      );
+    }
+    return const AutoStartRestarted(AutoStartServiceManager.windowsStartup);
+  }
+
+  /// Whether the daemon recorded in the shared state file is alive right
+  /// now — a read-only probe, never a daemon spawn.
+  Future<bool> _windowsDaemonActive() async {
+    final pid = await _windowsDaemonPid();
+    if (pid == null) return false;
+    return _windowsImageAlive(pid);
+  }
+
+  /// The state-file pid (`~/.fah/network/connector.json`, written by the
+  /// running daemon), null when absent/corrupt. Only the pid is read here —
+  /// the definition is built from [programArguments] alone and never from
+  /// state-file content.
+  Future<int?> _windowsDaemonPid() async {
+    try {
+      final file = connectorDaemonStateFile(homeDirectory);
+      if (!file.existsSync()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      return ConnectorDaemonState.tryFromJson(decoded)?.pid;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// `tasklist /FI "PID eq <pid>" /NH /FO CSV` filtered on the launcher's
+  /// own image name, so a stale state file whose pid was reused by another
+  /// program never matches. The process runner seam carries the call.
+  Future<bool> _windowsImageAlive(int pid) async {
+    final probe = await _run('tasklist', [
+      '/FI',
+      'PID eq $pid',
+      '/NH',
+      '/FO',
+      'CSV',
+    ]);
+    if (!probe.ok) return false;
+    final image = programArguments.first.split(RegExp(r'[\\/]')).last;
+    if (image.isEmpty) return false;
+    return probe.stdoutText.toLowerCase().contains('"${image.toLowerCase()}"');
+  }
+
+  /// Starts `programArguments[1..]` under `programArguments[0]` detached;
+  /// null on success, the error text on failure (a value, never a throw).
+  Future<String?> _spawnDetachedDaemon() async {
+    final args = programArguments;
+    try {
+      await _spawnDetached(args.first, args.sublist(1));
+      return null;
+    } on Object catch (e) {
+      return '$e';
+    }
+  }
+
+  /// Null when [programArguments] starts with an absolute Windows path
+  /// (drive letter or UNC) — the only shape the Startup launcher can
+  /// execute; otherwise the failure text.
+  String? _windowsExecutableNotAbsolute() {
+    final exe = programArguments.first;
+    final unc = exe.startsWith('\\\\');
+    final drive = RegExp(r'^[A-Za-z]:[\\/]').hasMatch(exe);
+    if (unc || drive) return null;
+    return 'the fa executable must be an absolute Windows path for the '
+        'Startup autostart (resolved "$exe"); install fa or pass a '
+        'resolver that returns the full path';
+  }
+
+  /// Windows path normalization + batch-file quoting: `/` → `\`, `%` →
+  /// `%%`, wrapped in double quotes (`"` cannot occur in a Windows path;
+  /// `&<>^|` are literal inside quotes).
+  static String _windowsQuote(String s) =>
+      '"${s.replaceAll('/', '\\').replaceAll('%', '%%')}"';
 
   // ── shared ─────────────────────────────────────────────────────────────
 
