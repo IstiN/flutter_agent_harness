@@ -1,5 +1,5 @@
 ---
-type: feature
+type: feat
 scope: network
 issue: 2861
 ---
