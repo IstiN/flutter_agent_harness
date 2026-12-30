@@ -5,37 +5,83 @@
 # `--with-app` first builds the Flutter web app (flutter_app/ → build/web) and
 # bundles it as browser_ext/app/ so the side panel hosts the full fa app.
 # browser_ext/app/ is a build artifact (gitignored, never committed).
+# `--release-version <tag>` (gh-2794): explicit release version input, wired
+# from the release workflow's tag (ci.yml build-extension passes
+# ${GITHUB_REF_NAME}). Authoritative and strict: a malformed/overflowing
+# value or a dirty tree fails the build BEFORE packaging/upload — never a
+# silent 0.3.0 fallback. Without it the development identity is derived
+# from `git describe --tags --long --dirty` (tag → numeric tag, commits
+# ahead → tag.n, exact tag unchanged; no describable tags → declared
+# 0.0.0 fallback + reason). The resolved version (+ version_name
+# diagnostic) is stamped into the ONE staged manifest
+# (build/pack/manifest.json) that both the zip and build/fa-extension/
+# derive from — their versions cannot diverge.
 # Compiles the embedded Dart agent first when a Dart SDK is available
 # (scripts must FAIL LOUDLY on compile errors — CI always builds it).
 # Without dart: a previously built sw/agent.js ships if present, else the
 # zip is scaffold-only with a warning (never a failure).
-# Runs green on ubuntu-latest and macOS: needs zip + python3|node|grep.
+# Runs green on ubuntu-latest and macOS: needs zip + python3 (the
+# resolver, the strict staging transform, the shape guard and the
+# unpacked copy are all python3 — the build fails loud without it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 with_app=0
-case "${1:-}" in
-  --with-app) with_app=1 ;;
-  "") ;;
-  *) echo "unknown option: $1 (usage: $0 [--with-app])" >&2; exit 1 ;;
-esac
+# release_version is deliberately left UNSET until --release-version is
+# seen: the resolver dispatch below tests ${release_version+...} for
+# PRESENCE, so a pre-initialized '' would masquerade as an (empty)
+# release input on dev-path builds.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --with-app) with_app=1 ;;
+    --release-version)
+      [ $# -ge 2 ] || { echo "FATAL: --release-version needs a value (usage: $0 [--with-app] [--release-version <tag>])" >&2; exit 2; }
+      release_version="$2"
+      shift
+      ;;
+    "") ;;
+    *) echo "unknown option: $1 (usage: $0 [--with-app] [--release-version <tag>])" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# python3 is a hard requirement (gh-2794): every artifact-defining step
+# below — version resolution, the strict staged-manifest transform, the
+# shape guard and the unpacked extraction — is python3. A build without
+# it cannot produce a trustworthy package, so it fails here, loudly,
+# before any packaging work.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "FATAL: python3 is required to build the extension package (version resolution + strict manifest staging + shape guard)" >&2
+  exit 1
+fi
 
 manifest=browser_ext/manifest.json
 
 # The manifest carries // comments (Chrome's parser is lenient, strict
 # JSON validators are not) — strip them before validating, the same
 # regex test/browser_ext/chrome_driver.dart uses.
-if command -v python3 >/dev/null 2>&1; then
-  python3 -c '
+python3 -c '
 import json, re, sys
 raw = open(sys.argv[1]).read()
 json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
 ' "$manifest"
-elif command -v node >/dev/null 2>&1; then
-  node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8").replace(/^\s*\/\/.*$/gm, ""))' "$manifest"
-else
-  grep -q '"manifest_version"[[:space:]]*:[[:space:]]*3' "$manifest"
+
+# --- Version resolution (gh-2794): ONE decision point before any
+# artifact is written. Release input wins; the dev path derives from
+# git; failures are loud and happen BEFORE the vendor fetch and any
+# packaging — a release leg can never upload a stale version.
+# ${var+...} (presence, not ${var:+...} non-emptiness): an empty but
+# passed --release-version must REACH the resolver and fail loud —
+# dropping it would silently re-route a release leg onto the dev path
+# (gh-2794 rework thread 1, gap 2). ---
+resolved="$(python3 scripts/ext_release_version.py ${release_version+"--release" "$release_version"})"
+stamp_version="$(printf '%s\n' "$resolved" | sed -n 's/^version=//p')"
+stamp_version_name="$(printf '%s\n' "$resolved" | sed -n 's/^version_name=//p')"
+if [ -z "$stamp_version" ] || [ -z "$stamp_version_name" ]; then
+  echo "FATAL: ext_release_version.py produced no version identity" >&2
+  exit 1
 fi
+echo "extension version: $stamp_version (version_name: $stamp_version_name)"
 
 # --- Vendored engine assets (gh-1630 I2): fetched ONLY from
 # browser_ext/vendor.lock.json, SHA-256-verified, fail-loud on mismatch.
@@ -193,22 +239,22 @@ rm -f build/fa-extension.zip
 # "manifest.json". The ext_package_guard check below re-parses the
 # packaged manifest STRICTLY and rejects "key", so a regression here
 # fails the build, never the store upload.
+# gh-2794: the staged manifest is also the ONE artifact truth for the
+# version — the resolved identity (release tag or git-derived dev
+# version, resolved above) is stamped here, so the zip AND the unpacked
+# directory (extracted from the zip below) report the same version; the
+# source manifest's 0.3.0 placeholder never reaches an artifact.
 mkdir -p build/pack
-if command -v python3 >/dev/null 2>&1; then
-  python3 -c '
+python3 -c '
 import json, re, sys
 raw = open(sys.argv[1]).read()
+version, version_name, out = sys.argv[2:5]
 m = json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
 m.pop("key", None)
-open(sys.argv[2], "w").write(json.dumps(m, indent=2) + "\n")
-' "$manifest" build/pack/manifest.json
-elif command -v node >/dev/null 2>&1; then
-  node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync(process.argv[1], "utf8").replace(/^\s*\/\/.*$/gm, "")); delete m.key; fs.writeFileSync(process.argv[2], JSON.stringify(m, null, 2) + "\n")' "$manifest" build/pack/manifest.json
-else
-  echo "WARNING: no python3/node — packaging the RAW source manifest;" \
-       "the strict guard below is expected to fail (CWS needs stripped JSON)" >&2
-  cp "$manifest" build/pack/manifest.json
-fi
+m["version"] = version
+m["version_name"] = version_name
+open(out, "w").write(json.dumps(m, indent=2) + "\n")
+' "$manifest" "$stamp_version" "$stamp_version_name" build/pack/manifest.json
 
 if command -v zip >/dev/null 2>&1; then
   runtime="sw content panel icons offscreen.html offscreen vendor"

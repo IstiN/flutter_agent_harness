@@ -70,9 +70,13 @@ void main() {
       // recipe (n_1037_88f8) + 1 gh-2835 ci-red recovery recipe
       // (n_1038_53f3) = 800; the 2026-12-26 store-maintenance wave then
       // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live;
-      // 172 + 94 = 266 tombstones) — see PROVENANCE.md "Counts".
-      expect(_count(content, RegExp(r'(\d+) live notes')), 707);
-      expect(_count(content, RegExp(r'(\d+) tombstones')), 266);
+      // 172 + 94 = 266 tombstones); +1 gh-2838 recovery recipe
+      // (n_1039_fffc, 708 live) and +1 gh-2794 extension-version
+      // addition (n_1040_01ba) with 1 superseded tombstone
+      // (n_0668_2d3d) — net live count unchanged at 708; 172 + 94 + 1 =
+      // 267 tombstones — see PROVENANCE.md "Counts".
+      expect(_count(content, RegExp(r'(\d+) live notes')), 708);
+      expect(_count(content, RegExp(r'(\d+) tombstones')), 267);
     });
 
     test('record states the pushed-history vs local-only split', () {
@@ -196,10 +200,11 @@ void main() {
         final deleted = _idsIn('deleted');
         expect(
           deleted.length,
-          266,
+          267,
           reason:
-              '266 tombstones on disk '
-              '(172 gh-2626-era + 94 from the 2026-12-26 maintenance wave)',
+              '267 tombstones on disk '
+              '(172 gh-2626-era + 94 from the 2026-12-26 maintenance wave '
+              '+ 1 gh-2794 supersede of n_0668_2d3d)',
         );
 
         const restoredSix = [
@@ -221,12 +226,12 @@ void main() {
         ).allMatches(section!.group(0)!).map((m) => m.group(1)!).toSet();
         expect(
           listed.length,
-          259,
+          260,
           reason:
               'the record must list every post-restore deletion id with '
               'a reason: 165 from the gh-2626 revisit + 94 from the '
-              '2026-12-26 store-maintenance wave (the regex spans both '
-              'contiguous deletion sections)',
+              '2026-12-26 store-maintenance wave + 1 gh-2794 supersede '
+              '(the regex spans the contiguous deletion sections)',
         );
         final revisitDeleted = deleted
             .difference(restoredSix.toSet())
@@ -256,14 +261,16 @@ void main() {
       // recipe (n_1037_88f8) + 1 gh-2835 ci-red recovery recipe
       // (n_1038_53f3) = 800; the 2026-12-26 store-maintenance wave then
       // tombstoned 94 restored keepers (800 − 94 + 1 = 707 live) + 1
-      // gh-2838 ci-red recovery recipe (n_1039_fffc) = 708 live.
+      // gh-2838 ci-red recovery recipe (n_1039_fffc) = 708 live; +1
+      // gh-2794 addition (n_1040_01ba) with 1 superseded tombstone
+      // (n_0668_2d3d) — net live count unchanged = 708 live.
       expect(notes.length, 708, reason: '708 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
         reason: 'the rework re-add must exist in notes/',
       );
-      expect(deleted.length, 266, reason: '266 tombstones');
+      expect(deleted.length, 267, reason: '267 tombstones');
       expect(notes.intersection(deleted), isEmpty, reason: 'no collisions');
     });
 

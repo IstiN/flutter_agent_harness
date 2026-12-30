@@ -1,7 +1,10 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **707 live notes and
-266 tombstones**. The original corpus (955 live notes and 6 tombstones) was
+The project-memory corpus under `.fah/memory/` holds **708 live notes and
+267 tombstones** (gh-2794: +1 addition n_1040_01ba, the build-time
+extension version-stamping contract; +1 tombstone n_0668_2d3d, the
+retired "bump 0.3.0 as a build-freshness marker" practice it
+supersedes — net live count unchanged). The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
 origin alone). The gh-2626 relevance pass then reviewed all 955 notes and
@@ -399,6 +402,14 @@ n_0768_89ea.
 - n_1029_a7de — pub global cache wipe note; operator-machine-specific trivia
 - n_1030_8dda — deep-link contract note; encoded in scripts/assert_release_assets.sh and its tests
 - n_1030_a0cf — ci-red recovery protocol; superseded by the automated ci-red-report leg
+
+### gh-2794 supersede (1)
+
+- n_0668_2d3d — "manifest version bumped as a build-freshness marker
+  (0.3.0+)"; the practice is retired by gh-2794: the packaged version is
+  stamped at build time from the release tag / git describe
+  (scripts/ext_release_version.py) and the source manifest's placeholder
+  never changes; superseded by n_1040_01ba.
 
 ## Method (gh-2626 pass)
 
