@@ -11,7 +11,7 @@ library;
 
 import 'dart:math';
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import '../fam_api.dart';
 
 import '../../memory_config.dart';
 import 'memory_replica.dart';

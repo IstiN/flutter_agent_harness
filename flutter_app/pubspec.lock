@@ -325,9 +325,9 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
-      resolved-ref: "7e1b0547145a64ed424667674a4634fe5c4c3782"
-      url: "https://github.com/GitJournal/dart-git.git"
+      ref: e8ebb5bda210e2c24ece373ab0c7f1aa51c2037a
+      resolved-ref: e8ebb5bda210e2c24ece373ab0c7f1aa51c2037a
+      url: "https://github.com/IstiN/dart-git.git"
     source: git
     version: "0.0.3"
   dart_polylabel2:
@@ -344,7 +344,7 @@ packages:
       path: "../vendor/dart_tui"
       relative: true
     source: path
-    version: "2.0.0"
+    version: "2.0.1"
   dartssh2:
     dependency: "direct main"
     description:
@@ -493,8 +493,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "3aa82cfd381e9b786fde363d7cde63cf31d1ef7a"
-      resolved-ref: "3aa82cfd381e9b786fde363d7cde63cf31d1ef7a"
+      ref: "07c8e1e88aba5defcc8964bc0a5ab66466fb4bfe"
+      resolved-ref: "07c8e1e88aba5defcc8964bc0a5ab66466fb4bfe"
       url: "https://github.com/IstiN/fa_widgets.git"
     source: git
     version: "0.1.0"
@@ -706,10 +706,10 @@ packages:
     dependency: "direct overridden"
     description:
       name: flutter_agent_memory
-      sha256: "9242ae158b5e0bae59beca5a5a3de3fe1e1c77e7f239ba7f35dd83260c85c9e3"
+      sha256: a0b797c9b1670988f49205a627142bbe4ed4c8c09cc953f76e495d16c26cb823
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.1"
+    version: "0.4.0"
   flutter_chat_core:
     dependency: "direct main"
     description:
@@ -1482,11 +1482,10 @@ packages:
   pty2:
     dependency: "direct dev"
     description:
-      name: pty2
-      sha256: "63710e3ce71625642e9dbe54289197ef4747553e5e248461e2f1ff235831e217"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.5.6"
+      path: "../vendor/pty2"
+      relative: true
+    source: path
+    version: "0.5.8"
   pub_semver:
     dependency: transitive
     description:
@@ -1509,7 +1508,7 @@ packages:
       path: "../vendor/quickjs_runtime"
       relative: true
     source: path
-    version: "0.4.9"
+    version: "0.4.10"
   quiver:
     dependency: transitive
     description:

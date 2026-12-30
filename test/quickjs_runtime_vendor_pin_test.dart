@@ -1,14 +1,20 @@
-// gh-2215 follow-up: js_widget_runtime 0.4.204 requires quickjs_runtime
-// ^0.4.9. Upstream 0.4.9 adds the isolate drain-stop/stack-top fixes and a
-// Windows MSVC compatibility shim, but its Native Assets hook still links
-// `-lpthread` on Android. The NDK has shipped no libpthread since r18 —
-// pthread lives in bionic's libc — so that link fails for every ABI.
+// gh-2215 follow-up, refreshed by gh-2878 (fork sync phase 2): the vendor
+// snapshot now tracks IstiN/quickjs_runtime@56187df — upstream 0.4.10
+// (unpublished) carrying the Android bionic `-lpthread` hook fix and the
+// MSVC atomic lowering moved INTO quickjs_bridge.c via QJS_ATOMIC_*
+// macros (Interlocked* full barriers under _MSC_VER). js_widget_runtime
+// 0.4.213 requires quickjs_runtime ^0.4.9, which 0.4.10 satisfies.
 //
-// flutter_app therefore consumes vendored upstream 0.4.9 with only the
-// Android linker delta and the three pre-existing CodeQL widening casts.
-// Unlike the old 0.4.2 fork, Windows must now BUILD the upstream MSVC shim
-// rather than skip the native asset and fall back to flutter_js. Static pins
-// below preserve that coherent 0.4.204 + 0.4.9 chain.
+// flutter_app consumes the vendored fork with only the three pre-existing
+// CodeQL widening casts reapplied (the fork HEAD does not carry them and
+// the CodeQL gate fails the PR without the casts). Unlike the old 0.4.2
+// fork, Windows must BUILD the native runtime rather than skip the native
+// asset and fall back to flutter_js. Static pins below preserve that
+// coherent js_widget_runtime 0.4.213 + quickjs_runtime 0.4.10 chain.
+//
+// RED prediction (gh-2878): before the vendor sync this file fails at the
+// 0.4.10 version regex and at the QJS_ATOMIC_STORE bridge assertion —
+// the then-current 0.4.9 snapshot has neither.
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -61,7 +67,7 @@ String _hookCode() {
 }
 
 void main() {
-  group('quickjs_runtime 0.4.9 vendored fork pins', () {
+  group('quickjs_runtime 0.4.10 vendored fork pins', () {
     test('flutter_app overrides quickjs_runtime to the vendored fork', () {
       final overrides = _topLevelBlock(
         File(appPubspecPath).readAsStringSync(),
@@ -69,7 +75,7 @@ void main() {
         reason:
             '$appPubspecPath must declare `dependency_overrides:` — hosted '
             'quickjs_runtime 0.4.9 cannot link its Native Asset on Android '
-            '(-lpthread).',
+            '(-lpthread) and 0.4.10 is unpublished.',
       );
       expect(
         overrides,
@@ -86,15 +92,15 @@ void main() {
       );
     });
 
-    test('vendored fork tracks upstream 0.4.9 and keeps its build hook', () {
+    test('vendored fork tracks upstream 0.4.10 and keeps its build hook', () {
       final pubspec = File(vendorPubspecPath).readAsStringSync();
       expect(
-        RegExp(r'^version:\s*0\.4\.9\s*$', multiLine: true).hasMatch(pubspec),
+        RegExp(r'^version:\s*0\.4\.10\s*$', multiLine: true).hasMatch(pubspec),
         isTrue,
         reason:
-            '$vendorPubspecPath must track upstream 0.4.9 so it satisfies '
-            'js_widget_runtime 0.4.204 and provides the drain-stop/stack-top '
-            'native bridge fixes.',
+            '$vendorPubspecPath must track IstiN/quickjs_runtime@56187df '
+            '(0.4.10, unpublished) so it satisfies js_widget_runtime 0.4.213 '
+            '(^0.4.9) and carries the Android bionic link fix.',
       );
       expect(
         File(hookPath).existsSync(),
@@ -142,7 +148,7 @@ void main() {
       },
     );
 
-    test('Windows builds with the upstream 0.4.9 MSVC compatibility shim', () {
+    test('Windows builds the native runtime via the QJS_ATOMIC MSVC path', () {
       final code = _hookCode();
       expect(code, contains('native/quickjs/msvc'));
       expect(code, contains('forcedIncludes'));
@@ -150,29 +156,58 @@ void main() {
       expect(
         shim.existsSync(),
         isTrue,
-        reason: 'the upstream 0.4.9 forced-include shim must be vendored',
-      );
-      final shimSource = shim.readAsStringSync();
-      expect(
-        shimSource,
-        contains('#define __atomic_store_n'),
         reason:
-            'quickjs_bridge.c uses __atomic_store_n for the 0.4.9 drain-stop '
-            'flag. Without the MSVC mapping, cl.exe reports __ATOMIC_RELEASE '
-            'as an undeclared identifier and the Windows release build fails.',
-      );
-      expect(
-        shimSource,
-        contains('_InterlockedExchange('),
-        reason:
-            'MSVC release stores must lower to the full-barrier '
-            '_InterlockedExchange intrinsic, matching the existing atomic '
-            'load/fetch-add compatibility path.',
+            'the forced-include shim (attributes/alloca/strdup/isnan/intrin '
+            'mappings) must stay vendored for the MSVC C toolchain',
       );
       expect(
         File('$vendorDir/native/quickjs/msvc/sys/time.h').existsSync(),
         isTrue,
-        reason: 'the upstream 0.4.9 sys/time.h shim must be vendored',
+        reason: 'the sys/time.h shim must be vendored for quickjs.c',
+      );
+      // gh-2878: upstream 0.4.10 moved the MSVC atomic lowering INTO the
+      // bridge — QJS_ATOMIC_* macros select Interlocked* full barriers
+      // under _MSC_VER and keep the GCC/Clang __atomic_* builtins
+      // elsewhere. The shim no longer maps __atomic_store_n (nothing but
+      // the bridge used it); the bridge-level macros are the pin now.
+      final bridge = File('$vendorDir/native/quickjs_bridge.c')
+          .readAsStringSync()
+          .split('\n')
+          .map((l) {
+        final comment = l.indexOf('//');
+        return comment >= 0 ? l.substring(0, comment) : l;
+      }).join('\n');
+      expect(
+        bridge,
+        contains('#if defined(_MSC_VER)'),
+        reason:
+            'quickjs_bridge.c must guard the MSVC atomic lowering with '
+            'defined(_MSC_VER) so clang/GCC builds keep the __atomic_* '
+            'builtins byte-identically',
+      );
+      expect(
+        bridge,
+        contains('#define QJS_ATOMIC_STORE'),
+        reason:
+            'the drain-stop flag store must go through QJS_ATOMIC_STORE — '
+            'MSVC has no __atomic_store_n builtin (error C2065 '
+            '__ATOMIC_RELEASE) and the Windows release build fails without '
+            'the macro',
+      );
+      expect(
+        bridge,
+        contains('InterlockedExchange('),
+        reason:
+            'MSVC stores must lower to the full-barrier InterlockedExchange '
+            'intrinsic (stronger than the acquire/release used elsewhere, '
+            'so sound)',
+      );
+      expect(
+        bridge,
+        contains('__atomic_store_n'),
+        reason:
+            'the non-MSVC branch must keep the GCC/Clang __atomic_store_n '
+            'builtin so GCC/Clang codegen stays unchanged',
       );
       expect(
         RegExp(
