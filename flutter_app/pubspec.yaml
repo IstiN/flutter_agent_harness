@@ -136,7 +136,7 @@ dependencies:
   # identical annotation flutter/foundation re-exports) so the file stays
   # compilable by plain dart2js for the drive web E2E bundle (gh-2635).
   meta: ^1.19.0
-  cupertino_http: ^2.0.2
+  cupertino_http: ^3.3.0
   uuid: ^4.6.0
   flutter_chat_core: ^2.9.0
   yaml: ^3.1.3
