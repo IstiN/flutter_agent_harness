@@ -1350,7 +1350,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
                 const {},
               ),
               nativeBody: (_) => buildVoiceChatPanelView(),
-              panelSecondaryMenuLabel: 'Voice models',
+              panelSecondaryMenuLabel: processL10n().voiceChatVoiceModelsMenu,
               panelSecondaryMenuIcon: FaIconThemeData().resolve(
                 FaSemanticIcon.tune,
               ),
