@@ -316,8 +316,20 @@ void main() {
         (jobs['ci-red-gate'] as YamlMap)['continue-on-error'].toString(),
         'true',
       );
+      // version is pure git metadata and a SIBLING of the gate (never a
+      // dependent): a serialized 5m gate head would push the child
+      // worst-case 345 → 350 and eat the ≥15m margin the daily cli
+      // watcher's #351 arithmetic needs under the 360m leg timeout (CI
+      // dispatch_watch_test regression). Pin the parallelization.
+      expect(
+        needsOf(jobs['version'] as YamlMap),
+        isNot(contains('ci-red-gate')),
+        reason:
+            'build-macos version must stay OFF the gate critical path '
+            '(#351 worst-case 345m + ≥15m margin under the 360m leg)',
+      );
       jobs.forEach((name, job) {
-        if (name == 'ci-red-gate') return;
+        if (name == 'ci-red-gate' || name == 'version') return;
         expect(
           needsOf(job as YamlMap),
           contains('ci-red-gate'),
@@ -334,8 +346,15 @@ void main() {
     test('build-windows.yml: every job gates on blocked_windows', () {
       final jobs = jobsOf('.github/workflows/build-windows.yml');
       expect(jobs['ci-red-gate'], isNotNull);
+      expect(
+        needsOf(jobs['version'] as YamlMap),
+        isNot(contains('ci-red-gate')),
+        reason:
+            'build-windows version mirrors build-macos: pure metadata, '
+            'never a gate dependent',
+      );
       jobs.forEach((name, job) {
-        if (name == 'ci-red-gate') return;
+        if (name == 'ci-red-gate' || name == 'version') return;
         expect(
           needsOf(job as YamlMap),
           contains('ci-red-gate'),

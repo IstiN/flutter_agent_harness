@@ -87,10 +87,15 @@ jobs:
   version:
     name: Derive version
     runs-on: ubuntu-latest
-    needs: [ci-red-gate]
-    # gh-2872: the whole child chain green-skips when the macos scope is
-    # blocked — explicit here and on every job below (never ungated).
-    if: needs.ci-red-gate.outputs.blocked_macos != 'true'
+    # gh-2872: the gate is a SIBLING of version, not a parent — version is
+    # pure git metadata (no build side effect) and must not sit on the
+    # serialized critical path: the daily cli watcher's #351 arithmetic
+    # documents version 20 → publish-gate 10 → build-macos 150×2 →
+    # release-macos 15 = 345m with a ≥15m margin under the 360m leg
+    # timeout; a serialized 5m gate head would push the worst-case to 350
+    # and eat that margin (dispatch_watch_test #351 arithmetic). Every
+    # build/asset job below needs ci-red-gate explicitly and green-skips
+    # when the macos scope is blocked.
     # Explicit ceiling so the daily cli watcher's budget arithmetic (#351)
     # has a real per-job bound instead of GitHub's 360m default. gh-1477:
     # 10m was a time bomb — the full-history fetch outgrew its twin in
