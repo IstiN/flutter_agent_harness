@@ -1,5 +1,5 @@
 ---
-type: chore
+type: fix
 scope: deps
 issue: 2875
 ---
