@@ -227,10 +227,12 @@ post_install do |installer|
           # _NativeCupertinoHttp_* symbols: hook/build.dart compiles
           # src/native_cupertino_bindings.m and the Flutter build links the
           # code asset itself; a broken link is now a loud build failure, not
-          # a silent dead-strip. Only the stale-force_load cleanup below
-          # survives, so project files touched by earlier Podfile revisions
-          # never carry dead flags into the link.
-          ldflags.reject! { |f| f.include?('cupertino_http') && f.start_with?('-Wl,-force_load') }
+          # a silent dead-strip. Reject every stale cupertino_http /
+          # _NativeCupertinoHttp_* flag that earlier Podfile revisions wrote
+          # into project files: with 3.x those symbols no longer exist, so a
+          # leftover -Wl,-u/-exported_symbol/-force_load would fail the link
+          # (undefined symbols) instead of silently dead-stripping.
+          ldflags.reject! { |f| f.include?('cupertino_http') || f.include?('NativeCupertinoHttp') }
           ldflags.concat(export_flags) unless config.name == 'Debug'
           config.build_settings[key] = ldflags
         end

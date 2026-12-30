@@ -90,6 +90,28 @@ Rules that held this refresh together:
 | js_widget_runtime | 0.4.215 | **Landed (Tier 1)** | The exact-pin bump the ticket lists in BOTH its Tier 1 app batch and its Tier 2 table — one deliberate bump, guarded by `test/jsr_host_call_pin_guard_test.dart`. |
 | flutter_inappwebview | ^6.2.0-beta.3 | **Stay on beta line** | AGP 9-compatible coherent beta set; vendored macOS floor patch. Do not jump mid-beta. |
 
+## Tier 2.5 — fork / pin decisions (2026-12-30)
+
+Every patched dependency now has an `IstiN` fork carrying the local patches on
+its main/default branch; **consuming the forks in `flutter_agent` and upgrading
+each fork to latest upstream is the dedicated follow-up #2878** (kept out of
+this PR so the Tier 0/Tier 1 refresh does not mix with fork rebases).
+
+| Pin / fork | Current here | Fork head (2026-12-30) | Decision |
+|---|---|---|---|
+| `quickjs_runtime` (vendor) | 0.4.9 path override | `IstiN/quickjs_runtime` `56187df` (0.4.10 + Android bionic link) | keep path until #2878 syncs vendor to the fork (0.4.10 unpublished) |
+| `dart_tui` (vendor/override) | 2.0.0 path override | `IstiN/dart_tui` `c70dadf` (2.0.1 local patches + 807 tests) | fork keeps keyboard/editor/renderer fixes; upstream 3.7.1 rebase + vendor sync in #2878 |
+| `pty2` (vendor/dev) | vendor 0.5.7 + app hosted 0.5.6 | `IstiN/pty2` `c90f42e` (0.5.8 = upstream 0.5.7 + `pid`) | consume fork/0.10.3 port in #2878 |
+| `wasm_run` / `wasm_run_flutter` | vendor 0.1.0+2 / 0.1.0 | `IstiN/wasm_run` `345b8db` (payload in `packages/`) | fork owns the FRB 1.x payload; 0.2.x native-assets/FRB 2 migration deferred to #2878 |
+| `xterm` / `yoxterm` | vendor 4.0.0 | `IstiN/yoxterm` `67474ad` (4.1.0, already ahead) | evaluate 4.1.0 adoption in #2878; do not mix into UI bump PR |
+| `flutter_js` override | `IstiN/flutter_js` ref `74a11bf6…` | `IstiN/flutter_js` master `74a11bf` (JSC multi-instance fix fast-forwarded) | keep SHA pin; switch ref/comment to master in #2878 |
+| `js_widget_runtime` | 0.4.213 → **0.4.215** | `IstiN/flutter_js_widget_runtime` 0.4.215 | landed in this PR (guard travels) |
+| `fa_widgets_tool` | git `3aa82cfd…` | `IstiN/fa_widgets` `07c8e1e` (2026-12-30, HomeKit v1.2.0) | pin update + validator tests in #2878 |
+| `dart_git` | GitJournal `7e1b0547…` | `IstiN/dart-git` `e8ebb5b` (same upstream commit) | ownership-only fork; repoint in #2878 |
+| `flutter_inappwebview` + `_macos` | beta 6.2.0-beta.3 + vendor patch/stubs | `IstiN/flutter_inappwebview` `bfb19e45` (macOS 14.0, SwiftPM removed, stubs) | keep beta + vendor patch; consume fork/drop stubs when 6.2 stable in #2878 |
+| `flutter_agent_memory` | 0.3.2 (floor caps <0.4.0) | `IstiN/flutter_agent_memory` `61cdc06` (0.4.1 local main) | 0.4.0 API migration + floors in #2878 |
+| `fa_hub_client` | 0.2.11 | `IstiN/fa_hub_client` `8206ae8` (0.2.11) | current; track on release |
+
 ## flutter_svg 2.6.0 — verified NOT eligible in the app graph
 
 The ticket's per-manifest table lists 2.5.1 (flutter_app) and 2.6.0 (fa_ui).

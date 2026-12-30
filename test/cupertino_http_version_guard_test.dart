@@ -20,6 +20,7 @@ const appLockPath = 'flutter_app/pubspec.lock';
 
 /// Minimum version carrying the dart-lang/http#1894 teardown fix.
 const crashFixFloor = [3, 1, 0];
+
 /// The audited target version for this refresh.
 const auditedTarget = '3.3.0';
 
@@ -64,5 +65,39 @@ void main() {
         .split('\n')
         .firstWhere((l) => l.trim().startsWith('cupertino_http:'));
     expect(line.trim(), 'cupertino_http: ^$auditedTarget');
+  });
+
+  test('iOS project carries no dead cupertino_http linker flags', () {
+    // cupertino_http 3.x is a native-assets hook package: no pod and no
+    // _NativeCupertinoHttp_* symbols exist. Any leftover -Wl,-u,<symbol>
+    // (Debug) or -exported_symbol (Release/Profile) makes the iOS link fail
+    // with undefined symbols before the first launch.
+    final pbxproj = File(
+      'flutter_app/ios/Runner.xcodeproj/project.pbxproj',
+    ).readAsStringSync();
+    expect(
+      pbxproj.contains('NativeCupertinoHttp'),
+      isFalse,
+      reason:
+          'stale _NativeCupertinoHttp_* linker flags in project.pbxproj — '
+          'cupertino_http 3.x is native-assets (gh-2875)',
+    );
+  });
+
+  test('iOS Podfile has no cupertino_http symbol-scanning block', () {
+    final podfile = File('flutter_app/ios/Podfile').readAsStringSync();
+    final active = podfile
+        .split('\n')
+        .where((l) => !l.trimLeft().startsWith('#'));
+    expect(
+      active.any(
+        (l) =>
+            l.contains('cupertino_src') || l.contains('__NativeCupertinoHttp_'),
+      ),
+      isFalse,
+      reason:
+          'Podfile still scans/copies cupertino_http 2.x symbols — remove the '
+          'dead block when on native-assets 3.x (gh-2875)',
+    );
   });
 }
