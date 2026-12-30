@@ -192,14 +192,28 @@ void main() {
     // English leak audit: none of today's English chrome labels remain.
     expect(find.text('Listening…'), findsNothing);
     expect(find.text('Voice live session'), findsNothing);
-    final semantics = tester.getSemantics(find.byType(Semantics).first);
-    expect(semantics.label, 'Голосовая сессия');
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            w.properties.label == 'Голосовая сессия',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Голосовой ввод',
+      ),
+      findsOneWidget,
+    );
 
     await pumpRu(
-      const FaVoiceLiveOverlay(
+      FaVoiceLiveOverlay(
         state: VoiceTurnState.idle,
         needsAsrModel: true,
         needsTtsModel: true,
+        onChooseAsrModel: () {},
+        onChooseTtsModel: () {},
       ),
     );
     await tester.pumpAndSettle();
