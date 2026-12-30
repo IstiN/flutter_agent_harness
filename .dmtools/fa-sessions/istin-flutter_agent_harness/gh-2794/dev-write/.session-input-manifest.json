@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T08:24:34.514Z",
+  "ticketKey": "gh-2794",
+  "headSha": "9844706ce93980c58cb09c736a6afd100232599f",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:c4b3996971981ab2",
+      "size": 3843
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b3a55bef670c6fd3",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:310dd9f2051d0936",
+      "size": 11710
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:d336ee8796255084",
+      "size": 4218
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:ee465ff0447deb21",
+      "size": 3301
+    },
+    "request.md": {
+      "hash": "fnv1a64:728639aecfe39b9e",
+      "size": 10750
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:43a897623cc156b5",
+      "size": 794
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:6348b1bec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8589451336aa32b8",
+      "size": 10919
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:728639aecfe39b9e",
+      "size": 10750
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KXl3c",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/ext_release_version.py:162",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The AC4 fail-loud contract has holes for empty/unprovable release input — one branch is broken on its own injection seam and none of it is tested**\n\nThe PR's core claim (and ticket AC4 / E1 release side) is that *absent, malformed, overflowing, or unprovable* release identity kills the build. Three gaps against that contract:\n\n**1. The release leg's \"unprovable tree state\" check misses the documented unavailable case.** `scripts/ext_release_version.py:162` guards with `if describe is None:`, but the script's own `--describe` contract says `'' = describe unavailable`, and the dev path treats `''` exactly that way (`describable = bool(describe)`). On the injection seam the release branch instead accepts it:\n\n```bash\n$ python3 scripts/ext_release_version.py --release v1.0.788 --describe ''\next-release-version: 1.0.788 (source: release)\nversion=1.0.788          # exit 0 — should fail \"cannot prove its tree state\"\n```\n\nThe dead no-op block in `main()` (`scripts/ext_release_version.py:266-269`: `if args[\"release\"] is not None and ... args[\"describe\"] == \"\" : pass  # handled inside resolve()`) shows this case was considered and never actually implemented — `resolve()` does *not* handle it. Production impact today is nil (`git_describe()` returns `None`, never `''`), which is why this is ⚠️ not 🚨 — but the seam exists precisely so UT can exercise this AC4 branch, and it currently cannot.\n\n**2. The shell wrapper silently degrades an empty release input to the dev path.** `scripts/build_browser_ext.sh:70` uses `${release_version:+\"--release\" \"$release_version\"}`, so `--release-version \"\"` expands to *nothing* and a release leg runs the git-describe path — the exact silent-fallback class AC4 forbids (the resolver's own `--release ''` fail-loud never sees the value). Unreachable through today's ci.yml wiring (`${GITHUB_REF_NAME}` is always set on the gated tag-train leg), but it is a fail-silent seam in a contract this PR advertises as fail-loud.\n\n**3. Zero test coverage for the branch.** No UT covers release + unavailable describe (`--release v1.0.78 --describe ''` would *pass* today, so the missing test isn't an oversight of assertion — the behavior itself is wrong). No IT fixture exercises a release input on the existing `notags` fixture either; that fixture only feeds the dev-path E1 test.\n\n**Suggested fix (small):**\n- `scripts/ext_release_version.py`: `if not describe:` instead of `if describe is None:` in the release branch, and delete the dead `pass` block in `main()`.\n- `scripts/build_browser_ext.sh`: treat a passed-but-empty `--release-version` as `FATAL: --release-version needs a non-empty value` instead of dropping it.\n- Tests: UT `expectFail(run(['--release', 'v1.0.78', '--describe', '']), ...)`; IT case running the release input against the `notags` fixture and asserting a non-zero exit before any artifact is written."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KXl6W",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:5856",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: Stale comment — the invocation is no longer \"identical\" to the PR-time gate leg**\n\n`ci.yml:5856` still reads *\"Identical invocation as the PR-time gate leg (gh-1684 AC3)\"*, but this PR deliberately ends that identity: the PR gate leg (`ci.yml:3151`) must **not** pass `--release-version` (dev path), while this release leg now does — your own `test/gh2794_extension_version_wiring_test.dart` asserts exactly that difference. Suggest rewording to something like *\"same pinned SDK and flags as the PR-time gate leg (gh-1684 AC3), plus the gh-2794 release input\"* so the comment doesn't re-assert a sameness the diff (and the wiring test) removed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:3261168c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The AC4 fail-loud contract has holes for empty/unprovable release input — one branch is broken on its own injection seam and none of it is tested**\n\nThe PR's core claim (and ticket AC4 / E1 release side) is that *absent, malformed, overflowing, or unprovable* release identity kills the build. Three gaps against that contract:\n\n**1. The release leg's \"unprovable tree state\" check misses the documented unavailable case.** `scripts/ext_release_version.py:162` guards with `if describe is None:`, but the script's own `--describe` contract says `'' = describe unavailable`, and the dev path treats `''` exactly that way (`describable = bool(describe)`). On the injection seam the release branch instead accepts it:\n\n```bash\n$ python3 scripts/ext_release_version.py --release v1.0.788 --describe ''\next-release-version: 1.0.788 (source: release)\nversion=1.0.788          # exit 0 — should fail \"cannot prove its tree state\"\n```\n\nThe dead no-op block in `main()` (`scripts/ext_release_version.py:266-269`: `if args[\"release\"] is not None and ... args[\"describe\"] == \"\" : pass  # handled inside resolve()`) shows this case was considered and never actually implemented — `resolve()` does *not* handle it. Production impact today is nil (`git_describe()` returns `None`, never `''`), which is why this is ⚠️ not 🚨 — but the seam exists precisely so UT can exercise this AC4 branch, and it currently cannot.\n\n**2. The shell wrapper silently degrades an empty release input to the dev path.** `scripts/build_browser_ext.sh:70` uses `${release_version:+\"--release\" \"$release_version\"}`, so `--release-version \"\"` expands to *nothing* and a release leg runs the git-describe path — the exact silent-fallback class AC4 forbids (the resolver's own `--release ''` fail-loud never sees the value). Unreachable through today's ci.yml wiring (`${GITHUB_REF_NAME}` is always set on the gated tag-train leg), but it is a fail-silent seam in a contract this PR advertises as fail-loud.\n\n**3. Zero test coverage for the branch.** No UT covers release + unavailable describe (`--release v1.0.78 --describe ''` would *pass* today, so the missing test isn't an oversight of assertion — the behavior itself is wrong). No IT fixture exercises a release input on the existing `notags` fixture either; that fixture only feeds the dev-path E1 test.\n\n**Suggested fix (small):**\n- `scripts/ext_release_version.py`: `if not describe:` instead of `if describe is None:` in the release branch, and delete the dead `pass` block in `main()`.\n- `scripts/build_browser_ext.sh`: treat a passed-but-empty `--release-version` as `FATAL: --release-version needs a non-empty value` instead of dropping it.\n- Tests: UT `expectFail(run(['--release', 'v1.0.78', '--describe', '']), ...)`; IT case running the release input against the `notags` fixture and asserting a non-zero exit before any artifact is written."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:ddd4cea1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: Stale comment — the invocation is no longer \"identical\" to the PR-time gate leg**\n\n`ci.yml:5856` still reads *\"Identical invocation as the PR-time gate leg (gh-1684 AC3)\"*, but this PR deliberately ends that identity: the PR gate leg (`ci.yml:3151`) must **not** pass `--release-version` (dev path), while this release leg now does — your own `test/gh2794_extension_version_wiring_test.dart` asserts exactly that difference. Suggest rewording to something like *\"same pinned SDK and flags as the PR-time gate leg (gh-1684 AC3), plus the gh-2794 release input\"* so the comment doesn't re-assert a sameness the diff (and the wiring test) removed."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:b87674a3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel d63e511e5bd8df2ccaece721d7140ed157ae725e — stale base at 2026-12-30T01:54:51.862Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:39733132",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel a42c7212b4f06884a7ba0b5f737e513f55d59689 — stale base at 2026-12-30T03:22:36.670Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:2faf223d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 55ca68be4fb5671c7660df2230bbaa48ae31b9a2 — stale base at 2026-12-30T04:35:41.648Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:9ba0e2a5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 49fcbf07f8a3f7a90934c7f749d5ae413471b173 — run 52681241396 still queued at 2026-12-30T06:28:33.633Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-30:8edf6a4c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Version-stamping core works (AC1–AC3, AC5–AC6 verified green: 28 unit/wiring + 10 integration tests pass locally), but the AC4 fail-loud contract leaks on empty/unprovable release input — `--release v1.0.78 --describe ''` exits 0 — and that branch has zero test coverage. One ⚠️ IMPORTANT thread (small fix), one 🪶 NIT.\n\n**Key Issues**:\n- ⚠️ `scripts/ext_release_version.py:162` — release leg skips the \"cannot prove tree state\" check when describe is `''` (its own documented \"unavailable\" value); plus `scripts/build_browser_ext.sh:70` silently drops an empty `--release-version \"\"` onto the dev path; untested anywhere → `outputs/pr_review_comments/comment1.md`\n- 🪶 `.github/workflows/ci.yml:5856` — \"Identical invocation as the PR-time gate leg\" comment is now false by design (the wiring test asserts the difference) → `outputs/pr_review_comments/comment2.md`\n\n**Digest (ranked, below-thread value)**:\n- `docs/browser-extension.md` (§build step 4, unchanged line) — says the app bundle lands in `browser_ext/app/`; the script actually copies to `browser_ext/panel/app/` (`--base-href=/panel/app/`). Pre-existing drift, worth fixing on a docs pass.\n- `test/gh2794_extension_version_wiring_test.dart` — not `dart format`-clean under Dart 3.14.4 (old-style cascade/continuation, unlike the PR's two sibling files); no format gate enforces this repo-wide (mixed styles already committed), so convention drift only.\n\n**Next Steps**:\n1. Fix the empty/unprovable release-input holes (resolver `if not describe:`; FATAL on empty `--release-version` in the build script; drop the dead `pass` block) and add the two missing fail-loud tests — see comment 1.\n2. Reword the stale ci.yml comment (comment 2).\n3. AC7 remains inherently post-merge (as the PR states): after the next tag train, download `fa-extension.zip` and confirm the root manifest `version` equals the tag — record tag + SHA-256 in #2794."
+    }
+  ]
+}
