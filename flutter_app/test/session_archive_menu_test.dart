@@ -189,14 +189,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the menu shows Archive; choosing it archives and reloads',
-      (tester) async {
+  testWidgets('the menu shows Archive; choosing it archives and reloads', (
+    tester,
+  ) async {
     final metadata = await persistNamedSession('work');
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: await repo.list(),
-      names: {metadata.id: 'work'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: await repo.list(),
+        names: {metadata.id: 'work'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'work');
@@ -260,11 +263,13 @@ void main() {
       ),
     )..sessionFile = metadata.path;
     manager.addSession(metadata.id, service);
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: await repo.list(),
-      names: {metadata.id: 'solo'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: await repo.list(),
+        names: {metadata.id: 'solo'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'solo');
@@ -282,8 +287,13 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     });
-    expect(minted, isTrue, reason: 'the shell never strands on the '
-        '"No active session" placeholder');
+    expect(
+      minted,
+      isTrue,
+      reason:
+          'the shell never strands on the '
+          '"No active session" placeholder',
+    );
     final reopened = await repo.open(metadata, windowed: true);
     expect(await reopened.resolveArchived(), isTrue);
   });
@@ -298,11 +308,13 @@ void main() {
       cwd: '/work',
       path: '/sessions/stale0000-dead.jsonl',
     );
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: [stale],
-      names: const {'stale0000-dead': 'ghost'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: [stale],
+        names: const {'stale0000-dead': 'ghost'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'ghost');
@@ -311,15 +323,18 @@ void main() {
     expect(find.textContaining('Could not archive session'), findsOneWidget);
   });
 
-  testWidgets('hosted-listing rows gate Archive with the reason (E6)',
-      (tester) async {
+  testWidgets('hosted-listing rows gate Archive with the reason (E6)', (
+    tester,
+  ) async {
     final hosted = _HostedFakeService(env: env);
     manager.addSession('sw-live-1', hosted); // flips the manager hosted
-    await tester.pumpWidget(_ReloadingHost(
-      manager: manager,
-      initial: const [],
-      names: const {'sw-live-1': 'Hosted session'},
-    ));
+    await tester.pumpWidget(
+      _ReloadingHost(
+        manager: manager,
+        initial: const [],
+        names: const {'sw-live-1': 'Hosted session'},
+      ),
+    );
     await tester.pumpAndSettle();
 
     await openMenuFor(tester, 'Hosted session');
@@ -327,10 +342,12 @@ void main() {
     // and the label explains why — the delete rule (issue #863).
     expect(find.textContaining('Archive unavailable'), findsOneWidget);
     final item = tester.widget<PopupMenuItem<String>>(
-      find.ancestor(
-        of: find.textContaining('Archive unavailable'),
-        matching: find.byType(PopupMenuItem<String>),
-      ).first,
+      find
+          .ancestor(
+            of: find.textContaining('Archive unavailable'),
+            matching: find.byType(PopupMenuItem<String>),
+          )
+          .first,
     );
     expect(item.enabled, isFalse);
   });

@@ -62,8 +62,14 @@ void main() {
 
   test('archiveSession appends the record and hides the row from the '
       'normal listing', () async {
-    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0001', 'work');
-    expect((await manager.listPersistedSessions()).map((m) => m.id), contains(metadata.id));
+    final metadata = await persistNamedSession(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaa0001',
+      'work',
+    );
+    expect(
+      (await manager.listPersistedSessions()).map((m) => m.id),
+      contains(metadata.id),
+    );
 
     await manager.archiveSession(metadata.id);
 
@@ -80,7 +86,10 @@ void main() {
   });
 
   test('restoreSession returns the row to the normal listing', () async {
-    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0002', 'work');
+    final metadata = await persistNamedSession(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaa0002',
+      'work',
+    );
     await manager.archiveSession(metadata.id);
     expect(
       (await manager.listPersistedSessions()).map((m) => m.id),
@@ -98,21 +107,26 @@ void main() {
     expect(await manager.listArchivedSessions(), isEmpty);
   });
 
-  test('archive is idempotent — no second record for an archived session',
-      () async {
-    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0003', 'work');
-    await manager.archiveSession(metadata.id);
-    final path = metadata.path;
-    final lengthBefore = (await env.readTextFile(path)).valueOrNull!.length;
+  test(
+    'archive is idempotent — no second record for an archived session',
+    () async {
+      final metadata = await persistNamedSession(
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaa0003',
+        'work',
+      );
+      await manager.archiveSession(metadata.id);
+      final path = metadata.path;
+      final lengthBefore = (await env.readTextFile(path)).valueOrNull!.length;
 
-    await manager.archiveSession(metadata.id);
+      await manager.archiveSession(metadata.id);
 
-    expect(
-      (await env.readTextFile(path)).valueOrNull!.length,
-      lengthBefore,
-      reason: 're-archiving an archived session must append nothing',
-    );
-  });
+      expect(
+        (await env.readTextFile(path)).valueOrNull!.length,
+        lengthBefore,
+        reason: 're-archiving an archived session must append nothing',
+      );
+    },
+  );
 
   test('an unresolvable id throws the named failure (never silent)', () async {
     await expectLater(
@@ -127,7 +141,10 @@ void main() {
 
   test('a live slot resolves through the fresh listing row (gh-2864 '
       'live-first rule)', () async {
-    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0005', 'work');
+    final metadata = await persistNamedSession(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaa0005',
+      'work',
+    );
     final service = _liveService(env)..sessionFile = metadata.path;
     manager.addSession(metadata.id, service);
 
@@ -152,12 +169,22 @@ void main() {
       'same flag', () async {
     // The app manager and a bare CLI repo share the store — the flag
     // rides the session JSONL (AC6's shape).
-    final metadata = await persistNamedSession('aaaaaaaaaaaaaaaaaaaaaaaaaaaa0004', 'work');
+    final metadata = await persistNamedSession(
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaa0004',
+      'work',
+    );
     await manager.archiveSession(metadata.id);
     final cliRepo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
-    expect((await cliRepo.list()).map((m) => m.id), isNot(contains(metadata.id)));
-    expect((await cliRepo.listArchived()).map((m) => m.id), contains(metadata.id));
-    await cliRepo.open(await (await cliRepo.listArchived()).single)
+    expect(
+      (await cliRepo.list()).map((m) => m.id),
+      isNot(contains(metadata.id)),
+    );
+    expect(
+      (await cliRepo.listArchived()).map((m) => m.id),
+      contains(metadata.id),
+    );
+    await cliRepo
+        .open(await (await cliRepo.listArchived()).single)
         .then((s) => s.appendArchived(false));
     expect(
       (await manager.listPersistedSessions()).map((m) => m.id),
