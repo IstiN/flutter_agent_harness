@@ -238,6 +238,7 @@ export 'agent_cli_viewer.dart'
         viewerRowText,
         viewerBacklogSlice,
         viewerStaleNotice,
+        viewerSendRefusal,
         ViewerCommandVerdict,
         viewerCommandPolicy,
         viewerCommandRefusal;
@@ -1363,6 +1364,15 @@ class AgentCli {
   /// never for a viewer. [capResumedContextIfOwner] consumes this.
   @internal
   bool resumeCapPending = false;
+
+  /// The two-phase open's other deferred owner effect (gh-2889): the
+  /// restore model-binding record the resume WOULD append to the session.
+  /// A session write may not land before the lease claim proves this boot
+  /// owns the session — a viewer boot appends zero bytes (gh-2764 AC3).
+  /// [commitRestoredModelChangeIfOwner] consumes it right after the claim.
+  @internal
+  ({String provider, String modelId, String? baseUrl, String? customProvider})?
+  pendingRestoreModelChange;
 
   /// Consecutive lease-heartbeat IO failures (#2257): the alarm counter —
   /// a hiccup keeps ownership and retries; persistence re-alarms every
