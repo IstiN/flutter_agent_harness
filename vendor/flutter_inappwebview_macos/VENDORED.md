@@ -1,5 +1,11 @@
 # flutter_inappwebview_macos (vendored)
 
+**Source fork**: https://github.com/IstiN/flutter_inappwebview `master` @
+`bfb19e45` (`flutter_inappwebview_macos/`) — this snapshot's tracked files
+are byte-identical to that commit (gh-2878 fork diff; the fork carries the
+macOS podspec 14.0 floor, the deleted `Package.swift` and the
+`isti_stubs/` Linux/Windows payloads this repo vendors separately).
+
 Verbatim copy of the published `flutter_inappwebview_macos` **1.2.0-beta.3**
 (pub.dev, MIT — see `LICENSE`), required by the coherent
 `flutter_inappwebview` 6.2.0-beta.3 set (gh-1235).
@@ -42,3 +48,10 @@ the vendor.
 is ≥ 10.15 AND whose SwiftPM story is settled (no > 12.0 product floor), delete
 this directory and the `flutter_inappwebview_macos` entry in
 `flutter_app/pubspec.yaml` `dependency_overrides`.
+
+**gh-2878 decision (2026-12-30)**: stay on the vendored 1.2.0-beta.3 +
+stubs and the app's `flutter_inappwebview ^6.2.0-beta.3` line — upstream
+**6.2 stable** has not fixed the macOS floor/SwiftPM story yet (the ticket's
+own open-question default). The IstiN fork `bfb19e45` mirrors this exact
+vendor payload, so no content sync is needed; re-evaluate when 6.2 stable
+ships the floor fix.

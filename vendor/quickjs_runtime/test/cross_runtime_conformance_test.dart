@@ -198,39 +198,37 @@ const Map<String, dynamic> expectedTimers = {
 };
 
 void main() {
-  test(
-    'conformance script produces the identical cross-runtime result',
-    () async {
-      final rt = QuickjsRuntime();
-      final pool = AsyncEnginePool(workers: 2, workerMain: compatWorkerMain);
-      try {
-        installNodeCompat(
-          rt,
-          NodeCompatConfig(
-            utf8Encode: utf8.encode,
-            utf8Decode: utf8.decode,
-            httpFetch: cannedFetch,
-          ),
-        );
-        await pool.boot();
-        pool.attachMainRuntime(rt);
-        rt.setGlobal('params', {
-          'jobParams': {'nodeCompat': true, 'parallelWorkers': 2},
-        });
-        final errors = <String?>[];
-        rt.eval(
-          File('test/fixtures/cross_runtime_conformance.js').readAsStringSync(),
-          filename: 'cross_runtime_conformance.js',
-          errMsg: errors,
-        );
-        if (errors.isNotEmpty) throw StateError(errors.first!);
-        expect(evalJson(rt, 'action(params)'), equals(expected));
-      } finally {
-        pool.dispose();
-        rt.close();
-      }
-    },
-  );
+  test('conformance script produces the identical cross-runtime result',
+      () async {
+    final rt = QuickjsRuntime();
+    final pool = AsyncEnginePool(workers: 2, workerMain: compatWorkerMain);
+    try {
+      installNodeCompat(
+        rt,
+        NodeCompatConfig(
+          utf8Encode: utf8.encode,
+          utf8Decode: utf8.decode,
+          httpFetch: cannedFetch,
+        ),
+      );
+      await pool.boot();
+      pool.attachMainRuntime(rt);
+      rt.setGlobal('params', {
+        'jobParams': {'nodeCompat': true, 'parallelWorkers': 2},
+      });
+      final errors = <String?>[];
+      rt.eval(
+        File('test/fixtures/cross_runtime_conformance.js').readAsStringSync(),
+        filename: 'cross_runtime_conformance.js',
+        errMsg: errors,
+      );
+      if (errors.isNotEmpty) throw StateError(errors.first!);
+      expect(evalJson(rt, 'action(params)'), equals(expected));
+    } finally {
+      pool.dispose();
+      rt.close();
+    }
+  });
 
   test('timers protocol: microtask at eval end, one drain pass ordering', () {
     final rt = QuickjsRuntime();
@@ -250,7 +248,10 @@ void main() {
         errMsg: errors,
       );
       if (errors.isNotEmpty) throw StateError(errors.first!);
-      expect(evalJson(rt, 'actionTimers({})'), 'registered');
+      expect(
+        evalJson(rt, 'actionTimers({})'),
+        'registered',
+      );
       final stats = handle.drainTimers();
       expect(stats.ran, 3); // imm + t0 + iv
       expect(evalJson(rt, 'globalThis.__timersOut'), equals(expectedTimers));

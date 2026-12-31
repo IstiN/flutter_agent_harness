@@ -30,8 +30,8 @@ docs must be listed in this index (pinned by
 
 ## Core runtime & protocols
 
-- [docs/vendor.md](vendor.md) — why `vendor/` (patched forks) and `pubspec_overrides.yaml` exist and stay (gh-2185 AC12)
-- [docs/dependency-refresh.md](dependency-refresh.md) — audit commands, bump policy, Tier 2 cutover decisions (gh-2875)
+- [docs/vendor.md](vendor.md) — why `vendor/` (patched forks) and `pubspec_overrides.yaml` exist and stay (gh-2185 AC12); fork-of-record table + dated decisions (gh-2878)
+- [docs/dependency-refresh.md](dependency-refresh.md) — exact IstiN fork refs per dependency + pending upstream rebase targets (gh-2878); audit commands, bump policy, Tier 2 cutover decisions (gh-2875)
 - [docs/goals/](goals/) — goal cards (codex_gpt_auth, copilot_provider, widget-publishing-github) moved from the root `goal/` (gh-2185 AC5)
 - [docs/knowledgebase/](knowledgebase/) — dated issue-implementation notes moved from the root `knowledgebase/` (gh-2185 AC5)
 

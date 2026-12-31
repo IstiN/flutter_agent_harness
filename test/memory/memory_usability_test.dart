@@ -230,7 +230,11 @@ void main() {
   });
 
   test('the package capabilities this surface relies on are present', () {
-    expect(MemoryCapabilities.version, startsWith('0.3.'));
+    // gh-2878 Tier 2 drop: ^0.3.1 → ^0.4.0 (IstiN-owned package). 0.4.0 is
+    // additive over the surface relied on below — opt-in embeddings (no
+    // host provider configured → behavior unchanged), the Memory HTTP
+    // service, and new capability flags (embeddings/server/httpClient).
+    expect(MemoryCapabilities.version, startsWith('0.4.'));
     expect(MemoryCapabilities.writeResults, isTrue);
     expect(MemoryCapabilities.preview, isTrue);
     expect(MemoryCapabilities.merge, isTrue);
