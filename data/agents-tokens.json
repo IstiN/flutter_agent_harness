@@ -2891,6 +2891,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "52966270160"
+    },
+    {
+      "leg": "dev",
+      "at": "2026-12-31T13:41:48Z",
+      "prompt": 637429,
+      "completion": 9459,
+      "total": 646888,
+      "cacheRead": 2592192,
+      "requests": 26,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "52972095950"
     }
   ],
   "pr-2898": [
