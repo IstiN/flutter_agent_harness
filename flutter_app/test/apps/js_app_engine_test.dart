@@ -220,13 +220,55 @@ final class _FakeHealthApi implements HealthApi {
 /// Fake [HomeApi] for the `fa.home` bridge tests — the host-side tests
 /// never touch the real method channel.
 final class _FakeHomeApi implements HomeApi {
-  final powerCalls = <({String id, bool on, String? name, String? room})>[];
+  final powerCalls =
+      <
+        ({
+          String id,
+          bool on,
+          String? name,
+          String? room,
+          int? serviceIndex,
+          String? serviceName,
+          String? serviceType,
+        })
+      >[];
   final brightnessCalls =
-      <({String id, int value, String? name, String? room})>[];
+      <
+        ({
+          String id,
+          int value,
+          String? name,
+          String? room,
+          int? serviceIndex,
+          String? serviceName,
+          String? serviceType,
+        })
+      >[];
   final temperatureCalls =
-      <({String id, double celsius, String? name, String? room})>[];
+      <
+        ({
+          String id,
+          double celsius,
+          String? name,
+          String? room,
+          int? serviceIndex,
+          String? serviceName,
+          String? serviceType,
+        })
+      >[];
   final writeCalls =
-      <({String id, String type, Object value, String? name, String? room})>[];
+      <
+        ({
+          String id,
+          String type,
+          Object value,
+          String? name,
+          String? room,
+          int? serviceIndex,
+          String? serviceName,
+          String? serviceType,
+        })
+      >[];
   final executedScenes = <String>[];
 
   @override
@@ -269,6 +311,7 @@ final class _FakeHomeApi implements HomeApi {
       targetTemperature: null,
       services: [
         (
+          index: 0,
           type: 'lightbulb',
           name: 'Lightbulb',
           characteristics: [
@@ -306,8 +349,20 @@ final class _FakeHomeApi implements HomeApi {
     required Object value,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
-    writeCalls.add((id: id, type: type, value: value, name: name, room: room));
+    writeCalls.add((
+      id: id,
+      type: type,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -332,8 +387,19 @@ final class _FakeHomeApi implements HomeApi {
     required bool on,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
-    powerCalls.add((id: id, on: on, name: name, room: room));
+    powerCalls.add((
+      id: id,
+      on: on,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -342,8 +408,19 @@ final class _FakeHomeApi implements HomeApi {
     required int value,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
-    brightnessCalls.add((id: id, value: value, name: name, room: room));
+    brightnessCalls.add((
+      id: id,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -352,8 +429,19 @@ final class _FakeHomeApi implements HomeApi {
     required double celsius,
     String? name,
     String? room,
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) async {
-    temperatureCalls.add((id: id, celsius: celsius, name: name, room: room));
+    temperatureCalls.add((
+      id: id,
+      celsius: celsius,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 }
 
@@ -984,13 +1072,37 @@ void main() {
           await granted.start();
           await Future<void>.delayed(settle);
           expect(home.powerCalls, [
-            (id: 'a-light', on: false, name: null, room: null),
+            (
+              id: 'a-light',
+              on: false,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           expect(home.brightnessCalls, [
-            (id: 'a-light', value: 60, name: null, room: null),
+            (
+              id: 'a-light',
+              value: 60,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           expect(home.temperatureCalls, [
-            (id: 'a-thermo', celsius: 22.5, name: null, room: null),
+            (
+              id: 'a-thermo',
+              celsius: 22.5,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           final state = granted.exportedState!;
           expect(jsonEncode(state['power']), contains('"on":false'));
@@ -1029,7 +1141,15 @@ void main() {
           await engine.start();
           await Future<void>.delayed(settle);
           expect(home.powerCalls, [
-            (id: 'bridge-id', on: false, name: 'Свет', room: 'Кухня'),
+            (
+              id: 'bridge-id',
+              on: false,
+              name: 'Свет',
+              room: 'Кухня',
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           expect(home.writeCalls, [
             (
@@ -1038,12 +1158,91 @@ void main() {
               value: 40,
               name: 'Свет',
               room: 'Кухня',
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
             ),
           ]);
           expect(
             jsonEncode(engine.exportedState!['power']),
             contains('"on":false'),
           );
+        } finally {
+          await engine.dispose();
+        }
+      });
+    });
+
+    testWidgets('fa.home forwards service selectors and exposes per-service '
+        'index/state in list payloads (gh-2874)', (tester) async {
+      await tester.runAsync(() async {
+        final env = MemoryExecutionEnv();
+        await env.writeFile('apps/demo/widget.js', '''
+  (function() {
+    jsr.fa.home.list().then(function(list) {
+      var services = list.accessories[0].services;
+      jsr.fa.home.write({id: 'a-light', type: 'brightness', value: 40, serviceIndex: 0, serviceName: 'Lightbulb'}).then(function(w1) {
+        jsr.fa.home.setPower({id: 'a-light', on: true, serviceType: 'lightbulb'}).then(function(p) {
+          jsr.fa.home.setBrightness({id: 'a-light', value: 20, serviceIndex: 0}).then(function(b) {
+            jsr.exportState({svcIndex: services[0].index, svcName: services[0].name, w1: w1, p: p, b: b});
+          });
+        });
+      });
+    });
+    jsr.render({type: 'text', data: 'x'});
+  })();
+  ''');
+
+        final home = _FakeHomeApi();
+        final engine = JsAppEngine(
+          app: app(),
+          env: env,
+          permissions: const AppPermissions(homekit: true),
+          home: home,
+        );
+        try {
+          await engine.start();
+          await Future<void>.delayed(settle);
+          // The list payload carries the service index so JS callers can
+          // address endpoints.
+          final state = engine.exportedState!;
+          expect(state['svcIndex'], 0);
+          expect(state['svcName'], 'Lightbulb');
+          // Every write carries the selector fields it was given.
+          expect(home.writeCalls, [
+            (
+              id: 'a-light',
+              type: 'brightness',
+              value: 40,
+              name: null,
+              room: null,
+              serviceIndex: 0,
+              serviceName: 'Lightbulb',
+              serviceType: null,
+            ),
+          ]);
+          expect(home.powerCalls, [
+            (
+              id: 'a-light',
+              on: true,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: 'lightbulb',
+            ),
+          ]);
+          expect(home.brightnessCalls, [
+            (
+              id: 'a-light',
+              value: 20,
+              name: null,
+              room: null,
+              serviceIndex: 0,
+              serviceName: null,
+              serviceType: null,
+            ),
+          ]);
         } finally {
           await engine.dispose();
         }
@@ -1101,7 +1300,16 @@ void main() {
           expect(jsonEncode(state['read']), contains('"id":"a-light"'));
           // write reaches the generic characteristic write.
           expect(home.writeCalls, [
-            (id: 'a-light', type: 'hue', value: 120, name: null, room: null),
+            (
+              id: 'a-light',
+              type: 'hue',
+              value: 120,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           expect(jsonEncode(state['wrote']), contains('"written":true'));
           expect(jsonEncode(state['scenes']), contains('"Good Night"'));
@@ -2489,6 +2697,10 @@ jsr.render({type: 'text', data: 'full-app'});
         expect(light['id'], 'a-light');
         final services = light['services'] as List<Map<String, Object?>>;
         expect(services.single['characteristics'], hasLength(2));
+        // The list payload exposes the service selector identity
+        // (gh-2874) and the derived endpoint state.
+        expect(services.single['index'], 0);
+        expect(services.single['state'], {'power': true, 'brightness': 80});
 
         final read = await js.homeCallForTest('read', {'id': 'a-light'});
         expect((read['accessory'] as Map)['id'], 'a-light');
@@ -2540,6 +2752,39 @@ jsr.render({type: 'text', data: 'full-app'});
         });
         expect(api.powerCalls.last.name, 'Ceiling Light');
         expect(api.powerCalls.last.room, 'Living Room');
+        // …and the gh-2874 service selector fields on every write action.
+        await js.homeCallForTest('write', {
+          'id': 'a-light',
+          'type': 'brightness',
+          'value': 40,
+          'serviceIndex': 0,
+          'serviceName': 'Lightbulb',
+          'serviceType': 'lightbulb',
+        });
+        expect(api.writeCalls.last.serviceIndex, 0);
+        expect(api.writeCalls.last.serviceName, 'Lightbulb');
+        expect(api.writeCalls.last.serviceType, 'lightbulb');
+        await js.homeCallForTest('setPower', {
+          'id': 'a-light',
+          'on': true,
+          'serviceType': 'lightbulb',
+        });
+        expect(api.powerCalls.last.serviceType, 'lightbulb');
+        expect(api.powerCalls.last.serviceIndex, isNull);
+        await js.homeCallForTest('setBrightness', {
+          'id': 'a-light',
+          'value': 20,
+          'serviceIndex': 1,
+        });
+        expect(api.brightnessCalls.last.serviceIndex, 1);
+        await js.homeCallForTest('setTemperature', {
+          'id': 'a-thermo',
+          'celsius': 21.5,
+          'serviceIndex': 0,
+          'serviceName': 'Thermostat',
+        });
+        expect(api.temperatureCalls.last.serviceIndex, 0);
+        expect(api.temperatureCalls.last.serviceName, 'Thermostat');
       },
     );
 
@@ -2570,6 +2815,23 @@ jsr.render({type: 'text', data: 'full-app'});
         matches('value is required'),
       );
     });
+
+    test(
+      'homeCallForTest rejects a fractional serviceIndex (digest)',
+      () async {
+        final js = engine(_FakeHomeApi());
+        addTearDown(js.dispose);
+        await expectLater(
+          js.homeCallForTest('write', {
+            'id': 'a-light',
+            'type': 'brightness',
+            'value': 40,
+            'serviceIndex': 1.5,
+          }),
+          matches('serviceIndex must be an integer'),
+        );
+      },
+    );
   });
 
   group('host-side storage sync core (no live engine)', () {
