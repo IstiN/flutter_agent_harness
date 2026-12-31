@@ -55,6 +55,12 @@
 // the panel bundle. Reseeded from the artifact matching CI run 52356622170;
 // the fixture now pins that shape (79 tracked rows + TOTAL). The negative
 // check still rejects a +10% sw/agent.js.
+// gh-2897 follow-up — the voice reliability card bundles the Smart Turn v3.2
+// endpointing model (`panel/app/assets/assets/models/smart_turn_v3.onnx`,
+// 8679182 bytes) into the web app, adding one tracked row and moving the
+// TOTAL to 177849315 (CI validation run 52989671653, job 164071517768).
+// Reseeded from that run's gate-printed manifest; the fixture now pins that
+// shape (81 tracked rows + TOTAL).
 library;
 
 import 'dart:convert';
@@ -67,14 +73,14 @@ const baseline = 'scripts/size_budget/fa-extension.tsv';
 
 /// Run 43986372662 fa-extension.zip TOTAL (gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor).
-const artifactTotalBytes = 168662703;
+const artifactTotalBytes = 177849315;
 
 /// The gate-printed manifest of validation run 43986372662's Linux artifact
 /// (job "Extension size gate (fa-extension.zip)"): every row ≥ 64 KiB,
 /// `<bytes>\t<path>`, path-sorted — the exact `size_manifest.py --reseed`
 /// output shape. This is an independent literal, not loaded from the baseline.
 const artifactManifest = [
-  [1644206, 'panel/app/assets/NOTICES'],
+  [1644209, 'panel/app/assets/NOTICES'],
   [90384, 'panel/app/assets/assets/fonts/Geist-Bold.ttf'],
   [90360, 'panel/app/assets/assets/fonts/Geist-ExtraBold.ttf'],
   [90388, 'panel/app/assets/assets/fonts/Geist-Medium.ttf'],
@@ -116,6 +122,7 @@ const artifactManifest = [
   [88300, 'panel/app/assets/assets/fonts/SpaceGrotesk-Regular.ttf'],
   [88216, 'panel/app/assets/assets/fonts/SpaceGrotesk-SemiBold.ttf'],
   [2327524, 'panel/app/assets/assets/models/silero_vad.onnx'],
+  [8679182, 'panel/app/assets/assets/models/smart_turn_v3.onnx'],
   [
     82244,
     'panel/app/assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html',
@@ -136,6 +143,10 @@ const artifactManifest = [
     612752,
     'panel/app/assets/packages/js_widget_runtime/assets/three/three_r1.shaderbundle',
   ],
+  [
+    96572,
+    'panel/app/assets/packages/liquid_glass_widgets/shaders/liquid_glass_render.frag',
+  ],
   [87031, 'panel/app/canvaskit/<rev>/canvaskit.js'],
   [1363368, 'panel/app/canvaskit/<rev>/canvaskit.js.symbols'],
   [7315452, 'panel/app/canvaskit/<rev>/canvaskit.wasm'],
@@ -151,8 +162,8 @@ const artifactManifest = [
   [3753480, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.wasm'],
   [1810678, 'panel/app/canvaskit/<rev>/wimp.js.symbols'],
   [3605233, 'panel/app/canvaskit/<rev>/wimp.wasm'],
-  [14652383, 'panel/app/main.dart.js'],
-  [2401026, 'sw/agent.js'],
+  [15035239, 'panel/app/main.dart.js'],
+  [2405212, 'sw/agent.js'],
   [1070863, 'vendor/interpreters/asyncify/emscripten-module.wasm'],
   [2224743, 'vendor/interpreters/index.global.js'],
   [106335, 'vendor/interpreters/pyodide-lock.json'],

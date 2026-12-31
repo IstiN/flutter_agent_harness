@@ -5,7 +5,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'false_interruption.dart';
+import 'played_truncate.dart';
+import 'progressive_transcript.dart';
 import 'sentence_chunker.dart';
+import 'turn_latency_tracker.dart';
+import 'voice_audio.dart';
 import 'voice_speech_sanitizer.dart';
 import 'voice_transcript_sanitizer.dart';
 import 'voice_turn_controller.dart';
@@ -122,6 +127,17 @@ abstract interface class VoiceTtsTurnStream {
   Future<void> cancel();
 }
 
+/// Optional host capability: truncate the assistant turn recorded in model
+/// history to the audio that was actually played (card C5).
+///
+/// A barge-in after N ms of playback must not leave the unheard text in the
+/// conversation: the model may only read what the user actually heard.
+abstract interface class VoiceChatPlayedTruncate {
+  /// Replaces the last assistant message's text with [heard] (the prefix
+  /// matching the played audio; empty when nothing was heard yet).
+  void truncatePlayedAssistant(String heard);
+}
+
 /// Optional host capability: abort the active assistant run on barge-in.
 abstract interface class VoiceChatInterrupt {
   /// Cancels the in-flight assistant generation/stream.
@@ -188,6 +204,10 @@ final class VoiceLiveConfig {
     this.maxConcurrentTts = 2,
     this.transcriptFilter,
     this.transcriptDecorator,
+    this.minInterruptionWords = 0,
+    this.maxSuspended = voiceMaxSuspended,
+    this.resumeRewind = voiceResumeRewind,
+    this.resumeFadeIn = voiceResumeFadeIn,
   });
 
   /// Optional diagnostics sink (host wiring passes debugPrint; null = silent).
@@ -220,7 +240,46 @@ final class VoiceLiveConfig {
   /// prepend `[voice interruption]` context when playback was interrupted).
   /// The UI still shows the clean transcript.
   final String Function(String text)? transcriptDecorator;
+
+  /// Minimum number of words in the interrupting transcript that make the
+  /// interruption REAL (card knob `minInterruptionWords`, default 2 in the
+  /// host). A shorter transcript ("ага", a cough, a filler) is a false
+  /// interruption: the suspended reply resumes and the utterance is closed
+  /// unanswered. `0` disables the suspension entirely — every barge-in drops
+  /// the reply exactly as before (REG).
+  final int minInterruptionWords;
+
+  /// How long a suspended reply is held while the interrupting input never
+  /// ends (card knob `MAX_SUSPENDED_S`, 30 s). On expiry the reply is dropped.
+  final Duration maxSuspended;
+
+  /// Audio replayed from the suspension point on resume (≤ 600 ms), so the
+  /// reply restarts on a whole word instead of mid-syllable.
+  final Duration resumeRewind;
+
+  /// Fade-in applied to the first resumed samples (10 ms) — a hard step from
+  /// silence to the restored waveform is an audible click.
+  final Duration resumeFadeIn;
 }
+
+/// Maximum time a suspended reply is held while the interrupting input never
+/// ends (`MAX_SUSPENDED_S`). On expiry the reply is dropped and the turn is
+/// closed.
+const Duration voiceMaxSuspended = Duration(seconds: 30);
+
+/// Audio replayed from the suspension point when a reply resumes (≤ 600 ms).
+const Duration voiceResumeRewind = Duration(milliseconds: 600);
+
+/// Fade-in applied to the first resumed samples (10 ms).
+const Duration voiceResumeFadeIn = Duration(milliseconds: 10);
+
+/// Wall-clock cap of the smart-turn output gate: the reply audio is held no
+/// longer than this even when no audio frames advance the controller clock.
+const Duration _outputGateCap = Duration(milliseconds: 2000);
+
+/// Retained assistant audio while a reply is suspended: 10 minutes of 16 kHz
+/// mono PCM16.
+const int voiceSuspendedAudioBytes = 10 * 60 * 16000 * 2;
 
 /// Base class for [VoiceLiveSession] UI events.
 sealed class VoiceLiveEvent {
@@ -285,10 +344,49 @@ final class VoiceLiveBargeInEvent extends VoiceLiveEvent {
   const VoiceLiveBargeInEvent();
 }
 
+/// A barge-in suspended the reply instead of dropping it: generation keeps
+/// running, its audio is held back, and the interrupting transcript decides
+/// whether the reply resumes ([VoiceLiveReplyResumedEvent]) or is dropped.
+final class VoiceLiveReplySuspendedEvent extends VoiceLiveEvent {
+  /// Creates a suspension event.
+  const VoiceLiveReplySuspendedEvent();
+}
+
+/// A suspended reply resumed after a false interruption: the held audio plays
+/// on with a short rewind and a fade-in as the rest of the same reply.
+final class VoiceLiveReplyResumedEvent extends VoiceLiveEvent {
+  /// Creates a resume event.
+  const VoiceLiveReplyResumedEvent();
+}
+
+/// The reply was dropped after only part of its audio reached the speaker.
+///
+/// Hosts must truncate the assistant turn recorded in model history to
+/// [PlayedAudioTruncation.heard] and describe only
+/// [PlayedAudioTruncation.unheard] in the next user message (card C5).
+final class VoiceLivePlayedTruncateEvent extends VoiceLiveEvent {
+  /// Creates a played-truncation event.
+  const VoiceLivePlayedTruncateEvent(this.truncation);
+
+  /// What was heard and what stays unheard of the dropped reply.
+  final PlayedAudioTruncation truncation;
+}
+
 /// The assistant asked to end the call (control marker in its reply).
 final class VoiceLiveEndCallEvent extends VoiceLiveEvent {
   /// Creates an end-call event.
   const VoiceLiveEndCallEvent();
+}
+
+/// Per-turn latency accounting: the turn finished (completed, cancelled,
+/// failed or incomplete) and the host can read its derived latencies
+/// (`speechToAudioMs`, `sttMs`, `llmMs`, `ttsMs`).
+final class VoiceTurnLatencyEvent extends VoiceLiveEvent {
+  /// Creates a latency event.
+  const VoiceTurnLatencyEvent(this.record);
+
+  /// Timestamps and derived latencies of the finished turn.
+  final TurnLatencyRecord record;
 }
 
 /// A recoverable session failure.
@@ -313,7 +411,13 @@ final class VoiceLiveSession {
     VoiceTurnController? turnController,
     SentenceChunker? chunker,
   }) : turn = turnController ?? VoiceTurnController(),
-       _chunker = chunker ?? SentenceChunker();
+       _chunker = chunker ?? SentenceChunker() {
+    final rewindBytes =
+        (config.resumeRewind.inMilliseconds * voicePcmSampleRate / 1000)
+            .round() *
+        2;
+    _playedRing = PcmRingBuffer(maxBytes: rewindBytes < 2 ? 2 : rewindBytes);
+  }
 
   /// Audio input edge (null for a host-driven turn source that calls
   /// [submitUtterance] with a recorded payload).
@@ -338,8 +442,12 @@ final class VoiceLiveSession {
   final VoiceTurnController turn;
 
   final SentenceChunker _chunker;
+  final TurnLatencyTracker _latency = TurnLatencyTracker();
+  final Stopwatch _latencyClock = Stopwatch()..start();
   final StreamController<VoiceLiveEvent> _events =
       StreamController<VoiceLiveEvent>.broadcast(sync: true);
+  final List<VoiceLiveEvent> _emitQueue = [];
+  var _emitting = false;
   StreamSubscription<VoiceAudioFrame>? _sourceSub;
   StreamSubscription<String>? _assistantSub;
   StreamSubscription<void>? _assistantDoneSub;
@@ -350,6 +458,9 @@ final class VoiceLiveSession {
   var _started = false;
   final Stopwatch _turnWatch = Stopwatch();
   var _sawDelta = false;
+  var _segmentSawDelta = false;
+  var _assistantSegments = 0;
+  var _assistantRunActive = false;
   var _muteAssistantDeltas = false;
   var _speechSeq = 0;
   var _generation = 0;
@@ -369,6 +480,20 @@ final class VoiceLiveSession {
   var _speechPlayedMs = 0;
   var _endCallEmitted = false;
   var _ignoreEmitted = false;
+  // C2 — false-interruption recovery.
+  var _suspended = false;
+  var _suspendGeneration = 0;
+  Timer? _suspendTimer;
+  final PcmRingBuffer _suspendedAudio = PcmRingBuffer(
+    maxBytes: voiceSuspendedAudioBytes,
+  );
+  late final PcmRingBuffer _playedRing;
+  final List<_PlayedSegment> _playedSegments = [];
+  _PlayedSegment? _currentSegment;
+  var _replyText = '';
+  Future<void> _resumePlayback = Future<void>.value();
+  var _replyFullyPlayed = false;
+  PlayedAudioTruncation? _lastPlayedTruncation;
   bool get _wholeTextTts =>
       tts is VoiceStreamingTtsClient &&
       (tts as VoiceStreamingTtsClient).streamsWholeText;
@@ -381,10 +506,17 @@ final class VoiceLiveSession {
   void _resetControlState() {
     _deltaBuffer = '';
     _wholeText = '';
+    _segmentSawDelta = false;
+    _assistantSegments = 0;
     _cancelLiveTurn();
     _endCallEmitted = false;
     _ignoreEmitted = false;
     _resetReplyCommand();
+    // A new user turn starts a new reply: the played-audio ledger of the
+    // previous one is finished (its truncation was emitted when it ended).
+    _replyText = '';
+    _playedSegments.clear();
+    _replyFullyPlayed = false;
   }
 
   void _cancelLiveTurn() {
@@ -409,6 +541,336 @@ final class VoiceLiveSession {
     _speechPlayedMs = 0;
   }
 
+  /// Holds the reply audio while the controller's smart-turn gate is up.
+  ///
+  /// The gate is only ever raised by an unconfirmed (below threshold) turn-end
+  /// score, and it never outlives [SmartTurnConfig.maxWait] from the last
+  /// speech frame — the wall clock cap here protects the turn-based edges
+  /// where no audio frames arrive to advance the controller's clock.
+  Future<void> _awaitOutputGate(int generation) async {
+    if (!turn.outputGated) return;
+    final started = DateTime.now();
+    while (_isActive(generation) &&
+        turn.outputGated &&
+        DateTime.now().difference(started) < _outputGateCap) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+
+  /// Whether a reply is currently suspended after a barge-in (generation keeps
+  /// running, audio is held back until the interrupting transcript decides).
+  bool get replySuspended => _suspended;
+
+  /// The played-audio truncation of the reply dropped by the last interruption
+  /// (null when nothing was interrupted yet).
+  PlayedAudioTruncation? get lastPlayedTruncation => _lastPlayedTruncation;
+
+  /// Truncation of the reply in flight to the audio that actually played.
+  ///
+  /// Returns null when the current turn produced no reply text yet. The
+  /// speaking rate is measured from the finished utterances of this reply and
+  /// falls back to [playedDefaultCharsPerSecond].
+  PlayedAudioTruncation? get playedTruncation {
+    final playedMs = playedAudioMs;
+    final segments = _playedSegments
+        .map((segment) => segment.text.trim())
+        .where((text) => text.isNotEmpty)
+        .toList();
+    final sent = _replyText.trim().isNotEmpty
+        ? _replyText.trim()
+        : segments.join(' ');
+    if (sent.isEmpty) return null;
+    if (_replyFullyPlayed) {
+      // The whole reply played to the end: it is never truncated (C5).
+      final heard = sent.trimRight();
+      return PlayedAudioTruncation(
+        sent: sent,
+        heard: heard,
+        unheard: '',
+        playedMs: playedMs,
+      );
+    }
+    return truncateAssistantToPlayed(
+      sent,
+      playedMs: playedMs,
+      charsPerSecond: _measuredCharsPerSecond(),
+    );
+  }
+
+  /// Milliseconds of the current reply's audio that reached the speaker.
+  int get playedAudioMs {
+    final inFlight = _speechPlayStartedAt == null
+        ? 0
+        : DateTime.now().difference(_speechPlayStartedAt!).inMilliseconds;
+    var total = inFlight;
+    for (final segment in _playedSegments) {
+      total += segment.playedMs;
+    }
+    return total;
+  }
+
+  int _measuredCharsPerSecond() {
+    var chars = 0;
+    var ms = 0;
+    for (final segment in _playedSegments) {
+      if (segment.playedMs <= 0) continue;
+      chars += segment.text.trim().length;
+      ms += segment.playedMs;
+    }
+    if (ms <= 0 || chars <= 0) return playedDefaultCharsPerSecond;
+    return (chars * 1000 / ms).round().clamp(6, 40);
+  }
+
+  /// Freezes the playback clock of the in-flight utterance (suspension stops
+  /// playback, so the reported position must stop advancing too).
+  void _freezePlaybackPosition() {
+    final startedAt = _speechPlayStartedAt;
+    if (startedAt == null) return;
+    _addPlayedMs(DateTime.now().difference(startedAt).inMilliseconds);
+    _speechPlayStartedAt = null;
+  }
+
+  /// Counts [ms] of played audio on both the display counter and the
+  /// played-audio ledger of the current utterance.
+  void _addPlayedMs(int ms) {
+    if (ms <= 0) return;
+    _speechPlayedMs += ms;
+    _currentSegment?.playedMs += ms;
+  }
+
+  /// Publishes the played-audio truncation of a dropped reply (C5) and
+  /// remembers it for hosts that read it after the fact.
+  void _emitPlayedTruncation(PlayedAudioTruncation? truncation) {
+    if (truncation == null) return;
+    _lastPlayedTruncation = truncation;
+    _log(
+      'played truncate played_ms=${truncation.playedMs} '
+      'heard_chars=${truncation.heard.length} '
+      'unheard_chars=${truncation.unheard.length}',
+    );
+    _emit(VoiceLivePlayedTruncateEvent(truncation));
+  }
+
+  /// Whether a barge-in must suspend the reply instead of dropping it.
+  ///
+  /// Requires the recovery to be enabled ([VoiceLiveConfig.minInterruptionWords]
+  /// > 0) and something actually playing (edge case E2): interrupting silence
+  /// is an ordinary turn.
+  bool get _canSuspend =>
+      config.minInterruptionWords > 0 && !_suspended && _pendingSpeech > 0;
+
+  /// Suspends the reply on a barge-in: generation keeps running, its audio is
+  /// held in [_suspendedAudio] instead of reaching the sink, and the
+  /// interrupting transcript decides what happens next.
+  void _suspendReply() {
+    _freezePlaybackPosition();
+    _suspended = true;
+    _suspendGeneration = _generation;
+    _suspendedAudio.clear();
+    _suspendTimer?.cancel();
+    _suspendTimer = Timer(
+      config.maxSuspended,
+      () => _expireSuspend(_suspendGeneration),
+    );
+    _log(
+      'reply suspended on barge-in '
+      '(max_suspended_s=${config.maxSuspended.inSeconds})',
+    );
+    _emit(const VoiceLiveReplySuspendedEvent());
+    unawaited(sink.clear());
+  }
+
+  /// `MAX_SUSPENDED_S` expired: input that never ends cannot hold the reply
+  /// forever — drop it and close the turn (edge case E3).
+  void _expireSuspend(int generation) {
+    if (!_suspended || generation != _suspendGeneration) return;
+    _log(
+      'suspended reply expired after ${config.maxSuspended.inSeconds}s — '
+      'dropping',
+    );
+    _dropSuspendedReply();
+    // E3 — the stuck suspension closes the turn: the mic listens again.
+    turn.startListening();
+  }
+
+  /// Drops the suspended reply exactly like the pre-recovery barge-in, and
+  /// publishes what was actually heard (C5).
+  void _dropSuspendedReply() {
+    final truncation = playedTruncation;
+    _suspendTimer?.cancel();
+    _suspendTimer = null;
+    _suspended = false;
+    _suspendedAudio.clear();
+    _playedRing.clear();
+    _generation++;
+    _pendingSpeech = 0;
+    _chunker.clear();
+    _heldFirstChunk = '';
+    _wholeText = '';
+    _resetControlState();
+    _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
+    _muteAssistantDeltas = true;
+    _interruptAssistant();
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
+    _emitPlayedTruncation(truncation);
+  }
+
+  /// Resumes a suspended reply after a false interruption: the last
+  /// [VoiceLiveConfig.resumeRewind] of played audio replays with a
+  /// [VoiceLiveConfig.resumeFadeIn] ramp, then the held audio continues as the
+  /// rest of the same reply.
+  void _resumeSuspended({required int words}) {
+    if (!_suspended) return;
+    _suspendTimer?.cancel();
+    _suspendTimer = null;
+    _suspended = false;
+    final buffered = _suspendedAudio.toBytes();
+    _suspendedAudio.clear();
+    final rewind = applyFadeIn(
+      tailPcm16(
+        _playedRing.toBytes(),
+        ms: config.resumeRewind.inMilliseconds,
+      ),
+      ms: config.resumeFadeIn.inMilliseconds,
+    );
+    _playedRing.clear();
+    _muteAssistantDeltas = false;
+    _speechPlayStartedAt = DateTime.now();
+    _log(
+      'false interruption ($words word(s)) — resuming reply '
+      'rewind_bytes=${rewind.length} held_bytes=${buffered.length}',
+    );
+    // The rewind + held audio play first; chunks the still-running generation
+    // produces are serialized behind them through [_resumePlayback].
+    _resumePlayback = _playResumedAudio(rewind, buffered);
+    _emit(const VoiceLiveReplyResumedEvent());
+    turn.markSpeaking();
+  }
+
+  /// Bytes per resumed-audio replay slice (100 ms of 16 kHz PCM16).
+  static const int _resumeSliceBytes = 3200;
+
+  Future<void> _playResumedAudio(Uint8List rewind, Uint8List buffered) async {
+    try {
+      if (rewind.isNotEmpty) await _playRaw(rewind);
+      if (buffered.isEmpty) return;
+      if (_suspended) {
+        // Barge-in again before the held audio played: keep it for the next
+        // resume (ahead of anything produced since) and stay suspended.
+        _suspendedAudio.prepend(buffered);
+        return;
+      }
+      // Replay the held audio in slices: a barge-in landing mid-replay keeps
+      // the un-played tail (otherwise a middle section of the reply is lost).
+      for (
+        var offset = 0;
+        offset < buffered.length;
+        offset += _resumeSliceBytes
+      ) {
+        if (_suspended) {
+          _suspendedAudio.prepend(Uint8List.sublistView(buffered, offset));
+          return;
+        }
+        final end = math.min(offset + _resumeSliceBytes, buffered.length);
+        await _playRaw(Uint8List.sublistView(buffered, offset, end));
+      }
+    } on Object catch (error) {
+      _log('resume playback failed: $error');
+    }
+  }
+
+  Future<void> _playRaw(Uint8List pcm16) async {
+    final streamingSink = sink is VoiceStreamingAudioSink
+        ? sink as VoiceStreamingAudioSink
+        : null;
+    if (streamingSink != null) {
+      await streamingSink.enqueue(pcm16);
+      await streamingSink.drain();
+      return;
+    }
+    await sink.play(pcm16);
+  }
+
+  /// Applies the false-interruption rule to a finished interrupting utterance.
+  ///
+  /// Returns true when the utterance was consumed by the recovery path (the
+  /// reply resumed, or the utterance was closed unanswered) and must NOT be
+  /// sent to the model.
+  bool _handleInterruption(String text) {
+    final decision = decideInterruption(
+      suspended: _suspended,
+      transcript: text,
+      minInterruptionWords: config.minInterruptionWords,
+    );
+    switch (decision) {
+      case InterruptionDecision.none:
+        return false;
+      case InterruptionDecision.falseInterruption:
+        _resumeSuspended(words: countSpokenWords(text));
+        return true;
+      case InterruptionDecision.realInterruption:
+        _log('real interruption — dropping the suspended reply');
+        _dropSuspendedReply();
+        return false;
+    }
+  }
+
+  /// Registers a new playable utterance of the current reply: owns the text
+  /// shown as being spoken and the played-audio ledger entry that measures
+  /// this reply's speaking rate.
+  void _beginPlayedSegment(String text) {
+    _currentSegment = _PlayedSegment(text);
+    _playedSegments.add(_currentSegment!);
+    _speechPlayedMs = 0;
+    if (_suspended) {
+      _speechPlayStartedAt = null;
+      return;
+    }
+    turn.markSpeaking();
+    _currentSpeechText = text;
+    _emit(VoiceLiveSpokenEvent(text));
+    _speechPlayStartedAt = DateTime.now();
+    _latency.markFirstAudioPlayed(_latencyClock.elapsed);
+  }
+
+  /// Plays one TTS chunk, or holds it while the reply is suspended.
+  ///
+  /// Returns true when the chunk actually went to the sink (so the caller can
+  /// count it as played audio).
+  Future<bool> _playChunkTo(Uint8List chunk, int generation) async {
+    if (_suspended && generation == _suspendGeneration) {
+      _suspendedAudio.add(chunk);
+      return false;
+    }
+    // A resumed reply replays its rewind + held audio before new chunks.
+    // The state is re-validated after every await: a second barge-in during
+    // the resume suspends the reply again (the chunk must be held, not played
+    // over the user's speech), and a dropped reply invalidates the generation.
+    while (true) {
+      final pending = _resumePlayback;
+      await pending;
+      if (generation != _generation) return false;
+      if (_suspended && generation == _suspendGeneration) {
+        _suspendedAudio.add(chunk);
+        return false;
+      }
+      // A newer resume replaced the future we waited on → wait for it too.
+      if (identical(pending, _resumePlayback)) break;
+    }
+    _playedRing.add(chunk);
+    final streamingSink = sink is VoiceStreamingAudioSink
+        ? sink as VoiceStreamingAudioSink
+        : null;
+    if (streamingSink != null) {
+      await streamingSink.enqueue(chunk);
+      return true;
+    }
+    await sink.play(chunk);
+    return true;
+  }
+
   /// Human/model-readable snapshot of what is being spoken right now: whether
   /// TTS is active, elapsed ms of the current utterance, and its text. The
   /// voice subagent receives this before each turn so it can decide whether
@@ -431,11 +893,40 @@ final class VoiceLiveSession {
   /// Broadcast stream of session events.
   Stream<VoiceLiveEvent> get events => _events.stream;
 
+  /// Progressive split of the interim (partial) STT transcript: [fixedText]
+  /// never rewrites, [activeText] is the tail; [ProgressiveTranscript.text] is
+  /// what the UI should show while the user is still speaking.
+  final ProgressiveTranscript partialTranscript = ProgressiveTranscript();
+
   /// Whether the session is running.
   bool get isRunning => _started;
 
   /// Starts capture, turn processing and assistant consumption.
   void _log(String message) => config.logger?.call('[voice] $message');
+
+  /// Starts latency accounting for a new turn; a no-op when disabled.
+  void _latencyBegin({Duration? speechEndedAt}) {
+    _latency.enabled = _events.hasListener || config.logger != null;
+    _latency.beginTurn(speechEndedAt: speechEndedAt);
+  }
+
+  /// Closes the latency turn and surfaces it as [VoiceTurnLatencyEvent] plus
+  /// one structured `voice_latency …` log line.
+  void _latencyEnd(TurnLatencyStatus status) {
+    _latency.enabled = _events.hasListener || config.logger != null;
+    final record = _latency.endTurn(_latencyClock.elapsed, status);
+    if (record == null) return;
+    _emit(VoiceTurnLatencyEvent(record));
+    _log(record.logLine);
+  }
+
+  /// Completes the latency turn once the reply audio drained and the assistant
+  /// run that produced it finished; a later tool round belongs to the same
+  /// turn while it is still tracked.
+  void _maybeCompleteLatency() {
+    if (_pendingSpeech != 0 || _assistantRunActive) return;
+    _latencyEnd(TurnLatencyStatus.completed);
+  }
 
   Future<void> start() async {
     if (_started) return;
@@ -469,6 +960,7 @@ final class VoiceLiveSession {
   }) async {
     if (!_started || audioBytes.isEmpty) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     await _transcribeAndSteer(audioBytes, _generation, filename: filename);
   }
 
@@ -495,6 +987,8 @@ final class VoiceLiveSession {
     final audioBridge = bridge as VoiceAudioChatBridge;
     turn.markThinking();
     _resetControlState();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
+    _latency.markSttFinal(_latencyClock.elapsed);
     _turnWatch
       ..reset()
       ..start();
@@ -521,6 +1015,15 @@ final class VoiceLiveSession {
   void interrupt() {
     if (!_started) return;
     _log('interrupt');
+    if (_canSuspend) {
+      // False-interruption recovery: hold the reply instead of dropping it;
+      // the interrupting transcript decides (C2).
+      _suspendReply();
+      turn.startListening();
+      return;
+    }
+    final truncation = playedTruncation;
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
@@ -532,12 +1035,14 @@ final class VoiceLiveSession {
     _interruptAssistant();
     unawaited(_cancelTts());
     unawaited(sink.clear());
+    _emitPlayedTruncation(truncation);
     turn.startListening();
   }
 
   /// Stops the session and cancels all active audio work.
   Future<void> stop() async {
     if (!_started) return;
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _started = false;
     _generation++;
     turn.removeCancelListener(_onBargeInCancel);
@@ -554,6 +1059,12 @@ final class VoiceLiveSession {
     _resetControlState();
     _heldFirstChunk = '';
     _clearPlaybackPosition();
+    _suspendTimer?.cancel();
+    _suspendTimer = null;
+    _suspended = false;
+    _suspendedAudio.clear();
+    _playedRing.clear();
+    _currentSegment = null;
     await _cancelTts();
     turn.stop();
     await sink.clear();
@@ -564,9 +1075,14 @@ final class VoiceLiveSession {
     switch (event) {
       case VoiceStateChangedEvent(:final state):
         _emit(VoiceLiveStateEvent(state));
+      case VoicePhaseChangedEvent():
+        break;
+      case VoiceTurnReopenedEvent():
+        _onTurnReopened();
       case VoiceSpeechStartedEvent():
         _emit(const VoiceLiveSpeechStartedEvent());
       case VoiceUtteranceReadyEvent(:final wavBytes):
+        _latencyBegin(speechEndedAt: _latencyClock.elapsed);
         final generation = _generation;
         unawaited(_transcribeAndSteer(wavBytes, generation));
       case VoiceBargeInEvent():
@@ -576,11 +1092,39 @@ final class VoiceLiveSession {
     }
   }
 
+  /// Resumed speech reopened the speculative soft-end: the turn continues, so
+  /// every speculative STT/LLM/TTS result of the closed guess is dropped
+  /// before it reaches the audio sink.
+  void _onTurnReopened() {
+    _log('turn reopened: discarding speculative work');
+    _latency.reset();
+    _generation++;
+    _pendingSpeech = 0;
+    _chunker.clear();
+    _heldFirstChunk = '';
+    _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
+    _resetControlState();
+    partialTranscript.reset();
+    _muteAssistantDeltas = true;
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
+  }
+
   /// Updates the live partial transcript used by the end-of-turn heuristic
   /// (so the extended-silence window engages on unfinished phrases).
-  void updatePartialTranscript(String text) {
-    if (!_started) return;
-    turn.updatePartialTranscript(text);
+  ///
+  /// The progressive split ([partialTranscript]) keeps a frozen prefix that is
+  /// never rewritten, so the UI can render [ProgressiveTranscript.text] while
+  /// the user is still speaking.
+  String updatePartialTranscript(String text) {
+    if (!_started) return partialTranscript.text;
+    final split = partialTranscript.update(
+      text,
+      timestamp: _latencyClock.elapsed,
+    );
+    turn.updatePartialTranscript(split);
+    return split;
   }
 
   /// Submits an already-transcribed user utterance (used by the live
@@ -588,6 +1132,7 @@ final class VoiceLiveSession {
   Future<void> submitTranscript(String raw, {bool userUtterance = true}) async {
     if (!_started) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     final generation = _generation;
     final text = sanitizeVoiceTranscript(raw);
     _log('stt transcript rawLen=${raw.length} textLen=${text.length}');
@@ -597,10 +1142,15 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    // False-interruption recovery: a 1-2 word "interruption" resumes the
+    // suspended reply and never reaches the model (C2).
+    if (userUtterance && _handleInterruption(text)) return;
+    _latency.markSttFinal(_latencyClock.elapsed);
     final payload = userUtterance
         ? (config.transcriptDecorator?.call(text) ?? text)
         : text;
     _emit(VoiceLiveTranscriptEvent(text));
+    partialTranscript.reset();
     _resetControlState();
     _turnWatch
       ..reset()
@@ -616,6 +1166,7 @@ final class VoiceLiveSession {
   Future<void> continueTranscript(String raw) async {
     if (!_started) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     final generation = _generation;
     final text = sanitizeVoiceTranscript(raw);
     _log('continue transcript rawLen=${raw.length} textLen=${text.length}');
@@ -625,8 +1176,11 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    if (_handleInterruption(text)) return;
+    _latency.markSttFinal(_latencyClock.elapsed);
     final payload = config.transcriptDecorator?.call(text) ?? text;
     _emit(VoiceLiveTranscriptEvent(text));
+    partialTranscript.reset();
     _resetControlState();
     _turnWatch
       ..reset()
@@ -655,6 +1209,7 @@ final class VoiceLiveSession {
         language: config.language,
         filename: filename,
       );
+      _latency.markSttFinal(_latencyClock.elapsed);
       final rawText = sanitizeVoiceTranscript(raw);
       final text = config.transcriptFilter?.call(rawText) ?? rawText;
       if (!_isActive(generation)) {
@@ -670,8 +1225,10 @@ final class VoiceLiveSession {
         turn.startListening();
         return;
       }
+      if (_handleInterruption(text)) return;
       final payload = config.transcriptDecorator?.call(text) ?? text;
       _emit(VoiceLiveTranscriptEvent(text));
+      partialTranscript.reset();
       _resetControlState();
       _turnWatch
         ..reset()
@@ -682,6 +1239,7 @@ final class VoiceLiveSession {
       chat.steerUserText(payload);
     } on Object catch (error) {
       if (!_isActive(generation)) return;
+      _latencyEnd(TurnLatencyStatus.failed);
       _emit(VoiceLiveErrorEvent('STT failed: $error'));
       turn.startListening();
     }
@@ -750,10 +1308,19 @@ final class VoiceLiveSession {
     if (visible.isEmpty) return;
     if (!_sawDelta) {
       _sawDelta = true;
+      _latency.markLlmFirstToken(_latencyClock.elapsed);
       _log(
         'assistant first delta after steer '
         'ms=${_turnWatch.elapsedMilliseconds} chars=${visible.length}',
       );
+    }
+    _assistantRunActive = true;
+    if (!_segmentSawDelta) {
+      _segmentSawDelta = true;
+      // A second/third assistant segment inside the same turn means the agent
+      // ran a tool round trip; only the first segment is the first token.
+      if (_assistantSegments > 0) _latency.noteToolRound();
+      _assistantSegments++;
     }
     final speakable = _filterReplyCommand(visible);
     _handleVisible(speakable);
@@ -761,6 +1328,9 @@ final class VoiceLiveSession {
 
   void _handleVisible(String visible) {
     if (visible.isEmpty) return;
+    // The model's own text of this reply: the base for the played-audio
+    // truncation (the TTS chunks are sanitized copies of it).
+    _replyText += visible;
     _emit(VoiceLiveAssistantDeltaEvent(visible));
     if (_liveTextTts) {
       _feedLiveVisible(visible);
@@ -849,11 +1419,10 @@ final class VoiceLiveSession {
         try {
           final text = liveText.toString().trim();
           _log('tts live first chunk #$seq after_ms=$firstMs');
-          turn.markSpeaking();
-          _currentSpeechText = text.isEmpty ? '…' : text;
-          _emit(VoiceLiveSpokenEvent(text));
-          _speechPlayedMs = 0;
-          _speechPlayStartedAt = DateTime.now();
+          _latency.markFirstTtsAudio(_latencyClock.elapsed);
+          await _awaitOutputGate(generation);
+          if (!_isActive(generation)) return;
+          _beginPlayedSegment(text.isEmpty ? '…' : text);
           final playStarted = DateTime.now();
           _log(
             'play start #$seq queue_wait_ms='
@@ -863,7 +1432,7 @@ final class VoiceLiveSession {
               ? sink as VoiceStreamingAudioSink
               : null;
           if (streamingSink != null) {
-            await streamingSink.enqueue(iterator.current);
+            final playedFirst = await _playChunkTo(iterator.current, generation);
             while (true) {
               final next = await _nextChunk(iterator);
               if (!_isActive(generation)) break;
@@ -872,25 +1441,27 @@ final class VoiceLiveSession {
                 break;
               }
               if (!next) break;
-              await streamingSink.enqueue(iterator.current);
+              await _playChunkTo(iterator.current, generation);
             }
             await streamingSink.drain();
             if (_speechPlayStartedAt != null) {
-              _speechPlayedMs += DateTime.now()
-                  .difference(_speechPlayStartedAt!)
-                  .inMilliseconds;
+              _addPlayedMs(
+                DateTime.now().difference(_speechPlayStartedAt!).inMilliseconds,
+              );
               _speechPlayStartedAt = null;
             }
             _log(
               'play done #$seq ms='
               '${DateTime.now().difference(playStarted).inMilliseconds} '
-              'streamed=true',
+              'streamed=${playedFirst || _pendingSpeech > 0}',
             );
           } else {
             final chunkWatch = Stopwatch()..start();
-            await sink.play(iterator.current);
-            _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-            _speechPlayStartedAt = null;
+            final playedFirst = await _playChunkTo(iterator.current, generation);
+            if (playedFirst) {
+              _addPlayedMs(chunkWatch.elapsedMilliseconds);
+              _speechPlayStartedAt = null;
+            }
             _log(
               'play done #$seq ms='
               '${DateTime.now().difference(playStarted).inMilliseconds}',
@@ -905,9 +1476,13 @@ final class VoiceLiveSession {
               if (!next) break;
               chunkWatch.reset();
               _speechPlayStartedAt = DateTime.now();
-              await sink.play(iterator.current);
-              _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-              _speechPlayStartedAt = null;
+              final played = await _playChunkTo(iterator.current, generation);
+              if (played) {
+                _addPlayedMs(chunkWatch.elapsedMilliseconds);
+                _speechPlayStartedAt = null;
+              } else {
+                _speechPlayStartedAt = null;
+              }
             }
           }
         } finally {
@@ -923,8 +1498,12 @@ final class VoiceLiveSession {
         await iterator.cancel();
         if (_isActive(generation)) {
           if (_pendingSpeech > 0) _pendingSpeech--;
-          if (_pendingSpeech == 0) {
+          // A suspended reply is not finished: its held audio still plays on
+          // resume (C2), so the turn stays open.
+          if (_pendingSpeech == 0 && !_suspended) {
+            _replyFullyPlayed = true;
             _clearPlaybackPosition();
+            _maybeCompleteLatency();
             turn.startListening();
           }
         }
@@ -1045,13 +1624,17 @@ final class VoiceLiveSession {
       }
     }
     _emit(const VoiceLiveAssistantTurnCompleteEvent());
+    _segmentSawDelta = false;
+    _assistantRunActive = false;
     final broke = _breakRequested;
     _resetReplyCommand();
-    if (broke && _pendingSpeech == 0) {
+    if (broke && _pendingSpeech == 0 && !_suspended) {
+      _latencyEnd(TurnLatencyStatus.incomplete);
       turn.startListening();
       return;
     }
-    if (_ignoreEmitted && _pendingSpeech == 0) {
+    if (_ignoreEmitted && _pendingSpeech == 0 && !_suspended) {
+      _latencyEnd(TurnLatencyStatus.incomplete);
       turn.startListening();
       return;
     }
@@ -1059,7 +1642,10 @@ final class VoiceLiveSession {
     // audio message sent to a model without audio input) or an empty answer.
     // Never leave the turn stuck in `thinking`: return to listening and
     // surface the actionable error.
-    if (_pendingSpeech == 0 && !_muteAssistantDeltas && !_endCallEmitted) {
+    if (_pendingSpeech == 0 &&
+        !_muteAssistantDeltas &&
+        !_endCallEmitted &&
+        !_suspended) {
       if (!_sawDelta) {
         _emit(
           const VoiceLiveErrorEvent(
@@ -1067,9 +1653,14 @@ final class VoiceLiveSession {
             'supports audio input.',
           ),
         );
+        _latencyEnd(TurnLatencyStatus.failed);
+      } else {
+        // The reply finished playing before the run completion landed.
+        _maybeCompleteLatency();
       }
       turn.startListening();
     }
+    _maybeCompleteLatency();
   }
 
   void _enqueueSpeech(String rawText) {
@@ -1117,11 +1708,12 @@ final class VoiceLiveSession {
         }
         try {
           _log('tts first chunk #$seq after_ms=$firstMs');
-          turn.markSpeaking();
-          _currentSpeechText = text;
-          _emit(VoiceLiveSpokenEvent(text));
-          _speechPlayedMs = 0;
-          _speechPlayStartedAt = DateTime.now();
+          _latency.markFirstTtsAudio(_latencyClock.elapsed);
+          // Smart-turn output gate: an unconfirmed turn-end score holds the
+          // reply audio until the decision settles (C1).
+          await _awaitOutputGate(generation);
+          if (!_isActive(generation)) return;
+          _beginPlayedSegment(text);
           final playStarted = DateTime.now();
           _log(
             'play start #$seq queue_wait_ms='
@@ -1133,7 +1725,7 @@ final class VoiceLiveSession {
           if (streamingSink != null) {
             // One continuous native PCM graph: enqueue every chunk as soon as
             // TTS emits it, then drain once at the end of this utterance.
-            await streamingSink.enqueue(iterator.current);
+            await _playChunkTo(iterator.current, generation);
             while (true) {
               final next = await _nextChunk(iterator);
               if (!_isActive(generation)) break;
@@ -1142,13 +1734,13 @@ final class VoiceLiveSession {
                 break;
               }
               if (!next) break;
-              await streamingSink.enqueue(iterator.current);
+              await _playChunkTo(iterator.current, generation);
             }
             await streamingSink.drain();
             if (_speechPlayStartedAt != null) {
-              _speechPlayedMs += DateTime.now()
-                  .difference(_speechPlayStartedAt!)
-                  .inMilliseconds;
+              _addPlayedMs(
+                DateTime.now().difference(_speechPlayStartedAt!).inMilliseconds,
+              );
               _speechPlayStartedAt = null;
             }
             _log(
@@ -1158,9 +1750,11 @@ final class VoiceLiveSession {
             );
           } else {
             final chunkWatch = Stopwatch()..start();
-            await sink.play(iterator.current);
-            _speechPlayedMs += chunkWatch.elapsedMilliseconds;
-            _speechPlayStartedAt = null;
+            final playedFirst = await _playChunkTo(iterator.current, generation);
+            if (playedFirst) {
+              _addPlayedMs(chunkWatch.elapsedMilliseconds);
+              _speechPlayStartedAt = null;
+            }
             _log(
               'play done #$seq ms='
               '${DateTime.now().difference(playStarted).inMilliseconds}',
@@ -1175,8 +1769,10 @@ final class VoiceLiveSession {
               if (!next) break;
               chunkWatch.reset();
               _speechPlayStartedAt = DateTime.now();
-              await sink.play(iterator.current);
-              _speechPlayedMs += chunkWatch.elapsedMilliseconds;
+              final played = await _playChunkTo(iterator.current, generation);
+              if (played) {
+                _addPlayedMs(chunkWatch.elapsedMilliseconds);
+              }
               _speechPlayStartedAt = null;
             }
           }
@@ -1194,8 +1790,12 @@ final class VoiceLiveSession {
         // Old-generation jobs must not touch the next turn's pending count.
         if (_isActive(generation)) {
           if (_pendingSpeech > 0) _pendingSpeech--;
-          if (_pendingSpeech == 0) {
+          // A suspended reply is not finished: its held audio still plays on
+          // resume (C2), so the turn stays open.
+          if (_pendingSpeech == 0 && !_suspended) {
+            _replyFullyPlayed = true;
             _clearPlaybackPosition();
+            _maybeCompleteLatency();
             turn.startListening();
           }
         }
@@ -1256,12 +1856,22 @@ final class VoiceLiveSession {
   void _emitTtsError(int generation, Object error) {
     if (_isActive(generation)) {
       _log('tts error: $error');
+      _latencyEnd(TurnLatencyStatus.failed);
       _emit(VoiceLiveErrorEvent('TTS failed: $error'));
     }
   }
 
   void _onBargeInCancel() {
+    if (_canSuspend) {
+      // Suspend instead of cancelling: the generation keeps running and its
+      // audio is held back until the interrupting transcript decides (C2).
+      _log('barge-in suspend');
+      _suspendReply();
+      return;
+    }
     _log('barge-in cancel');
+    final truncation = playedTruncation;
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
@@ -1274,6 +1884,7 @@ final class VoiceLiveSession {
     _interruptAssistant();
     unawaited(_cancelTts());
     unawaited(sink.clear());
+    _emitPlayedTruncation(truncation);
   }
 
   void _interruptAssistant() {
@@ -1295,7 +1906,23 @@ final class VoiceLiveSession {
   bool _isActive(int generation) => _started && generation == _generation;
 
   void _emit(VoiceLiveEvent event) {
-    if (!_events.isClosed) _events.add(event);
+    if (_events.isClosed) return;
+    // The event stream is synchronous, so a listener that calls back into the
+    // session (interrupt, submit, ...) would re-enter the controller. Queue the
+    // nested event and fire it right after the current one instead.
+    if (_emitting) {
+      _emitQueue.add(event);
+      return;
+    }
+    _emitting = true;
+    try {
+      _events.add(event);
+      while (_emitQueue.isNotEmpty) {
+        _events.add(_emitQueue.removeAt(0));
+      }
+    } finally {
+      _emitting = false;
+    }
   }
 
   /// Stops the session and closes the event stream.
@@ -1307,4 +1934,16 @@ final class VoiceLiveSession {
     }
     await _events.close();
   }
+}
+
+/// One played utterance of the current reply and how much of it reached the
+/// speaker (milliseconds of audio, not counting any replayed rewind).
+final class _PlayedSegment {
+  _PlayedSegment(this.text);
+
+  /// Text of the utterance as sent to TTS.
+  final String text;
+
+  /// Milliseconds of this utterance that were actually played.
+  var playedMs = 0;
 }

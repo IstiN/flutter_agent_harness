@@ -187,15 +187,27 @@ extension AgentCliVoice on AgentCli {
   }
 }
 
+/// Fixed CLI lines for live-voice events whose text carries no payload
+/// (null = silent event).
+const Map<Type, String?> _voiceCliStaticLines = {
+  VoiceLiveSpeechStartedEvent: '[voice] speech detected',
+  VoiceLiveAssistantDeltaEvent: null,
+  VoiceLiveAssistantTurnCompleteEvent: null,
+  VoiceLiveSpokenEvent: null,
+  VoiceLiveBargeInEvent: '[voice] barge-in — playback cancelled',
+  VoiceLiveReplySuspendedEvent: '[voice] reply suspended on barge-in',
+  VoiceLiveReplyResumedEvent: '[voice] false interruption — resume',
+  VoiceLiveEndCallEvent: '[voice] end-call marker',
+};
+
 /// Renders one live-voice event as a CLI status line (null = silent event).
 String? voiceCliEventLine(VoiceLiveEvent event) => switch (event) {
   VoiceLiveStateEvent(:final state) => '[voice] ${state.name}',
-  VoiceLiveSpeechStartedEvent() => '[voice] speech detected',
   VoiceLiveTranscriptEvent(:final text) => '[voice] you: $text',
-  VoiceLiveAssistantDeltaEvent() => null,
-  VoiceLiveAssistantTurnCompleteEvent() => null,
-  VoiceLiveSpokenEvent() => null,
-  VoiceLiveBargeInEvent() => '[voice] barge-in — playback cancelled',
-  VoiceLiveEndCallEvent() => '[voice] end-call marker',
   VoiceLiveErrorEvent(:final message) => '[voice] error: $message',
+  VoiceLivePlayedTruncateEvent(:final truncation) =>
+    '[voice] played ${truncation.playedMs} ms '
+        '(${truncation.heard.length}/${truncation.sent.length} chars heard)',
+  VoiceTurnLatencyEvent(:final record) => '[voice] ${record.logLine}',
+  _ => _voiceCliStaticLines[event.runtimeType],
 };
