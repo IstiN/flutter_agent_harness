@@ -23,6 +23,27 @@ enum VoiceTurnState {
   speaking,
 }
 
+/// Phases of one spoken turn: `listening → softEnded → answering → closed`.
+///
+/// [softEnded] is the speculative commit: the utterance is handed to STT/LLM
+/// while the turn can still be reopened by resumed speech inside
+/// [SmartTurnConfig.speculativeReopen]. Without a [TurnEndScorer] the
+/// controller goes straight from [listening] to [answering] — the heuristic
+/// timeline itself is unchanged (REG).
+enum VoiceTurnPhase {
+  /// The user is speaking (or the controller waits for speech).
+  listening,
+
+  /// The utterance was committed on a smart-turn score and may still reopen.
+  softEnded,
+
+  /// The turn is accepted: the agent is producing/playing its answer.
+  answering,
+
+  /// The turn finished; the next one starts in [listening].
+  closed,
+}
+
 /// Base class for [VoiceTurnController] events.
 sealed class VoiceTurnEvent {
   /// Creates an event.
@@ -36,6 +57,24 @@ final class VoiceStateChangedEvent extends VoiceTurnEvent {
 
   /// New state.
   final VoiceTurnState state;
+}
+
+/// Emitted when [VoiceTurnController.phase] changes.
+final class VoicePhaseChangedEvent extends VoiceTurnEvent {
+  /// Creates a phase event.
+  const VoicePhaseChangedEvent(this.phase);
+
+  /// New turn phase.
+  final VoiceTurnPhase phase;
+}
+
+/// Emitted when resumed speech reopened a speculative soft-end.
+///
+/// Hosts must discard the speculative STT/LLM output of the reopened turn; the
+/// utterance continues inside the same turn.
+final class VoiceTurnReopenedEvent extends VoiceTurnEvent {
+  /// Creates a reopen event.
+  const VoiceTurnReopenedEvent();
 }
 
 /// Emitted when speech is confirmed after the VAD minimum duration.
@@ -71,6 +110,10 @@ final class VoiceClearAudioBufferEvent extends VoiceTurnEvent {
 /// timestamp, so tests and host audio edges share the same state machine.
 final class VoiceTurnController {
   /// Creates a controller with optional injected detectors.
+  ///
+  /// Smart-turn endpointing is configured on the injected [EndOfTurnDetector]
+  /// (`scorer:` + `smart:`); without a scorer the controller reproduces the
+  /// silence heuristic exactly.
   VoiceTurnController({
     VoiceActivityDetector? vad,
     EndOfTurnDetector? endOfTurn,
@@ -84,10 +127,33 @@ final class VoiceTurnController {
   final Set<void Function()> _cancelListeners = {};
   final List<Uint8List> _capture = [];
   var _state = VoiceTurnState.idle;
+  var _phase = VoiceTurnPhase.listening;
   var _capturing = false;
+  Duration? _lastNow;
+  Duration? _softEndedAt;
+  Duration? _gateUntil;
+  List<Uint8List>? _speculativeAudio;
 
   /// Current turn state.
   VoiceTurnState get state => _state;
+
+  /// Current turn phase (`listening → softEnded → answering → closed`).
+  VoiceTurnPhase get phase => _phase;
+
+  /// Whether the smart-turn (scorer-driven) endpointing path is active.
+  bool get smartTurnActive => _endOfTurn.smartTurnActive;
+
+  /// Whether agent audio output must be held right now.
+  ///
+  /// Only possible after a commit on an unconfirmed smart-turn score; the gate
+  /// never outlives [SmartTurnConfig.maxWait] from the last speech frame.
+  bool get outputGated {
+    final until = _gateUntil;
+    if (until == null) return false;
+    final now = _lastNow;
+    if (now == null) return true;
+    return now < until;
+  }
 
   /// Broadcast stream of turn events.
   Stream<VoiceTurnEvent> get events => _events.stream;
@@ -107,6 +173,12 @@ final class VoiceTurnController {
     _resetCapture();
     _vad.reset();
     _endOfTurn.reset();
+    _clearReopenState();
+    if (_phase == VoiceTurnPhase.answering ||
+        _phase == VoiceTurnPhase.softEnded) {
+      _setPhase(VoiceTurnPhase.closed);
+    }
+    _setPhase(VoiceTurnPhase.listening);
     _setState(VoiceTurnState.listening);
   }
 
@@ -115,6 +187,11 @@ final class VoiceTurnController {
     _resetCapture();
     _vad.reset();
     _endOfTurn.reset();
+    _clearReopenState();
+    if (_phase == VoiceTurnPhase.listening ||
+        _phase == VoiceTurnPhase.softEnded) {
+      _setPhase(VoiceTurnPhase.answering);
+    }
     _setState(VoiceTurnState.thinking);
   }
 
@@ -123,8 +200,18 @@ final class VoiceTurnController {
     _resetCapture();
     _vad.reset();
     _endOfTurn.reset();
+    _clearReopenState();
+    if (_phase != VoiceTurnPhase.closed) {
+      _setPhase(VoiceTurnPhase.answering);
+    }
     _setState(VoiceTurnState.speaking);
   }
+
+  /// Warms the smart-turn scorer up (loads its model assets).
+  ///
+  /// Never throws: a missing asset or runtime failure marks the scorer
+  /// unavailable and the heuristic takes over (edge case E1).
+  Future<bool> warmUpScorer() => _endOfTurn.warmUpScorer();
 
   /// Updates the partial transcript used by the end-of-turn heuristic.
   void updatePartialTranscript(String text) {
@@ -134,18 +221,31 @@ final class VoiceTurnController {
   /// Feeds one PCM16 frame at [timestamp].
   void feedAudio(Uint8List pcm16, {required Duration timestamp}) {
     if (_state == VoiceTurnState.idle) return;
+    _lastNow = timestamp;
+    if (_endOfTurn.smartTurnActive) _endOfTurn.noteAudio(pcm16);
     final update = _vad.feed(pcm16, timestamp: timestamp);
     if (update.voiced) _endOfTurn.noteSpeech(timestamp);
-    if (update.speechStarted) _onSpeechStarted();
+    if (update.speechStarted) _onSpeechStarted(timestamp);
     if (_capturing) {
       _capture.add(Uint8List.fromList(pcm16));
-      if (!update.speechActive && _endOfTurn.shouldEndTurn(timestamp)) {
-        _finishUtterance();
+      if (!update.speechActive) {
+        if (_endOfTurn.scoreDue(timestamp)) {
+          unawaited(_endOfTurn.scoreTurn(timestamp));
+        }
+        final decision = _endOfTurn.decide(timestamp);
+        if (decision != TurnEndDecision.none) {
+          _finishUtterance(
+            timestamp,
+            incomplete: decision == TurnEndDecision.incomplete,
+          );
+        }
       }
     }
+    _advanceReopenWindow(timestamp);
   }
 
-  void _onSpeechStarted() {
+  void _onSpeechStarted(Duration timestamp) {
+    if (_reopen(timestamp)) return;
     if (_state == VoiceTurnState.speaking ||
         _state == VoiceTurnState.thinking) {
       _emit(const VoiceBargeInEvent());
@@ -154,6 +254,12 @@ final class VoiceTurnController {
       }
       _emit(const VoiceClearAudioBufferEvent());
       _endOfTurn.reset();
+      _clearReopenState();
+      if (_phase == VoiceTurnPhase.answering ||
+          _phase == VoiceTurnPhase.softEnded) {
+        _setPhase(VoiceTurnPhase.closed);
+      }
+      _setPhase(VoiceTurnPhase.listening);
       _setState(VoiceTurnState.listening);
       _beginCapture();
       _emit(const VoiceSpeechStartedEvent());
@@ -165,22 +271,69 @@ final class VoiceTurnController {
     }
   }
 
+  /// Reopens the speculative soft-end when resumed speech arrives inside
+  /// [SmartTurnConfig.speculativeReopen]; the turn keeps its earlier audio.
+  bool _reopen(Duration timestamp) {
+    final softEndedAt = _softEndedAt;
+    if (_phase != VoiceTurnPhase.softEnded || softEndedAt == null) return false;
+    if (timestamp - softEndedAt > _endOfTurn.smart.speculativeReopen) {
+      return false;
+    }
+    final speculative = _speculativeAudio;
+    _softEndedAt = null;
+    _speculativeAudio = null;
+    _gateUntil = null;
+    _capture.clear();
+    if (speculative != null) _capture.addAll(speculative);
+    _capturing = true;
+    _setPhase(VoiceTurnPhase.listening);
+    _setState(VoiceTurnState.listening);
+    _emit(const VoiceTurnReopenedEvent());
+    return true;
+  }
+
+  void _advanceReopenWindow(Duration now) {
+    final softEndedAt = _softEndedAt;
+    if (_phase != VoiceTurnPhase.softEnded || softEndedAt == null) return;
+    if (now - softEndedAt <= _endOfTurn.smart.speculativeReopen) return;
+    _softEndedAt = null;
+    _speculativeAudio = null;
+    _setPhase(VoiceTurnPhase.answering);
+  }
+
   void _beginCapture() {
     _capture.clear();
     _capturing = true;
   }
 
-  void _finishUtterance() {
+  void _finishUtterance(Duration now, {bool incomplete = false}) {
     final pcm = PcmRingBuffer(maxBytes: 1 << 26);
     for (final chunk in _capture) {
       pcm.add(chunk);
     }
     final wav = encodeWavPcm16(pcm.toBytes());
+    final smart = _endOfTurn.smartTurnActive;
+    final gateUntil = smart && incomplete
+        ? (_endOfTurn.lastSpeechAt ?? now) + _endOfTurn.smart.maxWait
+        : null;
+    if (smart) _speculativeAudio = List<Uint8List>.of(_capture);
     _resetCapture();
-    _endOfTurn.reset();
-    _vad.reset();
+    if (smart) {
+      // Keep the turn audio and the VAD: a reopen continues the same turn.
+      _endOfTurn.resetDecision();
+    } else {
+      _endOfTurn.reset();
+      _vad.reset();
+    }
     _emit(VoiceUtteranceReadyEvent(wav));
     _setState(VoiceTurnState.thinking);
+    if (smart) {
+      _softEndedAt = now;
+      _gateUntil = gateUntil;
+      _setPhase(VoiceTurnPhase.softEnded);
+    } else {
+      _setPhase(VoiceTurnPhase.answering);
+    }
   }
 
   void _resetCapture() {
@@ -188,10 +341,22 @@ final class VoiceTurnController {
     _capturing = false;
   }
 
+  void _clearReopenState() {
+    _softEndedAt = null;
+    _gateUntil = null;
+    _speculativeAudio = null;
+  }
+
   void _setState(VoiceTurnState next) {
     if (_state == next) return;
     _state = next;
     _emit(VoiceStateChangedEvent(next));
+  }
+
+  void _setPhase(VoiceTurnPhase next) {
+    if (_phase == next) return;
+    _phase = next;
+    _emit(VoicePhaseChangedEvent(next));
   }
 
   void _emit(VoiceTurnEvent event) {
@@ -203,6 +368,8 @@ final class VoiceTurnController {
     _resetCapture();
     _vad.reset();
     _endOfTurn.reset();
+    _clearReopenState();
+    _setPhase(VoiceTurnPhase.closed);
     _setState(VoiceTurnState.idle);
   }
 
