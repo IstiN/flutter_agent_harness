@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import '../cancel_token.dart';
 import '../cube/config/fs_policy.dart';
 import 'bash_guard_io.dart';
+import 'boot_env_scrubber.dart';
 import 'execution_env.dart';
 // Issue #2415: dart:ffi does not compile on ANY web flavor (pure dart2js
 // AND flutter web, whose stubbed dart:io still makes dart.library.io
@@ -240,10 +241,9 @@ final class LocalFileSystem
     if (maxLines != null) return _readTextLinesBounded(resolved, maxLines);
     try {
       final lines = <String>[];
-      final stream = File(resolved)
-          .openRead()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
+      final stream = File(
+        resolved,
+      ).openRead().transform(utf8.decoder).transform(const LineSplitter());
       await for (final line in stream) {
         lines.add(line);
         if (maxLines != null && lines.length >= maxLines) break;
@@ -660,6 +660,19 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
   static bool? ownProcessGroupOverride;
   static bool? _ownGroupCached;
 
+  /// Test seam (gh-2891): the ambient environment `_environment` starts
+  /// from, instead of this process's own `Platform.environment`. Lets
+  /// tests simulate a parent `fa` booted with `FA_LOG_FILE` without
+  /// spawning a grandchild process tree. Null = the real ambient map.
+  static Map<String, String>? ambientEnvironmentOverride;
+
+  /// The per-process boot scrub applied to every child environment
+  /// (gh-2891): Windows env keys are case-insensitive, so the scrub must
+  /// match casing variants there (E1).
+  static final FaBootEnvScruber _bootEnvScruber = FaBootEnvScruber(
+    caseInsensitive: Platform.isWindows,
+  );
+
   /// Whether children can start as their own session and process-group
   /// leader (`setsid sh -c …`, posix only): background jobs then stop with
   /// one group kill and the boot sweep can recognize a job's leftover group
@@ -875,7 +888,16 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
     BashGuardProvision? guard,
   }) {
     final given = options?.env;
-    final base = <String, String>{...Platform.environment, ...?given};
+    // gh-2891: the per-process boot vars (FA_LOG_FILE) this `fa` process
+    // consumed at boot never propagate into child shells — a nested `fa`
+    // inheriting them re-opens the parent's live trace with O_TRUNC and
+    // NUL-holes it. Key REMOVAL from the ambient copy (never a blank
+    // pin), case-insensitively on Windows. The caller's per-call env is
+    // merged AFTER the scrub, so an explicit override still wins.
+    final ambient = _bootEnvScruber.scrub(
+      ambientEnvironmentOverride ?? Platform.environment,
+    );
+    final base = <String, String>{...ambient, ...?given};
     // Non-interactive tool runs: a git clone against an auth-requiring
     // remote used to open /dev/tty ("Username for 'https://…':") and block
     // the whole agent run on the TUI-owned terminal — the session looked
@@ -953,8 +975,9 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
       return null;
     }
     try {
-      await File('${dir.path}/cmd.sh')
-          .writeAsString('${bashGuardPrelude()}\n$command\n');
+      await File(
+        '${dir.path}/cmd.sh',
+      ).writeAsString('${bashGuardPrelude()}\n$command\n');
       return dir;
     } on Object {
       try {
@@ -991,7 +1014,12 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
         executable,
         args,
         workingDirectory: options?.cwd,
+        // gh-2891: `base` already carries the full (scrubed) ambient map —
+        // the default `includeParentEnvironment: true` merge would re-add
+        // every scrubed key from this process's raw environment and void
+        // the scrub. With `false` the map below IS the child environment.
         environment: _environment(options, guard: guard),
+        includeParentEnvironment: false,
       );
       _deleteScriptWhenExited(scriptDir, process);
       return (Ok<Process, ExecutionError>(process), scriptDir);
