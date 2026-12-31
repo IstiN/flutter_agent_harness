@@ -59,15 +59,8 @@ sit safely beyond the terminal wrap boundary); the 2026-12-26
 store-maintenance wave then tombstoned 94 of the restored keepers
 (76 pushed-traced + 18 local-only — see the section below) and the
 corpus stands at **707** live notes total. This record is
-documentation pinned by `test/memory/provenance_record_test.dart` together
-with the frozen corpus-audit snapshot
-`test/memory/provenance_corpus_audit.json` (gh-2880): the historical
-sections above (through the gh-2794 supersede) are immutable audit trail
-matching the snapshot's audited id sets, while notes added after the
-freeze need NO record edit — only deleting an audited (pre-freeze) note
-adds a reason entry here, and only a new full corpus audit regenerates
-the snapshot (`dart run scripts/gen_memory_provenance_snapshot.dart`;
-contract: docs/agents/memory-usage.md § "Corpus provenance audit").
+documentation pinned by `test/memory/provenance_record_test.dart` — update
+both together.
 
 ## Counts (after the 2026-12-26 store-maintenance wave)
 
