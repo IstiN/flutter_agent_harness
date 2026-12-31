@@ -234,7 +234,9 @@ extension AgentCliSessionCommands on AgentCli {
     await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
     // gh-2764 (AC1): the deferred resume cap is an OWNER effect — after
-    // the claim, never for a viewer.
+    // the claim, never for a viewer. The deferred restore model binding
+    // record (gh-2889) lands first.
+    await commitRestoredModelChangeIfOwner();
     await capResumedContextIfOwner();
     // gh-1241: NO eager marker — a switch that never drives must leave the
     // resumed chain byte-untouched; the segment opens lazily at the first
@@ -1500,7 +1502,11 @@ extension AgentCliSessionCommands on AgentCli {
     // across folders landed on the wrong provider (user report: a z.ai
     // session reopened as copilot). Re-apply the session folder's saved
     // triple.
-    await _applySessionFolderModelState(session, leafModel: context.model);
+    await _applySessionFolderModelState(
+      session,
+      leafModel: context.model,
+      deferSessionWrite: !capResume,
+    );
     // gh-1425 AC3 (the resume boot cap): a resume that lands over the
     // compaction trigger is capped HERE — one forced pass at idle boot,
     // before any user message — so the meter renders a post-cap number
@@ -1957,6 +1963,29 @@ extension AgentCliSessionCommands on AgentCli {
     await loadAgentContext();
   }
 
+  /// The two-phase open's other owner-half (gh-2889): the restore
+  /// model-binding record stashed during the resume lands in the session
+  /// ONLY after the lease claim proved this boot OWNS the session. A
+  /// viewer boot appends zero bytes (gh-2764 AC3) — its pending record is
+  /// simply dropped. Called right after every lease-claim point and
+  /// BEFORE `capResumedContextIfOwner` (the resume's record order:
+  /// `model_change` first, then any compaction records).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> commitRestoredModelChangeIfOwner() async {
+    final pending = pendingRestoreModelChange;
+    pendingRestoreModelChange = null;
+    final session = this.session;
+    if (pending == null || session == null) return;
+    if (viewer != null) return; // a viewer never writes session bytes
+    await session.appendModelChange(
+      provider: pending.provider,
+      modelId: pending.modelId,
+      baseUrl: pending.baseUrl,
+      customProvider: pending.customProvider,
+    );
+  }
+
   /// Re-applies the model/provider binding the restored session ran on —
   /// the runtime twin of the boot restore in bin/fah.dart.
   ///
@@ -1975,12 +2004,23 @@ extension AgentCliSessionCommands on AgentCli {
   Future<void> _applySessionFolderModelState(
     Session session, {
     ProviderModelIdBaseUrlCustomProvider? leafModel,
+    bool deferSessionWrite = false,
   }) async {
     if (!config.folderModelStateApplies) return;
     // 1. The session's own name-bound leaf binding wins.
-    if (await _restoreLeafPinBinding(session, leafModel: leafModel)) return;
+    if (await _restoreLeafPinBinding(
+      session,
+      leafModel: leafModel,
+      deferSessionWrite: deferSessionWrite,
+    )) {
+      return;
+    }
     // 2. The folder state.
-    await _restoreFolderStateBinding(session, leafModel: leafModel);
+    await _restoreFolderStateBinding(
+      session,
+      leafModel: leafModel,
+      deferSessionWrite: deferSessionWrite,
+    );
   }
 
   /// Restore step 1: the session's own name-bound leaf binding. Returns
@@ -1989,6 +2029,7 @@ extension AgentCliSessionCommands on AgentCli {
   Future<bool> _restoreLeafPinBinding(
     Session session, {
     ProviderModelIdBaseUrlCustomProvider? leafModel,
+    bool deferSessionWrite = false,
   }) async {
     if (leafModel == null ||
         (leafModel.baseUrl == null && leafModel.customProvider == null)) {
@@ -2012,6 +2053,7 @@ extension AgentCliSessionCommands on AgentCli {
       modelId: leafModel.modelId,
       baseUrl: leafModel.baseUrl,
       customProviderName: leafModel.customProvider,
+      deferSessionWrite: deferSessionWrite,
     );
     return true;
   }
@@ -2020,6 +2062,7 @@ extension AgentCliSessionCommands on AgentCli {
   Future<void> _restoreFolderStateBinding(
     Session session, {
     required ProviderModelIdBaseUrlCustomProvider? leafModel,
+    bool deferSessionWrite = false,
   }) async {
     final state = await loadFolderModelState(
       env,
@@ -2075,6 +2118,7 @@ extension AgentCliSessionCommands on AgentCli {
       modelId: state.modelId,
       baseUrl: state.baseUrl,
       customProviderName: pin.entry?.name,
+      deferSessionWrite: deferSessionWrite,
     );
   }
 
@@ -2118,6 +2162,7 @@ extension AgentCliSessionCommands on AgentCli {
     required String modelId,
     required String? baseUrl,
     required String? customProviderName,
+    bool deferSessionWrite = false,
   }) async {
     if (_restoreBindingSatisfied(modelId, baseUrl, customProviderName)) {
       return; // already on this binding (the boot applied it)
@@ -2208,7 +2253,12 @@ extension AgentCliSessionCommands on AgentCli {
     } else {
       _noteKeyShadowing(entry, built.baseUrl);
     }
-    await _finishRestoreBinding(session, built: built, entry: entry);
+    await _finishRestoreBinding(
+      session,
+      built: built,
+      entry: entry,
+      deferSessionWrite: deferSessionWrite,
+    );
   }
 
   /// Whether the CLI is already on the binding the restore would apply —
@@ -2446,6 +2496,7 @@ extension AgentCliSessionCommands on AgentCli {
     Session session, {
     required Model built,
     required CustomProviderEntry? entry,
+    bool deferSessionWrite = false,
   }) async {
     // The cached model list belongs to the previous provider/endpoint.
     modelCache = const [];
@@ -2455,12 +2506,25 @@ extension AgentCliSessionCommands on AgentCli {
     lastModelList = null;
     unawaited(refreshModelCache());
     agent.state.model = built;
-    await session.appendModelChange(
-      provider: built.provider,
-      modelId: built.id,
-      baseUrl: built.baseUrl,
-      customProvider: entry?.name,
-    );
+    if (deferSessionWrite) {
+      // gh-2889: a two-phase open may still stand down as a viewer — the
+      // binding record is a SESSION WRITE and lands only after the lease
+      // claim proves this boot owns the session
+      // ([commitRestoredModelChangeIfOwner]).
+      pendingRestoreModelChange = (
+        provider: built.provider,
+        modelId: built.id,
+        baseUrl: built.baseUrl,
+        customProvider: entry?.name,
+      );
+    } else {
+      await session.appendModelChange(
+        provider: built.provider,
+        modelId: built.id,
+        baseUrl: built.baseUrl,
+        customProvider: entry?.name,
+      );
+    }
     io.writeln(
       style.dim('restored ${built.id} (${built.provider}) from this folder'),
     );
