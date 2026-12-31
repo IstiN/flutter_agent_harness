@@ -18,6 +18,8 @@ log-mel features of the last 8 s of 16 kHz audio.
 The asset is **optional**: when it is absent (or the ONNX runtime fails) the
 scorer reports "unavailable", the failure is logged once, and the live session
 falls back to the silence heuristic — a call never fails because of the model
-(goal #2897, edge case E1). To enable smart-turn endpointing, drop the model
-file next to this README and add `- assets/models/smart_turn_v3.onnx` to the
-`flutter/assets` section of `flutter_app/pubspec.yaml`.
+(goal #2897, edge case E1).
+
+Source: `https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx`
+(BSD-2-Clause, 8.7 MB, 16 kHz mono, 8 s window), shipped as
+`smart_turn_v3.onnx` and registered in `flutter_app/pubspec.yaml`.
