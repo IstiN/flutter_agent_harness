@@ -271,7 +271,9 @@ AgentTool homeSetTool(HomeApi home) {
 // ── Endpoint selector parsing ─────────────────────────────────────────────
 
 /// The parsed endpoint selector from tool arguments (`serviceIndex` is
-/// canonical; `service` aliases `serviceName`).
+/// canonical; `service` aliases `serviceName` — passing both with
+/// different values is rejected upstream by [_selectorError], otherwise
+/// `serviceName` wins).
 typedef _Selector = ({
   int? serviceIndex,
   String? serviceName,
@@ -303,12 +305,23 @@ _Selector _selector(Map<String, dynamic> arguments) {
 /// silently ignore).
 String? _selectorError(Map<String, dynamic> arguments) {
   final rawIndex = arguments['serviceIndex'];
-  if (rawIndex == null) return null;
-  if (rawIndex is num ||
-      (rawIndex is String && int.tryParse(rawIndex) != null)) {
-    return null;
+  if (rawIndex != null) {
+    final integral =
+        (rawIndex is num && rawIndex % 1 == 0) ||
+        (rawIndex is String && int.tryParse(rawIndex.trim()) != null);
+    if (!integral) {
+      return 'Error: serviceIndex must be an integer (got "$rawIndex").';
+    }
   }
-  return 'Error: serviceIndex must be an integer (got "$rawIndex").';
+  // `service` aliases `serviceName`; passing both with different values is
+  // a caller bug — reject instead of silently preferring one of them.
+  final serviceName = arguments['serviceName']?.toString().trim() ?? '';
+  final alias = arguments['service']?.toString().trim() ?? '';
+  if (serviceName.isNotEmpty && alias.isNotEmpty && serviceName != alias) {
+    return 'Error: pass either serviceName or service, not both — '
+        'they differ ("$serviceName" vs "$alias").';
+  }
+  return null;
 }
 
 bool _hasSelector(_Selector selector) =>
@@ -403,8 +416,12 @@ _TargetResolution _resolveSelectedEndpoint(
           '(${_selectorArgs(selector)})',
     );
   }
-  final endpoint = _firstEndpointOf(selected, types);
-  if (endpoint == null) {
+  final matches = <_Endpoint>[];
+  for (final service in selected) {
+    final endpoint = _firstEndpointOf([service], types);
+    if (endpoint != null) matches.add(endpoint);
+  }
+  if (matches.isEmpty) {
     final service = selected.first;
     return (
       endpoint: null,
@@ -413,7 +430,15 @@ _TargetResolution _resolveSelectedEndpoint(
           '"$label" control',
     );
   }
-  return (endpoint: _targetOf(endpoint), error: null);
+  if (matches.length == 1) {
+    return (endpoint: _targetOf(matches.single), error: null);
+  }
+  return (
+    endpoint: null,
+    error: homeAmbiguousEndpointsError(accessory, [
+      for (final match in matches) match.service,
+    ], label),
+  );
 }
 
 /// The selector-less path: exactly one candidate service may carry one of

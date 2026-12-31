@@ -30,7 +30,8 @@ final class FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final brightnessCalls =
       <
         ({
@@ -41,7 +42,8 @@ final class FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final temperatureCalls =
       <
         ({
@@ -52,7 +54,8 @@ final class FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final writeCalls =
       <
         ({
@@ -64,7 +67,8 @@ final class FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
 
   static const _defaultAccessories = <HomeAccessory>[
     HomeAccessory(
@@ -141,18 +145,16 @@ final class FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    writeCalls.add(
-      (
-        id: id,
-        type: type,
-        value: value,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    writeCalls.add((
+      id: id,
+      type: type,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -171,17 +173,15 @@ final class FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    powerCalls.add(
-      (
-        id: id,
-        on: on,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    powerCalls.add((
+      id: id,
+      on: on,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -194,17 +194,15 @@ final class FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    brightnessCalls.add(
-      (
-        id: id,
-        value: value,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    brightnessCalls.add((
+      id: id,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -217,17 +215,15 @@ final class FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    temperatureCalls.add(
-      (
-        id: id,
-        celsius: celsius,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    temperatureCalls.add((
+      id: id,
+      celsius: celsius,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 }
 
@@ -784,11 +780,15 @@ void main() {
         (type: hkBrightness, value: 70, readable: true, writable: true),
         (type: hkHue, value: 30.0, readable: true, writable: true),
         (type: hkSaturation, value: 50.0, readable: true, writable: true),
-        (type: hkColorTemperature, value: 300.0, readable: true, writable: true),
+        (
+          type: hkColorTemperature,
+          value: 300.0,
+          readable: true,
+          writable: true,
+        ),
       ]),
     ],
   );
-
 
   /// Multi-endpoint accessory carrying every state part the endpoint
   /// listing renders: light key, curtain, TV power + input.
@@ -884,29 +884,36 @@ void main() {
       expect(text, contains('- Right (idx 1) — on'));
     });
 
-    test('renders the curtain position and the TV inputs with identifiers',
-        () async {
-      final tool = homeDevicesTool(
-        FakeHomeApi(accessories: [curtainAccessory, tvAccessory]),
-      );
-      final text = _textOf(await tool.execute(const {}, null, null));
-      expect(text, contains('Шторы (windowcovering, id: a-curtai) — position 40%'));
-      expect(text, contains('Apple TV (television, id: a-tv) — on, input 2'));
-      expect(text, contains('inputs: HDMI 1 (2), HDMI 2 (3)'));
-    });
+    test(
+      'renders the curtain position and the TV inputs with identifiers',
+      () async {
+        final tool = homeDevicesTool(
+          FakeHomeApi(accessories: [curtainAccessory, tvAccessory]),
+        );
+        final text = _textOf(await tool.execute(const {}, null, null));
+        expect(
+          text,
+          contains('Шторы (windowcovering, id: a-curtai) — position 40%'),
+        );
+        expect(text, contains('Apple TV (television, id: a-tv) — on, input 2'));
+        expect(text, contains('inputs: HDMI 1 (2), HDMI 2 (3)'));
+      },
+    );
 
-    test('single-service accessories render as before (legacy green)',
-        () async {
-      final tool = homeDevicesTool(FakeHomeApi());
-      final text = _textOf(await tool.execute(const {}, null, null));
-      expect(
-        text,
-        contains(
-          '- Ceiling Light (lightbulb, id: a-light) — on, '
-          'brightness 80%',
-        ),
-      );
-    });
+    test(
+      'single-service accessories render as before (legacy green)',
+      () async {
+        final tool = homeDevicesTool(FakeHomeApi());
+        final text = _textOf(await tool.execute(const {}, null, null));
+        expect(
+          text,
+          contains(
+            '- Ceiling Light (lightbulb, id: a-light) — on, '
+            'brightness 80%',
+          ),
+        );
+      },
+    );
   });
 
   group('service endpoints: power tools', () {
@@ -948,10 +955,7 @@ void main() {
         null,
         null,
       );
-      expect(
-        [for (final call in home.powerCalls) call.serviceIndex],
-        [0, 1],
-      );
+      expect([for (final call in home.powerCalls) call.serviceIndex], [0, 1]);
     });
 
     test('serviceName targets the exact service', () async {
@@ -1006,6 +1010,74 @@ void main() {
       expect(home.powerCalls.single.on, isFalse);
     });
 
+    test('duplicate service names: name alone is ambiguous listing '
+        'indexes, never first-match (E1)', () async {
+      final dupeGang = HomeAccessory(
+        id: 'a-dupe',
+        name: 'Выключатель',
+        room: 'Hall',
+        homeName: 'My Home',
+        category: 'switch',
+        reachable: true,
+        isOn: null,
+        brightness: null,
+        targetTemperature: null,
+        services: [
+          svc(hkSwitchService, 'Key', 0, [
+            (type: hkOn, value: false, readable: true, writable: true),
+          ]),
+          svc(hkSwitchService, 'Key', 1, [
+            (type: hkOn, value: true, readable: true, writable: true),
+          ]),
+        ],
+      );
+      final home = FakeHomeApi(accessories: [dupeGang]);
+      final tool = homePowerTool(home, turnOn: true);
+
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'serviceName': 'Key'},
+        null,
+        null,
+      );
+
+      expect(home.powerCalls, isEmpty);
+      final text = _textOf(result);
+      expect(text, contains('idx 0: Key'));
+      expect(text, contains('idx 1: Key'));
+      expect(text, contains('serviceIndex'));
+    });
+
+    test('a fractional serviceIndex is rejected loudly (digest)', () async {
+      final home = FakeHomeApi(accessories: [twoGang]);
+      final tool = homePowerTool(home, turnOn: true);
+      final result = await tool.execute(
+        const {'match': 'Выключатель', 'serviceIndex': 1.5},
+        null,
+        null,
+      );
+      expect(home.powerCalls, isEmpty);
+      expect(_textOf(result), contains('must be an integer'));
+    });
+
+    test(
+      'conflicting serviceName and service alias are rejected (digest)',
+      () async {
+        final home = FakeHomeApi(accessories: [twoGang]);
+        final tool = homePowerTool(home, turnOn: true);
+        final result = await tool.execute(
+          const {
+            'match': 'Выключатель',
+            'serviceName': 'Left',
+            'service': 'Right',
+          },
+          null,
+          null,
+        );
+        expect(home.powerCalls, isEmpty);
+        expect(_textOf(result), contains('pass either serviceName or service'));
+      },
+    );
+
     test('an out-of-range serviceIndex answers not found (E2)', () async {
       final home = FakeHomeApi(accessories: [twoGang]);
       final tool = homePowerTool(home, turnOn: true);
@@ -1028,8 +1100,7 @@ void main() {
   });
 
   group('service endpoints: home_set', () {
-    test('position writes TargetPosition through the service (AC4)',
-        () async {
+    test('position writes TargetPosition through the service (AC4)', () async {
       final home = FakeHomeApi(accessories: [curtainAccessory]);
       final tool = homeSetTool(home);
       final result = await tool.execute(
@@ -1082,10 +1153,7 @@ void main() {
         [hkHue, hkSaturation],
       );
       expect([for (final call in home.writeCalls) call.value], [120.0, 80.0]);
-      expect(
-        home.writeCalls.every((call) => call.serviceIndex == 0),
-        isTrue,
-      );
+      expect(home.writeCalls.every((call) => call.serviceIndex == 0), isTrue);
     });
 
     test('a hex color converts to hue+saturation (AC6)', () async {
@@ -1157,11 +1225,7 @@ void main() {
     test('input by identifier number writes that identifier (AC5)', () async {
       final home = FakeHomeApi(accessories: [tvAccessory]);
       final tool = homeSetTool(home);
-      await tool.execute(
-        const {'match': 'Apple TV', 'input': 3},
-        null,
-        null,
-      );
+      await tool.execute(const {'match': 'Apple TV', 'input': 3}, null, null);
       expect(home.writeCalls.single.type, hkActiveIdentifier);
       expect(home.writeCalls.single.value, 3);
     });
@@ -1277,21 +1341,23 @@ void main() {
       expect(home.writeCalls, isEmpty);
       expect(_textOf(result), contains('hue'));
     });
-    test('renders every endpoint state part of a multi-endpoint accessory',
-        () async {
-      final tool = homeDevicesTool(FakeHomeApi(accessories: [studioWall]));
-      final text = _textOf(await tool.execute(const {}, null, null));
-      expect(text, contains('Studio Wall (lightbulb, id: a-studio):'));
-      expect(
-        text,
-        contains(
-          '- Front (idx 0) — on, brightness 70%, hue 30°, '
-          'saturation 50%, colorTemperature 300',
-        ),
-      );
-      expect(text, contains('- Blind (idx 1) — position 40%'));
-      expect(text, contains('- TV (idx 2) — off, input 2'));
-    });
+    test(
+      'renders every endpoint state part of a multi-endpoint accessory',
+      () async {
+        final tool = homeDevicesTool(FakeHomeApi(accessories: [studioWall]));
+        final text = _textOf(await tool.execute(const {}, null, null));
+        expect(text, contains('Studio Wall (lightbulb, id: a-studio):'));
+        expect(
+          text,
+          contains(
+            '- Front (idx 0) — on, brightness 70%, hue 30°, '
+            'saturation 50%, colorTemperature 300',
+          ),
+        );
+        expect(text, contains('- Blind (idx 1) — position 40%'));
+        expect(text, contains('- TV (idx 2) — off, input 2'));
+      },
+    );
 
     test('an Active-only TV service renders `on` without an On '
         'characteristic', () async {
@@ -1319,10 +1385,7 @@ void main() {
           serviceType: hkThermostatService,
         ),
       ]);
-      expect(
-        _textOf(result),
-        contains('Set Wall Thermostat (Hall) to 22.5°C'),
-      );
+      expect(_textOf(result), contains('Set Wall Thermostat (Hall) to 22.5°C'));
     });
 
     test('brightness on a selected endpoint without it answers a targeted '
@@ -1409,11 +1472,7 @@ void main() {
       final home = FakeHomeApi(accessories: [tvAccessory]);
       final tool = homeSetTool(home);
       await expectLater(
-        tool.execute(
-          const {'match': 'Apple TV', 'active': 'yes'},
-          null,
-          null,
-        ),
+        tool.execute(const {'match': 'Apple TV', 'active': 'yes'}, null, null),
         throwsA(isA<StateError>()),
       );
       expect(home.powerCalls, isEmpty);

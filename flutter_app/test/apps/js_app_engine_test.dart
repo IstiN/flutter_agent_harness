@@ -2815,6 +2815,23 @@ jsr.render({type: 'text', data: 'full-app'});
         matches('value is required'),
       );
     });
+
+    test(
+      'homeCallForTest rejects a fractional serviceIndex (digest)',
+      () async {
+        final js = engine(_FakeHomeApi());
+        addTearDown(js.dispose);
+        await expectLater(
+          js.homeCallForTest('write', {
+            'id': 'a-light',
+            'type': 'brightness',
+            'value': 40,
+            'serviceIndex': 1.5,
+          }),
+          matches('serviceIndex must be an integer'),
+        );
+      },
+    );
   });
 
   group('host-side storage sync core (no live engine)', () {
