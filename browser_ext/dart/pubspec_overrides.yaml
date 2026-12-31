@@ -6,3 +6,9 @@
 dependency_overrides:
   dart_tui:
     path: ../../vendor/dart_tui
+  # The root package resolves fa_voice from the monorepo path (root
+  # pubspec_overrides.yaml) — the browser twin must resolve the SAME
+  # checkout, never the hosted pub.dev copy (which lags the voice APIs the
+  # root lib imports). Never ships to pub.dev.
+  fa_voice:
+    path: ../../packages/fa_voice
