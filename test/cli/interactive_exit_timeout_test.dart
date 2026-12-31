@@ -46,6 +46,38 @@ void main() {
     expect(source, contains('finally {\n      exit(130);\n    }'));
   });
 
+  test('gh-2889: the double-press exit releases the session lease before '
+      'exit(130) — inside the bounded teardown phase', () {
+    final source = File('bin/fah_runapp.dart').readAsStringSync();
+    final exitStart = source.indexOf('Future<void> exitInteractive130()');
+    expect(exitStart, greaterThanOrEqualTo(0));
+    final exitEnd = source.indexOf('cli.onCtrlCExitRequest', exitStart);
+    expect(exitEnd, greaterThan(exitStart));
+    final body = source.substring(exitStart, exitEnd);
+    final release = body.indexOf('await cli.releaseSessionLease();');
+    expect(
+      release,
+      greaterThanOrEqualTo(0),
+      reason:
+          'a graceful interactive exit releases OUR lease exactly like '
+          'teardownAfterRepl — a leaked sidecar reads LIVE for '
+          'staleAfter (~15s) and the next opener becomes a viewer of '
+          'a dead owner',
+    );
+    final bounded = body.indexOf('await awaitInteractiveExitBounded(');
+    final exitFinally = body.lastIndexOf('exit(130);');
+    expect(
+      bounded,
+      lessThan(release),
+      reason: 'the release rides the bounded teardown phase',
+    );
+    expect(
+      release,
+      lessThan(exitFinally),
+      reason: 'the lease is released before the process dies',
+    );
+  });
+
   void fahUtilHelpers() {
     test('sniffMime recognises magic bytes and rejects short/unknown data', () {
       expect(
