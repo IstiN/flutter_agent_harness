@@ -104,6 +104,25 @@ final class _FailingRelayService extends AgentService {
       () async => throw StateError('mint exploded');
 }
 
+/// A hosted (relay-like) service with NO clonable config — the extension
+/// panel's shape (RelayAgentService is built from a pre-constructed
+/// agent). gh-2796 AC5/AC6: the new-session pencil must still dispatch
+/// `session_new` there.
+final class _ConfiglessRelayService extends AgentService {
+  _ConfiglessRelayService({
+    required super.agent,
+    required super.env,
+    required super.sessionsRoot,
+  }) : super(config: null);
+
+  int resets = 0;
+
+  @override
+  Future<void> Function()? get newSessionAction => () async {
+    resets++;
+  };
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting('en');
@@ -410,6 +429,42 @@ void main() {
 
       // Exactly ONE trigger went through: one relay reset, no clone mint.
       expect(gated.resets, 1);
+      expect(manager.sessions, hasLength(1));
+      expect(manager.activeId, 'fake-session');
+    });
+
+    testWidgets('gh-2796 AC6: the brand mint is session_new on a relay '
+        'panel with NO clonable config (unconfigured/setup state)',
+        (tester) async {
+      final env = MemoryExecutionEnv();
+      final configless = _ConfiglessRelayService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'You are Fa.',
+          streamFunction: _singleTextResponse('ok'),
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+      );
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', configless);
+
+      await pumpShell(tester, manager: manager);
+      await tester.longPress(find.byKey(const ValueKey('wideShellFaBrand')));
+      await tester.pumpAndSettle();
+
+      // The relay reset ran although configForClone is null — the pencil
+      // is never a no-op for missing provider configuration.
+      expect(configless.resets, 1);
+      // No local clone was minted.
       expect(manager.sessions, hasLength(1));
       expect(manager.activeId, 'fake-session');
     });

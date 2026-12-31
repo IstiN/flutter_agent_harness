@@ -114,26 +114,47 @@ final class RelayAgentService extends AgentService {
   /// Panel "New session": the SW archives its live session and starts a
   /// fresh one (`session_new`); the attach trio that answers clears this
   /// side through the normal [AttachedMsg] rebuild (new session id, empty
-  /// transcript). A no-op while a turn runs — the SW refuses busy, and
-  /// clearing optimistically would blank a transcript that still exists.
+  /// transcript).
+  ///
+  /// gh-2796: the action EXISTS on the relay even while a turn runs — the
+  /// shell dispatches relay-first and must never fall through to a local
+  /// clone for a hosted session. A busy invocation is a STRUCTURED busy
+  /// rejection ([RelaySessionBusyError]) the shell surfaces; the SW's own
+  /// busy guard is the backstop.
   @override
-  Future<void> Function()? get newSessionAction => _running
-      ? null
-      : () async {
-          debugPrint('[fah][relay] session_new → SW (new session requested)');
-          _transport.newSession();
-        };
+  Future<void> Function()? get newSessionAction => () async {
+    if (_running) {
+      throw RelaySessionBusyError();
+    }
+    debugPrint('[fah][relay] session_new → SW (new session requested)');
+    _transport.newSession();
+  };
 
   /// Panel "open a past session" (`session_open`): the SW archives the
   /// current live session and restores the archive's transcript; the
-  /// attach trio rebuilds this side onto it. Same busy rule.
+  /// attach trio rebuilds this side onto it.
+  ///
+  /// gh-2796 AC5/IT-5: `session_open` of the ALREADY-LIVE id is a visible
+  /// no-op — opening the current session is not switching, and it is
+  /// never a substitute for New session (the incident's "SW switching
+  /// from that same id to itself"). A real recovery resync rides the
+  /// hello/attach broadcast instead.
   @override
-  Future<void> Function(String sessionId)? get openSessionAction => _running
-      ? null
-      : (id) async {
-          debugPrint('[fah][relay] session_open($id) → SW (switch requested)');
-          _transport.openSession(id);
-        };
+  Future<void> Function(String sessionId)? get openSessionAction => (id) async {
+    if (_running) {
+      throw RelaySessionBusyError();
+    }
+    final live = liveSessionId;
+    if (live != null && live.isNotEmpty && id == live) {
+      debugPrint(
+        '[fah][relay] session_open($id): already live — no-op '
+        '(use New session to start a fresh one)',
+      );
+      return;
+    }
+    debugPrint('[fah][relay] session_open($id) → SW (switch requested)');
+    _transport.openSession(id);
+  };
 
   @override
   String? get liveSessionId => _sessionId.isEmpty ? null : _sessionId;
@@ -1084,13 +1105,12 @@ final class RelayAgentService extends AgentService {
     bool fromProviderAddFlow = false,
   }) async {
     // The shared predicate (the base owns the refusal rule — one shape,
-    // no drift); only the log prefix differs.
+    // no drift); the refusal itself is the shared guard seam's exception.
     if (reconfigureRefusedByAddFlow(fromProviderAddFlow)) {
-      debugPrint(
-        '[fah][relay] reconfigure refused: a provider add flow is in '
-        'progress — the active connection stays untouched until it finishes',
+      throwAddFlowRefusal(
+        logPrefix: '[fah][relay]',
+        depth: providerAddFlowDepth,
       );
-      return;
     }
     // Issue #327: the same guard the local service runs in reconfigure -
     // the relay override dispatched settings_put blindly (the exact

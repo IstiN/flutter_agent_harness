@@ -7,7 +7,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fa/services/agent_service.dart'
-    show AgentConfig, ProviderConnectionException;
+    show
+        AgentConfig,
+        ProviderConnectionException,
+        RelaySessionBusyError;
+import 'package:fa/services/agent_service_lifecycle.dart';
 import 'package:fa/services/relay_agent_service.dart';
 import 'package:fa_browser_agent/fa_browser_agent.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -357,15 +361,39 @@ opening it now
     },
   );
 
-  test('newSessionAction is null while a turn runs', () async {
+  test('newSessionAction is a structured BUSY rejection while a turn runs '
+      '(gh-2796 E6 — never a silent fall-through)', () async {
     final (:service, :channel) = await _attached();
+    addTearDown(channel.close);
     await service.sendText('running turn');
     // sendText flipped the optimistic streaming state (async broadcast
     // delivery — pump the queue before asserting).
     await Future<void>.delayed(Duration.zero);
     expect(service.isStreaming, isTrue);
-    expect(service.newSessionAction, isNull);
+    // gh-2796 T4: the action EXISTS on the relay (the shell's relay-first
+    // dispatch must not fall through to a local clone), and invoking it
+    // is a structured busy rejection the shell surfaces.
+    final action = service.newSessionAction;
+    expect(action, isNotNull);
+    await expectLater(action!(), throwsA(isA<RelaySessionBusyError>()));
+    // A busy New session dispatched nothing.
+    expect(channel.sentOf('session_new'), isNull);
+  });
+
+  test('IT-5: session_open of the ALREADY-LIVE id is a visible no-op — '
+      'opening the current session is not switching, and never a '
+      'substitute for New session (gh-2796 AC5)', () async {
+    final (:service, :channel) = await _attached(
+      replay: const [],
+    );
     addTearDown(channel.close);
+    // The attach keyed this side onto sw-1 (the live id).
+    expect(service.liveSessionId, 'sw-1');
+    final open = service.openSessionAction;
+    expect(open, isNotNull);
+    await open!('sw-1');
+    // No dispatch: the SW must not "switch from that same id to itself".
+    expect(channel.sentOf('session_open'), isNull);
   });
 
   test('isStreaming rides the SW status, not the link-phase machine', () async {
@@ -390,14 +418,18 @@ opening it now
     await Future<void>.delayed(Duration.zero);
     // …but the turn is still alive (approval/tool wait ahead).
     expect(service.isStreaming, isTrue);
-    expect(service.openSessionAction, isNull);
+    // gh-2796 E6: the action exists but invoking it mid-turn is a
+    // structured busy rejection, and nothing dispatches.
+    final busyOpen = service.openSessionAction!;
+    await expectLater(busyOpen('sw-archived'), throwsA(isA<RelaySessionBusyError>()));
     // SW says the turn is over — only NOW the indicator clears.
     channel.fromWorker(
       const StreamMsg(event: {'type': 'status', 'running': false}),
     );
     await Future<void>.delayed(Duration.zero);
     expect(service.isStreaming, isFalse);
-    expect(service.openSessionAction, isNotNull);
+    await service.openSessionAction!('sw-archived');
+    expect(channel.sentOf('session_open'), isNotNull);
     addTearDown(channel.close);
   });
 
@@ -857,6 +889,38 @@ opening it now
     );
     expect(channel.sentOf('settings_put'), isNull);
     expect(service.error, isNotNull);
+  });
+
+  test('UT-2: a model apply during a provider-add flow is a REJECTED '
+      'outcome — reconfigure throws and no settings_put is claimed '
+      '(gh-2796 AC2)', () async {
+    final (:service, :channel) = await _attached();
+    addTearDown(service.dispose);
+    service.beginProviderAddFlow();
+    addTearDown(service.endProviderAddFlow);
+    await expectLater(
+      service.reconfigure(
+        AgentConfig(
+          providerKind: 'openai-completions',
+          modelId: 'gemini-3.8-flash',
+          baseUrl: 'https://codemie.lab.epam.com/code-assistant-api/v1',
+          apiKey: '',
+        ),
+      ),
+      throwsA(
+        isA<ProviderConnectionException>().having(
+          (e) => e.message,
+          'message',
+          contains('provider add flow'),
+        ),
+      ),
+    );
+    // The dropped apply is never claimed: no settings_put reached the
+    // wire, so no upper layer may report `apply done` for it.
+    expect(channel.sentOf('settings_put'), isNull);
+    // The latch refusal is not an error-slot failure of the link — the
+    // caller surfaces it; the SW connection stays untouched.
+    expect(service.modelId, isNot('gemini-3.8-flash'));
   });
 
   group('attachment staging over the relay (#313)', () {

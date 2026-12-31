@@ -221,6 +221,12 @@ final class AgentHost implements UiHostBackend {
   /// assistant snapshots share objects with the final message).
   final _persisted = <Message>{};
 
+  /// gh-2796 AC8: one `session_new` reset at a time — the guard is taken
+  /// by [newSession] across its archive+recreate await window so a rapid
+  /// second dispatch cannot archive the fresh session and mint a
+  /// duplicate.
+  bool _sessionResetInFlight = false;
+
   /// Last [_refreshArchives] snapshot (sessionsList is sync, the fs is not).
   List<Map<String, dynamic>>? _archivesCache;
 
@@ -672,36 +678,52 @@ final class AgentHost implements UiHostBackend {
   /// start a fresh session IN PLACE — same registry, approvals, stream
   /// function and provider; only the transcript resets. Refused while a
   /// turn runs: killing a live run mid-flight is worse than a busy error.
+  ///
+  /// gh-2796 AC8: single-flight — a second reset arriving while one is in
+  /// flight (rapid double-click on New session) is a visible no-op; it
+  /// must never archive the fresh session again and mint a duplicate.
   @override
   Future<void> newSession() async {
     if (!_booted) throw StateError('not booted');
     if (_running || _compacting) {
       throw StateError('busy: finish the current turn first');
     }
-    final oldId = sessionId;
-    print('[dap-host] session_new: archiving $oldId');
-    if (oldId.isNotEmpty) {
-      await archiveLiveSession(
-        fs: _env,
-        sessionPath: _sessionPath,
-        sessionId: oldId,
-      );
+    if (_sessionResetInFlight) {
+      print('[dap-host] session_new: already resetting — no-op');
+      return;
     }
-    _session = Session(await _openSession(fresh: true));
-    _persisted.clear();
-    _agent.state.messages = const [];
-    // Receipts are session-scoped: a fresh transcript starts with a clean
-    // notice backlog (gh-2059 S2).
-    _noticeBacklog.clear();
-    _persistNotices();
-    unawaited(_refreshArchives());
-    _emitStatus();
+    _sessionResetInFlight = true;
+    try {
+      final oldId = sessionId;
+      print('[dap-host] session_new: archiving $oldId');
+      if (oldId.isNotEmpty) {
+        await archiveLiveSession(
+          fs: _env,
+          sessionPath: _sessionPath,
+          sessionId: oldId,
+        );
+      }
+      _session = Session(await _openSession(fresh: true));
+      _persisted.clear();
+      _agent.state.messages = const [];
+      // Receipts are session-scoped: a fresh transcript starts with a clean
+      // notice backlog (gh-2059 S2).
+      _noticeBacklog.clear();
+      _persistNotices();
+      unawaited(_refreshArchives());
+      _emitStatus();
+    } finally {
+      _sessionResetInFlight = false;
+    }
   }
 
   /// `session_open` (panel taps a past session): archive the current live
   /// session (same rules as [newSession]), restore the archive onto the
   /// live path and load its transcript into the agent. Refused while a
-  /// turn runs, or when the archive does not exist.
+  /// turn runs, when the archive does not exist, or — gh-2796 AC5/IT-5 —
+  /// when the requested id IS the live id: opening the current session is
+  /// not switching (the incident's "switching from that same id to
+  /// itself"); a real resync rides the hello/attach broadcast.
   @override
   Future<void> openSession(String requestedId) async {
     if (!_booted) throw StateError('not booted');
@@ -712,13 +734,20 @@ final class AgentHost implements UiHostBackend {
       );
       throw StateError('busy: finish the current turn first');
     }
+    final currentId = _session?.cachedId ?? '';
+    if (sessionOpenIsSameLive(requestedId, currentId)) {
+      print(
+        '[dap-host] session_open($requestedId): already live — no-op '
+        '(use session_new for a fresh session)',
+      );
+      return;
+    }
     final archivePath = sessionArchivePath(requestedId);
     print('[dap-host] session_open($requestedId): switching from $sessionId');
     if ((await _env.exists(archivePath)).valueOrNull != true) {
       throw StateError('no such session: $requestedId');
     }
-    final currentId = _session?.cachedId ?? '';
-    if (currentId.isNotEmpty && currentId != requestedId) {
+    if (currentId.isNotEmpty) {
       await archiveLiveSession(
         fs: _env,
         sessionPath: _sessionPath,
@@ -1092,6 +1121,16 @@ final class AgentHost implements UiHostBackend {
     // turn must never start against it. sendUser routes around this; the
     // guard is the backstop for every other caller.
     if (_running || _compacting || !_booted) return;
+    // gh-2796 AC4: the real-provider boundary — an unconfigured SW must
+    // never answer an ordinary turn with the auto `fake:not-configured`
+    // fallback; the user gets an explicit setup refusal instead (the
+    // panel surfaces `error` host events in its error slot).
+    final refusal = providerTurnRefusal(_provider);
+    if (refusal != null) {
+      print('[fah][sw] turn refused: no provider configured');
+      _sink({'type': 'error', 'error': refusal});
+      return;
+    }
     _running = true;
     _emitStatus();
     try {

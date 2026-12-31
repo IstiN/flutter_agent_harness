@@ -51,6 +51,21 @@ void main() {
     );
   });
 
+  group('sessionOpenIsSameLive (gh-2796 AC5/IT-5)', () {
+    test('the live id re-opened is the same-live no-op case', () {
+      expect(sessionOpenIsSameLive('sw-live', 'sw-live'), isTrue);
+    });
+    test('a different archived id switches', () {
+      expect(sessionOpenIsSameLive('sw-old', 'sw-live'), isFalse);
+    });
+    test('an empty current id (lazy/pre-materialised session) switches', () {
+      expect(sessionOpenIsSameLive('sw-old', ''), isFalse);
+    });
+    test('an empty requested id never counts as same-live', () {
+      expect(sessionOpenIsSameLive('', 'sw-live'), isFalse);
+    });
+  });
+
   test('a failed archive write throws instead of enabling data loss', () async {
     // A read failure surfaces as unreadable; a write failure surfaces as
     // Err. Either way the helper must throw so the caller aborts the
