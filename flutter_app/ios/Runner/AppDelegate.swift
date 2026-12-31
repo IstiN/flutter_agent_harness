@@ -1738,8 +1738,8 @@ private let homeCharacteristicAliases: [String: String] = [
   "positionstate": HMCharacteristicTypePositionState,
   "obstructiondetected": HMCharacteristicTypeObstructionDetected,
   "active": HMCharacteristicTypeActive,
-  "activeidentifier": HMCharacteristicTypeActiveIdentifier,
-  "input": HMCharacteristicTypeActiveIdentifier,
+  "activeidentifier": homeActiveIdentifierCharacteristicType,
+  "input": homeActiveIdentifierCharacteristicType,
   "identifier": homeIdentifierCharacteristicType,
   "targettemperature": HMCharacteristicTypeTargetTemperature,
   "temperature": HMCharacteristicTypeTargetTemperature,
@@ -1856,6 +1856,14 @@ private func homeAllAccessories(
 /// HomeKit.h constant — the HAP base is 000E6, Apple short form).
 private let homeIdentifierCharacteristicType = "000E6-000-100-800-0026BB765291"
 
+/// The `ActiveIdentifier` characteristic of a `Television` service (HAP
+/// base 000E7, Apple short form). The typed
+/// `HMCharacteristicTypeActiveIdentifier` constant is iOS 18.0+ only and
+/// red'd the CI iOS build; the raw UUID is spelled the same way HomeKit
+/// reports `characteristicType`, so it matches on every deployment target.
+private let homeActiveIdentifierCharacteristicType =
+  "000E7-000-100-800-0026BB765291"
+
 /// One service with its characteristics as a Flutter-friendly map. `index`
 /// is the position in the accessory's service payload (the preferred
 /// selector); `state` carries the per-service endpoint state computed from
@@ -1919,7 +1927,7 @@ private func homeServiceStateMap(
   add("positionState", HMCharacteristicTypePositionState) { $0.intValue }
   add("obstructionDetected", HMCharacteristicTypeObstructionDetected) { $0.boolValue }
   add("active", HMCharacteristicTypeActive) { $0.boolValue }
-  add("activeIdentifier", HMCharacteristicTypeActiveIdentifier) { $0.intValue }
+  add("activeIdentifier", homeActiveIdentifierCharacteristicType) { $0.intValue }
   add("identifier", homeIdentifierCharacteristicType) { $0.intValue }
   return map
 }
