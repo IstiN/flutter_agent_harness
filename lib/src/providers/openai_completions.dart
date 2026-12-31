@@ -1423,17 +1423,22 @@ void _applyReasoningParam(
       (model.reasoning ? model.thinkingLevel : null);
   final thinkingDisabled = options?.thinkingDisabled ?? false;
   if (compat.thinkingFormat == ThinkingFormat.zai) {
-    // gh-2895 (Platform Fact 1): Z.AI's chat-completions endpoint thinks
-    // by default and is controlled ONLY by the top-level thinking object
-    // — `reasoning_effort` is unsupported there. Reasoning models always
-    // pin the switch explicitly (enabled equals the server default, so a
-    // plain chat turn is unchanged in behavior); non-reasoning models
-    // carry no thinking field at all.
+    // gh-2895 (Platform Fact 1, docs.z.ai): Z.AI chat-completions is
+    // controlled by the top-level `thinking` object, and every documented
+    // reasoning generation defaults it ON — GLM-4.5: "dynamic thinking is
+    // enabled by default" (thinking.type = enabled/disabled;
+    // `reasoning_effort` unsupported there); GLM-5.3 / 5.3-flash: default
+    // `enabled`, `enabled` ONLY ("disabling reasoning is no longer
+    // supported"), `reasoning_effort` low/high/max added on 5.3+. The
+    // always-pin below is behavior-preserving for plain chat (enabled ==
+    // the documented server default on every generation) and keeps the
+    // disable decision explicit; non-reasoning models carry no thinking
+    // field at all. Known follow-up: GLM-5.3+ endpoints REJECT the
+    // disable shape below — those generations need a per-model clamp
+    // (like the openai/anthropic/google ones) before disable lands there.
     if (!model.reasoning) return;
     final off =
-        thinkingDisabled ||
-        effort == 'none' ||
-        model.thinkingLevel == 'off';
+        thinkingDisabled || effort == 'none' || model.thinkingLevel == 'off';
     params['thinking'] = {'type': off ? 'disabled' : 'enabled'};
     return;
   }

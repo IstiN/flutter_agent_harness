@@ -129,7 +129,8 @@ Future<Map<String, dynamic>> requestBody(
     'key',
     httpClient: client,
   );
-  final invoke = () => streamFunction(model, _ctx(messages: messages));
+  AssistantMessageEventStream invoke() =>
+      streamFunction(model, _ctx(messages: messages));
   final events =
       await (shape == null
               ? invoke()
@@ -289,7 +290,7 @@ void main() {
               headers: {'content-type': 'text/event-stream'},
             );
           };
-        final invoke = () => streamCopilot(
+        Future<List<AssistantMessageEvent>> invoke() => streamCopilot(
           model,
           Context(messages: [UserMessage.text('hi', timestamp: _utc)]),
           CopilotOptions(githubToken: 'gh-1'),
