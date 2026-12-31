@@ -392,14 +392,18 @@ AgentTool _memorySearchTool(MemoryController controller) {
     description:
         'Search long-term memory for relevant facts, preferences, '
         'or past decisions. Use proactively before tasks that might benefit '
-        'from prior context. Every result carries its stable id for update '
-        'or delete.',
+        'from prior context. Pass tags without a query to retrieve every '
+        'entry carrying any of those tags in one call. Every result carries '
+        'its stable id for update or delete.',
     parameters: {
       'type': 'object',
       'properties': {
         'query': {
           'type': 'string',
-          'description': 'What to search for — a question, topic, or keyword.',
+          'description':
+              'What to search for — a question, topic, or '
+              'keyword. Optional when tags is non-empty (returns entries '
+              'matching any of tags).',
         },
         'scope': {
           'type': 'string',
@@ -415,30 +419,71 @@ AgentTool _memorySearchTool(MemoryController controller) {
           'type': 'boolean',
           'description': 'true = only sensitive; false = exclude sensitive.',
         },
+        'limit': {
+          'type': 'integer',
+          'description':
+              'Max entries to return (default 10, or 20 for tag-only '
+              'search; bounded 1..100).',
+        },
       },
-      'required': ['query'],
     },
     tier: ApprovalTier.read,
     execute: (args, cancelToken, onUpdate) async {
-      final query = args['query'] as String? ?? '';
-      if (query.trim().isEmpty) {
-        return ToolExecutionResult.text('error: query is required');
+      final rawQuery = args['query'] as String? ?? '';
+      final query = rawQuery.trim();
+      final tags = [
+        for (final t
+            in (args['tags'] as List?)?.cast<String>() ?? const <String>[])
+          if (t.trim().isNotEmpty) t.trim(),
+      ];
+      if (query.isEmpty && tags.isEmpty) {
+        return ToolExecutionResult.text('error: query or tags is required');
       }
-      final entries = await controller.search(
-        query.trim(),
+      final limit = _clampedLimit(
+        args['limit'],
+        fallback: query.isEmpty ? 20 : 10,
+      );
+      if (query.isNotEmpty) {
+        final entries = await controller.search(
+          query,
+          limit: limit,
+          scope: args['scope'] as String?,
+          tags: tags.isEmpty ? null : tags,
+          sensitive: args['sensitive'] as bool?,
+        );
+        if (entries.isEmpty) {
+          return ToolExecutionResult.text('no memories found for "$rawQuery"');
+        }
+        return _searchResultText(entries);
+      }
+      final entries = await controller.searchByTags(
+        tags,
+        limit: limit,
         scope: args['scope'] as String?,
-        tags: (args['tags'] as List?)?.cast<String>(),
         sensitive: args['sensitive'] as bool?,
       );
       if (entries.isEmpty) {
-        return ToolExecutionResult.text('no memories found for "$query"');
+        return ToolExecutionResult.text(
+          'no memories found for tags [${tags.join(', ')}]',
+        );
       }
-      final lines = [for (final e in entries) '${e.scope}: ${e.searchLine}'];
-      return ToolExecutionResult.text(
-        '${entries.length} memor${entries.length == 1 ? 'y' : 'ies'} '
-        'found:\n${lines.join('\n')}',
-      );
+      return _searchResultText(entries);
     },
+  );
+}
+
+int _clampedLimit(Object? value, {required int fallback}) {
+  final raw = value is int ? value : fallback;
+  if (raw < 1) return 1;
+  if (raw > 100) return 100;
+  return raw;
+}
+
+ToolExecutionResult _searchResultText(List<MemoryEntry> entries) {
+  final lines = [for (final e in entries) '${e.scope}: ${e.searchLine}'];
+  return ToolExecutionResult.text(
+    '${entries.length} memor${entries.length == 1 ? 'y' : 'ies'} '
+    'found:\n${lines.join('\n')}',
   );
 }
 

@@ -15,6 +15,16 @@ difference between re-deriving a rule and silently violating it:
   a note that says «Владимир — это моё имя»; every hit names its match
   kind (`exact`/`token`/`lemma`/`alias`/`bm25`). Read the top results
   before acting.
+- `memory_search` with `tags` and no `query` (gh-290) retrieves every
+  entry carrying ANY of those tags in one call — no BM25 keyword to
+  guess, no `memory_list` round-trip through `others`:
+  `memory_search(tags: ['review-watch', 'ci'], limit: 30)` returns up to
+  30 hits stamped `[match=tag]` (project scope first, then user;
+  `scope`/`sensitive`/`limit` behave exactly as on `memory_list`,
+  `limit` bounded 1..100). `#`-prefixed and differently-cased tags match
+  bare stored tags (`#review-watch` finds `review-watch` and vice
+  versa). Calling it with neither `query` nor `tags` is an error —
+  `memory_list` owns general browsing.
 - `memory_search` results always carry `id=...`; keep it for corrections.
 - `memory_list` to skim recent entries when the topic is fuzzy or the
   user asks "what do you know about X". Use `all: true` for
