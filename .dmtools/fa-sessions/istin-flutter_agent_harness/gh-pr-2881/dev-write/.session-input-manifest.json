@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T06:15:49.157Z",
+  "ticketKey": "pr-2881",
+  "headSha": "bab96b449a87e7f401166817615e849f5f77384c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:fd2a214d5101b013",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:2c6aa33be64081c8",
+      "size": 9581
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:702512a3baada9a0",
+      "size": 3261
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:153d30e0965e97b3",
+      "size": 3332
+    },
+    "request.md": {
+      "hash": "fnv1a64:7d0c6d51932c0d44",
+      "size": 2992
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:e0033ed6d3f6827b",
+      "size": 827
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:8c54d611c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:41b879b28d5bac25",
+      "size": 3066
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7d0c6d51932c0d44",
+      "size": 2992
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KwKFb",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/load_drop_retry.sh:285",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: PR description no longer matches the shipped scope**\n\nThe description still says *\"the fix is confined to the internal settle edge\"*, but the merged head carries two more change sets a reviewer/merge-gate cannot learn about from the body:\n\n1. **`scripts/load_drop_retry.sh` (+68)** — a new `prune_invalid_coverage()` pass that deletes unparsable per-suite coverage JSONs after **every** attempt (documented as the fix for owned CI failure run 528406899 PTY shard 2/3), with three dedicated tests. This is a real CI-behavior change (a wrapper that now deletes files), entirely absent from the description.\n2. **151 re-captured golden baselines** — the `[golden-regen]` factory commit-back (95396025) riding this branch.\n\nThe code itself is fine — the prune is correctly scoped (only a `--coverage=<dir>` sink of the wrapped leg), guarded against `set -e`, best-effort (`|| count=0`), and JSON-parse-based rather than heuristic; the tests are genuine end-to-end wrapper runs. The gap is purely documentation: please add a \"Rework additions\" paragraph to the description so the PR body states what actually ships, and that the settle-edge fix is not the only behavior change.\n\nVerified locally on this head (bab96b44): the four focused suites pass 77/77 and `dart analyze` is clean on all four touched files — this suggestion does not reflect any test or analyzer failure."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KwKG6",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/test/goldens/goldens/fa_icon_action_band.png:3",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: eyes-on-pixels check for the auto-committed golden baselines is still owed before merge**\n\nThis PR carries 151 re-captured golden baselines via the `[golden-regen]` commit-back (95396025, machine-committed by the documented `golden-regen.yml` repair path after a red macOS verify). `docs/agents/golden-tests.md:89` explicitly requires that an auto-committed PNG diff be *inspected before merge*: \"CI can refresh pixels, but cannot judge whether the new rendering is correct.\"\n\nThis review environment has no vision model, so that inspection could not be performed during review — please glance through the changed PNGs (or at least the outliers) before merging. The one visually notable outlier is **`fa_icon_action_band.png`: 8171 → 11331 bytes (+38%)** while every other re-capture drifted <1% — most likely a differently-rendered icon band, but it deserves an actual look for tofu/overflow/garbled glyphs. All other files (`error_copy_snackbar_idle_phone.png`, `files_*`, `wide_layout_*`, …) show only sub-1% re-encodes, consistent with a pinned-font environment refresh.\n\nIf the outlier turns out to render wrong, it is a code bug to chase — not a golden to hand-tune."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:45229ac8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: PR description no longer matches the shipped scope**\n\nThe description still says *\"the fix is confined to the internal settle edge\"*, but the merged head carries two more change sets a reviewer/merge-gate cannot learn about from the body:\n\n1. **`scripts/load_drop_retry.sh` (+68)** — a new `prune_invalid_coverage()` pass that deletes unparsable per-suite coverage JSONs after **every** attempt (documented as the fix for owned CI failure run 528406899 PTY shard 2/3), with three dedicated tests. This is a real CI-behavior change (a wrapper that now deletes files), entirely absent from the description.\n2. **151 re-captured golden baselines** — the `[golden-regen]` factory commit-back (95396025) riding this branch.\n\nThe code itself is fine — the prune is correctly scoped (only a `--coverage=<dir>` sink of the wrapped leg), guarded against `set -e`, best-effort (`|| count=0`), and JSON-parse-based rather than heuristic; the tests are genuine end-to-end wrapper runs. The gap is purely documentation: please add a \"Rework additions\" paragraph to the description so the PR body states what actually ships, and that the settle-edge fix is not the only behavior change.\n\nVerified locally on this head (bab96b44): the four focused suites pass 77/77 and `dart analyze` is clean on all four touched files — this suggestion does not reflect any test or analyzer failure."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:b7a077c5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: eyes-on-pixels check for the auto-committed golden baselines is still owed before merge**\n\nThis PR carries 151 re-captured golden baselines via the `[golden-regen]` commit-back (95396025, machine-committed by the documented `golden-regen.yml` repair path after a red macOS verify). `docs/agents/golden-tests.md:89` explicitly requires that an auto-committed PNG diff be *inspected before merge*: \"CI can refresh pixels, but cannot judge whether the new rendering is correct.\"\n\nThis review environment has no vision model, so that inspection could not be performed during review — please glance through the changed PNGs (or at least the outliers) before merging. The one visually notable outlier is **`fa_icon_action_band.png`: 8171 → 11331 bytes (+38%)** while every other re-capture drifted <1% — most likely a differently-rendered icon band, but it deserves an actual look for tofu/overflow/garbled glyphs. All other files (`error_copy_snackbar_idle_phone.png`, `files_*`, `wide_layout_*`, …) show only sub-1% re-encodes, consistent with a pinned-font environment refresh.\n\nIf the outlier turns out to render wrong, it is a code bug to chase — not a golden to hand-tune."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:f6da3bad",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer b3f08d07c3f9d7add158c68dd6594c069c3e0c5f — run 52824375488 still queued at 2026-12-30T21:09:56.571Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:71d7fb51",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 266edbfdef5473aa7059fc0e3ce4725cd140a05a — run 52846088083 still queued at 2026-12-30T21:57:05.502Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:b04cae71",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 95396025a7deaa8dedf80291a7137a783dc0ac67 — run 52868336853 still queued at 2026-12-31T02:17:09.519Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:0507b5c8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2879 fix is correct and well-tested — the settle-edge rescue now covers the cap-exempt notice lane with the same drain→start atomicity and stand-down guards as the steering wake (`_wakeLeftoverNotices` guards `isBusy`/`abortRequested`/`reactionRunsSealed` before draining, so a live run keeps its lane and exactly one wake run ever starts). Verified locally on head bab96b44: the four focused suites pass 77/77, `dart analyze` is clean on all four touched files, and the full suite (`dart test --exclude-tags integration`) passes 18082/18082 with the LFS fixtures smudged — confirming the author's report that the two `omp_reg_parity` failures were purely environmental (missing LFS smudge), not caused by this change. Two suggestion-level notes remain — they do not gate merge.\n\n**Key Issues**:\n- 💡 `scripts/load_drop_retry.sh:285` — the PR description still says \"the fix is confined to the internal settle edge\", but the PR also ships the `prune_invalid_coverage()` rework (owned CI failure run 528406899: the wedge-killed attempt's truncated per-suite coverage JSONs wedged `format_coverage`) and the 151-baseline `[golden-regen]` commit-back. The prune itself is well-scoped and guarded — only the description is stale.\n- 💡 `flutter_app/test/goldens/goldens/fa_icon_action_band.png:3` — per `docs/agents/golden-tests.md:89`, auto-committed golden baselines need a human pixel check before merge (\"CI can refresh pixels, but cannot judge whether the new rendering is correct\"); this review has no vision model, so that check is still owed. Outlier: `fa_icon_action_band.png` grew +38% in size (all other re-captures drifted <1%).\n\n**Next Steps**:\n1. Add a \"rework additions\" paragraph to the PR description covering the coverage prune and the golden re-captures.\n2. Glance through the changed goldens before merge — especially `fa_icon_action_band.png`; if it renders wrong, fix the code, not the golden.\n3. Merge — no 🚨/⚠️ findings; CI continues to validate the rest."
+    }
+  ]
+}
