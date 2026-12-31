@@ -5,7 +5,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'progressive_transcript.dart';
 import 'sentence_chunker.dart';
+import 'turn_latency_tracker.dart';
 import 'voice_speech_sanitizer.dart';
 import 'voice_transcript_sanitizer.dart';
 import 'voice_turn_controller.dart';
@@ -291,6 +293,17 @@ final class VoiceLiveEndCallEvent extends VoiceLiveEvent {
   const VoiceLiveEndCallEvent();
 }
 
+/// Per-turn latency accounting: the turn finished (completed, cancelled,
+/// failed or incomplete) and the host can read its derived latencies
+/// (`speechToAudioMs`, `sttMs`, `llmMs`, `ttsMs`).
+final class VoiceTurnLatencyEvent extends VoiceLiveEvent {
+  /// Creates a latency event.
+  const VoiceTurnLatencyEvent(this.record);
+
+  /// Timestamps and derived latencies of the finished turn.
+  final TurnLatencyRecord record;
+}
+
 /// A recoverable session failure.
 final class VoiceLiveErrorEvent extends VoiceLiveEvent {
   /// Creates an error event.
@@ -338,6 +351,8 @@ final class VoiceLiveSession {
   final VoiceTurnController turn;
 
   final SentenceChunker _chunker;
+  final TurnLatencyTracker _latency = TurnLatencyTracker();
+  final Stopwatch _latencyClock = Stopwatch()..start();
   final StreamController<VoiceLiveEvent> _events =
       StreamController<VoiceLiveEvent>.broadcast(sync: true);
   StreamSubscription<VoiceAudioFrame>? _sourceSub;
@@ -350,6 +365,9 @@ final class VoiceLiveSession {
   var _started = false;
   final Stopwatch _turnWatch = Stopwatch();
   var _sawDelta = false;
+  var _segmentSawDelta = false;
+  var _assistantSegments = 0;
+  var _assistantRunActive = false;
   var _muteAssistantDeltas = false;
   var _speechSeq = 0;
   var _generation = 0;
@@ -381,6 +399,8 @@ final class VoiceLiveSession {
   void _resetControlState() {
     _deltaBuffer = '';
     _wholeText = '';
+    _segmentSawDelta = false;
+    _assistantSegments = 0;
     _cancelLiveTurn();
     _endCallEmitted = false;
     _ignoreEmitted = false;
@@ -431,11 +451,40 @@ final class VoiceLiveSession {
   /// Broadcast stream of session events.
   Stream<VoiceLiveEvent> get events => _events.stream;
 
+  /// Progressive split of the interim (partial) STT transcript: [fixedText]
+  /// never rewrites, [activeText] is the tail; [ProgressiveTranscript.text] is
+  /// what the UI should show while the user is still speaking.
+  final ProgressiveTranscript partialTranscript = ProgressiveTranscript();
+
   /// Whether the session is running.
   bool get isRunning => _started;
 
   /// Starts capture, turn processing and assistant consumption.
   void _log(String message) => config.logger?.call('[voice] $message');
+
+  /// Starts latency accounting for a new turn; a no-op when disabled.
+  void _latencyBegin({Duration? speechEndedAt}) {
+    _latency.enabled = _events.hasListener || config.logger != null;
+    _latency.beginTurn(speechEndedAt: speechEndedAt);
+  }
+
+  /// Closes the latency turn and surfaces it as [VoiceTurnLatencyEvent] plus
+  /// one structured `voice_latency …` log line.
+  void _latencyEnd(TurnLatencyStatus status) {
+    _latency.enabled = _events.hasListener || config.logger != null;
+    final record = _latency.endTurn(_latencyClock.elapsed, status);
+    if (record == null) return;
+    _emit(VoiceTurnLatencyEvent(record));
+    _log(record.logLine);
+  }
+
+  /// Completes the latency turn once the reply audio drained and the assistant
+  /// run that produced it finished; a later tool round belongs to the same
+  /// turn while it is still tracked.
+  void _maybeCompleteLatency() {
+    if (_pendingSpeech != 0 || _assistantRunActive) return;
+    _latencyEnd(TurnLatencyStatus.completed);
+  }
 
   Future<void> start() async {
     if (_started) return;
@@ -469,6 +518,7 @@ final class VoiceLiveSession {
   }) async {
     if (!_started || audioBytes.isEmpty) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     await _transcribeAndSteer(audioBytes, _generation, filename: filename);
   }
 
@@ -495,6 +545,8 @@ final class VoiceLiveSession {
     final audioBridge = bridge as VoiceAudioChatBridge;
     turn.markThinking();
     _resetControlState();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
+    _latency.markSttFinal(_latencyClock.elapsed);
     _turnWatch
       ..reset()
       ..start();
@@ -521,6 +573,7 @@ final class VoiceLiveSession {
   void interrupt() {
     if (!_started) return;
     _log('interrupt');
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
@@ -538,6 +591,7 @@ final class VoiceLiveSession {
   /// Stops the session and cancels all active audio work.
   Future<void> stop() async {
     if (!_started) return;
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _started = false;
     _generation++;
     turn.removeCancelListener(_onBargeInCancel);
@@ -564,9 +618,14 @@ final class VoiceLiveSession {
     switch (event) {
       case VoiceStateChangedEvent(:final state):
         _emit(VoiceLiveStateEvent(state));
+      case VoicePhaseChangedEvent():
+        break;
+      case VoiceTurnReopenedEvent():
+        _onTurnReopened();
       case VoiceSpeechStartedEvent():
         _emit(const VoiceLiveSpeechStartedEvent());
       case VoiceUtteranceReadyEvent(:final wavBytes):
+        _latencyBegin(speechEndedAt: _latencyClock.elapsed);
         final generation = _generation;
         unawaited(_transcribeAndSteer(wavBytes, generation));
       case VoiceBargeInEvent():
@@ -576,11 +635,38 @@ final class VoiceLiveSession {
     }
   }
 
+  /// Resumed speech reopened the speculative soft-end: the turn continues, so
+  /// every speculative STT/LLM/TTS result of the closed guess is dropped
+  /// before it reaches the audio sink.
+  void _onTurnReopened() {
+    _log('turn reopened: discarding speculative work');
+    _latency.reset();
+    _generation++;
+    _pendingSpeech = 0;
+    _chunker.clear();
+    _heldFirstChunk = '';
+    _speakChain = Future<void>.value();
+    _clearPlaybackPosition();
+    _resetControlState();
+    partialTranscript.reset();
+    _muteAssistantDeltas = true;
+    unawaited(_cancelTts());
+    unawaited(sink.clear());
+  }
+
   /// Updates the live partial transcript used by the end-of-turn heuristic
   /// (so the extended-silence window engages on unfinished phrases).
+  ///
+  /// The progressive split ([partialTranscript]) keeps a frozen prefix that is
+  /// never rewritten, so the UI can render [ProgressiveTranscript.text] while
+  /// the user is still speaking.
   void updatePartialTranscript(String text) {
     if (!_started) return;
-    turn.updatePartialTranscript(text);
+    final split = partialTranscript.update(
+      text,
+      timestamp: _latencyClock.elapsed,
+    );
+    turn.updatePartialTranscript(split);
   }
 
   /// Submits an already-transcribed user utterance (used by the live
@@ -588,6 +674,7 @@ final class VoiceLiveSession {
   Future<void> submitTranscript(String raw, {bool userUtterance = true}) async {
     if (!_started) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     final generation = _generation;
     final text = sanitizeVoiceTranscript(raw);
     _log('stt transcript rawLen=${raw.length} textLen=${text.length}');
@@ -597,10 +684,12 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    _latency.markSttFinal(_latencyClock.elapsed);
     final payload = userUtterance
         ? (config.transcriptDecorator?.call(text) ?? text)
         : text;
     _emit(VoiceLiveTranscriptEvent(text));
+    partialTranscript.reset();
     _resetControlState();
     _turnWatch
       ..reset()
@@ -616,6 +705,7 @@ final class VoiceLiveSession {
   Future<void> continueTranscript(String raw) async {
     if (!_started) return;
     turn.markThinking();
+    _latencyBegin(speechEndedAt: _latencyClock.elapsed);
     final generation = _generation;
     final text = sanitizeVoiceTranscript(raw);
     _log('continue transcript rawLen=${raw.length} textLen=${text.length}');
@@ -625,8 +715,10 @@ final class VoiceLiveSession {
       turn.startListening();
       return;
     }
+    _latency.markSttFinal(_latencyClock.elapsed);
     final payload = config.transcriptDecorator?.call(text) ?? text;
     _emit(VoiceLiveTranscriptEvent(text));
+    partialTranscript.reset();
     _resetControlState();
     _turnWatch
       ..reset()
@@ -655,6 +747,7 @@ final class VoiceLiveSession {
         language: config.language,
         filename: filename,
       );
+      _latency.markSttFinal(_latencyClock.elapsed);
       final rawText = sanitizeVoiceTranscript(raw);
       final text = config.transcriptFilter?.call(rawText) ?? rawText;
       if (!_isActive(generation)) {
@@ -672,6 +765,7 @@ final class VoiceLiveSession {
       }
       final payload = config.transcriptDecorator?.call(text) ?? text;
       _emit(VoiceLiveTranscriptEvent(text));
+      partialTranscript.reset();
       _resetControlState();
       _turnWatch
         ..reset()
@@ -682,6 +776,7 @@ final class VoiceLiveSession {
       chat.steerUserText(payload);
     } on Object catch (error) {
       if (!_isActive(generation)) return;
+      _latencyEnd(TurnLatencyStatus.failed);
       _emit(VoiceLiveErrorEvent('STT failed: $error'));
       turn.startListening();
     }
@@ -750,10 +845,19 @@ final class VoiceLiveSession {
     if (visible.isEmpty) return;
     if (!_sawDelta) {
       _sawDelta = true;
+      _latency.markLlmFirstToken(_latencyClock.elapsed);
       _log(
         'assistant first delta after steer '
         'ms=${_turnWatch.elapsedMilliseconds} chars=${visible.length}',
       );
+    }
+    _assistantRunActive = true;
+    if (!_segmentSawDelta) {
+      _segmentSawDelta = true;
+      // A second/third assistant segment inside the same turn means the agent
+      // ran a tool round trip; only the first segment is the first token.
+      if (_assistantSegments > 0) _latency.noteToolRound();
+      _assistantSegments++;
     }
     final speakable = _filterReplyCommand(visible);
     _handleVisible(speakable);
@@ -849,11 +953,13 @@ final class VoiceLiveSession {
         try {
           final text = liveText.toString().trim();
           _log('tts live first chunk #$seq after_ms=$firstMs');
+          _latency.markFirstTtsAudio(_latencyClock.elapsed);
           turn.markSpeaking();
           _currentSpeechText = text.isEmpty ? '…' : text;
           _emit(VoiceLiveSpokenEvent(text));
           _speechPlayedMs = 0;
           _speechPlayStartedAt = DateTime.now();
+          _latency.markFirstAudioPlayed(_latencyClock.elapsed);
           final playStarted = DateTime.now();
           _log(
             'play start #$seq queue_wait_ms='
@@ -925,6 +1031,7 @@ final class VoiceLiveSession {
           if (_pendingSpeech > 0) _pendingSpeech--;
           if (_pendingSpeech == 0) {
             _clearPlaybackPosition();
+            _maybeCompleteLatency();
             turn.startListening();
           }
         }
@@ -1045,13 +1152,17 @@ final class VoiceLiveSession {
       }
     }
     _emit(const VoiceLiveAssistantTurnCompleteEvent());
+    _segmentSawDelta = false;
+    _assistantRunActive = false;
     final broke = _breakRequested;
     _resetReplyCommand();
     if (broke && _pendingSpeech == 0) {
+      _latencyEnd(TurnLatencyStatus.incomplete);
       turn.startListening();
       return;
     }
     if (_ignoreEmitted && _pendingSpeech == 0) {
+      _latencyEnd(TurnLatencyStatus.incomplete);
       turn.startListening();
       return;
     }
@@ -1067,9 +1178,14 @@ final class VoiceLiveSession {
             'supports audio input.',
           ),
         );
+        _latencyEnd(TurnLatencyStatus.failed);
+      } else {
+        // The reply finished playing before the run completion landed.
+        _maybeCompleteLatency();
       }
       turn.startListening();
     }
+    _maybeCompleteLatency();
   }
 
   void _enqueueSpeech(String rawText) {
@@ -1117,11 +1233,13 @@ final class VoiceLiveSession {
         }
         try {
           _log('tts first chunk #$seq after_ms=$firstMs');
+          _latency.markFirstTtsAudio(_latencyClock.elapsed);
           turn.markSpeaking();
           _currentSpeechText = text;
           _emit(VoiceLiveSpokenEvent(text));
           _speechPlayedMs = 0;
           _speechPlayStartedAt = DateTime.now();
+          _latency.markFirstAudioPlayed(_latencyClock.elapsed);
           final playStarted = DateTime.now();
           _log(
             'play start #$seq queue_wait_ms='
@@ -1196,6 +1314,7 @@ final class VoiceLiveSession {
           if (_pendingSpeech > 0) _pendingSpeech--;
           if (_pendingSpeech == 0) {
             _clearPlaybackPosition();
+            _maybeCompleteLatency();
             turn.startListening();
           }
         }
@@ -1256,12 +1375,14 @@ final class VoiceLiveSession {
   void _emitTtsError(int generation, Object error) {
     if (_isActive(generation)) {
       _log('tts error: $error');
+      _latencyEnd(TurnLatencyStatus.failed);
       _emit(VoiceLiveErrorEvent('TTS failed: $error'));
     }
   }
 
   void _onBargeInCancel() {
     _log('barge-in cancel');
+    _latencyEnd(TurnLatencyStatus.cancelled);
     _generation++;
     _pendingSpeech = 0;
     _chunker.clear();
