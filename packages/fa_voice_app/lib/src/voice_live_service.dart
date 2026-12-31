@@ -135,6 +135,7 @@ class VoiceLiveService extends ChangeNotifier {
   bool _vadActive = false;
   bool _liveTextTts = false;
   final VoiceVadDetector _vadDetector = VoiceVadDetector();
+  final EchoGate _echoGate = EchoGate();
   final List<int> _vadBytes = [];
   final List<Uint8List> _vadQueue = [];
   bool _vadDraining = false;
@@ -286,6 +287,15 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Turn controller driving the smart-turn endpointing of the live session.
   VoiceTurnController? get turnController => _turnController;
+
+  /// Residual-echo gate (C6) that keeps our own playback out of the VAD.
+  EchoGate get echoGate => _echoGate;
+
+  /// Committed part of the interim transcript (C4): never rewrites once shown.
+  String get transcriptFixed => _session?.partialTranscript.fixedText ?? '';
+
+  /// Active tail of the interim transcript (C4): tracks the recognizer.
+  String get transcriptActive => _session?.partialTranscript.activeText ?? '';
 
   /// Parks/unparks this agent's microphone use (called by the voice-agent
   /// hub as the roster selection changes).
@@ -1070,6 +1080,18 @@ class VoiceLiveService extends ChangeNotifier {
       while (_vadQueue.isNotEmpty && _vadScorer != null) {
         if (!_bargeInMonitor && !_listeningOverPeers) break;
         final frame = _vadQueue.removeAt(0);
+        // C6 — a frame dominated by our own playback never reaches the VAD,
+        // so the assistant cannot open a barge-in on its own voice.
+        if (_echoGate.suppresses(frame)) {
+          final suppressed = _echoGate.suppressedFrames;
+          if (suppressed == 1 || suppressed % 25 == 0) {
+            debugPrint(
+              '[voice] residual echo suppressed frames=$suppressed '
+              'corr=${_echoGate.lastCorrelation.toStringAsFixed(2)}',
+            );
+          }
+          continue;
+        }
         final probability = await _vadScorer!.probability(frame);
         if (!_bargeInMonitor && !_listeningOverPeers) break;
         final volume = pcm16Rms(frame);
@@ -1925,7 +1947,11 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _recordAssistantPcm(Uint8List pcm16) {
-    if (pcm16.isEmpty || _assistantAudioBytes >= 30 * 1024 * 1024) return;
+    if (pcm16.isEmpty) return;
+    // C6 — the audio we are playing right now is the reference the residual
+    // echo gate correlates the microphone frames against.
+    _echoGate.noteReference(pcm16);
+    if (_assistantAudioBytes >= 30 * 1024 * 1024) return;
     _assistantAudioArchive.add(pcm16);
     _assistantAudioBytes += pcm16.length;
   }
@@ -2977,6 +3003,7 @@ class VoiceLiveService extends ChangeNotifier {
     _vadBytes.clear();
     _vadQueue.clear();
     _vadDetector.reset();
+    _echoGate.reset();
     _peerVadActive = false;
     _monitorTimer?.cancel();
     _monitorTimer = null;

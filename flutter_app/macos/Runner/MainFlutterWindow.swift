@@ -1704,7 +1704,15 @@ private final class StreamAudioEnginePlayer {
       throw NSError(domain: "fah/stream_audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "invalid PCM format"])
     }
     #if os(iOS)
-    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    // Voice-call session mode (card C6): `.voiceChat` enables the telephony
+    // signal-processing chain (AEC/NS/AGC) for the whole call.
+    if (try? AVAudioSession.sharedInstance().setCategory(
+      .playAndRecord,
+      mode: .voiceChat,
+      options: [.allowBluetooth, .defaultToSpeaker]
+    )) == nil {
+      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    }
     try? AVAudioSession.sharedInstance().setActive(true)
     #endif
     let engine = AVAudioEngine()

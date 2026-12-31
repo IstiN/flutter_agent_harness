@@ -4,6 +4,7 @@
 /// are injected through the interfaces in [VoiceLiveSession].
 library;
 
+export 'src/echo_gate.dart';
 export 'src/end_of_turn_detector.dart';
 export 'src/false_interruption.dart';
 export 'src/played_truncate.dart';

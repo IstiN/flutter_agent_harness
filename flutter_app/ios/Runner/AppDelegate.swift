@@ -2123,11 +2123,26 @@ private func micCurrentInputUID() -> String {
 private func micConfigureSession() -> Error? {
   let session = AVAudioSession.sharedInstance()
   do {
-    try session.setCategory(
-      .playAndRecord,
-      mode: .default,
-      options: [.allowBluetooth, .defaultToSpeaker]
-    )
+    // Voice-call session mode (card C6): `.voiceChat` switches on the
+    // telephony-grade signal processing chain (AEC + noise suppression +
+    // gain control) that pairs with the voice-processing input node below,
+    // so the microphone does not hear our own TTS playback.
+    do {
+      try session.setCategory(
+        .playAndRecord,
+        mode: .voiceChat,
+        options: [.allowBluetooth, .defaultToSpeaker]
+      )
+    } catch {
+      // Some routes reject `.voiceChat`; keep the call alive in the plain
+      // play-and-record mode instead of failing the recording.
+      NSLog("fa.mic voiceChat mode rejected (\(error)); using .default")
+      try session.setCategory(
+        .playAndRecord,
+        mode: .default,
+        options: [.allowBluetooth, .defaultToSpeaker]
+      )
+    }
     try session.setPreferredIOBufferDuration(0.02)
     try session.setActive(true)
     return nil
@@ -2847,11 +2862,20 @@ private final class StreamAudioEnginePlayer {
     // barge-in mic starts while TTS is already playing, and switching from
     // `.playback` to `.playAndRecord` mid-stream reconfigures the graph.
     let session = AVAudioSession.sharedInstance()
-    try? session.setCategory(
+    // Same voice-call mode as the capture path (card C6): one session mode
+    // for the whole call, so the barge-in mic and the TTS graph share the
+    // telephony signal-processing chain.
+    if (try? session.setCategory(
       .playAndRecord,
-      mode: .default,
+      mode: .voiceChat,
       options: [.allowBluetooth, .defaultToSpeaker]
-    )
+    )) == nil {
+      try? session.setCategory(
+        .playAndRecord,
+        mode: .default,
+        options: [.allowBluetooth, .defaultToSpeaker]
+      )
+    }
     try? session.setActive(true)
     #endif
     let engine = AVAudioEngine()

@@ -3,6 +3,7 @@ library;
 
 export 'src/aiin_voice_stream.dart';
 export 'src/asr_service.dart';
+export 'src/voice_capture_constraints.dart';
 export 'src/voice_chat_subagent.dart';
 export 'src/voice_live_service.dart';
 export 'src/voice_live_support.dart';
