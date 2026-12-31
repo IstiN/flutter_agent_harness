@@ -599,13 +599,6 @@ final class SessionChunkReader {
     return false;
   }
 
-  /// ASCII needle for the raw `session_info` gate. Records serialize
-  /// `type` first, compact (no whitespace), so the byte pattern is
-  /// stable; the parse of the containing line stays the real check —
-  /// the needle only selects candidate lines (the same bet
-  /// [locateRecord] makes with `"id":`).
-  static const String _sessionInfoNeedle = '"type":"session_info"';
-
   /// Byte cap per name-probe window (issue #369 AC1): fixed bounded
   /// reads at each end of the file instead of any backward walk. A
   /// 400 MB giant pays at most 2 MiB plus the probed lines' own bytes —
@@ -633,7 +626,24 @@ final class SessionChunkReader {
   /// none) — the record form of [readNewestSessionInfoName], so callers
   /// probing several segments can tell "no record" apart from an empty
   /// (name-clearing) one.
-  Future<SessionInfoRecord?> readNewestSessionInfo() async {
+  Future<SessionInfoRecord?> readNewestSessionInfo() async =>
+      (await _newestBoundedRecord('session_info')) as SessionInfoRecord?;
+
+  /// The newest `session_archived` record of the file (null when it
+  /// holds none) — the gh-2864 archive-flag probe. Same bounded
+  /// head+tail windows as the name probe: archive/restore appends land
+  /// at the file tail when written, so the newest flag is essentially
+  /// always within the cap, and "no record in either window" means
+  /// active (the caller's contract). Throws [SessionException] like
+  /// [readNewestSessionInfo] when the file is missing.
+  Future<SessionArchivedRecord?> readNewestSessionArchived() async =>
+      (await _newestBoundedRecord('session_archived'))
+          as SessionArchivedRecord?;
+
+  /// The newest record of [type] via the bounded head+tail windows
+  /// (the shape shared by the session_info and session_archived
+  /// probes); `null` when neither window sees the type.
+  Future<SessionRecord?> _newestBoundedRecord(String type) async {
     final info = await stat();
     if (info == null) {
       throw SessionException(
@@ -644,34 +654,32 @@ final class SessionChunkReader {
     if (info.size == 0) return null;
     if (info.size <= _nameProbeBytes) {
       // One window covers the file - the whole name history is probed.
-      return _newestSessionInfoInWindow(0, info.size);
+      return _newestTypeInWindow(type, 0, info.size);
     }
-    final head = await _newestSessionInfoInWindow(
-      0,
-      _nameProbeBytes,
-      info.size,
-    );
-    final tail = await _newestSessionInfoInWindow(
+    final head = await _newestTypeInWindow(type, 0, _nameProbeBytes, info.size);
+    final tail = await _newestTypeInWindow(
+      type,
       info.size - _nameProbeBytes,
       info.size,
     );
     return tail ?? head;
   }
 
-  /// The newest `session_info` record whose LINE starts inside
+  /// The newest record of [type] whose LINE starts inside
   /// [start, end), probed with a needle-length overlap past each edge
   /// so a gate hit on a line crossing the boundary still resolves
   /// through the line-seek parse. [size] is the file size; it defaults
   /// to [end] (the window covering the whole tail of the file).
-  /// `null` when the window sees no session_info.
-  Future<SessionInfoRecord?> _newestSessionInfoInWindow(
+  /// `null` when the window sees none.
+  Future<SessionRecord?> _newestTypeInWindow(
+    String type,
     int start,
     int end, [
     int? size,
   ]) async {
     final fileSize = size ?? end;
     if (end <= start) return null;
-    final needle = ascii.encode(_sessionInfoNeedle);
+    final needle = ascii.encode('"type":"$type"');
     final overlap = needle.length - 1;
     final readStart = start > overlap ? start - overlap : 0;
     final readEnd = end + overlap < fileSize ? end + overlap : fileSize;
@@ -684,7 +692,7 @@ final class SessionChunkReader {
         fileSize,
       );
       if (lineStart >= end) continue; // the record lives beyond the window
-      if (record is SessionInfoRecord) return record;
+      if (record != null && record.type == type) return record;
     }
     return null;
   }

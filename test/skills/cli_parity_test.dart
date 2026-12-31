@@ -103,6 +103,13 @@ const _nonSettingsCommands = <String, String>{
   '/resume': 'session switching',
   '/rename-session': 'session rename',
   '/session-new': 'session creation',
+  '/archive-session':
+      'archives a session (append-only session_archived record on the '
+      'session file), never config.yaml',
+  '/unarchive-session':
+      'restores an archived session (session_archived record), never '
+      'config.yaml',
+  '/archived-sessions': 'read-only archived-session listing',
   '/agents': 'agent tree views',
   '/browser': 'bridge command passthrough',
   '/a2a': 'read-only server status',

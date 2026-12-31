@@ -12,7 +12,7 @@
 /// `deleted/*.md merge=union` line.
 library;
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import 'fam_api.dart';
 
 /// The `.gitattributes` lines the harness adds on top of the library's
 /// `ensureGitSupport()` lines, covering the adapter's singular entity dirs.

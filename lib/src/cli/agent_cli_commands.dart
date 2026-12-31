@@ -707,6 +707,16 @@ extension SlashCommandDispatch on AgentCli {
         await namedSessionSlash(rest, 'session-new', createNamedSession);
       case '/rename-session':
         await namedSessionSlash(rest, 'rename-session', renameSession);
+      case '/archive-session':
+        await archiveSessionSlash(rest);
+      case '/unarchive-session':
+        await namedSessionSlash(
+          rest,
+          'unarchive-session',
+          unarchiveSessionSlash,
+        );
+      case '/archived-sessions':
+        await archivedSessionsSlash();
       case '/resume':
         await resumeLastSession();
       case '/handoff':

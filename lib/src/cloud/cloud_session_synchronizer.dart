@@ -10,10 +10,7 @@ import '../session/session_storage.dart';
 import 'drive_contract.dart';
 import 'session_sync_contract.dart';
 
-typedef _LocalMergeResult = ({
-  bool localNeedsBackup,
-  Set<String> divergent,
-});
+typedef _LocalMergeResult = ({bool localNeedsBackup, Set<String> divergent});
 
 typedef _RemoteMergeResult = ({
   bool localNeedsBackup,
@@ -283,7 +280,14 @@ final class CloudSessionSynchronizer {
   }
 
   Future<SessionMetadata?> localMetadata(String sessionId) async {
-    final sessions = await localRepo.list();
+    // gh-2864 review: the synchronizer needs the UNFILTERED universe —
+    // `list()` hides archived rows by default, and an archived session
+    // dropped here ends `CloudSessionRepo.open`'s recovery loop in a
+    // misleading notFound.
+    final sessions = [
+      ...await localRepo.list(),
+      ...await localRepo.listArchived(),
+    ];
     for (final metadata in sessions) {
       if (metadata.id == sessionId) return metadata;
     }
@@ -345,8 +349,16 @@ final class CloudSessionSynchronizer {
   Future<CloudSessionSnapshot> _indexLocalPaths(
     CloudSessionSnapshot snapshot,
   ) async {
+    // gh-2864 review: index BOTH partitions. `list()` alone strips the
+    // archived rows, so every pull() re-downloaded each archived session
+    // and re-created it as a duplicate `<ts>_<id>.jsonl` (the skip guard
+    // `_alreadyMaterialized` requires the id in localPaths).
     final paths = <String, String>{
-      for (final metadata in await localRepo.list()) metadata.id: metadata.path,
+      for (final metadata in [
+        ...await localRepo.list(),
+        ...await localRepo.listArchived(),
+      ])
+        metadata.id: metadata.path,
     };
     if (_samePaths(paths, snapshot.localPaths)) return snapshot;
     return store.save(

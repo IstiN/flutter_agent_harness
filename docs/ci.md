@@ -77,6 +77,93 @@ push twin dedupes the release twin's gate re-run
 verdict, its release-specific legs still run, nothing publishable
 ships.
 
+## The ci-red release-train circuit breaker (gh-2872)
+
+While an OPEN issue labelled `ci-red` reports a failing scope, the
+release train skips that scope's legs instead of re-running them into
+the same wall, and independent scopes keep building («macos red ⇒
+macOS больше не собираем; если линукс ок — пусть дальше работает»).
+
+**Marker.** `ci-red-report` (the terminal issue-filing leg) embeds one
+hidden machine-readable marker in every issue body AND comment it
+writes:
+
+```
+<!-- fa-ci-red-scopes {"scopes":["macos"],"run":52688137435,"jobs":["macOS app set (pre-stage wait)"]} -->
+```
+
+`scopes` are normalized by `scripts/ci_red_scopes.sh` — the ONE table
+shared by writer and reader: job display-name rules first (`macOS app
+set …` → `macos`, `Build Windows installer` → `windows`, `Sign release
+checksums` → `provenance`, `Publish to pub.dev` / `Advance vpinned
+marker` / `Installer smoke` → `publish`, `Quality gate` →
+`quality-gate`, …), then runner-label hints ONLY for ambiguous names
+(the `Build native binaries` matrix rows resolve via labels
+`macos-m5`/`windows-latest`/`ubuntu-*`). Canonical scopes: `macos`
+`windows` `linux` `web` `extension` `provenance` `publish`
+`quality-gate`. Anything unknown contributes NOTHING (fail-open warn —
+no scope is ever guessed, and no issue text is ever eval'd).
+
+**Gate.** `scripts/ci_red_gate.sh` runs as the cheap `ci-red-gate`
+preflight on tag pushes + `release: published` trains (never on PR
+validation or schedule ticks), lists OPEN `ci-red` issues, unions the
+markers from every body + comment, and applies a LEGACY fallback for
+marker-less issues (#2866): the ci-red-report body line
+`**Failed/cancelled jobs:** …` is re-classified with the same table —
+#2866 already blocks `macos` with no manual issue editing. It exports
+`blocked_<scope>` booleans + `blocked_scopes` + `blockers` and writes a
+run summary naming the blocker issue(s).
+
+**Skip rules.**
+
+- Platform scopes skip ONLY their own legs: `macos` ⇒ `binaries` macos
+  rows + `macos-app` (no `build-macos.yml` dispatch, no 360m wait) +
+  `macos-app-gate`; `windows` ⇒ windows rows + `windows-app`; `linux`
+  ⇒ linux rows; `web` ⇒ `web-spa`; `extension` ⇒ `build-extension`. A
+  macOS blocker never stops Linux/Windows and vice versa. Matrix rows
+  skip green (`skipped`, never `failure`) so the train neither reddens
+  nor files a tracker comment — skipped legs are not collected by
+  `ci-red-report` (failure/cancelled only), so an intentionally blocked
+  train creates NO new issue and NO comment (AC5).
+- Fail-CLOSED publication: while ANY whitelisted scope is blocked,
+  `release-provenance` (signing + the `--draft=false --latest` flip)
+  and its gates (`macos-app-gate`, `release-asset-smoke`,
+  `installer-smoke`, `install-pin-bump`, `publish`) SKIP — a partial
+  release is never signed or published; the independent build legs
+  still run and their staged draft is reclaimed by
+  `train-draft-guard` (a blocked train is never rerunnable to publish:
+  skipped jobs don't resurrect on `rerun --failed`, and the post-fix
+  train publishes a NEW tag's draft). `scripts/assert_release_assets.sh`
+  and `release_required_assets.txt` are untouched — whenever
+  provenance runs, the fail-closed assert still guards it.
+- `quality-gate` scope ⇒ publication fail-closed only (the existing
+  graph already stops red-gate trains on their own run).
+
+**Fail-open.** A GitHub API outage, rate limit or malformed marker
+warns and outputs `false` for every scope — the train attempts builds
+exactly as before. Only an explicit valid marker (or a recognized
+legacy body) on an OPEN `ci-red` issue skips. The gate job is
+`continue-on-error` + read-only (`issues: read`) and never exits
+non-zero.
+
+**Entry points.** The same gate runs in the children
+(`build-macos.yml`, `build-windows.yml` — every job gates on its scope,
+so a manual dispatch cannot bypass the skip; open question 3 default:
+no override) and in the daily-publish dispatcher (`cli`/`windows` legs
+probe before dispatching). `build-mobile.yml` is not gated — there is
+no `ios`/`android` scope in the table (fail-open by design; adding one
+is an owner decision).
+
+**How to clear a block.** Fix the root cause, then CLOSE the open
+`ci-red` issue. There is no auto-close, no hidden config state, no
+self-unblocking (E9): until a human closes the issue, the scope keeps
+skipping; closing before the fix re-enables builds and the next red
+files a new issue — expected.
+
+Pinned by `test/ci_2872_ci_red_scopes_test.dart` (classifier + marker),
+`test/ci_2872_ci_red_gate_test.dart` (parser/fallback/fail-open), and
+`test/ci_2872_ci_red_gate_wiring_test.dart` (workflow shape).
+
 ## Legs
 
 | Leg | Runs | Publishes |

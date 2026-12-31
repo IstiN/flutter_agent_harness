@@ -121,6 +121,16 @@ extension AgentCliSessionCommands on AgentCli {
       await switchToMetadata(metadata, trimmed);
       return;
     }
+    // gh-2864 (E8): an archived namesake refuses with the restore hint —
+    // never a silent same-named duplicate active session.
+    final archivedMatches = await _archivedNameMatches(trimmed);
+    if (archivedMatches.isNotEmpty) {
+      io.writeln(
+        "session '$trimmed' is archived — restore it first: "
+        '/unarchive-session $trimmed',
+      );
+      return;
+    }
     // gh-1241: close the outgoing session's usage segment before the
     // switch. NO deleteSessionIfEmpty() here: the switch's own cleanup ran
     // at the top of _switchSession (BEFORE subagentManager.reset()) —
@@ -321,6 +331,165 @@ extension AgentCliSessionCommands on AgentCli {
     io.writeln("renamed current session to '$trimmed'");
   }
 
+  /// `/archive-session [name]` (gh-2864): archives the active session by
+  /// default, a named one otherwise. One `session_archived` record is
+  /// appended — metadata only, the transcript stays put. Archiving the
+  /// ACTIVE session switches to the next non-archived session (the
+  /// delete-active pattern); when none remains a fresh one is minted,
+  /// exactly like `/reset` — the shell is never stranded (E1/E2).
+  @internal
+  Future<void> archiveSessionSlash(String rest) async {
+    final trimmed = rest.trim();
+    final repo = this.repo;
+    final current = await session?.getMetadata();
+    SessionMetadata? target;
+    var isActiveTarget = false;
+    if (trimmed.isEmpty) {
+      if (current == null) {
+        io.writeln('no active session');
+        return;
+      }
+      target = current;
+      isActiveTarget = true;
+    } else {
+      final matches = await _sessionNameMatches(trimmed);
+      target = _resolveSessionNameMatch(matches);
+      if (target == null) {
+        final archived = await _archivedNameMatches(trimmed);
+        if (archived.isNotEmpty) {
+          io.writeln("already archived '$trimmed'");
+          return;
+        }
+        io.writeln("no session named '$trimmed'");
+        return;
+      }
+      isActiveTarget = current?.path == target.path;
+    }
+    final Session targetSession;
+    try {
+      targetSession = await repo.open(target, windowed: true);
+    } on Object catch (error) {
+      io.writeln('failed to archive: $error');
+      return;
+    }
+    final label = await targetSession.resolveSessionName() ?? target.id;
+    if (await targetSession.resolveArchived()) {
+      io.writeln("already archived '$label'");
+      return;
+    }
+    await targetSession.appendArchived(true);
+    io.writeln("archived session '$label'");
+    if (!isActiveTarget) return;
+    // E1/E2: move off the archived session — the newest remaining
+    // active one, or a fresh mint when none remains.
+    final sessions = await repo.list();
+    final next = sessions.where((m) => m.path != target!.path).firstOrNull;
+    if (next != null) {
+      final nextSession = await repo.open(next, windowed: true);
+      final nextLabel = await nextSession.resolveSessionName() ?? next.id;
+      await switchToMetadata(next, nextLabel);
+      return;
+    }
+    agent.reset();
+    checkpoints.clear();
+    ttsr?.reset();
+    imageDropUx.reset();
+    final previousSession = session;
+    session = await createSession();
+    notifyPluginSessionReady();
+    herdrSessionSwitched();
+    syncMailboxPrefix();
+    await reclaimAfterSwitch(previousSession);
+    await printViewerBannerIfAny();
+    persistedCount = 0;
+    io.writeln('new session started');
+  }
+
+  /// `/unarchive-session <name>` (gh-2864): restores an archived session
+  /// (appends `archived: false`). Ambiguous names refuse with the
+  /// candidates; an active namesake reports the no-op (UC-5).
+  @internal
+  Future<void> unarchiveSessionSlash(String rest) async {
+    final trimmed = rest.trim();
+    final archived = await _archivedNameMatches(trimmed);
+    if (archived.isEmpty) {
+      final active = await _sessionNameMatches(trimmed);
+      io.writeln(
+        active.isEmpty
+            ? "no archived session named '$trimmed'"
+            : "not archived '$trimmed'",
+      );
+      return;
+    }
+    if (archived.length > 1) {
+      io.writeln(
+        "several archived sessions named '$trimmed' — restore one by id:",
+      );
+      for (final metadata in archived) {
+        io.writeln('  ${metadata.id}  ${metadata.cwd}');
+      }
+      return;
+    }
+    final target = archived.single;
+    final repo = this.repo;
+    final targetSession = await repo.open(target, windowed: true);
+    await targetSession.appendArchived(false);
+    final label = await targetSession.resolveSessionName() ?? target.id;
+    io.writeln("restored session '$label'");
+  }
+
+  /// `/archived-sessions` (gh-2864): the archived-only listing — the
+  /// same tree renderer as `/sessions`; restore via the footer hint.
+  @internal
+  Future<void> archivedSessionsSlash() async {
+    final repo = this.repo;
+    if (repo is! JsonlSessionRepo) {
+      io.writeln('archived sessions are not available on this store');
+      return;
+    }
+    final sessions = sortSessionsCurrentFolderFirst(
+      await repo.listArchived(),
+      env.cwd,
+    );
+    if (sessions.isEmpty) {
+      io.writeln('no archived sessions');
+      return;
+    }
+    io.writeln('archived sessions:');
+    for (final line in formatSessionListLines(
+      buildSessionListRows(
+        sessions: sessions,
+        flat: false,
+        names: await sessionDisplayNames(repo, sessions),
+        currentSessionPath: (await session?.getMetadata())?.path,
+      ),
+      dim: style.dim,
+    )) {
+      io.writeln(line);
+    }
+    io.writeln(
+      style.dim('restore: /unarchive-session <name> · back: /sessions'),
+    );
+  }
+
+  /// The archived-only name matches (gh-2864): exact id first, then
+  /// display names over the archived listing — the mirror of
+  /// [_sessionNameMatches] for the restore/refusal paths.
+  Future<List<SessionMetadata>> _archivedNameMatches(String name) async {
+    final wanted = name.trim();
+    final repo = this.repo;
+    if (repo is! JsonlSessionRepo) return const [];
+    final sessions = await repo.listArchived();
+    for (final metadata in sessions) {
+      if (metadata.id == wanted) return [metadata];
+    }
+    final names = await repo.sessionNamesQuick(sessions);
+    return [
+      for (final metadata in sessions)
+        if (names[metadata.id]?.trim() == wanted) metadata,
+    ];
+  }
+
   Future<void> _listSessions() async {
     // List every session in the shared root, across workspaces, so sessions
     // created in the Fa app or in another `fa` run are visible here. The
@@ -502,6 +671,15 @@ extension AgentCliSessionCommands on AgentCli {
           await repo.sessionNameQuick(metadata) != null) {
         return;
       }
+      // gh-2864 (AC7): an ARCHIVED session is deliberate state, like a
+      // named one — even an empty one, even one this process minted (the
+      // archive record is the user's explicit keep). Trashing it on the
+      // post-archive switch would turn the reversible hide into an
+      // accidental delete.
+      if (repo is JsonlSessionRepo &&
+          await repo.sessionArchivedQuick(metadata)) {
+        return;
+      }
       await repo.delete(metadata, actor: 'cli:empty-cleanup');
       this.session = null;
       // The session scope is gone — drop it from the resolution.
@@ -577,6 +755,17 @@ extension AgentCliSessionCommands on AgentCli {
           );
         }
         return loadSession(metadata, capResume: !deferResumeCap);
+      }
+      // gh-2864 (E8): the requested name belongs to an ARCHIVED session —
+      // refuse with the restore hint and boot an UNNAMED fresh session
+      // instead: silently minting a same-named active duplicate would
+      // shadow the archived one and fork the conversation.
+      if (await _archivedNameMatches(name).then((m) => m.isNotEmpty)) {
+        io.writeln(
+          "session '$name' is archived — restore it first: "
+          '/unarchive-session $name',
+        );
+        return createSession();
       }
       return createSession(name: name);
     }

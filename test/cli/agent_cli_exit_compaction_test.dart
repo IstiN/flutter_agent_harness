@@ -612,6 +612,10 @@ final class _FaultRepo implements SessionRepo {
   Future<List<SessionMetadata>> list({String? cwd}) => _inner.list(cwd: cwd);
 
   @override
+  Future<List<SessionMetadata>> listArchived({String? cwd}) =>
+      _inner.listArchived(cwd: cwd);
+
+  @override
   Future<void> delete(SessionMetadata metadata, {String actor = 'unknown'}) =>
       _inner.delete(metadata, actor: actor);
 
