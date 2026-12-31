@@ -261,6 +261,50 @@ void main() {
     await session.dispose();
   });
 
+  test('a second barge-in during the resume holds the awaiting chunk',
+      () async {
+    final session = await startSpeaking(makeSession());
+    session.interrupt();
+    await _flush();
+    final held = Uint8List.fromList(List<int>.filled(320, 9));
+    tts.controllers.single.add(held);
+    await _flush();
+
+    // Resume the reply, but make the replayed audio slow so a new chunk
+    // queues behind the resume future.
+    sink.playDelayMs = 40;
+    await session.submitTranscript('ага');
+    final late = Uint8List.fromList(List<int>.filled(320, 11));
+    tts.controllers.single.add(late);
+    await _flush();
+
+    // Second barge-in while the resume is still playing: suspend again.
+    session.interrupt();
+    await _flush();
+    expect(session.replySuspended, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await _flush();
+    // The chunk awaiting the superseded resume must be held, not played.
+    bool hasLate(Iterable<Uint8List> chunks) =>
+        chunks.any((c) => c.isNotEmpty && c.first == 11);
+    expect(
+      hasLate(sink.played),
+      isFalse,
+      reason: 'a chunk queued behind a superseded resume leaks over the mic',
+    );
+
+    // The next false interruption replays the parked chunk from the buffer.
+    sink.playDelayMs = 0;
+    await session.submitTranscript('ага');
+    await _flush();
+    expect(
+      sink.played.any((c) => c.contains(11)),
+      isTrue,
+    );
+    await session.stop();
+    await session.dispose();
+  });
+
   test('turn-controller barge-in suspends through the cancel listener',
       () async {
     final session = await startSpeaking(makeSession());

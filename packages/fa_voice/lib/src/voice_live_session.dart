@@ -752,6 +752,12 @@ final class VoiceLiveSession {
   Future<void> _playResumedAudio(Uint8List rewind, Uint8List buffered) async {
     try {
       if (rewind.isNotEmpty) await _playRaw(rewind);
+      if (_suspended) {
+        // Barge-in again before the held audio played: keep it for the next
+        // resume (ahead of anything produced since) and stay suspended.
+        if (buffered.isNotEmpty) _suspendedAudio.prepend(buffered);
+        return;
+      }
       if (buffered.isNotEmpty) await _playRaw(buffered);
     } on Object catch (error) {
       _log('resume playback failed: $error');
@@ -822,7 +828,20 @@ final class VoiceLiveSession {
       return false;
     }
     // A resumed reply replays its rewind + held audio before new chunks.
-    await _resumePlayback;
+    // The state is re-validated after every await: a second barge-in during
+    // the resume suspends the reply again (the chunk must be held, not played
+    // over the user's speech), and a dropped reply invalidates the generation.
+    while (true) {
+      final pending = _resumePlayback;
+      await pending;
+      if (generation != _generation) return false;
+      if (_suspended && generation == _suspendGeneration) {
+        _suspendedAudio.add(chunk);
+        return false;
+      }
+      // A newer resume replaced the future we waited on → wait for it too.
+      if (identical(pending, _resumePlayback)) break;
+    }
     _playedRing.add(chunk);
     final streamingSink = sink is VoiceStreamingAudioSink
         ? sink as VoiceStreamingAudioSink

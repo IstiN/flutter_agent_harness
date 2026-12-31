@@ -41,6 +41,9 @@ final class EchoGateConfig {
   final int maxLagMs;
 
   /// How much recent playback the gate keeps as the correlation reference (ms).
+  ///
+  /// The retained reference is `windowMs + maxLagMs` long so a full frame can
+  /// be correlated at every lag up to [maxLagMs].
   final int windowMs;
 
   /// Frames quieter than this are never treated as echo (nothing to suppress).
@@ -54,7 +57,8 @@ final class EchoGateConfig {
 final class EchoGate {
   /// Creates a gate for 16 kHz mono PCM16 frames.
   EchoGate({this.config = const EchoGateConfig(), this.sampleRate = 16000})
-    : _windowSamples = (config.windowMs * sampleRate / 1000).round();
+    : _windowSamples =
+          ((config.windowMs + config.maxLagMs) * sampleRate / 1000).round();
 
   /// Gate tuning.
   final EchoGateConfig config;

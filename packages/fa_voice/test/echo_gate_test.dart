@@ -65,6 +65,18 @@ void main() {
     expect(gate.lastCorrelation, greaterThan(0.9));
   });
 
+  test('searches the full maxLagMs range, not just windowMs minus the frame',
+      () {
+    final gate = EchoGate();
+    final ref = speechFrame(320);
+    gate.noteReference(ref);
+    // 50 ms of delay: beyond windowMs (60) minus the 20 ms frame, which the
+    // former reference buffer could not search.
+    gate.noteReference(silenceFrame(800));
+    expect(gate.suppresses(ref), isTrue);
+    expect(gate.lastCorrelation, greaterThan(0.9));
+  });
+
   test('passes uncorrelated double-talk during playback (E5)', () {
     final gate = EchoGate();
     final playback = tone(440);
