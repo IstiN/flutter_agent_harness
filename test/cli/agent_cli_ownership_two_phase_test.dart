@@ -397,4 +397,80 @@ void main() {
     },
     timeout: const Timeout.factor(4),
   );
+
+  /// gh-2889: a folder model state that differs from the launch model so
+  /// the resume restore binds and would write a `model_change` record.
+  Future<void> seedFolderModelState() => env.writeFile(
+    folderModelStatePath(sessionsRoot: '/sessions', cwd: '/work'),
+    '{"providerKind":"openai-completions",'
+    '"modelId":"folder-model","baseUrl":"https://folder.example.test"}',
+  );
+
+  Future<int> modelChangeCount(String path) async {
+    final text = (await env.readTextFile(path)).valueOrNull ?? '';
+    return '"type":"model_change"'.allMatches(text).length;
+  }
+
+  test('gh-2889: a viewer boot appends ZERO session bytes even when the '
+      'folder model state restores a different binding (no model_change '
+      'record pre-claim)', () async {
+    final path = await seedOverWindow('lease-model');
+    await seedFolderModelState();
+    await seedLiveLease(path);
+    final before = (await env.readTextFile(path)).valueOrNull;
+    final counted = countingCli('lease-model');
+    final cli = counted.cli;
+    final calls = counted.calls;
+
+    final run = cli.run();
+    await waitForIt(
+      () => out().contains('ALREADY DRIVEN'),
+      reason: 'the live lease turns this boot into a viewer',
+    );
+    expect(cli.viewer, isNotNull);
+    expect(calls, isEmpty, reason: 'zero provider calls for a viewer');
+    expect(
+      (await env.readTextFile(path)).valueOrNull,
+      before,
+      reason:
+          'the restore model_change is a session write — a viewer boot '
+          'appends zero bytes (gh-2764 AC3)',
+    );
+    expect(await modelChangeCount(path), 0);
+
+    io.sendLine('/exit');
+    await run;
+  }, timeout: const Timeout.factor(4));
+
+  test('gh-2889: the owner boot commits the deferred restore model_change '
+      'exactly once, after the claim', () async {
+    final path = await seedOverWindow('owner-model');
+    await seedFolderModelState();
+    final cli = countingCli('owner-model').cli;
+
+    final run = cli.run();
+    for (
+      var i = 0;
+      i < 5000 && cli.agent.state.model.id != 'folder-model';
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(cli.viewer, isNull, reason: 'a free session drives');
+    expect(cli.agent.state.model.id, 'folder-model');
+    await waitForIt(
+      () async => await modelChangeCount(path) == 1,
+      reason: 'the deferred restore binding lands after the claim',
+    );
+    final text = (await env.readTextFile(path)).valueOrNull ?? '';
+    expect(
+      text,
+      contains('"modelId":"folder-model"'),
+      reason: 'the recorded leaf pin names the restored model',
+    );
+    expect(await modelChangeCount(path), 1, reason: 'exactly once');
+
+    io.sendLine('/exit');
+    await run;
+  }, timeout: const Timeout.factor(4));
 }

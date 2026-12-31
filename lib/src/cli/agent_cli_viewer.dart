@@ -180,8 +180,10 @@ extension AgentCliLease on AgentCli {
     if (await claimSessionLease()) return;
     // gh-2764: the restore/stop arms abandon the TARGET session — its
     // deferred resume cap must never fire against the restored (already
-    // capped) previous session, nor against an unclaimed one.
+    // capped) previous session, nor against an unclaimed one. The
+    // deferred restore model_change record (gh-2889) dies with it.
     resumeCapPending = false;
+    pendingRestoreModelChange = null;
     if (previousSession != null) {
       session = previousSession;
       notifyPluginSessionReady();
@@ -379,11 +381,17 @@ extension AgentCliLease on AgentCli {
 
   /// Viewer composer line → the owner's mailbox with CLI attribution.
   /// Never touches the session file (AC3: zero bytes from a viewer).
+  /// A STALE viewer (the owner looks dead) refuses loudly instead of
+  /// dropping the line into a mailbox nobody reads (gh-2889).
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> viewerSend(String text) async {
     final viewer = this.viewer;
     if (viewer == null) return;
+    if (viewer.stale) {
+      io.writeln(tuiWarning(viewerSendRefusal(viewer.lease)));
+      return;
+    }
     try {
       await viewer.inputChannel.send(viewer.sessionId, text);
       io.writeln(
@@ -620,3 +628,13 @@ String viewerStaleNotice(SessionLease lease) =>
     'lease: the driving ${leaseOwnerLabel(lease.host)} '
     '(pid ${lease.pid}) looks dead — reopen this session to '
     'drive it';
+
+/// The loud refusal a STALE viewer prints on a composer line instead of
+/// delivering it into a dead owner's mailbox (gh-2889): names the dead
+/// owner, states the message was not sent, and names the reopen route.
+/// Distinct from [viewerStaleNotice] so the once-only notice counter is
+/// never disturbed by repeated sends.
+String viewerSendRefusal(SessionLease lease) =>
+    'viewer: the driving ${leaseOwnerLabel(lease.host)} '
+    '(pid ${lease.pid}) looks dead — message NOT sent; '
+    'reopen this session to drive it';
