@@ -409,12 +409,34 @@
   `uniqueIdentifier`, so the native write routing narrows id matches by
   name+room (case-insensitive, exact > partial) and falls back to a
   name+room match when the id matches nothing; still-ambiguous = clean
-  error, never a first-match write. JS surface `jsr.fa.home.*`
+  error, never a first-match write. gh-2874 service-level endpoints: each
+  payload service carries `index`/`name`/`type`/characteristics plus the
+  derived per-service endpoint state (`homeServiceState` — power, hue,
+  positions, TV active/activeIdentifier/input identifiers); all four writes
+  take the service selector `serviceIndex` (canonical)/`serviceName`/
+  `serviceType`, resolved by exact index first then name/type — without a
+  selector exactly one service may carry the characteristic, otherwise the
+  write fails with an explicit ambiguous error listing every endpoint
+  (`resolveHomeService`/`homeAmbiguousEndpointsError`, never first-match);
+  `setPower` falls back to `Active` for Television services (no `On`), and
+  the flat isOn/brightness conveniences only exist when exactly one service
+  carries the matching characteristic. Pure helpers live in
+  `home_service.dart` (`resolveHomeService`, `homeServiceKind`,
+  `homeSameUuid`/`homeSameType` across the Apple short/HAP long UUID
+  spellings, validators `homePosition`/`homeHue`/`homeSaturation`,
+  `homeColorHex` #rrggbb → hue+saturation). JS surface `jsr.fa.home.*`
   mirrors it (`docs/js-system-apis.md`); agent tools in `home_tool.dart`
   (`home_devices`, `home_turn_on`/`home_turn_off`, `home_set`) — `match`
   accepts a name or a full UUID, optional `room`/`home` args narrow
   duplicate names (the ambiguity error teaches both escape hatches), and
-  `home_devices` shows each accessory's short id (first 8 chars).
+  `home_devices` shows each accessory's short id (first 8 chars);
+  gh-2874: `home_devices` lists every controllable endpoint of
+  multi-service accessories (`Left (idx 0) — off`, TV inputs with their
+  identifiers), the control tools take `serviceIndex`/`serviceName`/
+  `serviceType`/`service`, and `home_set` adds `position` (curtain 0–100),
+  `hue`+`saturation` or one `color` hex (the documented brightness+color
+  pairing), `active` (TV power) and `input` (by name or identifier — writes
+  the Television `ActiveIdentifier`).
 - `flutter_app/lib/services/app_log.dart` — process-wide debug log: ring
   buffer (2000 lines) + best-effort persistence to `logs/app.log` under
   `ExecutionEnv.cwd` (rewritten with its tail past 1 MB). `main.dart` tees
