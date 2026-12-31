@@ -17,6 +17,7 @@ import 'package:js_widget_runtime/js_widget_runtime.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fa/apps/app_storage.dart';
+import 'package:fa/apps/js_app_widget_file_reader.dart';
 import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_fetch_http.dart';
 import 'package:fa/boot/host_session_adoption.dart';
@@ -32,40 +33,23 @@ import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
+import 'js_app_contracts.dart' hide StartEndAllDay;
 import 'js_app_panels_host.dart';
+export 'js_app_contracts.dart'
+    show
+        FaArgs,
+        StartEndAllDay,
+        NameReason,
+        FaLlmMessage,
+        FaLlmHandler,
+        FaPlatformHandler,
+        FaHostKeysSource,
+        FaThemeBridge;
 export 'js_app_panels_host.dart' show FaPanelsHost;
 part 'js_app_engine_errors.dart';
 part 'js_app_engine_storage.dart';
 part 'js_app_engine_fa_calls.dart';
 part 'js_app_engine_bridges.dart';
-
-typedef FaArgs = ({String fa, Map<String, Object?> args});
-typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
-typedef NameReason = ({String name, String reason});
-
-/// One chat message for the `jsr.fa.llm.chat/stream` bridge calls; [role] is
-/// `user`, `assistant`, or `system`.
-typedef FaLlmMessage = ({String role, String content});
-
-/// LLM completion used by the `jsr.fa.llm*` bridge calls. Receives the
-/// conversation and resolves with the assistant's reply text. When [onDelta]
-/// is given (the `llm.stream` call), it reports text deltas as they arrive.
-typedef FaLlmHandler =
-    Future<Object?> Function(
-      List<FaLlmMessage> messages, {
-      void Function(String delta)? onDelta,
-    });
-
-/// Handler for platform bridges still without a real backend (health
-/// actions other than `health.summary`). Receives the action name
-/// (`health.stepsToday`, …) and args.
-typedef FaPlatformHandler =
-    Future<Object?> Function(String action, Map<String, Object?> args);
-
-/// Read source for the host's merged secrets (dotenv + saved keys) behind
-/// the `jsr.fa.keys.list/get` bridge calls; returns a fresh name → value
-/// map on every call.
-typedef FaHostKeysSource = Map<String, String> Function();
 
 /// One `home`/`homekit` action handler: resolves the bridge map from the
 /// gated [HomeApi] (see [_homeActions]).
@@ -74,24 +58,6 @@ typedef _HomeAction =
       HomeApi api,
       Map<String, Object?> args,
     );
-
-/// Theme-pack bridge behind `jsr.fa.theme.list/current/apply` (issue #169).
-/// The host implements it; the apply leg ALWAYS renders a consent prompt —
-/// the security model is "declarative data + user consent per apply", so
-/// the interface exposes no install, no uninstall, no raw color writes.
-abstract interface class FaThemeBridge {
-  /// The installed packs as `{id, name, version, hasWallpaper,
-  /// contrastWarnings}` descriptors.
-  Future<List<Map<String, Object?>>> listPacks();
-
-  /// The active pack's descriptor, or null for the stock Fa look.
-  Future<Map<String, Object?>?> currentPack();
-
-  /// Applies one pack by id. An unknown id throws a StateError with
-  /// actionable text; a user decline resolves `{applied: false,
-  /// reason: 'denied'}`; a grant resolves `{applied: true, pack: ...}`.
-  Future<Map<String, Object?>> applyPack(String id);
-}
 
 /// Host-side engine for one JS app: owns the [JsWidgetEngine], wires every
 /// `jsr.*` I/O call through the shared [ExecutionEnv] and the app's
@@ -664,7 +630,7 @@ class JsAppEngine {
   /// The manifest namespace always names the entry `widget.js`
   /// ([WidgetManifest.mainJsPath]) while [entryFile] may name a live-tile
   /// entry, so the reader redirects that one path (see
-  /// [_AppWidgetFileReader]). The entry file itself stays the contract:
+  /// [AppWidgetFileReader]). The entry file itself stays the contract:
   /// a missing one fails the start with a clear [StateError] (the view
   /// renders its error card instead of spinning forever).
   Future<String> _assembleEntryJs() =>
@@ -692,7 +658,7 @@ class JsAppEngine {
         'must be a plain name (no "..", no absolute paths)',
       );
     }
-    final reader = _AppWidgetFileReader(env, dir: dir, entryFile: entryFile);
+    final reader = AppWidgetFileReader(env, dir: dir, entryFile: entryFile);
     final manifest = await WidgetManifest.fromStorage(dir, reader: reader);
     if (manifest == null) {
       throw StateError(await _bootFailure(env, dir, entryFile));
@@ -747,14 +713,14 @@ class JsAppEngine {
   }
 
   /// Test seam over the [WidgetFileReader] the entry assembler runs over
-  /// [env]: the manifest-namespace reader ([_AppWidgetFileReader]) with
+  /// [env]: the manifest-namespace reader ([AppWidgetFileReader]) with
   /// its entry-path redirect — host-only, no JS engine needed.
   @visibleForTesting
   static WidgetFileReader appWidgetFileReaderForTest({
     required ExecutionEnv env,
     required String dir,
     required String entryFile,
-  }) => _AppWidgetFileReader(env, dir: dir, entryFile: entryFile);
+  }) => AppWidgetFileReader(env, dir: dir, entryFile: entryFile);
 
   /// Content revision of the app's whole source tree — the entry file
   /// plus every sibling source file under [dir], hashed in sorted path
@@ -1776,77 +1742,5 @@ Object.defineProperty(jsr, 'onBack', {
       );
     }
     return (role: role, content: (entry['content'] ?? '').toString());
-  }
-}
-
-/// [WidgetFileReader] over the app's [ExecutionEnv] behind
-/// [JsAppEngine._assembleEntryJs]: every assembler path is env-relative
-/// under the app dir, lexically normalized and CLAMPED to it (gh-1614
-/// AC4) — a path arriving from user storage (`jsr.include('../…')`, a
-/// manifest `files` entry, a relative import) cannot resolve outside the
-/// app namespace; refused paths answer as ordinary missing files, never
-/// with the escaped content. The manifest namespace always names the
-/// entry `widget.js` ([WidgetManifest.mainJsPath]) while the engine may
-/// boot a different entry ([JsAppEngine.entryFile] — a live-tile entry),
-/// so that one path is redirected to the real entry file; every other
-/// in-namespace path maps 1:1.
-class _AppWidgetFileReader implements WidgetFileReader {
-  _AppWidgetFileReader(this._env, {required this.dir, required this.entryFile});
-
-  final ExecutionEnv _env;
-
-  /// Env-relative app directory (`apps/<id>` or a session override).
-  final String dir;
-
-  /// The entry file inside [dir] the engine boots.
-  final String entryFile;
-
-  /// Normalizes [path] (both separators, `.`/`..` resolved lexically) and
-  /// returns it only when it still resolves inside [dir]; null otherwise.
-  String? _clamp(String path) {
-    final isAbsolute = path.startsWith('/');
-    final out = <String>[];
-    for (final segment in path.replaceAll('\\', '/').split('/')) {
-      if (segment.isEmpty || segment == '.') continue;
-      if (segment == '..') {
-        if (out.isEmpty) return null; // escapes above the env root
-        out.removeLast();
-        continue;
-      }
-      out.add(segment);
-    }
-    final normalized = isAbsolute ? '/${out.join('/')}' : out.join('/');
-    final prefix = '$dir/';
-    if (normalized == dir || normalized.startsWith(prefix)) return normalized;
-    return null;
-  }
-
-  /// The clamped path with the manifest-entry redirect applied, or null
-  /// when [path] must be refused.
-  String? _map(String path) {
-    final normalized = _clamp(path);
-    if (normalized == null) {
-      AppLog.i('apps', 'refused path outside $dir: $path');
-      return null;
-    }
-    final entryAlias = '$dir/${AppStorage.defaultEntry}';
-    if (normalized == entryAlias && entryFile != AppStorage.defaultEntry) {
-      return '$dir/$entryFile';
-    }
-    return normalized;
-  }
-
-  @override
-  Future<String?> readString(String path) async {
-    final mapped = _map(path);
-    if (mapped == null) return null;
-    return (await _env.readTextFile(mapped)).valueOrNull;
-  }
-
-  @override
-  Future<bool> exists(String path) async {
-    final mapped = _map(path);
-    if (mapped == null) return false;
-    return (await _env.exists(mapped)).valueOrNull ?? false;
   }
 }
