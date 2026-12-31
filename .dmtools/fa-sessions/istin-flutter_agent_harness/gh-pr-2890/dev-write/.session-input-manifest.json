@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T11:50:46.656Z",
+  "ticketKey": "pr-2890",
+  "headSha": "a2f5a61be663a37d2ca0b57363f21ac911a129d7",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:bf27807476b8f9b8",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:c406cb3fc388090d",
+      "size": 3624
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:711951e67e9d5fb0",
+      "size": 887
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:67e952105d86793c",
+      "size": 4264
+    },
+    "request.md": {
+      "hash": "fnv1a64:871b79c9ab64271c",
+      "size": 3858
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f4f3e24b74ea2f4c",
+      "size": 824
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:b112ac34c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:c299be54d6c6bda5",
+      "size": 3941
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:871b79c9ab64271c",
+      "size": 3858
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7K1TIR",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "changelog/entries/2889-lease-ctrl-c-exit.md:30",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: changelog entry is missing the trailing newline**\n\n`changelog/entries/2889-lease-ctrl-c-exit.md` ends without a final `\\n`\n(`\\ No newline at end of file` in the diff). Every other file in\n`changelog/entries/` ends with a trailing newline; an append-style\nchangelog assembler that joins entries line-wise can glue the next\nentry's frontmatter onto this file's last line\n(`...(gh-2889).---`, i.e. the closing line glued to the next file's `---`).\n\nOne-byte fix: add the trailing EOL."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:825cb5d6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: changelog entry is missing the trailing newline**\n\n`changelog/entries/2889-lease-ctrl-c-exit.md` ends without a final `\\n`\n(`\\ No newline at end of file` in the diff). Every other file in\n`changelog/entries/` ends with a trailing newline; an append-style\nchangelog assembler that joins entries line-wise can glue the next\nentry's frontmatter onto this file's last line\n(`...(gh-2889).---`, i.e. the closing line glued to the next file's `---`).\n\nOne-byte fix: add the trailing EOL."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:f272b29e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "<!-- dmtools-autopilot: {\"state\":\"active\",\"actor\":\"IstiN\",\"armedAt\":\"2026-12-31T09:35:18Z\",\"pr\":2890} -->\n🤖 autopilot: this PR is machine-managed (armed by `IstiN` at 2026-12-31T09:35:18Z). Remove the label to take it back."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:3e3e9de5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix is correct and complete — the double-Ctrl+C exit now releases the lease inside the bounded teardown (`bin/fah_runapp.dart:2329`), the restore `model_change` write is deferred past every lease-claim point (interactive `agent_cli_run_orchestration.dart:57`, headless gate `:212`, `/session` switch `session_commands.dart:239`, wire-serve `agent_cli_wire_serve.dart:114`) and is dropped for viewer/blocked/refused arms, and a stale viewer now refuses composer input without writing the dead owner's inbox. Verified: all four claim points call `commitRestoredModelChangeIfOwner()` before `capResumedContextIfOwner()` (resume record order preserved, exactly-once via consume-on-read); `releaseSessionLease()` is viewer-safe; `viewerCommandPolicy` still blocks `/model`-class commands for viewers (gh-2764 AC3 holds); `deferSessionWrite` defaults to `false` (no backward-compat change); the 9 golden PNG updates are the documented automated `golden-regen` self-healing commit (docs/ci.md:192-215), not author scope creep. `dart analyze` on the touched dirs is clean and the three touched test files pass (39/39, including the five new gh-2889 tests).\n\n**Key Issues** (none blocking):\n- 🪶 NIT — `changelog/entries/2889-lease-ctrl-c-exit.md` is missing the trailing newline (every other entry has one). See inline thread.\n- 💡 Digest — the owner-side `/session`-switch (`lib/src/cli/session_commands.dart:239`) and wire-serve (`lib/src/cli/agent_cli_wire_serve.dart:114`) commit call sites have no dedicated new test; they ride the same one-line `commitRestoredModelChangeIfOwner()` helper that the interactive-boot ITs cover, so this is a note, not a gap worth a lap.\n\n**Next Steps**:\n1. Add the trailing EOL to `changelog/entries/2889-lease-ctrl-c-exit.md` (opportunistic, non-blocking).\n2. Optionally extend the switch/wire-serve commit coverage in a future polish round."
+    }
+  ]
+}
