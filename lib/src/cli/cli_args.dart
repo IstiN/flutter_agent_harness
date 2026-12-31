@@ -128,6 +128,7 @@ final class CliArgs extends CliArgsResult {
     this.forceGlobalConfig = false,
     this.streamThinking = false,
     this.noStreamThinking = false,
+    this.compactOnExit,
     this.timer,
     this.deadline,
     this.logLevel,
@@ -338,6 +339,16 @@ final class CliArgs extends CliArgsResult {
   /// run. Cannot combine with `--stream-thinking`.
   final bool noStreamThinking;
 
+  /// `--[no-]compact-on-exit` (gh-2892 AC1): the run-scoped
+  /// exit-compaction switch — the highest-precedence layer ahead of the
+  /// `FA_COMPACT_ON_EXIT` env twin, the `headless.compactOnExit` config
+  /// bool, and the default (`true`). `--no-compact-on-exit` lets
+  /// stateless callers (`pr_review`, filter legs, one-off scripts) skip
+  /// the exit pass on argv alone; `--compact-on-exit` forces it on even
+  /// for unnamed one-shot print runs (mode `'always'`). Null = not
+  /// passed, lower layers decide.
+  final bool? compactOnExit;
+
   /// `--timer <duration>` (gh-1556): arm the session deadline
   /// `duration` from boot (`25m`, `90s`, `1h30m`). Sets the SAME single
   /// session clock the host env var and `/timer` write; wins over the
@@ -422,6 +433,14 @@ bool _applyBooleanFlag(_CliArgValues values, String arg) {
   }
   if (arg == '--no-stream-thinking') {
     values.noStreamThinking = true;
+    return true;
+  }
+  if (arg == '--compact-on-exit') {
+    values.compactOnExit = true;
+    return true;
+  }
+  if (arg == '--no-compact-on-exit') {
+    values.compactOnExit = false;
     return true;
   }
   return false;
@@ -1468,6 +1487,7 @@ final class _CliArgValues {
   bool forceGlobalConfig = false;
   bool streamThinking = false;
   bool noStreamThinking = false;
+  bool? compactOnExit;
   final promptTemplateDirs = <String>[];
   String? mode;
   String? cwd;
@@ -1552,6 +1572,7 @@ final class _CliArgValues {
       forceGlobalConfig: forceGlobalConfig,
       streamThinking: streamThinking,
       noStreamThinking: noStreamThinking,
+      compactOnExit: compactOnExit,
       timer: timer,
       deadline: deadline,
       attachments: List.unmodifiable(attachments),

@@ -865,6 +865,25 @@ void main() {
     });
   });
 
+  group('parseCliArgs --[no-]compact-on-exit (gh-2892 AC1)', () {
+    test('absent carries no intent (null — lower layers decide)', () {
+      final args = parseCliArgs(const ['-p', 'hi']) as CliArgs;
+      expect(args.compactOnExit, isNull);
+    });
+
+    test('parses --no-compact-on-exit in a headless run', () {
+      final args =
+          parseCliArgs(const ['--no-compact-on-exit', '-p', 'hi']) as CliArgs;
+      expect(args.compactOnExit, isFalse);
+      expect(args.isHeadless, isTrue);
+    });
+
+    test('parses --compact-on-exit (the explicit always-force)', () {
+      final args = parseCliArgs(const ['--compact-on-exit']) as CliArgs;
+      expect(args.compactOnExit, isTrue);
+    });
+  });
+
   group('parseCliArgs --timer/--deadline (gh-1556)', () {
     CliArgs parse(List<String> args) => parseCliArgs(args) as CliArgs;
 

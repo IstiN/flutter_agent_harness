@@ -13,6 +13,7 @@ import '../compaction/newest_user_turn.dart';
 import '../compaction/token_estimation.dart';
 
 import 'agent_cli.dart';
+import 'agent_cli_model_caps.dart';
 import 'headless_config.dart';
 
 /// The exit-compaction pass of a headless run (gh-2507): [AgentCli.runHeadless]
@@ -50,18 +51,30 @@ extension AgentCliExitCompaction on AgentCli {
       for (var i = 0; i < messages.length; i++)
         if (i != assignment) messages[i],
     ];
-    // The gate, in order (gh-2507): the kill switch
-    // (`headless.compactOnExit: false` — the A/B knob), the engine's own
-    // enablement, a requested abort, the floor. Pure and unit-tested in
-    // headless_config_test; the reason rides the diagnostic log (the line
-    // the A/B measurement reads).
+    // The gate, in order (gh-2507 + gh-2892): the kill switch
+    // (`headless.compactOnExit: false` — the A/B knob, resolved at boot
+    // through `--[no-]compact-on-exit` > `FA_COMPACT_ON_EXIT` > config),
+    // the session-reuse intent (an unnamed one-shot `fa -p` run skips —
+    // nobody can ever resume the throwaway default session by name —
+    // unless the switch was explicitly forced on), the engine's own
+    // enablement, a requested abort, the window-aware floor (below
+    // `max(4096, window × ratio)` the fold costs more than the next
+    // leg's cached raw-resume; a learned message-cap proximity folds
+    // anyway). Pure and unit-tested in headless_config_test; the reason
+    // rides the diagnostic log (the line the A/B measurement reads).
+    final headless = config.headless;
     final skip = compactOnExitSkipReason(
       hasSession: this.session != null,
-      compactOnExit: config.headless.compactOnExit,
+      compactOnExit: headless.compactOnExit,
       compactionEnabled: effectiveCompactionSettings.enabled,
       abortRequested: runAbortRequested,
       messageCount: foldable.length,
       estimatedTokens: estimateContextTokens(foldable).tokens,
+      explicitSessionTarget: config.sessionName != null || config.resume,
+      compactOnExitAlways: headless.compactOnExitAlways,
+      contextWindowTokens: cliEffectiveContextWindow,
+      minWindowRatio: headless.compactOnExitMinWindowRatio,
+      learnedMessageCap: modelCaps.learnedCapFor(agent.state.model),
     );
     if (skip != null) {
       logDiagnostic('exit-compaction skipped sid=$logSid: $skip');
@@ -71,6 +84,19 @@ extension AgentCliExitCompaction on AgentCli {
     // for the non-null promotion the pass body reads `session` through.
     final session = this.session;
     if (session == null) return;
+    // gh-2892 AC4: the pass is explicitly best-effort, so it runs under
+    // the DEDICATED exit budget — min(mid-run judge budget, the
+    // `compactOnExitTimeoutSeconds` knob) — never the mid-run 300s that
+    // exists because failing mid-run bricks a maxed-out session. The
+    // budget rides the compactor's per-attempt timeout + child
+    // CancelToken cancellation (gh-740 M1): a stalled summarizer is
+    // cancelled at the deadline, no partial checkpoint lands, and the
+    // finished run exits exactly as it would have.
+    final exitBudget = Duration(seconds: headless.compactOnExitTimeoutSeconds);
+    final judgeBudget = Duration(
+      seconds: config.compactionJudgeBudgetSeconds ?? 300,
+    );
+    final attemptBudget = exitBudget < judgeBudget ? exitBudget : judgeBudget;
     final tokensBefore = liveRequestTokens();
     // Best-effort covers the WHOLE pass's session I/O (gh-2507 review):
     // the snapshot read below and the persisted notice at the bottom sit
@@ -92,6 +118,7 @@ extension AgentCliExitCompaction on AgentCli {
           '[compacted-on-exit]',
           force: true,
           mergedHandOver: false,
+          attemptBudgetOverride: attemptBudget,
         );
       } finally {
         pushBusyPhase('');

@@ -14,6 +14,9 @@
 /// the ceiling.
 library;
 
+import 'dart:math';
+
+import '../agent/message_cap.dart';
 import '../exceptions.dart';
 
 /// Default wall-clock ceiling for the headless background-job drain
@@ -40,29 +43,74 @@ const int compactOnExitMinMessages = 16;
 /// about as much as the cold-start it saves.
 const int compactOnExitMinTokens = 4096;
 
+/// The window-aware net-win floor of the end-of-run compaction
+/// (gh-2892): the effective token floor is
+/// `max(compactOnExitMinTokens, round(window × ratio))` — folding at
+/// exit spends 40s–180s of uncached summarization to shrink a session
+/// that already fits in `< 20%` of the next leg's prompt-cached window,
+/// where resuming the raw prefix via cacheRead is strictly faster and
+/// cheaper. `0.0` restores the legacy flat 4096-token floor.
+const double defaultCompactOnExitMinWindowRatio = 0.20;
+
+/// The dedicated exit-pass budget in seconds (gh-2892 AC4): exit
+/// compaction is explicitly best-effort — a dead summarizer must never
+/// flip a finished run's verdict — so the pass runs under
+/// `min(judgeBudget, this)` instead of borrowing the mid-run 300s
+/// (`compactionJudgeBudgetSeconds`, gh-740 M1) that exists because
+/// failing mid-run bricks a maxed-out session.
+const int defaultCompactOnExitTimeoutSeconds = 45;
+
 /// Whether the end-of-run headless compaction (gh-2507) fires for a
 /// session whose raw history is [messageCount] messages ≈
 /// [estimatedTokens] transcript tokens: the floor is cleared when EITHER
 /// dimension is strictly over its bound — a few messages with one huge
 /// tool result compact just like many tiny turns, and a session AT a
-/// floor is not over it. Pure — unit-tested directly.
+/// floor is not over it. [tokenFloor] is the effective token bound
+/// (gh-2892: the caller passes
+/// `max(compactOnExitMinTokens, round(window × minWindowRatio))`;
+/// the default keeps the legacy flat floor). Pure — unit-tested directly.
 bool compactOnExitFloorReached({
   required int messageCount,
   required int estimatedTokens,
-}) =>
-    messageCount > compactOnExitMinMessages ||
-    estimatedTokens > compactOnExitMinTokens;
+  int tokenFloor = compactOnExitMinTokens,
+}) => messageCount > compactOnExitMinMessages || estimatedTokens > tokenFloor;
+
+/// Whether the live [messageCount] is near a learned provider
+/// message-cap (gh-1680): the pre-emptive trigger
+/// `count ≥ cap − margin` — the one situation where a low token ratio
+/// must still fold at exit, because the next leg would hit the provider's
+/// hard message ceiling regardless of how few tokens it carries.
+bool compactOnExitNearMessageCap(
+  int messageCount,
+  int? learnedCap, {
+  int margin = kMessageCapDefaultMargin,
+}) => messageCapTriggerReached(messageCount, learnedCap, margin: margin);
+
+/// The effective token floor for the exit pass (gh-2892):
+/// `max(compactOnExitMinTokens, round([window] × [minWindowRatio]))`.
+/// A null/non-positive window (unknown model window) degrades to the
+/// flat floor — no division by zero, no NaN (E4).
+int compactOnExitTokenFloor(int? window, double minWindowRatio) {
+  if (window == null || window <= 0) return compactOnExitMinTokens;
+  return max(compactOnExitMinTokens, (window * minWindowRatio).round());
+}
 
 /// Why the end-of-run headless compaction (gh-2507) must NOT run for a
 /// session in this state, or `null` when the pass may fire. The gates in
-/// order: no session, the kill switch, the compaction engine's own
-/// enablement, a requested abort (a deliberate shutdown never spawns a
-/// fresh pass — issue #1085 rule), an empty transcript, the floor. The
-/// counts are the FOLDABLE history — everything before the newest real
-/// user turn (the original assignment never folds), passed by the CLI —
-/// so a lone huge prompt clears no floor. Pure
-/// — unit-tested directly; the CLI maps a non-null reason onto its dim
-/// skip diagnostic (the fa.log line the A/B measurement reads).
+/// order: no session, the kill switch, the session-reuse intent
+/// (gh-2892: an unnamed one-shot `fa -p` run — nobody will ever resume
+/// the throwaway default session by name — skips unless the switch was
+/// explicitly forced on), the compaction engine's own enablement, a
+/// requested abort (a deliberate shutdown never spawns a fresh pass —
+/// issue #1085 rule), an empty transcript, the floor (gh-2892: the
+/// window-aware net-win line — below
+/// `max(compactOnExitMinTokens, window × minWindowRatio)` the fold buys
+/// nothing; a learned message-cap proximity folds anyway). The counts
+/// are the FOLDABLE history — everything before the newest real user
+/// turn (the original assignment never folds), passed by the CLI — so a
+/// lone huge prompt clears no floor. Pure — unit-tested directly; the
+/// CLI maps a non-null reason onto its dim skip diagnostic (the fa.log
+/// line the A/B measurement reads).
 String? compactOnExitSkipReason({
   required bool hasSession,
   required bool compactOnExit,
@@ -70,16 +118,51 @@ String? compactOnExitSkipReason({
   required bool abortRequested,
   required int messageCount,
   required int estimatedTokens,
+  bool explicitSessionTarget = true,
+  bool compactOnExitAlways = false,
+  int? contextWindowTokens,
+  double minWindowRatio = defaultCompactOnExitMinWindowRatio,
+  int? learnedMessageCap,
+  int learnedMessageCapMargin = kMessageCapDefaultMargin,
 }) {
   if (!hasSession) return 'no session';
   if (!compactOnExit) return 'headless.compactOnExit: false (kill switch)';
+  if (!explicitSessionTarget && !compactOnExitAlways) {
+    return 'ephemeral print run (no --session/--continue)';
+  }
   if (!compactionEnabled) return 'compaction disabled';
   if (abortRequested) return 'run abort requested';
   if (messageCount == 0) return 'empty transcript';
+  if (compactOnExitNearMessageCap(
+    messageCount,
+    learnedMessageCap,
+    margin: learnedMessageCapMargin,
+  )) {
+    return null;
+  }
+  final tokenFloor = compactOnExitTokenFloor(
+    contextWindowTokens,
+    minWindowRatio,
+  );
   if (!compactOnExitFloorReached(
     messageCount: messageCount,
     estimatedTokens: estimatedTokens,
+    tokenFloor: tokenFloor,
   )) {
+    // The message dimension fired neither — this is the token side.
+    // When the ratio actually raised the effective floor over the flat
+    // one, the skip is the ratio gate's own and names the fill the A/B
+    // measurement reads; with ratio 0.0 (or no known window) the legacy
+    // flat-floor wording stands byte-identically.
+    final window = contextWindowTokens;
+    final ratioFloor = (window != null && window > 0)
+        ? (window * minWindowRatio).round()
+        : compactOnExitMinTokens;
+    if (ratioFloor > compactOnExitMinTokens) {
+      final fillPct = ((estimatedTokens * 100) / window!).round();
+      final ratioPct = (minWindowRatio * 100).round();
+      return 'below window ratio floor ($fillPct% < $ratioPct%)';
+    }
     return 'below the floor';
   }
   return null;
@@ -93,6 +176,9 @@ final class HeadlessConfig {
     this.shellJobDrainMs = defaultShellJobDrainMs,
     this.shellJobQuietMs = defaultShellJobQuietMs,
     this.compactOnExit = true,
+    this.compactOnExitMinWindowRatio = defaultCompactOnExitMinWindowRatio,
+    this.compactOnExitTimeoutSeconds = defaultCompactOnExitTimeoutSeconds,
+    this.compactOnExitAlways = false,
   });
 
   /// How long a headless run may keep draining live background jobs
@@ -116,6 +202,57 @@ final class HeadlessConfig {
   /// measurement. Default on.
   final bool compactOnExit;
 
+  /// The window-aware net-win floor (gh-2892): the exit pass fires only
+  /// when the foldable transcript estimates over
+  /// `max(compactOnExitMinTokens, round(window × this))` tokens — below
+  /// that the fold spends more uncached summarization latency than the
+  /// next leg's cached raw-resume costs. `0.0` restores the legacy flat
+  /// 4096-token floor. Parsed strictly: a number in `[0.0, 1.0]`.
+  final double compactOnExitMinWindowRatio;
+
+  /// The dedicated exit-pass budget in seconds (gh-2892 AC4): the exit
+  /// summarization runs under
+  /// `min(compactionJudgeBudgetSeconds, this)` — best-effort by
+  /// contract, so a slow provider can never stall process exit for
+  /// minutes after the verdict. Never affects the mid-run budget.
+  /// Parsed strictly: an integer `>= 1`.
+  final int compactOnExitTimeoutSeconds;
+
+  /// Whether the exit-compaction switch was explicitly FORCED on at boot
+  /// (gh-2892: the `--compact-on-exit` flag or a truthy
+  /// `FA_COMPACT_ON_EXIT`) — the `'always'` mode that compacts even
+  /// unnamed one-shot print runs. The YAML `headless.compactOnExit: true`
+  /// (and the default) stay `'named-only'`: a config file merely carrying
+  /// the default must not defeat the ephemeral-run gate.
+  final bool compactOnExitAlways;
+
+  /// gh-2892 AC1: the boot-time precedence merge — a copy of this config
+  /// whose exit-compaction switch honors the CLI flag and the
+  /// `FA_COMPACT_ON_EXIT` env twin ahead of the YAML value. The
+  /// malformed-env check runs FIRST (a bad value fails fast naming the
+  /// var even when a flag would have overridden it); a copy is returned
+  /// only when the CLI/env surface actually carries intent (the identity
+  /// otherwise — no copy churn on the plain-boot path).
+  HeadlessConfig withCompactOnExitPrecedence({
+    bool? flag,
+    Map<String, String> env = const {},
+  }) {
+    final fromEnv = compactOnExitFromEnv(env);
+    if (flag == null && fromEnv == null) return this;
+    return HeadlessConfig(
+      shellJobDrainMs: shellJobDrainMs,
+      shellJobQuietMs: shellJobQuietMs,
+      compactOnExit: resolveCompactOnExit(
+        flag: flag,
+        env: fromEnv,
+        config: compactOnExit,
+      ),
+      compactOnExitMinWindowRatio: compactOnExitMinWindowRatio,
+      compactOnExitTimeoutSeconds: compactOnExitTimeoutSeconds,
+      compactOnExitAlways: flag == true || fromEnv == true,
+    );
+  }
+
   factory HeadlessConfig.fromYaml(Object? node) {
     if (node == null) return const HeadlessConfig();
     if (node is! Map) {
@@ -126,6 +263,8 @@ final class HeadlessConfig {
         'shellJobDrainMs',
         'shellJobQuietMs',
         'compactOnExit',
+        'compactOnExitMinWindowRatio',
+        'compactOnExitTimeoutSeconds',
       }.contains('$key')) {
         throw ConfigException('unknown "headless" key: $key');
       }
@@ -136,10 +275,16 @@ final class HeadlessConfig {
     if (compactOnExit != null && compactOnExit is! bool) {
       throw ConfigException('"headless.compactOnExit" must be a boolean');
     }
+    final minWindowRatio = _unitRatio(node, 'compactOnExitMinWindowRatio');
+    final exitTimeout = _positiveInt(node, 'compactOnExitTimeoutSeconds');
     return HeadlessConfig(
       shellJobDrainMs: drainMs ?? defaultShellJobDrainMs,
       shellJobQuietMs: quietMs ?? defaultShellJobQuietMs,
       compactOnExit: compactOnExit is bool ? compactOnExit : true,
+      compactOnExitMinWindowRatio:
+          minWindowRatio ?? defaultCompactOnExitMinWindowRatio,
+      compactOnExitTimeoutSeconds:
+          exitTimeout ?? defaultCompactOnExitTimeoutSeconds,
     );
   }
 
@@ -155,12 +300,89 @@ final class HeadlessConfig {
     return value;
   }
 
+  /// A strictly-positive integer knob (gh-2892: the exit-pass budget —
+  /// `0` is not "off", it is a nonsensical zero-second budget, so only
+  /// `>= 1` parses; the pass itself is skipped by the gates, not by a
+  /// zero here).
+  static int? _positiveInt(Map node, String key) {
+    final value = node[key];
+    if (value == null) return null;
+    if (value is! int) {
+      throw ConfigException('"headless.$key" must be an integer');
+    }
+    if (value < 1) {
+      throw ConfigException('"headless.$key" must be >= 1');
+    }
+    return value;
+  }
+
+  /// A ratio knob in `[0.0, 1.0]` (gh-2892): YAML scalars arrive as int
+  /// (`0` — the legacy-restore value) or double; both parse, everything
+  /// else (and anything outside the unit interval) throws at boot.
+  static double? _unitRatio(Map node, String key) {
+    final value = node[key];
+    if (value == null) return null;
+    if (value is! num) {
+      throw ConfigException('"headless.$key" must be a number in [0.0, 1.0]');
+    }
+    final ratio = value.toDouble();
+    if (ratio < 0.0 || ratio > 1.0) {
+      throw ConfigException('"headless.$key" must be in [0.0, 1.0]');
+    }
+    return ratio;
+  }
+
   String toYaml() =>
       'headless:\n'
       '  shellJobDrainMs: $shellJobDrainMs\n'
       '  shellJobQuietMs: $shellJobQuietMs\n'
-      '  compactOnExit: $compactOnExit\n';
+      '  compactOnExit: $compactOnExit\n'
+      '${_nonDefaultYaml()}';
+
+  /// The gh-2892 knobs, only when off their defaults (the legacy
+  /// `toYaml` shape stays byte-stable for default configs).
+  String _nonDefaultYaml() {
+    final lines = <String>[
+      if (compactOnExitMinWindowRatio != defaultCompactOnExitMinWindowRatio)
+        '  compactOnExitMinWindowRatio: $compactOnExitMinWindowRatio',
+      if (compactOnExitTimeoutSeconds != defaultCompactOnExitTimeoutSeconds)
+        '  compactOnExitTimeoutSeconds: $compactOnExitTimeoutSeconds',
+    ];
+    return lines.isEmpty ? '' : '${lines.join('\n')}\n';
+  }
 }
+
+/// gh-2892 AC1: the `FA_COMPACT_ON_EXIT` env twin of the
+/// `--[no-]compact-on-exit` flag (the `FA_LOG_FILE` ↔ `--log-file`
+/// parity pattern): `1`/`true`/`on` force the exit pass on,
+/// `0`/`false`/`off` force it off, absent/blank carries no intent (null).
+/// A malformed value fails fast naming the variable — never silently
+/// ignored (E1).
+bool? compactOnExitFromEnv(Map<String, String> env) {
+  final raw = env['FA_COMPACT_ON_EXIT'];
+  if (raw == null || raw.trim().isEmpty) return null;
+  switch (raw.trim().toLowerCase()) {
+    case '1':
+    case 'true':
+    case 'on':
+      return true;
+    case '0':
+    case 'false':
+    case 'off':
+      return false;
+    default:
+      throw ConfigException(
+        'invalid FA_COMPACT_ON_EXIT: "$raw" '
+        '(expected 0/false/off or 1/true/on)',
+      );
+  }
+}
+
+/// gh-2892 AC1: the exit-compaction switch precedence — the CLI flag
+/// wins, then the `FA_COMPACT_ON_EXIT` env twin, then the config's
+/// `headless.compactOnExit`, then the default (`true`).
+bool resolveCompactOnExit({bool? flag, bool? env, bool config = true}) =>
+    flag ?? env ?? config;
 
 /// What one round of the headless background-job drain does right now
 /// (gh-1459). Pure — unit-tested directly.
