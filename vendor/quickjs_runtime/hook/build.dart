@@ -37,7 +37,10 @@ void main(List<String> args) async {
       forcedIncludes: isWindows
           ? const ['native/quickjs/msvc/msvc_compat.h']
           : const [],
-      defines: const {'_GNU_SOURCE': null, 'CONFIG_VERSION': '"2024-01-13"'},
+      defines: const {
+        '_GNU_SOURCE': null,
+        'CONFIG_VERSION': '"2024-01-13"',
+      },
       flags: isWindows
           ? const []
           : [

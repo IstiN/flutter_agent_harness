@@ -21,6 +21,24 @@
 #include <time.h>
 #include <errno.h>
 
+/* ── MSVC atomic compat ──────────────────────────────────────────────
+ * GCC/Clang __atomic_* builtins and __sync_fetch_and_add have no MSVC
+ * counterparts. Interlocked* intrinsics are full barriers (stronger than
+ * the acquire/release semantics used here) — sound, just slightly less
+ * relaxed. int fits volatile LONG on Windows (both 32-bit). */
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define QJS_ATOMIC_LOAD(p) ((int)InterlockedOr((volatile LONG*)(p), 0))
+#define QJS_ATOMIC_STORE(p, v) \
+    ((void)InterlockedExchange((volatile LONG*)(p), (LONG)(v)))
+#define QJS_ATOMIC_FETCH_ADD(p, v) \
+    ((int)InterlockedExchangeAdd((volatile LONG*)(p), (LONG)(v)))
+#else
+#define QJS_ATOMIC_LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define QJS_ATOMIC_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define QJS_ATOMIC_FETCH_ADD(p, v) __sync_fetch_and_add((p), (v))
+#endif
+
 #define MAX_HOST_FNS 65536
 
 /* Host callback: receives JSON args string, returns malloc'd JSON result
@@ -54,15 +72,15 @@ static int g_callback_count = 0;
 static int g_drain_stop = 0;
 
 void qjs_request_drain_stop(void) {
-    __atomic_store_n(&g_drain_stop, 1, __ATOMIC_RELEASE);
+    QJS_ATOMIC_STORE(&g_drain_stop, 1);
 }
 
 void qjs_clear_drain_stop(void) {
-    __atomic_store_n(&g_drain_stop, 0, __ATOMIC_RELEASE);
+    QJS_ATOMIC_STORE(&g_drain_stop, 0);
 }
 
 int qjs_drain_stop_requested(void) {
-    return __atomic_load_n(&g_drain_stop, __ATOMIC_ACQUIRE);
+    return QJS_ATOMIC_LOAD(&g_drain_stop);
 }
 
 /* ── Dispatch: the single C function all registered host fns call ──── */
@@ -90,7 +108,7 @@ static JSValue qjs_dispatch(JSContext* ctx, JSValueConst this_val,
     /* Atomic load: parallel isolates register concurrently. The caller's
      * own registration completed earlier in program order, so the count
      * seen here is at least magic+1; the acquire load keeps it sound. */
-    int count = __atomic_load_n(&g_callback_count, __ATOMIC_ACQUIRE);
+    int count = QJS_ATOMIC_LOAD(&g_callback_count);
     if (magic < 0 || magic >= count || !g_callbacks[magic]) {
         return JS_ThrowTypeError(ctx, "invalid host callback index %d", magic);
     }
@@ -169,7 +187,7 @@ int qjs_register_host_fn(JSContext* ctx, const char* name,
     if (g_callback_count >= MAX_HOST_FNS) return -1;
 
     /* Atomic fetch-and-add: parallel isolates register concurrently. */
-    int idx = __sync_fetch_and_add(&g_callback_count, 1);
+    int idx = QJS_ATOMIC_FETCH_ADD(&g_callback_count, 1);
     if (idx >= MAX_HOST_FNS) return -1;
     g_callbacks[idx] = callback;
 
@@ -335,7 +353,7 @@ static int g_bytes_callback_count = 0;
 static JSValue qjs_bytes_dispatch(JSContext* ctx, JSValueConst this_val,
                                   int argc, JSValueConst* argv, int magic) {
     (void)this_val;
-    int count = __atomic_load_n(&g_bytes_callback_count, __ATOMIC_ACQUIRE);
+    int count = QJS_ATOMIC_LOAD(&g_bytes_callback_count);
     if (magic < 0 || magic >= count || !g_bytes_callbacks[magic]) {
         return JS_ThrowTypeError(ctx, "invalid bytes callback index %d", magic);
     }
