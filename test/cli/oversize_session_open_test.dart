@@ -54,6 +54,10 @@ final class RefusingFullOpenRepo implements SessionRepo {
   Future<List<SessionMetadata>> list({String? cwd}) => _delegate.list(cwd: cwd);
 
   @override
+  Future<List<SessionMetadata>> listArchived({String? cwd}) =>
+      _delegate.listArchived(cwd: cwd);
+
+  @override
   Future<void> delete(SessionMetadata metadata, {String actor = 'unknown'}) =>
       _delegate.delete(metadata, actor: actor);
 

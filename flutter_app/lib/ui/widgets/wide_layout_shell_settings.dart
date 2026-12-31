@@ -40,6 +40,7 @@ extension WideLayoutShellSettings on WideLayoutShellState {
   /// Internal: shared across the wide_layout_shell facade files.
   Widget buildSettingsArea() {
     return SettingsScreen(
+      sessionManager: widget.manager,
       service: widget.manager.active?.service,
       env: widget.manager.env,
       registry: widget.registry,
@@ -62,6 +63,7 @@ extension WideLayoutShellSettings on WideLayoutShellState {
       await pushFaPage<void>(
         context,
         SettingsScreen(
+          sessionManager: widget.manager,
           service: service,
           env: widget.manager.env,
           registry: widget.registry,

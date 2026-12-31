@@ -3647,6 +3647,36 @@ abstract class AppLocalizations {
   /// **'Use main model'**
   String get taskModelUseMain;
 
+  /// No description provided for @settingsArchivedRestoreFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not restore session: {error}'**
+  String settingsArchivedRestoreFailed(Object error);
+
+  /// No description provided for @settingsArchivedRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'Session restored'**
+  String get settingsArchivedRestored;
+
+  /// No description provided for @settingsArchivedSessionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No archived sessions.'**
+  String get settingsArchivedSessionsEmpty;
+
+  /// No description provided for @settingsArchivedSessionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived sessions are hidden from the session list. Restore one to bring it back.'**
+  String get settingsArchivedSessionsHint;
+
+  /// No description provided for @settingsArchivedSessionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived sessions'**
+  String get settingsArchivedSessionsTitle;
+
   /// No description provided for @setupAppBarTitle.
   ///
   /// In en, this message translates to:
@@ -3682,6 +3712,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete unavailable — session lives in the host app'**
   String get sidebarDeleteUnavailable;
+
+  /// No description provided for @sidebarArchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get sidebarArchive;
+
+  /// No description provided for @sidebarArchiveSessionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not archive session: {error}'**
+  String sidebarArchiveSessionFailed(Object error);
+
+  /// No description provided for @sidebarArchiveUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive unavailable — session lives in the host app'**
+  String get sidebarArchiveUnavailable;
+
+  /// No description provided for @sidebarRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get sidebarRestore;
 
   /// No description provided for @sidebarDeletePersistedContent.
   ///

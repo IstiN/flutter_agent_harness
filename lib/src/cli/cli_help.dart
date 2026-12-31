@@ -215,9 +215,14 @@ QUICK COMMANDS
                                trajectory.json) to --output (or stdout).
                                An unknown session or out-of-range record
                                exits 1 with a message on stderr.
-  session                      fa session list [--json] [--flat]: the
-                               tree-grouped session listing (agents
-                               nested under parents). fa session repair
+  session                      fa session list [--json] [--flat]
+                               [--archived]: the tree-grouped session
+                               listing (agents nested under parents);
+                               --archived lists only the archived ones.
+                               fa session archive|unarchive <name|id>:
+                               archive (hide from every list) or restore
+                               a session — one session_archived record,
+                               the transcript stays put. fa session repair
                                <sessionId|path> [--dry-run]: rewrite a
                                bloated session file dropping the
                                append-only custom ledgers
@@ -719,6 +724,12 @@ SKILLS AND CONTEXT FILES
   /sessions          list all sessions across workspaces
   /resume            switch to the most recent session
   /rename-session <n> rename the current session
+  /archive-session [n]
+                     archive a session (default: the active one; it
+                     leaves the session lists, restorable later)
+  /unarchive-session <n>
+                     restore an archived session
+  /archived-sessions list archived sessions
   /approval [mode]   show or set tool approval (always-ask|write|yolo|autopilot)
   /settings          settings hub: provider, model, approval, mode, cube
                      sandbox, keys, MCP (interactive picker in the TUI,

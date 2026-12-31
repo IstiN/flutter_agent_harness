@@ -10,6 +10,7 @@ import 'package:flutter_agent_harness/src/cli/boot_update.dart';
 import 'package:flutter_agent_harness/src/cli/ext_cli.dart';
 import 'package:flutter_agent_harness/src/cli/jsr_cli.dart';
 import 'package:flutter_agent_harness/src/cli/session_tree.dart';
+import 'package:flutter_agent_harness/src/cli/session_archive_command.dart';
 import 'package:flutter_agent_harness/src/cli/session_repair_command.dart';
 import 'package:flutter_agent_harness/src/cli/session_slim_command.dart';
 import 'package:flutter_agent_harness/src/cli/session_clean_command.dart';
@@ -318,6 +319,21 @@ Future<void> runApp(List<String> args) async {
         ),
       );
     }
+    if (sessionList.verb == 'archive' || sessionList.verb == 'unarchive') {
+      // gh-2864: `fa session archive|unarchive <name|id>` — append the
+      // `session_archived` record, intercepted like repair: no agent
+      // boot, metadata only.
+      exit(
+        await runSessionArchiveCliCommand(
+          write: io.write,
+          writeln: io.writeln,
+          env: listEnv,
+          sessionRoot: sessionRoot,
+          target: sessionList.repairTarget!,
+          archived: sessionList.verb == 'archive',
+        ),
+      );
+    }
     exit(
       await runSessionListCliCommand(
         write: io.write,
@@ -327,6 +343,7 @@ Future<void> runApp(List<String> args) async {
         cwd: listEnv.cwd,
         json: sessionList.json,
         flat: sessionList.flat,
+        archived: sessionList.archived,
         retention: readRetention(),
       ),
     );

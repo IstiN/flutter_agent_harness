@@ -842,7 +842,6 @@ void main() {
     addTearDown(() => deleteTempTree(tmp));
     await seedRaw('${tmp.path}/big.jsonl', 500);
     final flaky = FlakyFileSystem(LocalFileSystem(cwd: tmp.path));
-    flaky.failNextReadRange = true;
     final service = AgentService(
       agent: _createAgent(),
       env: LocalExecutionEnv(cwd: tmp.path),
@@ -854,6 +853,10 @@ void main() {
     addTearDown(service.dispose);
     await service.initialize();
     final stored = (await service.listSessions()).single;
+    // Arm AFTER the listing: the listing's archive-flag probe is a
+    // ranged read too (gh-2864) — the fault must kill the WINDOWED
+    // OPEN's first read, the path the fallback exists for.
+    flaky.failNextReadRange = true;
     await service.loadSession(stored);
 
     // The FULL open read the whole file (bulk), everything is loaded,
@@ -908,7 +911,6 @@ void main() {
     addTearDown(() => deleteTempTree(tmp));
     await seedRaw('${tmp.path}/big.jsonl', 500);
     final flaky = FlakyFileSystem(LocalFileSystem(cwd: tmp.path));
-    flaky.failNextReadRange = true;
     final service = AgentService(
       agent: _createAgent(),
       env: LocalExecutionEnv(cwd: tmp.path),
@@ -920,6 +922,8 @@ void main() {
     addTearDown(service.dispose);
     await service.initialize();
     final stored = (await service.listSessions()).single;
+    // Arm AFTER the listing (gh-2864 archive probe is a ranged read).
+    flaky.failNextReadRange = true;
     await service.loadSession(stored);
     expect(service.messages, hasLength(500));
 
