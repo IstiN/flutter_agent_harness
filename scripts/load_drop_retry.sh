@@ -81,7 +81,11 @@
 # Exit: 0 when the run (or a rerun) is green; the failing exit code
 # otherwise. Coverage consumers are safe: every rerun inherits
 # --coverage=coverage, so healed files' hits land in the same coverage/
-# dir the gate merges.
+# dir the gate merges — and the truncated per-suite jsons a wedge kill
+# leaves mid-write are pruned after EVERY attempt: coverage:format_coverage
+# (the shard's always-run lcov step) parses EVERY file in the dir and one
+# unparsable file wedges the whole job red (run 528406899 PTY shard 2/3
+# went red on it with 131/131 tests green).
 set -euo pipefail
 # TARGETS/RERUN_TARGETS expand unquoted below (word-split by design — the
 # caller passes a quoted, space-separated list). Glob-off: a path carrying
@@ -101,6 +105,16 @@ shift 3
 CMD=("${@:1:$#-1}")       # command + flags (including --file-reporter=…)
 TARGETS="${!#}"           # final arg: quoted, space-separated target list
 [ -n "$TARGETS" ] || usage
+
+# The coverage sink this wrapper's dart test leg writes into (the
+# --coverage=<dir> flag rides CMD; absent → the leg has no coverage dir
+# and nothing is ever pruned). Consumed by prune_invalid_coverage.
+COVERAGE_DIR=""
+for arg in "${CMD[@]}"; do
+  case "$arg" in
+    --coverage=*) COVERAGE_DIR="${arg#--coverage=}" ;;
+  esac
+done
 
 CONSOLE="${MAIN_LOG}.console"
 BACKOFF=${LOAD_DROP_RETRY_BACKOFF_S:-5}
@@ -250,6 +264,58 @@ run_streamed() {
   rm -f "$FIFO" "$WDOG_FIFO" 2>/dev/null || true
   FIFO=""
   WDOG_FIFO=""
+  # The attempt's runner is fully dead here (wait + drain done): anything
+  # it wrote mid-coverage is final — prune the truncations now, before
+  # the next attempt or the coverage consumer reads the dir.
+  prune_invalid_coverage
+}
+
+# prune_invalid_coverage — remove the per-suite coverage json files an
+# interrupted attempt truncated (0-byte or mid-write: unparsable JSON).
+# Coverage is per-suite incremental (the gh-2381 doctrine), so a dropped
+# file loses only THAT suite's hits — exactly the transient-loss class
+# this wrapper already reruns — while leaving it in place wedges the
+# consumer: coverage:format_coverage parses the whole dir and one bad
+# file failed the shard AFTER 131/131 green tests (run 528406899 PTY
+# shard 2/3, `Format at character 1` in HitMap.parseFiles, exit 255).
+# Validity is decided by a real JSON parse (the same shape the consumer
+# applies), never a byte heuristic; the prune is best-effort — a failure
+# here must never flip a green shard red (every branch guards against
+# set -e), and a leg without --coverage in CMD has no sink to touch.
+prune_invalid_coverage() {
+  if [ -z "$COVERAGE_DIR" ] || [ ! -d "$COVERAGE_DIR" ]; then
+    return 0
+  fi
+  local count
+  count=$(python3 - "$COVERAGE_DIR" <<'PY'
+import json, os, sys
+pruned = 0
+for dirpath, _, names in os.walk(sys.argv[1]):
+    for name in sorted(names):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(dirpath, name)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                json.load(fh)
+            continue
+        except Exception:
+            pass
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        pruned += 1
+        print(
+            "load_drop_retry: pruned unparsable coverage json: %s" % path,
+            file=sys.stderr,
+        )
+print(pruned)
+PY
+) || count=0
+  if [ "${count:-0}" -gt 0 ]; then
+    echo "load_drop_retry: pruned $count truncated coverage json file(s) under $COVERAGE_DIR — the killed attempt wrote them mid-coverage; one unparsable file wedges coverage:format_coverage (run 528406899 PTY shard 2/3)" >&2
+  fi
 }
 
 # Attempt 1 — the command exactly as the step defines it (its own
