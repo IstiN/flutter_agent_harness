@@ -398,52 +398,32 @@ const Map<String, CliArgsResult Function(List<String>)> _cliSubcommands = {
 /// `--no-stream-thinking`, `--resume`/`--r`) to [values]; returns false
 /// when [arg] is none of them (the caller falls through to the value-flag
 /// table).
+/// The boolean-flag surface as data (gh-2892 rework): the CRAP ratchet
+/// (max 12) failed the if-ladder at 13.11 once the
+/// `--[no-]compact-on-exit` pair joined it. A table lookup keeps adding a
+/// flag a data row instead of a branch — the matcher below is a single
+/// null check, byte-identical in behavior (exact string matches, no
+/// ordering semantics existed).
+final Map<String, void Function(_CliArgValues values)> _booleanFlagActions = {
+  '--wait-for-jobs': (v) => v.waitForJobs = true,
+  '--resume': (v) => v.resume = true,
+  '--r': (v) => v.resume = true,
+  '--pi': (v) => v.piMode = true,
+  '--omp': (v) => v.ompMode = true,
+  '--debug-secrets': (v) => v.debugSecrets = true,
+  '--no-format': (v) => v.noFormat = true,
+  '--global': (v) => v.forceGlobalConfig = true,
+  '--stream-thinking': (v) => v.streamThinking = true,
+  '--no-stream-thinking': (v) => v.noStreamThinking = true,
+  '--compact-on-exit': (v) => v.compactOnExit = true,
+  '--no-compact-on-exit': (v) => v.compactOnExit = false,
+};
+
 bool _applyBooleanFlag(_CliArgValues values, String arg) {
-  if (arg == '--wait-for-jobs') {
-    values.waitForJobs = true;
-    return true;
-  }
-  if (arg == '--resume' || arg == '--r') {
-    values.resume = true;
-    return true;
-  }
-  if (arg == '--pi') {
-    values.piMode = true;
-    return true;
-  }
-  if (arg == '--omp') {
-    values.ompMode = true;
-    return true;
-  }
-  if (arg == '--debug-secrets') {
-    values.debugSecrets = true;
-    return true;
-  }
-  if (arg == '--no-format') {
-    values.noFormat = true;
-    return true;
-  }
-  if (arg == '--global') {
-    values.forceGlobalConfig = true;
-    return true;
-  }
-  if (arg == '--stream-thinking') {
-    values.streamThinking = true;
-    return true;
-  }
-  if (arg == '--no-stream-thinking') {
-    values.noStreamThinking = true;
-    return true;
-  }
-  if (arg == '--compact-on-exit') {
-    values.compactOnExit = true;
-    return true;
-  }
-  if (arg == '--no-compact-on-exit') {
-    values.compactOnExit = false;
-    return true;
-  }
-  return false;
+  final action = _booleanFlagActions[arg];
+  if (action == null) return false;
+  action(values);
+  return true;
 }
 
 /// The effective gh-1198 thinking-stream setting for a run: the
