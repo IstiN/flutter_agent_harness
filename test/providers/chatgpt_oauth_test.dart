@@ -400,6 +400,245 @@ void main() {
     );
   });
 
+  group('chatGptLoopbackCallbackUri (gh-2797 UT-1/UT-2)', () {
+    test('builds the canonical 127.0.0.1 origin for both registered ports', () {
+      expect(
+        chatGptLoopbackCallbackUri(1455).toString(),
+        'http://127.0.0.1:1455/auth/callback',
+      );
+      expect(
+        chatGptLoopbackCallbackUri(1457).toString(),
+        'http://127.0.0.1:1457/auth/callback',
+      );
+    });
+
+    test('never uses the localhost alias', () {
+      final uri = chatGptLoopbackCallbackUri(1455);
+      expect(uri.host, '127.0.0.1');
+      expect(uri.host, isNot('localhost'));
+    });
+
+    test('authorize carries the builder redirect byte-identically', () {
+      final redirect = chatGptLoopbackCallbackUri(1457).toString();
+      final url = buildChatGptAuthorizeUrl(
+        redirectUri: redirect,
+        codeChallenge: 'challenge123',
+        state: 'state-abc',
+      );
+      expect(url.queryParameters['redirect_uri'], redirect);
+    });
+  });
+
+  group('ChatGptTokenRefreshReason (gh-2797 UT-3)', () {
+    test('every reason serializes to its upstream wire value', () {
+      expect(
+        ChatGptTokenRefreshReason.proactiveExpiry.wireName,
+        'proactive_expiry',
+      );
+      expect(ChatGptTokenRefreshReason.scheduled.wireName, 'scheduled');
+      expect(
+        ChatGptTokenRefreshReason.unauthorizedRecovery.wireName,
+        'unauthorized_recovery',
+      );
+      expect(ChatGptTokenRefreshReason.forced.wireName, 'forced');
+    });
+
+    test('refresh carries the caller reason in the JSON body', () async {
+      String? seenReason;
+      final client = http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        seenReason = body['refresh_reason'] as String?;
+        return http.Response(jsonEncode({'access_token': 'at-new'}), 200);
+      });
+      final old = ChatGptOAuthCredentials(
+        accessToken: 'at-old',
+        refreshToken: 'rt-old',
+        idToken: 'it-old',
+      );
+      await refreshChatGptCredentials(
+        old,
+        client: client,
+        reason: ChatGptTokenRefreshReason.unauthorizedRecovery,
+      );
+      expect(seenReason, 'unauthorized_recovery');
+    });
+
+    test('a 401 refresh rejection names the status and the OAuth error '
+        '(gh-2797 AC7)', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response(
+          jsonEncode({
+            'error': 'invalid_grant',
+            'error_description': 'refresh token revoked',
+          }),
+          401,
+        ),
+      );
+      final old = ChatGptOAuthCredentials(
+        accessToken: 'at-old',
+        refreshToken: 'rt-old',
+        idToken: 'it-old',
+      );
+      await expectLater(
+        refreshChatGptCredentials(old, client: client),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('401'), contains('refresh token revoked')),
+          ),
+        ),
+      );
+    });
+
+    test('refresh defaults to proactive_expiry', () async {
+      String? seenReason;
+      final client = http_testing.MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        seenReason = body['refresh_reason'] as String?;
+        return http.Response(jsonEncode({'access_token': 'at-new'}), 200);
+      });
+      final old = ChatGptOAuthCredentials(
+        accessToken: 'at-old',
+        refreshToken: 'rt-old',
+        idToken: 'it-old',
+      );
+      await refreshChatGptCredentials(old, client: client);
+      expect(seenReason, 'proactive_expiry');
+    });
+
+    test('the authorization-code exchange carries no refresh_reason', () async {
+      final client = http_testing.MockClient((request) async {
+        // The exchange is form-encoded (the refresh is the JSON leg).
+        final body = Uri.splitQueryString(request.body);
+        expect(body.containsKey('refresh_reason'), isFalse);
+        return http.Response(
+          jsonEncode({
+            'access_token': 'at-1',
+            'refresh_token': 'rt-1',
+            'id_token': 'it-1',
+          }),
+          200,
+        );
+      });
+      await exchangeChatGptAuthorizationCode(
+        code: 'the-code',
+        redirectUri: 'http://127.0.0.1:1455/auth/callback',
+        codeVerifier: 'the-verifier',
+        client: client,
+      );
+    });
+  });
+
+  group('parseCodexAuthJson (gh-2797 UT-4/AC6)', () {
+    String jwtPart(Map<String, Object?> json) =>
+        base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+
+    String idToken(String accountId) =>
+        '${jwtPart({'alg': 'RS256'})}.${jwtPart({
+          'https://api.openai.com/auth': {'chatgpt_account_id': accountId},
+        })}.sig';
+
+    test('parses the old minimal codex shape', () {
+      final credentials = parseCodexAuthJson(
+        jsonEncode({
+          'tokens': {
+            'access_token': 'at-old',
+            'refresh_token': 'rt-old',
+            'id_token': idToken('acc-old'),
+          },
+          'last_refresh': 1760000000,
+        }),
+      );
+      expect(credentials, isNotNull);
+      expect(credentials!.accessToken, 'at-old');
+      expect(credentials.refreshToken, 'rt-old');
+      expect(credentials.accountId, 'acc-old');
+    });
+
+    test('imports the current shape with optional provenance/owner fields', () {
+      final credentials = parseCodexAuthJson(
+        jsonEncode({
+          'OPENAI_API_KEY': null,
+          'tokens': {
+            'access_token': 'at-cur',
+            'refresh_token': 'rt-cur',
+            'id_token': idToken('acc-cur'),
+            'account_id': 'acc-cur',
+            'plan_type': 'plus',
+            'chatgpt_workspace_id': 'ws-1',
+            'oauth_provenance': {
+              'source': 'chatgpt',
+              'authority_id': 'auth-1',
+              'done_remote': true,
+            },
+            'login_owner': 'owner@example.com',
+          },
+          'last_refresh': '2026-12-17T00:00:00.000Z',
+        }),
+      );
+      expect(credentials, isNotNull);
+      expect(credentials!.accessToken, 'at-cur');
+      expect(credentials.refreshToken, 'rt-cur');
+      expect(credentials.accountId, 'acc-cur');
+    });
+
+    test('a second saved login never becomes the active account', () {
+      final credentials = parseCodexAuthJson(
+        jsonEncode({
+          'tokens': {
+            'access_token': 'at-primary',
+            'refresh_token': 'rt-primary',
+            'id_token': idToken('acc-primary'),
+            'account_id': 'acc-primary',
+          },
+          'profiles': {
+            'other': {
+              'access_token': 'at-second',
+              'refresh_token': 'rt-second',
+              'id_token': idToken('acc-second'),
+              'account_id': 'acc-second',
+            },
+          },
+        }),
+      );
+      expect(credentials, isNotNull);
+      expect(credentials!.accountId, 'acc-primary');
+      expect(credentials.accessToken, 'at-primary');
+    });
+
+    test('a malformed or partial file fails without a usable credential', () {
+      expect(parseCodexAuthJson('not json {'), isNull);
+      expect(parseCodexAuthJson('[]'), isNull);
+      expect(
+        parseCodexAuthJson(
+          jsonEncode({
+            'tokens': {
+              'access_token': 'at',
+              'refresh_token': 'rt',
+              // id_token missing — partial shape
+            },
+          }),
+        ),
+        isNull,
+      );
+    });
+
+    test('a corrupted access-token JWT expiry does not fabricate validity', () {
+      final credentials = parseCodexAuthJson(
+        jsonEncode({
+          'tokens': {
+            'access_token': 'a.%%% b}.c',
+            'refresh_token': 'rt',
+            'id_token': idToken('acc'),
+          },
+        }),
+      );
+      expect(credentials, isNotNull);
+      expect(credentials!.expiresAt, isNull);
+    });
+  });
+
   group('jwtEmailClaim', () {
     String token(Map<String, Object?> payload) {
       String part(Map<String, Object?> json) =>
