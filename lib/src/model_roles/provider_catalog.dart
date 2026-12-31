@@ -947,6 +947,7 @@ final class _CatalogStreamFunction {
       cacheRetention: cacheRetention,
       toolChoice: shape?.toolChoice,
       maxTokens: shape?.maxTokens,
+      thinkingDisabled: shape?.disableThinking ?? false,
     ),
     self._httpClient,
   );
@@ -969,6 +970,11 @@ final class _CatalogStreamFunction {
       toolChoice: shape?.toolChoice,
       maxTokens: shape?.maxTokens,
       prefixLength: shape?.prefixLength,
+      // gh-2895 (E1): the history guard lives inside the anthropic
+      // adapter — it sees the replayed S0 messages and degrades an
+      // explicit disable to the options-silent shape when the history
+      // carries thinking blocks.
+      thinkingEnabled: (shape?.disableThinking ?? false) ? false : null,
     ),
     self._httpClient,
   );
@@ -989,6 +995,11 @@ final class _CatalogStreamFunction {
       cancelToken: cancelToken,
       toolChoice: shape?.toolChoice,
       maxTokens: shape?.maxTokens,
+      // gh-2895 (E3): the google adapter's disable config floors
+      // gemini-2.5-pro at its minimum budget (Flash rides 0).
+      thinking: (shape?.disableThinking ?? false)
+          ? const GoogleThinking(enabled: false)
+          : null,
     ),
     self._httpClient,
   );

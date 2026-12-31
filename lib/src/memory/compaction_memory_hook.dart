@@ -97,14 +97,20 @@ Future<List<ExtractedMemoryEntry>> extractDurableEntries(
 }) async {
   final capped = _capSpan(span);
   final prompt = memoryExtractDurablePrompt.replaceAll('{{span}}', capped);
+  // gh-2895 (AC1): extraction is a mechanical JSON task — the disable
+  // shape rides the same zone the adapters read (no routing override;
+  // the session defaults stand).
   // ignore: avoid_redundant_argument_values
-  final response = await stream(
-    model,
-    Context(
-      systemPrompt: prompt,
-      messages: [UserMessage.text('Extract the durable facts.')],
+  final response = await StreamCacheRouting.runWith(
+    () => stream(
+      model,
+      Context(
+        systemPrompt: prompt,
+        messages: [UserMessage.text('Extract the durable facts.')],
+      ),
+      cancelToken: cancelToken,
     ),
-    cancelToken: cancelToken,
+    shape: const StreamCallShape(disableThinking: true),
   ).result;
   if (response.stopReason != StopReason.stop &&
       response.stopReason != StopReason.toolUse &&

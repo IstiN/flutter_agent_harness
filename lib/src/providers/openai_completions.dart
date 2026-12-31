@@ -55,6 +55,7 @@ final class OpenAICompletionsOptions {
     this.headers,
     this.cancelToken,
     this.reasoningEffort,
+    this.thinkingDisabled = false,
     this.toolChoice,
     this.sessionId,
     this.cacheRetention,
@@ -92,6 +93,14 @@ final class OpenAICompletionsOptions {
   /// `max`), sent per [OpenAICompletionsCompat.thinkingFormat]. pi's
   /// thinking-level clamping/mapping is not ported yet.
   final String? reasoningEffort;
+
+  /// Request extended reasoning OFF for this call (gh-2895): on
+  /// `ThinkingFormat.zai` this emits `thinking: {type: 'disabled'}`, on
+  /// `openrouter` `reasoning: {effort: 'none'}`, on AIIN
+  /// `reasoning_effort: 'none'`, and on OpenAI reasoning models clamps to
+  /// `'low'` (never `'none'` — OpenAI rejects it with HTTP 400). The
+  /// compaction call classes set this via `StreamCallShape.disableThinking`.
+  final bool thinkingDisabled;
 
   /// Tool choice: `'auto'`, `'none'`, `'required'`, or a
   /// `{type: 'function', function: {name: ...}}` map.
@@ -1132,6 +1141,12 @@ bool _isAiinModel(Model model) {
   return model.provider == 'aiin' || model.baseUrl.contains('api.aiin.by');
 }
 
+/// Z.AI models think by default; the top-level `thinking` object — never
+/// OpenAI's `reasoning_effort` — controls it (gh-2895 Platform Fact 1).
+bool _isZaiModel(Model model) {
+  return model.provider == 'zai' || model.baseUrl.contains('api.z.ai');
+}
+
 /// Matches a 400 whose body rejects the request's content-block types —
 /// the text-only-endpoint shape (issue #42, z.ai glm-5.3:
 /// `messages.content.type is invalid, allowed values: ['text']`; other
@@ -1169,7 +1184,11 @@ _ResolvedCompat _getCompat(Model model) {
     supportsUsageInStreaming: compat?.supportsUsageInStreaming ?? true,
     thinkingFormat:
         compat?.thinkingFormat ??
-        (isOpenRouter ? ThinkingFormat.openrouter : ThinkingFormat.openai),
+        (isOpenRouter
+            ? ThinkingFormat.openrouter
+            : _isZaiModel(model)
+            ? ThinkingFormat.zai
+            : ThinkingFormat.openai),
     requiresToolResultName: compat?.requiresToolResultName ?? false,
     cacheControlFormat: isOpenRouter && model.id.startsWith('anthropic/')
         ? 'anthropic'
@@ -1402,6 +1421,39 @@ void _applyReasoningParam(
   final effort =
       options?.reasoningEffort ??
       (model.reasoning ? model.thinkingLevel : null);
+  final thinkingDisabled = options?.thinkingDisabled ?? false;
+  if (compat.thinkingFormat == ThinkingFormat.zai) {
+    // gh-2895 (Platform Fact 1): Z.AI's chat-completions endpoint thinks
+    // by default and is controlled ONLY by the top-level thinking object
+    // — `reasoning_effort` is unsupported there. Reasoning models always
+    // pin the switch explicitly (enabled equals the server default, so a
+    // plain chat turn is unchanged in behavior); non-reasoning models
+    // carry no thinking field at all.
+    if (!model.reasoning) return;
+    final off =
+        thinkingDisabled ||
+        effort == 'none' ||
+        model.thinkingLevel == 'off';
+    params['thinking'] = {'type': off ? 'disabled' : 'enabled'};
+    return;
+  }
+  if (thinkingDisabled) {
+    // gh-2895 (AC2/E2): an explicit disable request reaches the wire in
+    // each dialect's own shape. OpenAI reasoning models reject
+    // `reasoning_effort: 'none'` with HTTP 400 — clamp to `'low'` (or
+    // omit when no level was ever pinned); AIIN accepts `'none'`.
+    if (compat.thinkingFormat == ThinkingFormat.openrouter) {
+      params['reasoning'] = {'effort': 'none'};
+    } else if (_isAiinModel(model)) {
+      params['reasoning_effort'] = 'none';
+    } else if (model.reasoning && effort != null) {
+      // E2: OpenAI reasoning models reject `'none'` with HTTP 400 — a
+      // pinned level clamps to `'low'`; an unpinned model omits the field
+      // (the endpoint's own default effort stands).
+      params['reasoning_effort'] = 'low';
+    }
+    return;
+  }
   if (model.reasoning && effort != null) {
     if (compat.thinkingFormat == ThinkingFormat.openrouter) {
       // OpenRouter normalizes reasoning across providers via a nested

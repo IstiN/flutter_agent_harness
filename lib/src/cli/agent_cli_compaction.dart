@@ -1651,10 +1651,12 @@ extension AgentCliCompactionRun on AgentCli {
       // snapshot valid for the session's model selects the merged
       // hand-over (cache-affine prefix); the budget knob is
       // `compaction.handOver.maxTokens` (null → the adapter's default).
-      // The compact-on-exit pass (gh-2507) opts out: the run is OVER, so
-      // the cache-warm-bucket rationale is gone and the mode table falls
-      // to `standalone` — the digest rides the cheap/smol summarizer
-      // role instead of a main-model merged call.
+      // gh-2895 (AC4): the compact-on-exit pass keeps the snapshot
+      // wired too — with no distinct smol role the exit fold rides the
+      // warm-cache merged hand-over (1 LLM call, ~100% cacheRead on S0)
+      // instead of the standalone digest re-uploading the same history
+      // uncached on the very same model; a distinct smol role still
+      // selects `standalone` (mode table row 3).
       requestSnapshot: mergedHandOver
           ? agent.requestSnapshots.validFor(agent.state.model)
           : null,
