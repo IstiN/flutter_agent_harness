@@ -241,6 +241,7 @@ void main() {
     expect(session.replySuspended, isFalse);
     expect(chat.aborted, 1);
     expect(events.whereType<VoiceLivePlayedTruncateEvent>(), hasLength(1));
+    expect(session.turn.state, VoiceTurnState.listening);
     await session.stop();
     await session.dispose();
   });

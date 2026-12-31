@@ -689,6 +689,8 @@ final class VoiceLiveSession {
       'dropping',
     );
     _dropSuspendedReply();
+    // E3 — the stuck suspension closes the turn: the mic listens again.
+    turn.startListening();
   }
 
   /// Drops the suspended reply exactly like the pre-recovery barge-in, and
