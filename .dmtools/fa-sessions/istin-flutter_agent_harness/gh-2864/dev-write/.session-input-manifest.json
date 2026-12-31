@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T00:14:26.171Z",
+  "ticketKey": "gh-2864",
+  "headSha": "31d4f45769e1914b30580494fc2aaaed18880d03",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:4d9266825d9954c1",
+      "size": 4596
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a3b5c9153409fc73",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:fd12b7cc84053eeb",
+      "size": 12888
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1455a964f33e9229",
+      "size": 5531
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:7dbebd70f3c88690",
+      "size": 520
+    },
+    "request.md": {
+      "hash": "fnv1a64:72025674f4462691",
+      "size": 24977
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:908cf43bdd17eb0d",
+      "size": 902
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:9e3dee6ac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:f93f1b4f2c91e316",
+      "size": 25199
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:72025674f4462691",
+      "size": 24977
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7KrG8b",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/session/session_repo.dart:572",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Cloud sync re-materializes every archived session as a duplicate file on each pull cycle**\n\n`SessionRepo.list()` now excludes archived sessions by default — and the doc here claims \"every existing consumer ... hides them without per-caller edits\", but `CloudSessionSynchronizer` is a consumer that needs the **unfiltered** universe, and it was missed:\n\n- `_indexLocalPaths` (`lib/src/cloud/cloud_session_synchronizer.dart:349`) rebuilds `snapshot.localPaths` from `localRepo.list()` — an archived session is **stripped from the index** at the start of every `pull()`.\n- The record loop's skip guard `_alreadyMaterialized` (`:343`) requires `snapshot.localPaths.containsKey(sessionId)`, so the just-dropped archived session is **downloaded again**, and `_materialize` (`:298`) sees `localPath == null` → `localRepo.create(id: <same id>)` (`:315`) writes a **fresh `<timestamp>_<id>.jsonl` duplicate** (the existing local file is never found because its path was removed from the index).\n\nNet effect on any cloud-synced host: **one new duplicate session file per archived session per pull cycle** (unbounded growth), duplicate session ids across every id-keyed map (`knownSessionArchived`, name caches, pickers, `_parentsFirst`), and remote bytes bypassing the local archive record. `localMetadata` (`:286`, the `CloudSessionRepo.open` recovery loop) has the same blind spot: an archived session on a fresh host is materialized but then unresolvable, so `open` ends in a misleading `notFound`.\n\n**Fix**: enumerate both partitions in the synchronizer, e.g.\n`[...await localRepo.list(), ...await localRepo.listArchived()]` (or a repo-level `listAll`) in `_indexLocalPaths` and `localMetadata`, and pin it with an `IT-ARCHIVE-CROSSHOST` case: archive locally → `pull()` → assert exactly one file and one archived row."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KrG-O",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cli/session_commands.dart:390",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: archiving an empty active session trashes the just-archived file (violates AC7/E10)**\n\n`archiveSessionSlash` appends the `session_archived` record and then moves off the archived **active** session via `switchToMetadata` (this line). `switchToMetadata`'s first act is `deleteSessionIfEmpty()`, and the CLI's empty-litter guard `deleteEmptySessionFile` (`lib/src/cli/session_commands.dart:655-676`) checks only `sessionIsEmpty()` + the **named** exemption — the archive flag is never consulted. `appendArchived` does not bump `persistedCount`, so an empty session stays \"empty\" after archiving.\n\n**Repro** (interactive CLI, ≥1 other persisted session):\n```\n/reset             # fresh empty homegrown session A\n/archive-session   # appends archived:true to A, switches to the next session\n                   # → deleteSessionIfEmpty() → repo.delete(A, 'cli:empty-cleanup')\n                   # → A lands in .trash, gone from `fa session list --archived`\n```\n`/session-new foo` → `/archive-session` hits the same trash: the named exemption in `deleteEmptySessionFile` is `!sessionIsHomegrown && name != null`, and this process minted the session. The ticket is explicit — AC7: \"archived sessions are deliberate state, like a named session … never litter-deleted by the empty-session sweeps\"; E10; and the feature's own invariant \"archive never moves, copies or deletes files\". `fa session list --archived` then no longer shows it: the reversible hide becomes an accidental delete.\n\nThe Flutter app guards this exact hazard (`closeSession(id, deleteFile: false)` in `FlutterSessionManager.archiveSession`) — the CLI switch path needs the same rule: in `deleteEmptySessionFile`, keep the file when `await repo.sessionArchivedQuick(metadata)` is true (or check `resolveArchived()` on the open session), and pin it with a `UT-ARCHIVE-RETENTION` case for the switch path."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7KrG_3",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/session/session_record.dart:875",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: `SessionInfoRecord`'s doc comment now documents `SessionArchivedRecord`**\n\nThe new class was inserted directly after the `/// Records session-level information such as a display name.` / `/// Ported from pi's SessionInfoEntry...` lines without a blank-line separator, so the contiguous `///` block — including \"Ported from pi's `SessionInfoEntry`\" — now attaches to `SessionArchivedRecord` (`lib/src/session/session_record.dart:872-886`), and `SessionInfoRecord` (`:903`) silently lost its doc comment (wrong IDE hover / dartdoc output).\n\nFix: add a blank line between the two doc blocks so each class carries its own comment:\n\n```dart\n/// Records session-level information such as a display name.\n///\n/// Ported from pi's `SessionInfoEntry` (legacy `session_info` type name\n/// kept for compatibility).\nfinal class SessionInfoRecord extends SessionRecord {\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:8ad40bc3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: archiving an empty active session trashes the just-archived file (violates AC7/E10)**\n\n`archiveSessionSlash` appends the `session_archived` record and then moves off the archived **active** session via `switchToMetadata` (this line). `switchToMetadata`'s first act is `deleteSessionIfEmpty()`, and the CLI's empty-litter guard `deleteEmptySessionFile` (`lib/src/cli/session_commands.dart:655-676`) checks only `sessionIsEmpty()` + the **named** exemption — the archive flag is never consulted. `appendArchived` does not bump `persistedCount`, so an empty session stays \"empty\" after archiving.\n\n**Repro** (interactive CLI, ≥1 other persisted session):\n```\n/reset             # fresh empty homegrown session A\n/archive-session   # appends archived:true to A, switches to the next session\n                   # → deleteSessionIfEmpty() → repo.delete(A, 'cli:empty-cleanup')\n                   # → A lands in .trash, gone from `fa session list --archived`\n```\n`/session-new foo` → `/archive-session` hits the same trash: the named exemption in `deleteEmptySessionFile` is `!sessionIsHomegrown && name != null`, and this process minted the session. The ticket is explicit — AC7: \"archived sessions are deliberate state, like a named session … never litter-deleted by the empty-session sweeps\"; E10; and the feature's own invariant \"archive never moves, copies or deletes files\". `fa session list --archived` then no longer shows it: the reversible hide becomes an accidental delete.\n\nThe Flutter app guards this exact hazard (`closeSession(id, deleteFile: false)` in `FlutterSessionManager.archiveSession`) — the CLI switch path needs the same rule: in `deleteEmptySessionFile`, keep the file when `await repo.sessionArchivedQuick(metadata)` is true (or check `resolveArchived()` on the open session), and pin it with a `UT-ARCHIVE-RETENTION` case for the switch path."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:e7e2c69d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: `SessionInfoRecord`'s doc comment now documents `SessionArchivedRecord`**\n\nThe new class was inserted directly after the `/// Records session-level information such as a display name.` / `/// Ported from pi's SessionInfoEntry...` lines without a blank-line separator, so the contiguous `///` block — including \"Ported from pi's `SessionInfoEntry`\" — now attaches to `SessionArchivedRecord` (`lib/src/session/session_record.dart:872-886`), and `SessionInfoRecord` (`:903`) silently lost its doc comment (wrong IDE hover / dartdoc output).\n\nFix: add a blank line between the two doc blocks so each class carries its own comment:\n\n```dart\n/// Records session-level information such as a display name.\n///\n/// Ported from pi's `SessionInfoEntry` (legacy `session_info` type name\n/// kept for compatibility).\nfinal class SessionInfoRecord extends SessionRecord {\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:44d58590",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Cloud sync re-materializes every archived session as a duplicate file on each pull cycle**\n\n`SessionRepo.list()` now excludes archived sessions by default — and the doc here claims \"every existing consumer ... hides them without per-caller edits\", but `CloudSessionSynchronizer` is a consumer that needs the **unfiltered** universe, and it was missed:\n\n- `_indexLocalPaths` (`lib/src/cloud/cloud_session_synchronizer.dart:349`) rebuilds `snapshot.localPaths` from `localRepo.list()` — an archived session is **stripped from the index** at the start of every `pull()`.\n- The record loop's skip guard `_alreadyMaterialized` (`:343`) requires `snapshot.localPaths.containsKey(sessionId)`, so the just-dropped archived session is **downloaded again**, and `_materialize` (`:298`) sees `localPath == null` → `localRepo.create(id: <same id>)` (`:315`) writes a **fresh `<timestamp>_<id>.jsonl` duplicate** (the existing local file is never found because its path was removed from the index).\n\nNet effect on any cloud-synced host: **one new duplicate session file per archived session per pull cycle** (unbounded growth), duplicate session ids across every id-keyed map (`knownSessionArchived`, name caches, pickers, `_parentsFirst`), and remote bytes bypassing the local archive record. `localMetadata` (`:286`, the `CloudSessionRepo.open` recovery loop) has the same blind spot: an archived session on a fresh host is materialized but then unresolvable, so `open` ends in a misleading `notFound`.\n\n**Fix**: enumerate both partitions in the synchronizer, e.g.\n`[...await localRepo.list(), ...await localRepo.listArchived()]` (or a repo-level `listAll`) in `_indexLocalPaths` and `localMetadata`, and pin it with an `IT-ARCHIVE-CROSSHOST` case: archive locally → `pull()` → assert exactly one file and one archived row."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:952ff2ad",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 765326a6beca26da0122f8ef567d505c2aa919c2 — run 52785135337 still queued at 2026-12-30T16:08:35.475Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:38ec90d3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 976c128f405e0cb63a2449c86ebaa3b13d8f5fe3 — stale base at 2026-12-30T17:59:57.314Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:7d14a10c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The feature itself is well built (record/repo/CLI/app layers, 29 new SDK tests green locally, goldens + en/ru l10n + existing UI grammars), but the new `SessionRepo.list()` default-exclusion was not audited in the cloud synchronizer, and the CLI switch-away path can trash a just-archived empty session.\n\n**Key Issues**:\n1. 🚨 `CloudSessionSynchronizer._indexLocalPaths`/`localMetadata` read the archived-excluding `list()`, so every pull re-downloads each archived session and re-creates it as a duplicate `<ts>_<id>.jsonl` (unbounded, colliding ids).\n2. 🚨 `/archive-session` on an empty active session → `switchToMetadata` → `deleteSessionIfEmpty()` soft-deletes the just-archived file to `.trash` — exactly what AC7/E10 forbid.\n\n**Next Steps**:\n1. Synchronizer: enumerate both partitions (`list()` + `listArchived()`) in `_indexLocalPaths`/`localMetadata`; add an IT-ARCHIVE-CROSSHOST archived+pull test.\n2. CLI: exempt archived sessions in `deleteEmptySessionFile` (mirror the app's `closeSession(id, deleteFile: false)` guard).\n3. Digest (non-blocking, no thread): `flutter_app/lib/l10n/app_en.arb` — `sidebarArchiveSessionTooltip` (+ ru) is defined but never used; `lib/src/cli/session_archive_command.dart:71` — `SessionArchiveTargetMatch.exact` is never read by the caller; `lib/src/cli/session_repair_command.dart:122` + `lib/src/cli/session_info_command.dart:212` — `fa session repair|info <archived-id>` now fails with a misleading \"no session named X\" (a restore-first hint would match the `/session` refusal UX); `lib/src/session/session_chunk_reader.dart` — the bounded head/tail probe can miss a newest `session_archived` record sitting mid-file (same documented limitation as the name probe, issue #369 — fail-open shows a stale archived row only after large post-archive appends)."
+    }
+  ]
+}
