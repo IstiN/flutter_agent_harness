@@ -507,7 +507,11 @@ final class StructuredCompactor {
   /// compactor. A zero-pass `true` outcome carries [exitReason] — the
   /// deciding gate (gh-2237) — so the host can close the receipt chain
   /// honestly.
-  Future<bool> run({bool force = false, bool softTriggered = false}) async {
+  Future<bool> run({
+    bool force = false,
+    bool softTriggered = false,
+    bool userForced = false,
+  }) async {
     exitReason = null;
     if (window <= 0) {
       exitReason = 'window disabled (window <= 0)';
@@ -580,13 +584,15 @@ final class StructuredCompactor {
       }
       return false;
     }
-    if (forcedBelowTrigger && _pass == 0) {
-      // gh-2895 (E4): the forced run folded NOTHING — every foldable
-      // entry lives inside the protected live tail (or the basis is
-      // already under the keep-recent target). A quiet relief: zero LLM
-      // calls, and the exit reason tells the host this explicit no-op is
-      // NOT a failure (`_zeroPassIsRelief` reads it) — no classic
-      // fall-through.
+    if (forcedBelowTrigger && _pass == 0 && userForced) {
+      // gh-2895 (E4): a USER-forced run (`/compact`, the exit fold) that
+      // folded nothing — the transcript already lives inside the
+      // keep-recent tail — is a quiet relief: 0 LLM calls, no classic
+      // fall-through (`_zeroPassIsRelief` reads the reason). An
+      // OBSERVATION-forced run keeps the gh-1742 belt: its force came
+      // from provider-observed usage the estimate cannot see, so a
+      // zero-pass structured verdict still falls through to the classic
+      // engine (userForced stays false there).
       exitReason = nothingFoldableExit;
     }
     final settled = await _escalateIfFragile(trigger, force: force);

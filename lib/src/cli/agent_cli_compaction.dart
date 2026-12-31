@@ -1663,6 +1663,12 @@ extension AgentCliCompactionRun on AgentCli {
       handOverMaxTokens: config.effectiveCompactionTuning?.handOverMaxTokens,
       // GOAL #2394 (AC11): the post-run soft line armed this run.
       softTriggered: softTriggered,
+      // gh-2895 (E4): the USER-invoked labels (`/compact`, the exit
+      // fold) may claim the nothing-foldable relief on a zero-pass
+      // forced run below the trigger; the observation-forced channels
+      // (`[auto-compacted]` — E1 pending, overflow relief, resume boot
+      // cap) keep the gh-1742 classic belt.
+      userForced: label == '[compacted]' || label == '[compacted-on-exit]',
       memoryExtractionHook: (text) async {
         final tui = tuiController;
         tui?.setBusyPhase('Extracting memory…');

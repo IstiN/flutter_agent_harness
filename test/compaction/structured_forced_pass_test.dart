@@ -62,9 +62,7 @@ void main() {
     final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
     await session.appendMessage(UserMessage.text('fix the login crash'));
     for (var i = 0; i < pairs; i++) {
-      await session.appendMessage(
-        _assistant('step $i analysis'),
-      );
+      await session.appendMessage(_assistant('step $i analysis'));
       await session.appendMessage(
         _result('c$i', 'payload $i ${'x' * payloadChars}'),
       );
@@ -76,66 +74,73 @@ void main() {
   AgentState stateFor(List<Message> messages) =>
       AgentState(model: _model, messages: messages);
 
-  int basisOf(List<Message> messages) => estimateRequestTokens(
-    messages,
-    systemPrompt: null,
-    tools: const [],
-  );
+  int basisOf(List<Message> messages) =>
+      estimateRequestTokens(messages, systemPrompt: null, tools: const []);
 
   /// The judge picks every ledger line — the fold should have plenty to
   /// hide outside the protected tail.
   HideJudgeFn hideEverything() => (ledgerText, [token]) async {
-    final seqs = _regex
-        .allMatches(ledgerText)
-        .map((m) => int.parse(m.group(1)!))
-        .toList()
-      ..sort();
+    final seqs =
+        _regex
+            .allMatches(ledgerText)
+            .map((m) => int.parse(m.group(1)!))
+            .toList()
+          ..sort();
     return jsonEncode(seqs);
   };
 
   group('forced structured run below the trigger (gh-2895 UT-3)', () {
-    test('executes a real fold (passCount >= 1), never a quiet zero-pass',
-        () async {
-      final session = await sizedSession(3, 300);
-      final messages = await session.buildContextMessages();
-      final basis = basisOf(messages);
-      // The forced-fold window: below the 600 trigger, above the ~200
-      // keep-recent target (this is exactly the /compact + exit-fold
-      // shape from the live traces).
-      expect(basis, greaterThan(200), reason: 'precondition: foldable');
-      expect(basis, lessThanOrEqualTo(600), reason: 'precondition: below '
-          'trigger');
+    test(
+      'executes a real fold (passCount >= 1), never a quiet zero-pass',
+      () async {
+        final session = await sizedSession(3, 300);
+        final messages = await session.buildContextMessages();
+        final basis = basisOf(messages);
+        // The forced-fold window: below the 600 trigger, above the ~200
+        // keep-recent target (this is exactly the /compact + exit-fold
+        // shape from the live traces).
+        expect(basis, greaterThan(200), reason: 'precondition: foldable');
+        expect(
+          basis,
+          lessThanOrEqualTo(600),
+          reason:
+              'precondition: below '
+              'trigger',
+        );
 
-      final passes = <StructuredCompactionPass>[];
-      final compactor = StructuredCompactor(
-        session: session,
-        state: stateFor(messages),
-        window: 800,
-        settings: _settings,
-        judge: hideEverything(),
-        summarize: (request) async => SummarizationResult.success('summary'),
-        checkpointPrompt: 'P',
-        hooks: _PassRecorder(passes),
-      );
-      final ok = await compactor.run(force: true);
+        final passes = <StructuredCompactionPass>[];
+        final compactor = StructuredCompactor(
+          session: session,
+          state: stateFor(messages),
+          window: 800,
+          settings: _settings,
+          judge: hideEverything(),
+          summarize: (request) async => SummarizationResult.success('summary'),
+          checkpointPrompt: 'P',
+          hooks: _PassRecorder(passes),
+        );
+        final ok = await compactor.run(force: true);
 
-      expect(ok, isTrue);
-      // THE fix: at least one structured pass executed (before the fix
-      // both pass ladders gated on `before <= trigger` and exited with 0
-      // passes, pushing AutoCompactorFactory into the classic fallback).
-      expect(passes, isNotEmpty);
-      expect(
-        passes.any((p) => p.kind == 'hide' || p.kind == 'checkpoint'),
-        isTrue,
-      );
-    });
+        expect(ok, isTrue);
+        // THE fix: at least one structured pass executed (before the fix
+        // both pass ladders gated on `before <= trigger` and exited with 0
+        // passes, pushing AutoCompactorFactory into the classic fallback).
+        expect(passes, isNotEmpty);
+        expect(
+          passes.any((p) => p.kind == 'hide' || p.kind == 'checkpoint'),
+          isTrue,
+        );
+      },
+    );
 
     test('zero foldable entries past the protected tail is a quiet no-op '
         '(E4)', () async {
       // A tiny 2-message session: everything lives inside the protected
       // tail — nothing foldable, 0 LLM calls, and the run still reports
       // relief (no classic fall-through).
-      final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
       await session.appendMessage(UserMessage.text('hello'));
       await session.appendMessage(_assistant('hi, done'));
       final messages = await session.buildContextMessages();
@@ -159,7 +164,11 @@ void main() {
         checkpointPrompt: 'P',
         hooks: _PassRecorder(passes),
       );
-      final ok = await compactor.run(force: true);
+      // The E4 scenario is USER-invoked (`/compact` on an
+      // already-compacted session) — the nothing-foldable relief is
+      // user-forced only (gh-1742's observation-forced belt keeps its
+      // classic fall-through, pinned in subagent_window_registry AC5).
+      final ok = await compactor.run(force: true, userForced: true);
 
       expect(ok, isTrue);
       expect(passes, isEmpty);

@@ -1245,6 +1245,7 @@ class AutoCompactorFactory {
     this.requestSnapshot,
     this.handOverMaxTokens,
     this.softTriggered = false,
+    this.userForced = false,
     this.pinnedMessages = const [],
   });
 
@@ -1304,6 +1305,12 @@ class AutoCompactorFactory {
   /// it (the soft line never arms a standalone digest or the classic
   /// engine).
   final bool softTriggered;
+
+  /// gh-2895 (E4): the forced run was USER-invoked (`/compact`, the exit
+  /// fold) rather than observation-forced (provider-reported usage over
+  /// the headroom line, gh-1742). Only user-forced zero-pass outcomes
+  /// below the trigger may claim the nothing-foldable relief.
+  final bool userForced;
 
   /// The pinned-operative payload derived from [operativeSkills] (null
   /// when the skills declare no operative lines).
@@ -1678,6 +1685,11 @@ class AutoCompactorFactory {
     final running = compactor.run(
       force: force || capTriggered,
       softTriggered: merged && softTriggered,
+      // gh-2895 (E4): only USER-invoked forced runs (`/compact`, the
+      // exit fold) may end a zero-pass below-trigger run as the named
+      // nothing-foldable relief; observation-forced runs (gh-1742)
+      // keep the classic belt.
+      userForced: userForced && !capTriggered,
     );
     try {
       final ok = await running.timeout(
