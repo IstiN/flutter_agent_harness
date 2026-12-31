@@ -127,6 +127,17 @@ abstract interface class VoiceTtsTurnStream {
   Future<void> cancel();
 }
 
+/// Optional host capability: truncate the assistant turn recorded in model
+/// history to the audio that was actually played (card C5).
+///
+/// A barge-in after N ms of playback must not leave the unheard text in the
+/// conversation: the model may only read what the user actually heard.
+abstract interface class VoiceChatPlayedTruncate {
+  /// Replaces the last assistant message's text with [heard] (the prefix
+  /// matching the played audio; empty when nothing was heard yet).
+  void truncatePlayedAssistant(String heard);
+}
+
 /// Optional host capability: abort the active assistant run on barge-in.
 abstract interface class VoiceChatInterrupt {
   /// Cancels the in-flight assistant generation/stream.
@@ -261,6 +272,10 @@ const Duration voiceResumeRewind = Duration(milliseconds: 600);
 
 /// Fade-in applied to the first resumed samples (10 ms).
 const Duration voiceResumeFadeIn = Duration(milliseconds: 10);
+
+/// Wall-clock cap of the smart-turn output gate: the reply audio is held no
+/// longer than this even when no audio frames advance the controller clock.
+const Duration _outputGateCap = Duration(milliseconds: 2000);
 
 /// Retained assistant audio while a reply is suspended: 10 minutes of 16 kHz
 /// mono PCM16.
@@ -431,6 +446,8 @@ final class VoiceLiveSession {
   final Stopwatch _latencyClock = Stopwatch()..start();
   final StreamController<VoiceLiveEvent> _events =
       StreamController<VoiceLiveEvent>.broadcast(sync: true);
+  final List<VoiceLiveEvent> _emitQueue = [];
+  var _emitting = false;
   StreamSubscription<VoiceAudioFrame>? _sourceSub;
   StreamSubscription<String>? _assistantSub;
   StreamSubscription<void>? _assistantDoneSub;
@@ -522,6 +539,22 @@ final class VoiceLiveSession {
     _currentSpeechText = '';
     _speechPlayStartedAt = null;
     _speechPlayedMs = 0;
+  }
+
+  /// Holds the reply audio while the controller's smart-turn gate is up.
+  ///
+  /// The gate is only ever raised by an unconfirmed (below threshold) turn-end
+  /// score, and it never outlives [SmartTurnConfig.maxWait] from the last
+  /// speech frame — the wall clock cap here protects the turn-based edges
+  /// where no audio frames arrive to advance the controller's clock.
+  Future<void> _awaitOutputGate(int generation) async {
+    if (!turn.outputGated) return;
+    final started = DateTime.now();
+    while (_isActive(generation) &&
+        turn.outputGated &&
+        DateTime.now().difference(started) < _outputGateCap) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
   }
 
   /// Whether a reply is currently suspended after a barge-in (generation keeps
@@ -1046,13 +1079,14 @@ final class VoiceLiveSession {
   /// The progressive split ([partialTranscript]) keeps a frozen prefix that is
   /// never rewritten, so the UI can render [ProgressiveTranscript.text] while
   /// the user is still speaking.
-  void updatePartialTranscript(String text) {
-    if (!_started) return;
+  String updatePartialTranscript(String text) {
+    if (!_started) return partialTranscript.text;
     final split = partialTranscript.update(
       text,
       timestamp: _latencyClock.elapsed,
     );
     turn.updatePartialTranscript(split);
+    return split;
   }
 
   /// Submits an already-transcribed user utterance (used by the live
@@ -1348,6 +1382,8 @@ final class VoiceLiveSession {
           final text = liveText.toString().trim();
           _log('tts live first chunk #$seq after_ms=$firstMs');
           _latency.markFirstTtsAudio(_latencyClock.elapsed);
+          await _awaitOutputGate(generation);
+          if (!_isActive(generation)) return;
           _beginPlayedSegment(text.isEmpty ? '…' : text);
           final playStarted = DateTime.now();
           _log(
@@ -1635,6 +1671,10 @@ final class VoiceLiveSession {
         try {
           _log('tts first chunk #$seq after_ms=$firstMs');
           _latency.markFirstTtsAudio(_latencyClock.elapsed);
+          // Smart-turn output gate: an unconfirmed turn-end score holds the
+          // reply audio until the decision settles (C1).
+          await _awaitOutputGate(generation);
+          if (!_isActive(generation)) return;
           _beginPlayedSegment(text);
           final playStarted = DateTime.now();
           _log(
@@ -1828,7 +1868,23 @@ final class VoiceLiveSession {
   bool _isActive(int generation) => _started && generation == _generation;
 
   void _emit(VoiceLiveEvent event) {
-    if (!_events.isClosed) _events.add(event);
+    if (_events.isClosed) return;
+    // The event stream is synchronous, so a listener that calls back into the
+    // session (interrupt, submit, ...) would re-enter the controller. Queue the
+    // nested event and fire it right after the current one instead.
+    if (_emitting) {
+      _emitQueue.add(event);
+      return;
+    }
+    _emitting = true;
+    try {
+      _events.add(event);
+      while (_emitQueue.isNotEmpty) {
+        _events.add(_emitQueue.removeAt(0));
+      }
+    } finally {
+      _emitting = false;
+    }
   }
 
   /// Stops the session and closes the event stream.

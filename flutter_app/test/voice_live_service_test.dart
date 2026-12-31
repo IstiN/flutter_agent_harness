@@ -444,8 +444,12 @@ void main() {
 
     sink.gate!.complete();
     await Future<void>.delayed(const Duration(milliseconds: 250));
-    expect(chat.steered.where((t) => t.contains('[voice interruption]')), isNotEmpty);
+    // The utterance reached the model (barge-in speech is never dropped).
     expect(chat.steered.last, contains('повтори ещё раз'));
+    // C5: the reply finished playing before the interruption landed, so there
+    // is no unheard remainder to describe — the decorator is omitted.
+    expect(service.playedTruncation?.fullyPlayed, isTrue);
+    expect(chat.steered.where((t) => t.contains('[voice interruption]')), isEmpty);
     await service.stop();
     service.dispose();
   });

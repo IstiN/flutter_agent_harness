@@ -8,4 +8,5 @@ export 'src/voice_live_service.dart';
 export 'src/voice_live_support.dart';
 export 'src/voice_presets.dart';
 export 'src/voice_room_echo.dart';
+export 'src/voice_smart_turn.dart';
 export 'src/voice_vad.dart';

@@ -196,6 +196,12 @@ String? voiceCliEventLine(VoiceLiveEvent event) => switch (event) {
   VoiceLiveAssistantTurnCompleteEvent() => null,
   VoiceLiveSpokenEvent() => null,
   VoiceLiveBargeInEvent() => '[voice] barge-in — playback cancelled',
+  VoiceLiveReplySuspendedEvent() => '[voice] reply suspended on barge-in',
+  VoiceLiveReplyResumedEvent() => '[voice] false interruption — resume',
+  VoiceLivePlayedTruncateEvent(:final truncation) =>
+    '[voice] played ${truncation.playedMs} ms '
+        '(${truncation.heard.length}/${truncation.sent.length} chars heard)',
+  VoiceTurnLatencyEvent(:final record) => '[voice] ${record.logLine}',
   VoiceLiveEndCallEvent() => '[voice] end-call marker',
   VoiceLiveErrorEvent(:final message) => '[voice] error: $message',
 };

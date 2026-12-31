@@ -207,6 +207,12 @@ final class VoiceTurnController {
     _setState(VoiceTurnState.speaking);
   }
 
+  /// Warms the smart-turn scorer up (loads its model assets).
+  ///
+  /// Never throws: a missing asset or runtime failure marks the scorer
+  /// unavailable and the heuristic takes over (edge case E1).
+  Future<bool> warmUpScorer() => _endOfTurn.warmUpScorer();
+
   /// Updates the partial transcript used by the end-of-turn heuristic.
   void updatePartialTranscript(String text) {
     _endOfTurn.updatePartialTranscript(text);
