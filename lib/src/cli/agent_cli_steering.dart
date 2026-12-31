@@ -445,44 +445,93 @@ extension AgentCliSteering on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> settleLeftoverSteering() async {
-    if (exited || !agent.hasSteering) return;
-    final drained = agent.drainSteeringQueue();
+    if (exited) return;
+    // gh-2879: the rescue covers BOTH lanes — the steering queue and the
+    // cap-exempt notice lane a job settle parked during the poll-free
+    // busy stretch (the post-run compaction window).
+    if (!agent.hasSteering && !agent.hasPendingNotices) return;
+    if (agent.hasSteering) {
+      final drained = agent.drainSteeringQueue();
+      final texts = [
+        for (final message in drained)
+          if (message is UserMessage) _steerMessageText(message),
+      ].where((text) => text.trim().isNotEmpty).toList();
+      if (texts.isNotEmpty) {
+        final entries = _reconcileSettledEntries(drained);
+        pendingSteering.removeWhere(entries.contains);
+        if (!abortRequested) {
+          if (isBusy) {
+            // A competing submit/mail/scheduled run started before the
+            // settle ran: the drained texts have no carrier left — loud
+            // re-drop, never a consume-and-lose (review round 1).
+            await _dropSettledSteering(entries, texts);
+            return;
+          }
+          io.writeln(
+            style.dim(
+              'steering arrived after the last checkpoint — running '
+              '${texts.length} message(s) now',
+            ),
+          );
+          // Start the follow-up run BEFORE any await (review round 1): the
+          // per-entry persist retries below yield the event loop, and a run
+          // started in that window would make startRun's busy guard refuse
+          // with the texts already consumed. Drain → start is synchronous;
+          // the retries ride the fresh run.
+          startRun(texts.join('\n'));
+          for (final entry in entries) {
+            // Bounded persist re-attempt (issue #2249 AC1): a failed accept
+            // append gets exactly one fresh append per delivery attempt.
+            final recordId = await retrySteeringPersist(entry);
+            unawaited(steeringDelivered(entry.message, recordId, entry.panel));
+          }
+          // The steering wake run is live (`isBusy` now): its start poll
+          // delivers anything parked in the notice lane — never a second
+          // run for it (gh-2879 AC2).
+          return;
+        }
+        await _dropSettledSteering(entries, texts);
+        // Aborted: stand down — the lane stays parked for the next run's
+        // start poll (never consume records the aborted state will not
+        // deliver; the gh-2623 includeNotices:false doctrine).
+        return;
+      }
+    }
+    _wakeLeftoverNotices();
+  }
+
+  /// gh-2879: the settle-edge rescue for the cap-exempt notice lane. A
+  /// job settle landing in the poll-free busy stretch (the post-run
+  /// compaction window — `isBusy` holds through `afterRun()` while no
+  /// loop poll exists) parks its notice via `steerNotice` with no drain
+  /// point left: the loop's final poll runs `includeNotices: false`
+  /// (gh-2623 — a settling poll must not consume records it will not
+  /// deliver), and this edge used to read only the steering queue, so
+  /// the notice sat parked while the agent idled instead of reporting
+  /// the failed job. Mirror the steering wake: drain the lane and start
+  /// exactly ONE follow-up run whose prompt is the joined notice texts.
+  /// Synchronous, no await between the guards, the drain and `startRun`
+  /// (the same drain→start atomicity rule as the steering wake). Only
+  /// when NO run is live: a live run's boundary/start polls deliver the
+  /// lane — waking or draining here would steal from it or double-run.
+  /// `abortRequested`/`reactionRunsSealed` (gh-1589) stand down and
+  /// leave the lane parked for the next run's start poll.
+  void _wakeLeftoverNotices() {
+    if (!agent.hasPendingNotices) return;
+    if (isBusy || abortRequested || reactionRunsSealed) return;
+    final notices = agent.drainSystemNotices();
     final texts = [
-      for (final message in drained)
+      for (final message in notices)
         if (message is UserMessage) _steerMessageText(message),
     ].where((text) => text.trim().isNotEmpty).toList();
     if (texts.isEmpty) return;
-    final entries = _reconcileSettledEntries(drained);
-    pendingSteering.removeWhere(entries.contains);
-    if (!abortRequested) {
-      if (isBusy) {
-        // A competing submit/mail/scheduled run started before the
-        // settle ran: the drained texts have no carrier left — loud
-        // re-drop, never a consume-and-lose (review round 1).
-        await _dropSettledSteering(entries, texts);
-        return;
-      }
-      io.writeln(
-        style.dim(
-          'steering arrived after the last checkpoint — running '
-          '${texts.length} message(s) now',
-        ),
-      );
-      // Start the follow-up run BEFORE any await (review round 1): the
-      // per-entry persist retries below yield the event loop, and a run
-      // started in that window would make startRun's busy guard refuse
-      // with the texts already consumed. Drain → start is synchronous;
-      // the retries ride the fresh run.
-      startRun(texts.join('\n'));
-      for (final entry in entries) {
-        // Bounded persist re-attempt (issue #2249 AC1): a failed accept
-        // append gets exactly one fresh append per delivery attempt.
-        final recordId = await retrySteeringPersist(entry);
-        unawaited(steeringDelivered(entry.message, recordId, entry.panel));
-      }
-      return;
-    }
-    await _dropSettledSteering(entries, texts);
+    io.writeln(
+      style.dim(
+        'background job notice(s) arrived after the last checkpoint — '
+        'running ${texts.length} now',
+      ),
+    );
+    startRun(texts.join('\n'));
   }
 
   /// Reconciles the delivery FIFO with the drained leftovers by OBJECT

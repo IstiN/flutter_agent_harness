@@ -1200,6 +1200,164 @@ void main() async {
     },
   );
 
+  // gh-2879: a job settle landing in a POLL-FREE busy stretch (the
+  // post-run compaction window: isBusy holds through afterRun while no
+  // loop poll runs) parks its notice in the cap-exempt lane through the
+  // real _deliverJobNotice isBusy branch. The run settles over it and
+  // the settle-edge rescue (settleLeftoverSteering — the whenComplete
+  // wiring) must still wake exactly ONE follow-up run that carries the
+  // notice. The park state is injected at the queue level and the edge
+  // resolved by hand (the repo's settle-edge convention — racing the
+  // real post-run window from a test would be flaky; the real busy-side
+  // park is pinned separately below in IT-SHELL-SETTLE-BUSY).
+  test(
+    'IT-SHELL-SETTLE-STRAND: a notice parked in the lane at the settle '
+    'edge wakes exactly one follow-up run (gh-2879)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      // Session persistence roots under the project cwd: bind /work
+      // so waitForSessions probes the root the boot writes.
+      env = MemoryExecutionEnv(cwd: '/work');
+      final stream = FakeStreamFunction([
+        textTurn('done.'),
+        textTurn('noted.'),
+      ]);
+      final cli = cliFor(stream);
+      final run = cli.run();
+      await waitForSessions(env);
+      io.sendLine('start');
+      await waitForIt(() => stream.calls >= 1 && !cli.isBusy);
+      // The stranded state: the exempt lane holds a job settle notice,
+      // no run is live (the agent is idle at the fa> prompt) — the
+      // observed sh-945 clip. agent.steerNotice is literally the
+      // _deliverJobNotice isBusy branch's park call.
+      cli.agent.steerNotice(
+        UserMessage.text(
+          '<system-notice>\n'
+          'Background job sh-945 (`cargo test --all`) exited(2). Log: '
+          '/work/.fah/bash_jobs/sh-945.log — check it with bash_job.\n'
+          '</system-notice>',
+        ),
+      );
+      // The settle edge runs on every run settle (the whenComplete
+      // chain); resolve it by hand here.
+      await cli.settleLeftoverSteeringForTest();
+      // Pre-fix this times out: the edge early-returns on the empty
+      // STEERING queue, the notice stays parked, the agent sleeps.
+      await waitForIt(
+        () => stream.calls >= 2,
+        reason: 'the stranded settle notice wakes a follow-up run',
+      );
+      await waitForIt(() => !cli.isBusy);
+      expect(stream.calls, 2, reason: 'exactly one wake run — no double-run');
+      expect(cli.agent.hasPendingNotices, isFalse, reason: 'delivered');
+      final delivered = [
+        for (final message in stream.contexts[1].messages)
+          if (message is UserMessage) messageText(message),
+      ].join('\n');
+      expect(delivered, contains('sh-945'));
+
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
+  test(
+    'IT-SHELL-SETTLE-BUSY: the settle edge while a run is still live '
+    'starts NO wake and never steals the lane (gh-2879 AC2)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      env = MemoryExecutionEnv(cwd: '/work');
+      final stream = _GatedStream([
+        textTurn('working.'),
+        textTurn('noted.'),
+      ], gateOnCall: 1);
+      final cli = cliForStream(stream.call);
+      final run = cli.run();
+      await waitForSessions(env);
+      // An empty process table: the settle verifies its (fake) pid is
+      // gone and prints the "no longer running" shape.
+      cli.waitingProcessTableForTest = () async =>
+          (pids: <int>{}, starts: <int, String>{});
+      io.sendLine('start');
+      await waitForIt(() => stream.calls >= 1 && cli.isBusy);
+      // The REAL production park: onShellJobSettled while the run is
+      // held inside the provider call — the isBusy branch sters the
+      // notice into the exempt lane.
+      final job = cli.shellJobsRegistryForTest.adoptRunningEntry(
+        id: 'sh-busy',
+        command: 'deploy.sh',
+        pid: 77,
+        pidStart: 'S',
+      );
+      cli.onShellJobSettledForTest(job);
+      await pumpEventQueue();
+      expect(cli.agent.hasPendingNotices, isTrue);
+      // The settle edge fires (as it would on any racing settle chain)
+      // while the loop is STILL live: no wake run, and the lane is left
+      // intact for the live run's boundary poll — never stolen.
+      await cli.settleLeftoverSteeringForTest();
+      await pumpEventQueue();
+      expect(stream.calls, 1, reason: 'no wake run while the run is live');
+      expect(cli.agent.hasPendingNotices, isTrue, reason: 'lane not stolen');
+      // The live run delivers the notice itself at the boundary poll.
+      stream.gate.complete();
+      await waitForIt(() => !cli.isBusy);
+      expect(stream.calls, 2);
+      expect(cli.agent.hasPendingNotices, isFalse);
+      final delivered = [
+        for (final message in stream.contexts[1].messages)
+          if (message is UserMessage) messageText(message),
+      ].join('\n');
+      expect(delivered, contains('sh-busy'));
+
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
+  test(
+    'IT-SHELL-SETTLE-BOTH: steering and a parked notice at the settle '
+    'edge produce exactly ONE wake run carrying both (gh-2879 AC2)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      env = MemoryExecutionEnv(cwd: '/work');
+      final stream = FakeStreamFunction([
+        textTurn('done.'),
+        textTurn('combined answer.'),
+      ]);
+      final cli = cliFor(stream);
+      final run = cli.run();
+      await waitForSessions(env);
+      io.sendLine('start');
+      await waitForIt(() => stream.calls >= 1 && !cli.isBusy);
+      // Both lanes parked at the settle edge: a user steer and a job
+      // settle notice (the compaction-window park).
+      cli.agent.steer(UserMessage.text('late steer'));
+      cli.agent.steerNotice(
+        UserMessage.text(
+          '<system-notice>\n'
+          'Background job sh-945 (`cargo test --all`) exited(2).\n'
+          '</system-notice>',
+        ),
+      );
+      await cli.settleLeftoverSteeringForTest();
+      await waitForIt(() => stream.calls >= 2, reason: 'one wake run');
+      await waitForIt(() => !cli.isBusy);
+      expect(stream.calls, 2, reason: 'no second run for the notice');
+      final delivered = [
+        for (final message in stream.contexts[1].messages)
+          if (message is UserMessage) messageText(message),
+      ].join('\n');
+      expect(delivered, contains('late steer'));
+      expect(delivered, contains('sh-945'));
+      expect(cli.agent.hasPendingNotices, isFalse);
+
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
   // gh-2413: owner-tagged manifest — the boot reconcile adopts ONLY this
   // session's entries (and legacy owner-less ones); a peer session's live
   // entry stays in the shared manifest untouched: never adopted, never a
