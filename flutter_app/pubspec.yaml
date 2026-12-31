@@ -406,6 +406,7 @@ flutter:
     - assets/wasm/ATTRIBUTION.md
     - assets/fonts/
     - assets/models/silero_vad.onnx
+    - assets/models/smart_turn_v3.onnx
 
   fonts:
     # Fa 2.0 styleguide presets plus the direction-specific families.

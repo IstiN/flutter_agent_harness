@@ -26,6 +26,7 @@ class VoiceLiveService extends p.VoiceLiveService {
     super.levelPollInterval,
     super.voiceContextWindowCap,
     super.vadScorer,
+    super.smartTurnScorer,
     super.archiveFlushTimeout,
   }) : _appService = service,
        super(service: service == null ? null : VoiceHostAdapter(service));

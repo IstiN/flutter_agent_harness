@@ -10,6 +10,7 @@ import 'aiin_voice_stream.dart';
 import 'asr_service.dart';
 import 'voice_chat_subagent.dart';
 import 'voice_room_echo.dart';
+import 'voice_smart_turn.dart';
 import 'voice_vad.dart';
 import 'voice_live_support.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -90,8 +91,10 @@ class VoiceLiveService extends ChangeNotifier {
     this.levelPollInterval = const Duration(milliseconds: 80),
     int? voiceContextWindowCap,
     VoiceActivityScorer? vadScorer,
+    TurnEndScorer? smartTurnScorer,
     Duration archiveFlushTimeout = const Duration(seconds: 2),
   }) : _host = service,
+       _smartTurnScorerOverride = smartTurnScorer,
        _archiveFlushTimeout = archiveFlushTimeout,
        _vadScorerOverride = vadScorer,
        voiceContextWindowCap =
@@ -124,12 +127,15 @@ class VoiceLiveService extends ChangeNotifier {
   final VoiceTtsClient? _ttsOverride;
   final VoiceChatBridge? _chatOverride;
   final VoiceActivityScorer? _vadScorerOverride;
+  final TurnEndScorer? _smartTurnScorerOverride;
+  VoiceTurnController? _turnController;
   final VoicePauseDetector _pauseDetector;
   VoiceActivityScorer? _vadScorer;
   bool _vadInitStarted = false;
   bool _vadActive = false;
   bool _liveTextTts = false;
   final VoiceVadDetector _vadDetector = VoiceVadDetector();
+  final EchoGate _echoGate = EchoGate();
   final List<int> _vadBytes = [];
   final List<Uint8List> _vadQueue = [];
   bool _vadDraining = false;
@@ -177,6 +183,8 @@ class VoiceLiveService extends ChangeNotifier {
   String _currentSpokenText = '';
   String? _interruptedSpeech;
   int? _interruptedAtMs;
+  TurnLatencyRecord? _lastTurnLatency;
+  PlayedAudioTruncation? _playedTruncation;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
   final Map<String, String> _recentPeerNames = {};
   final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
@@ -268,6 +276,26 @@ class VoiceLiveService extends ChangeNotifier {
 
   /// Latest tool calls made by this voice agent (newest first, capped).
   List<VoiceToolActivity> get toolActivities => _toolActivities;
+
+  /// Latency record of the last finished assistant turn (C3 surface for the
+  /// UI): `speechToAudioMs`, `sttMs`, `llmMs`, `ttsMs`, status.
+  TurnLatencyRecord? get lastTurnLatency => _lastTurnLatency;
+
+  /// Played-audio truncation of the last interrupted reply (C5): what the user
+  /// heard ([PlayedAudioTruncation.heard]) and what stayed unheard.
+  PlayedAudioTruncation? get playedTruncation => _playedTruncation;
+
+  /// Turn controller driving the smart-turn endpointing of the live session.
+  VoiceTurnController? get turnController => _turnController;
+
+  /// Residual-echo gate (C6) that keeps our own playback out of the VAD.
+  EchoGate get echoGate => _echoGate;
+
+  /// Committed part of the interim transcript (C4): never rewrites once shown.
+  String get transcriptFixed => _session?.partialTranscript.fixedText ?? '';
+
+  /// Active tail of the interim transcript (C4): tracks the recognizer.
+  String get transcriptActive => _session?.partialTranscript.activeText ?? '';
 
   /// Parks/unparks this agent's microphone use (called by the voice-agent
   /// hub as the roster selection changes).
@@ -510,6 +538,7 @@ class VoiceLiveService extends ChangeNotifier {
             onEvent: _onTtsSideEvent,
           ),
       chat: chat,
+      turnController: _buildTurnController(),
       config: VoiceLiveConfig(
         language: _effectiveVoiceLanguage(sessionVoice, ttsSlot),
         voice: (sessionVoice?.voice?.isNotEmpty ?? false)
@@ -519,6 +548,9 @@ class VoiceLiveService extends ChangeNotifier {
         minFirstChunkChars: 24,
         transcriptFilter: (text) => _looksLikePeerEcho(text) ? '' : text,
         transcriptDecorator: _decorateUserTranscript,
+        // C2 — a one-word interjection is treated as noise: the reply is
+        // suspended and resumed instead of being destroyed.
+        minInterruptionWords: minInterruptionWords,
       ),
     );
     _session = session;
@@ -556,6 +588,35 @@ class VoiceLiveService extends ChangeNotifier {
     debugPrint(
       '[perf] voice start uiMs=$uiMs totalMs=${startWatch.elapsedMilliseconds}',
     );
+  }
+
+  /// Minimum words in an interrupting transcript that make the interruption
+  /// real (card knob `minInterruptionWords`, GOAL default 2).
+  static const int minInterruptionWords = 2;
+
+  /// Builds the turn controller with the smart-turn endpointing scorer (C1).
+  ///
+  /// The scorer is loaded lazily: a missing model asset or a runtime failure
+  /// marks it unavailable and the silence heuristic takes over (edge case E1),
+  /// so a call never fails because of the model.
+  VoiceTurnController _buildTurnController() {
+    final scorer = _smartTurnScorerOverride ?? SmartTurnScorer();
+    final controller = VoiceTurnController(
+      endOfTurn: EndOfTurnDetector(
+        smart: SmartTurnConfig(logger: kDebugMode ? debugPrint : null),
+        scorer: scorer,
+      ),
+    );
+    _turnController = controller;
+    unawaited(
+      controller.warmUpScorer().then((ready) {
+        debugPrint(
+          '[voice] smart-turn scorer ${ready ? 'ready' : 'unavailable'} '
+          'model=${scorer.runtimeType}',
+        );
+      }),
+    );
+    return controller;
   }
 
   VoiceChatBridge? _buildBridge() {
@@ -1019,6 +1080,18 @@ class VoiceLiveService extends ChangeNotifier {
       while (_vadQueue.isNotEmpty && _vadScorer != null) {
         if (!_bargeInMonitor && !_listeningOverPeers) break;
         final frame = _vadQueue.removeAt(0);
+        // C6 — a frame dominated by our own playback never reaches the VAD,
+        // so the assistant cannot open a barge-in on its own voice.
+        if (_echoGate.suppresses(frame)) {
+          final suppressed = _echoGate.suppressedFrames;
+          if (suppressed == 1 || suppressed % 25 == 0) {
+            debugPrint(
+              '[voice] residual echo suppressed frames=$suppressed '
+              'corr=${_echoGate.lastCorrelation.toStringAsFixed(2)}',
+            );
+          }
+          continue;
+        }
         final probability = await _vadScorer!.probability(frame);
         if (!_bargeInMonitor && !_listeningOverPeers) break;
         final volume = pcm16Rms(frame);
@@ -1194,8 +1267,10 @@ class VoiceLiveService extends ChangeNotifier {
         {'textChars': partial.length},
       );
     }
-    _transcript = partial;
-    _session?.updatePartialTranscript(partial);
+    // C4 — the UI shows fixedText + activeText: committed text never
+    // rewrites, the tail keeps tracking the recognizer.
+    final progressive = _session?.updatePartialTranscript(partial) ?? '';
+    _transcript = progressive.isEmpty ? partial : progressive;
     notifyListeners();
     debugPrint('[voice] live transcript partial chars=${partial.length}');
     if (partial.trim().isNotEmpty) _pauseDetector.noteSpeech();
@@ -1872,7 +1947,11 @@ class VoiceLiveService extends ChangeNotifier {
   }
 
   void _recordAssistantPcm(Uint8List pcm16) {
-    if (pcm16.isEmpty || _assistantAudioBytes >= 30 * 1024 * 1024) return;
+    if (pcm16.isEmpty) return;
+    // C6 — the audio we are playing right now is the reference the residual
+    // echo gate correlates the microphone frames against.
+    _echoGate.noteReference(pcm16);
+    if (_assistantAudioBytes >= 30 * 1024 * 1024) return;
     _assistantAudioArchive.add(pcm16);
     _assistantAudioBytes += pcm16.length;
   }
@@ -1965,11 +2044,24 @@ class VoiceLiveService extends ChangeNotifier {
         'kind': _interruptedSpeech != null ? 'interruption' : 'turn',
       });
     }
-    final interrupted = _interruptedSpeech?.trim();
+    final truncation = _playedTruncation;
+    // C5 — when the player reported what it actually played, only the UNHEARD
+    // remainder is described (and nothing at all when the reply fully played).
+    final interrupted = truncation != null
+        ? truncation.unheard.trim()
+        : _interruptedSpeech?.trim();
+    if (truncation != null && truncation.fullyPlayed) {
+      _interruptedSpeech = null;
+      _interruptedAtMs = null;
+      return text;
+    }
     if (interrupted == null || interrupted.isEmpty) return text;
-    final interruptedAtMs = _interruptedAtMs;
+    final interruptedAtMs = truncation != null
+        ? truncation.playedMs
+        : _interruptedAtMs;
     _interruptedSpeech = null;
     _interruptedAtMs = null;
+    _playedTruncation = null;
     final at = interruptedAtMs == null
         ? ''
         : ' at ~${(interruptedAtMs / 1000).toStringAsFixed(1)} s of playback '
@@ -2790,6 +2882,53 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveEndCallEvent():
         debugPrint('[voice] assistant requested end call');
         unawaited(stop());
+      case VoiceTurnLatencyEvent(:final record):
+        _lastTurnLatency = record;
+        _logTurnLatency(
+          'turn_${record.status.name}',
+          record.speechToAudioMs?.inMilliseconds ?? 0,
+          {
+            'sttMs': record.sttMs?.inMilliseconds,
+            'llmMs': record.llmMs?.inMilliseconds,
+            'ttsMs': record.ttsMs?.inMilliseconds,
+            'turnMs': record.turnMs?.inMilliseconds,
+            'toolRounds': record.toolRounds,
+          },
+        );
+        _archiveVoiceEvent('turn_latency', {'line': record.logLine});
+        notifyListeners();
+      case VoiceLiveReplySuspendedEvent():
+        debugPrint('[voice] reply suspended on barge-in');
+        _archiveVoiceEvent('reply_suspended', const {});
+        notifyListeners();
+      case VoiceLiveReplyResumedEvent():
+        debugPrint('[voice] false interruption — reply resumed');
+        _archiveVoiceEvent('reply_resumed', const {});
+        _interruptedSpeech = null;
+        _interruptedAtMs = null;
+        _playedTruncation = null;
+        notifyListeners();
+      case VoiceLivePlayedTruncateEvent(:final truncation):
+        _playedTruncation = truncation;
+        debugPrint(
+          '[voice] played truncate played_ms=${truncation.playedMs} '
+          'heard_chars=${truncation.heard.length} '
+          'unheard_chars=${truncation.unheard.length}',
+        );
+        _archiveVoiceEvent('played_truncate', truncation.toJson());
+        // C5 — the model history keeps only the audio the user heard.
+        final playbackChat = _session?.chat;
+        if (playbackChat is VoiceChatPlayedTruncate) {
+          (playbackChat as VoiceChatPlayedTruncate)
+              .truncatePlayedAssistant(truncation.heard);
+        }
+        if (truncation.unheard.trim().isEmpty) {
+          _interruptedSpeech = null;
+          _interruptedAtMs = null;
+        } else {
+          _interruptedSpeech = truncation.unheard;
+        }
+        notifyListeners();
       case VoiceLiveErrorEvent(:final message):
         debugPrint('[voice] error $message');
         _archiveVoiceEvent('error', {'message': message});
@@ -2864,6 +3003,7 @@ class VoiceLiveService extends ChangeNotifier {
     _vadBytes.clear();
     _vadQueue.clear();
     _vadDetector.reset();
+    _echoGate.reset();
     _peerVadActive = false;
     _monitorTimer?.cancel();
     _monitorTimer = null;
