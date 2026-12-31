@@ -200,8 +200,17 @@ import_fingerprint() { # import_fingerprint <p12file> <password>; prints SHA1 (n
       return 1
     fi
   fi
+  if [ ! -s "$tmp/c.pem" ]; then
+    # gh-2887: openssl read the container but -clcerts selected nothing —
+    # the payload is CERT-ONLY (its only certificate is not the "client"
+    # cert because no private key matches it) or holds only CA certs.
+    # Emit the honest diagnosis instead of letting the empty x509 read
+    # fail the function (pipefail) and surface as a misleading "wrong
+    # password or corrupt payload?".
+    err "pkcs12 parsed but -clcerts selected NO client certificate — payload is CERT-ONLY (no private key → no codesigning identity) or holds only CA certificates"
+  fi
   openssl x509 -in "$tmp/c.pem" -noout -fingerprint -sha1 2>/dev/null \
-    | sed 's/^.*=//; s/://g'
+    | sed 's/^.*=//; s/://g' || true
 }
 
 verify_label_identity() { # verify_label_identity <label>; echoes sha1
@@ -315,7 +324,24 @@ case "$CMD" in
     fi
     printf '%s' "$P12_B64" | base64 --decode > "$TMP/cert.p12" 2>/dev/null || die "P12 payload for '$LABEL' is not valid base64"
 
-    NEW_FP="$(import_fingerprint "$TMP/cert.p12" "$P12_PW")" || die "cannot read P12 for '$LABEL' (wrong password or corrupt payload?)"
+    # gh-2887: resolve the EFFECTIVE password of the payload. The
+    # fingerprint chain (import_fingerprint) tolerates a configured-
+    # password mismatch by falling back to an EMPTY password — but the
+    # import used to run with the CONFIGURED password only, so any
+    # payload whose real MAC password differs (empty-password export,
+    # rotated password) or whose PBE scheme openssl reads but macOS
+    # security cannot MAC-verify passed fingerprinting and died at
+    # import with a bare "wrong password?" (runs 52780306535,
+    # 52908184960). Resolve once here and use P12_EFF everywhere below.
+    P12_EFF="$P12_PW"
+    if ! openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -clcerts -nokeys -out /dev/null 2>/dev/null; then
+      if openssl pkcs12 $OSS_LEGACY -passin "pass:" -in "$TMP/cert.p12" -clcerts -nokeys -out /dev/null 2>/dev/null; then
+        P12_EFF=""
+        err "WARN: configured P12 password for '$LABEL' does not match the payload — openssl accepted an EMPTY password; importing with the empty password (update the P12 password secret for '$LABEL' to silence this)"
+      fi
+    fi
+
+    NEW_FP="$(import_fingerprint "$TMP/cert.p12" "$P12_EFF")" || die "cannot read P12 for '$LABEL' (wrong password or corrupt payload?)"
     if [ -z "$NEW_FP" ]; then
       err "pkcs12 parsed but NO client certificate extracted — payload diagnostics:"
       err "  size: $(wc -c < "$TMP/cert.p12" | tr -d ' ') bytes"
@@ -323,8 +349,16 @@ case "$CMD" in
       if head -c 11 "$TMP/cert.p12" | grep -q -- '-----BEGIN'; then
         err "  payload is PEM TEXT (base64-of-PEM in the secret, not base64-of-p12!)"
       fi
-      err "  pkcs12 cert inventory: $(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_PW" -in "$TMP/cert.p12" -nokeys 2>&1 | grep -cE 'subject=|friendlyName' || true) entries"
-      err "  pkcs12 no-cert probe: $(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_PW" -in "$TMP/cert.p12" -nocerts -nodes 2>&1 | tail -1 || true)"
+      err "  pkcs12 cert inventory: $(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -nokeys 2>&1 | grep -cE 'subject=|friendlyName' || true) entries"
+      err "  pkcs12 no-cert probe: $(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -nocerts -nodes 2>&1 | tail -1 || true)"
+      # gh-2887: the decisive number here is the private-key inventory —
+      # a CERT-ONLY payload can never produce a codesigning identity and
+      # only the owner can re-export it with the key.
+      KEY_COUNT="$(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -nocerts -nodes 2>/dev/null | grep -c 'PRIVATE KEY' || true)"
+      err "  pkcs12 key inventory: $KEY_COUNT private key(s) in payload"
+      if [ "$KEY_COUNT" -eq 0 ]; then
+        err "  payload is CERT-ONLY (no private key) — re-export the certificate WITH its private key (Keychain Access export, or the equivalent openssl export one-liner) and update the P12 secret"
+      fi
       die "cannot read P12 for '$LABEL' (parsed but no client certificate)"
     fi
 
@@ -356,8 +390,17 @@ case "$CMD" in
     fi
 
     if [ -n "$OLD_FP" ] && [ "$OLD_FP" != "$NEW_FP" ]; then
-      security delete-identity -Z "$OLD_FP" "$KC" 2>/dev/null \
-        || err "could not remove previous identity $OLD_FP for '$LABEL' (continuing; stale identity remains)"
+      # gh-2887: delete only what is actually there — after a keychain
+      # wipe/rotation the manifest pin outlives the identity, and the
+      # unconditional delete emitted a bogus ##[error] on every daily
+      # run ("could not remove previous identity 43AEC…", run
+      # 52908184960) while the identity was already gone.
+      if security find-identity -v "$KC" 2>/dev/null | grep -qi "$OLD_FP"; then
+        security delete-identity -Z "$OLD_FP" "$KC" 2>/dev/null \
+          || err "could not remove previous identity $OLD_FP for '$LABEL' (continuing; stale identity remains)"
+      else
+        echo "ci-sign: previous identity for '$LABEL' ($OLD_FP) is already absent — skipping removal"
+      fi
     fi
 
     # gh-1954: unlock BEFORE import — a locked (freshly recreated)
@@ -370,9 +413,39 @@ case "$CMD" in
     # is NOT enough — productbuild (TestFlight PKG) is not covered by the
     # apple-tool:/apple: partition list and its first signing raised a modal
     # SecurityAgent dialog that hung the arm64 leg 1h42m (run 41354303751).
-    security import "$TMP/cert.p12" -k "$KC" -P "$P12_PW" \
+    if ! security import "$TMP/cert.p12" -k "$KC" -P "$P12_EFF" \
       -T /usr/bin/codesign -T /usr/bin/productbuild \
-      -T /usr/bin/productsign -T /usr/bin/security
+      -T /usr/bin/productsign -T /usr/bin/security 2>"$TMP/import.err"; then
+      # gh-2887: the payload passed openssl at fingerprint time but macOS
+      # security refused the import (MAC verification failure, OpenSSL 3
+      # modern-PBE export, empty-password MAC with a wrong configured
+      # -P). Re-wrap the payload ONCE into a legacy-compatible PKCS12
+      # with the SAME effective password and retry — the self-heal path
+      # for password/payload contract drift. A bare import under set -e
+      # would die before any retry could run, hence the `if !` + stderr
+      # capture.
+      err "security import failed: $(tail -1 "$TMP/import.err" | tr -d '\n')"
+      err "re-wrapping the payload to a legacy-compatible PKCS12 and retrying (gh-2887)..."
+      # Two-step re-wrap: the pkcs12 re-export reads PEM, so the payload
+      # is first decrypted to a temporary unencrypted PEM (destroyed
+      # immediately after) and then re-exported with legacy PBE (RC2/
+      # 3DES, the container macOS security(1) imports most reliably).
+      # Every call carries $OSS_LEGACY — the gh-1954 AC8 invariant
+      # (RC2-40-CBC reads on OpenSSL 3.x; LibreSSL needs no flag and its
+      # plain export is already legacy-compatible).
+      if ! openssl pkcs12 $OSS_LEGACY -in "$TMP/cert.p12" -passin "pass:$P12_EFF" -nodes -out "$TMP/rewrap.pem" 2>/dev/null; then
+        rm -f "$TMP/rewrap.pem"
+        die "cannot re-wrap the P12 payload for '$LABEL' (openssl read it at fingerprint time but failed to decrypt — payload or openssl -legacy build too limited to import)"
+      fi
+      openssl pkcs12 $OSS_LEGACY -export -in "$TMP/rewrap.pem" -passout "pass:$P12_EFF" -out "$TMP/cert.rewrap.p12" 2>/dev/null \
+        || { rm -f "$TMP/rewrap.pem"; die "cannot re-wrap the P12 payload for '$LABEL' (decrypted fine but openssl refused the legacy re-export)"; }
+      rm -f "$TMP/rewrap.pem" # unencrypted private key — destroy immediately
+      if ! security import "$TMP/cert.rewrap.p12" -k "$KC" -P "$P12_EFF" \
+        -T /usr/bin/codesign -T /usr/bin/productbuild \
+        -T /usr/bin/productsign -T /usr/bin/security 2>"$TMP/import.err"; then
+        die "security import failed even after legacy re-wrap for '$LABEL': $(tail -1 "$TMP/import.err" | tr -d '\n') — the payload cannot be imported by macOS security; re-export the P12 (legacy-compatible) and update the secret"
+      fi
+    fi
     # Partition the private key so codesign never needs interactive auth
     # (this is what prevents GUI keychain prompts).
     # applied twice: the first apply does not always stick on a fresh
@@ -381,13 +454,25 @@ case "$CMD" in
     security set-key-partition-list -S apple-tool:,apple: -s -k "$(kc_password)" "$KC" >/dev/null
 
     if ! security find-identity -v "$KC" | grep -qi "$NEW_FP"; then
-      die "imported P12 for '$LABEL' but it is not a valid codesigning identity (expired, revoked, or key/cert mismatch). Try 'ci-sign install $LABEL --force', then check the certificate in Apple Developer Portal."
+      # gh-2887: import rc=0 but no usable identity (the 2026-12-30T15:23Z
+      # shape, run 52779389025) — print payload diagnostics BEFORE dying.
+      # The decisive number is the private-key inventory: a cert-only p12
+      # can NEVER produce a codesigning identity; only the owner can
+      # re-export it with the key.
+      KEY_COUNT="$(openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -nocerts -nodes 2>/dev/null | grep -c 'PRIVATE KEY' || true)"
+      err "import produced no usable codesigning identity for '$LABEL' — payload diagnostics (gh-2887):"
+      err "  pkcs12 key inventory: $KEY_COUNT private key(s) in payload"
+      openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -clcerts -nokeys -out "$TMP/diag.pem" 2>/dev/null || true
+      err "  leaf certificate: $(openssl x509 -in "$TMP/diag.pem" -noout -subject -enddate 2>/dev/null | tr '\n' ' ' || true)"
+      if [ "$KEY_COUNT" -eq 0 ]; then
+        err "  payload is CERT-ONLY (no private key) — re-export the certificate WITH its private key (Keychain Access export, or the equivalent openssl export one-liner) and update the P12 secret; a cert-only p12 can never produce a codesigning identity"
+      fi
+      die "imported P12 for '$LABEL' but it is not a valid codesigning identity (no private key, expired, revoked, or key/cert mismatch). Try 'ci-sign install $LABEL --force', then check the certificate in Apple Developer Portal."
     fi
 
     mkdir -p "$LABELS_DIR"
     CERT_PEM="$TMP/c.pem"
-    openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_PW" -in "$TMP/cert.p12" -clcerts -nokeys -out "$CERT_PEM" 2>/dev/null \
-      || openssl pkcs12 $OSS_LEGACY -passin "pass:" -in "$TMP/cert.p12" -clcerts -nokeys -out "$CERT_PEM" 2>/dev/null || true
+    openssl pkcs12 $OSS_LEGACY -passin "pass:$P12_EFF" -in "$TMP/cert.p12" -clcerts -nokeys -out "$CERT_PEM" 2>/dev/null || true
     SERIAL="$(openssl x509 -in "$CERT_PEM" -noout -serial | sed 's/^serial=//')"
     NAME="$(openssl x509 -in "$CERT_PEM" -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/.*commonName[^:]*://p' | head -1)"
     umask 077
