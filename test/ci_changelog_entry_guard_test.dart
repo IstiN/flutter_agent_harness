@@ -149,6 +149,33 @@ void main() {
     expect(r.exitCode, 1);
     expect(r.stdout, contains('::error::'));
     expect(r.stdout, contains('git checkout origin/main -- CHANGELOG.md'));
+    // 🪶 review NIT (PRRT_kwDOTXdlLc7LAC4I): the hard-ban prose is the
+    // user-facing surface — spell "committing" correctly. RED before the
+    // script fix: the message printed "(commiting CHANGELOG.md ...".
+    expect(r.stdout, contains('committing CHANGELOG.md'));
+    expect(r.stdout, isNot(contains('commiting')));
+  });
+
+  // gh-2894 UT-2 (AC2 — the ticket's test matrix maps it here): a sibling
+  // merge lands BELOW the PR — base gains changelog/entries/<sibling>.md,
+  // so the repo's CHANGELOG.md no longer matches the union of entries —
+  // while the PR itself adds ONLY its own entry. The hard ban must NOT
+  // fire: the diff window carries no CHANGELOG.md change, and the union
+  // staleness is base's problem (the release-time regen owns it).
+  test('gh-2894 UT-2: base gains a sibling entry, head adds only its own '
+      'entry (CHANGELOG.md untouched) → pass', () {
+    final dir = _repo('sibling-entry-below');
+    // BASE: the sibling PR's entry already merged on main (the "union"
+    // change lives below the PR's diff window).
+    _addEntry(dir, '900-sibling.md');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'feat: sibling entry merged on main');
+    // HEAD (this PR): its own entry file and NOTHING else.
+    _addEntry(dir, '2894-own.md');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'feat: own entry only');
+    final r = _run(_prArgs(), dir);
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
   test('gh-2894 UT-4: --labels changelog-regen keeps the byte-equality hatch '

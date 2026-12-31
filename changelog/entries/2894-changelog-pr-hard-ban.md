@@ -15,3 +15,12 @@ issue: 2894
 - Entries added/edited on a PR are dry-run-compiled through
   `gen_changelog.dart` in a temp dir (broken frontmatter reds the PR;
   dart-less lint containers get a `::warning::` while the bans stay hard).
+- ci(actions): the gh-274 Gradle classpath prewarm
+  (`.github/actions/android-gradle-build-retry`) now rides out 404-class
+  outage windows too — Gradle caches artifact-missing verdicts per
+  repository for 24h, so plain `./gradlew help` retries answer from the
+  poisoned cache instead of re-querying (this PR's own red Android job,
+  run 53042051019: `trove4j` never re-resolved after Maven Central
+  recovered). Prewarm attempts 2–5 resolve with `--refresh-dependencies`;
+  attempt 1 stays plain (warm-runner fast path + the first touch that
+  fills the cache). Build-loop retry semantics (gh-2736) unchanged.

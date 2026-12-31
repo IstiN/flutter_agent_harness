@@ -220,7 +220,7 @@ def check(repo: str, base: str | None, head: str | None, labels: str,
             # (updatePullRequestBranch folds the sibling's entry file in
             # cleanly), so the only safe branch content is origin/main's.
             print("::error::Do NOT commit CHANGELOG.md on feature/bug PRs "
-                  "— add only changelog/entries/<id>-<slug>.md (commiting "
+                  "— add only changelog/entries/<id>-<slug>.md (committing "
                   "CHANGELOG.md breaks every silent main refresh when "
                   "sibling PRs add entries). Run: git checkout origin/main "
                   "-- CHANGELOG.md (gh-2894; the changelog-regen label or "
