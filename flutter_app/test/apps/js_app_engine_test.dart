@@ -230,7 +230,8 @@ final class _FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final brightnessCalls =
       <
         ({
@@ -241,7 +242,8 @@ final class _FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final temperatureCalls =
       <
         ({
@@ -252,7 +254,8 @@ final class _FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final writeCalls =
       <
         ({
@@ -264,7 +267,8 @@ final class _FakeHomeApi implements HomeApi {
           int? serviceIndex,
           String? serviceName,
           String? serviceType,
-        })>[];
+        })
+      >[];
   final executedScenes = <String>[];
 
   @override
@@ -349,18 +353,16 @@ final class _FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    writeCalls.add(
-      (
-        id: id,
-        type: type,
-        value: value,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    writeCalls.add((
+      id: id,
+      type: type,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -389,17 +391,15 @@ final class _FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    powerCalls.add(
-      (
-        id: id,
-        on: on,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    powerCalls.add((
+      id: id,
+      on: on,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -412,17 +412,15 @@ final class _FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    brightnessCalls.add(
-      (
-        id: id,
-        value: value,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    brightnessCalls.add((
+      id: id,
+      value: value,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 
   @override
@@ -435,17 +433,15 @@ final class _FakeHomeApi implements HomeApi {
     String? serviceName,
     String? serviceType,
   }) async {
-    temperatureCalls.add(
-      (
-        id: id,
-        celsius: celsius,
-        name: name,
-        room: room,
-        serviceIndex: serviceIndex,
-        serviceName: serviceName,
-        serviceType: serviceType,
-      ),
-    );
+    temperatureCalls.add((
+      id: id,
+      celsius: celsius,
+      name: name,
+      room: room,
+      serviceIndex: serviceIndex,
+      serviceName: serviceName,
+      serviceType: serviceType,
+    ));
   }
 }
 
@@ -1304,7 +1300,16 @@ void main() {
           expect(jsonEncode(state['read']), contains('"id":"a-light"'));
           // write reaches the generic characteristic write.
           expect(home.writeCalls, [
-            (id: 'a-light', type: 'hue', value: 120, name: null, room: null),
+            (
+              id: 'a-light',
+              type: 'hue',
+              value: 120,
+              name: null,
+              room: null,
+              serviceIndex: null,
+              serviceName: null,
+              serviceType: null,
+            ),
           ]);
           expect(jsonEncode(state['wrote']), contains('"written":true'));
           expect(jsonEncode(state['scenes']), contains('"Good Night"'));
@@ -2695,10 +2700,7 @@ jsr.render({type: 'text', data: 'full-app'});
         // The list payload exposes the service selector identity
         // (gh-2874) and the derived endpoint state.
         expect(services.single['index'], 0);
-        expect(services.single['state'], {
-          'power': true,
-          'brightness': 80,
-        });
+        expect(services.single['state'], {'power': true, 'brightness': 80});
 
         final read = await js.homeCallForTest('read', {'id': 'a-light'});
         expect((read['accessory'] as Map)['id'], 'a-light');
