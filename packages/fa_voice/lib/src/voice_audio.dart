@@ -71,6 +71,15 @@ final class PcmRingBuffer {
     _trim();
   }
 
+  /// Inserts [bytes] ahead of the already-buffered payload (used when a
+  /// replayed resume is interrupted again and its held audio must be kept).
+  void prepend(Uint8List bytes) {
+    if (bytes.isEmpty) return;
+    _chunks.insert(0, Uint8List.fromList(bytes));
+    _length += bytes.length;
+    _trim();
+  }
+
   void _trim() {
     while (_length > maxBytes && _chunks.isNotEmpty) {
       final overflow = _length - maxBytes;

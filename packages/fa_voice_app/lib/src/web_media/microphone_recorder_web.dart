@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../voice_capture_constraints.dart';
 import 'microphone_recorder_types.dart';
 
 const _mimeCandidates = <String>[
@@ -14,6 +15,30 @@ const _mimeCandidates = <String>[
   'audio/ogg',
   'audio/mp4',
 ];
+
+/// Capture constraints for a voice call (card C6).
+///
+/// Asking for plain `audio: true` hands the microphone over raw: the browser's
+/// own echo cancellation, noise suppression and automatic gain control stay
+/// off, so the call hears its own TTS and the VAD trips on it. Every voice
+/// capture path requests them explicitly. `voiceIsolation` is set when the
+/// browser exposes it and ignored otherwise.
+web.MediaStreamConstraints callAudioConstraints() {
+  const wanted = voiceCallCaptureConstraints;
+  final track = web.MediaTrackConstraints(
+    echoCancellation: wanted.echoCancellation.toJS,
+    noiseSuppression: wanted.noiseSuppression.toJS,
+    autoGainControl: wanted.autoGainControl.toJS,
+  );
+  if (wanted.voiceIsolation) {
+    try {
+      (track as JSObject).setProperty('voiceIsolation'.toJS, true.toJS);
+    } catch (_) {
+      // Older engines reject unknown constraints; the three above still apply.
+    }
+  }
+  return web.MediaStreamConstraints(audio: track);
+}
 
 class BrowserMicrophoneRecorder implements MicrophoneRecorder {
   const BrowserMicrophoneRecorder();
@@ -38,7 +63,7 @@ class BrowserMicrophoneRecorder implements MicrophoneRecorder {
     BrowserMicrophoneRecording? recording;
     try {
       stream = await web.window.navigator.mediaDevices
-          .getUserMedia(web.MediaStreamConstraints(audio: true.toJS))
+          .getUserMedia(callAudioConstraints())
           .toDart;
       String? mimeType;
       for (final candidate in _mimeCandidates) {

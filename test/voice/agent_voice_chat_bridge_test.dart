@@ -303,4 +303,31 @@ void main() {
     await deltaSub.cancel();
     await bridge.dispose();
   });
+
+  test('C5 — truncatePlayedAssistant keeps only the heard part in history', () async {
+    AssistantMessage assistant(String text) => AssistantMessage(
+      content: [TextContent(text: text)],
+      api: 'test',
+      provider: 'test',
+      model: 'voice-test',
+      usage: Usage.zero,
+      stopReason: StopReason.stop,
+      timestamp: DateTime.now(),
+    );
+    final agent = _agent(_textStream('ok'))..state.messages = [
+      UserMessage(content: [TextContent(text: 'hi')], timestamp: DateTime.now()),
+      assistant('Первое предложение. Второе предложение.'),
+    ];
+    final bridge = AgentVoiceChatBridge(agent: agent, steer: (_) {});
+    bridge.truncatePlayedAssistant('Первое предложение.');
+    final last = agent.state.messages.last as AssistantMessage;
+    expect(
+      last.content.whereType<TextContent>().map((block) => block.text).join(),
+      'Первое предложение.',
+    );
+    // Nothing heard: the model never said the message at all.
+    bridge.truncatePlayedAssistant('');
+    expect(agent.state.messages.whereType<AssistantMessage>(), isEmpty);
+    await bridge.dispose();
+  });
 }

@@ -20,7 +20,8 @@ final class AgentVoiceChatBridge
         VoiceChatBridge,
         VoiceChatInterrupt,
         VoiceAudioChatBridge,
-        VoiceContinuationChatBridge {
+        VoiceContinuationChatBridge,
+        VoiceChatPlayedTruncate {
   /// Creates a bridge over [agent].
   ///
   /// [steer] is the host's single active-session steering entry point (the
@@ -79,6 +80,35 @@ final class AgentVoiceChatBridge
 
   @override
   Stream<void> get assistantTurnCompletes => _turnCompletes.stream;
+
+  @override
+  void truncatePlayedAssistant(String heard) {
+    if (_disposed) return;
+    final messages = List<Message>.of(agent.state.messages);
+    var index = -1;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] is AssistantMessage) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return;
+    final message = messages[index] as AssistantMessage;
+    final kept = heard.trim();
+    final structural = message.content.where((block) => block is! TextContent);
+    if (kept.isEmpty && structural.isEmpty) {
+      // Nothing of the reply was ever played: the model never said it.
+      messages.removeAt(index);
+    } else {
+      messages[index] = message.copyWith(
+        content: [
+          ...structural,
+          if (kept.isNotEmpty) TextContent(text: kept),
+        ],
+      );
+    }
+    agent.state.messages = messages;
+  }
 
   @override
   @override
