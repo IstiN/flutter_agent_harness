@@ -479,9 +479,8 @@ final class StructuredCompactor {
       }
     }
     if (index < 0) return;
-    final suffix = estimateContextTokens(
-      state.messages.sublist(index + 1),
-    ).tokens;
+    final suffix = estimateContextTokens(state.messages.sublist(index + 1))
+        .tokens;
     final anchored = carried - suffix;
     if (anchored <= 0) return;
     final message = state.messages[index] as AssistantMessage;
@@ -542,16 +541,9 @@ final class StructuredCompactor {
     // prices) instead of exiting with 0 passes, which used to fall
     // through `_zeroPassIsRelief == false` into the lossy uncached
     // classic compactor. Unforced runs keep the trigger as the target —
-    // byte-identical behavior.
-    final basisBeforeLadders = _runTokens();
-    final forcedBelowTrigger = force && basisBeforeLadders <= trigger;
-    final effectiveTarget = forcedBelowTrigger
-        ? min(
-            trigger,
-            settings.keepRecentTokens +
-                estimateRequestOverheadTokens(state.systemPrompt, state.tools),
-          )
-        : trigger;
+    // byte-identical behavior. See [_foldTarget] (the CRAP-ratchet
+    // decomposition keeps the basis read BEFORE the LRU re-hide passes).
+    final (effectiveTarget, forcedBelowTrigger) = _foldTarget(trigger, force);
     // Tier 2 LRU re-hide (issue #1379): evict least-recently-used
     // expansion artifacts first — the oldest expand call/result pairs
     // re-fold into markers before the judge ever sees the ledger.
@@ -584,6 +576,43 @@ final class StructuredCompactor {
       }
       return false;
     }
+    return _settleLadderVerdict(trigger, force, userForced, forcedBelowTrigger);
+  }
+
+  /// gh-2895 (AC3): the fold target for this run — the trigger, or for a
+  /// FORCED run below it the keep-recent level plus the fixed request
+  /// overhead, so a user-forced run never exits with 0 passes into the
+  /// classic fall-through. The basis is read HERE, before the LRU
+  /// re-hide passes move any tokens ([run]'s zero-pass relief below keys
+  /// off the same pre-ladder measurement, never a post-fold basis).
+  (int, bool) _foldTarget(int trigger, bool force) {
+    final basisBeforeLadders = _runTokens();
+    final forcedBelowTrigger = force && basisBeforeLadders <= trigger;
+    return (
+      forcedBelowTrigger
+          ? min(
+              trigger,
+              settings.keepRecentTokens +
+                  estimateRequestOverheadTokens(
+                    state.systemPrompt,
+                    state.tools,
+                  ),
+            )
+          : trigger,
+      forcedBelowTrigger,
+    );
+  }
+
+  /// The ladder's terminal verdict: the gh-2895 (E4) zero-pass user-forced
+  /// relief, the fragile-ledger escalation, and the honest exhaustion
+  /// naming. Split out of [run] (CRAP ratchet) — the order of the
+  /// escalation call and the exit-reason writes is unchanged.
+  Future<bool> _settleLadderVerdict(
+    int trigger,
+    bool force,
+    bool userForced,
+    bool forcedBelowTrigger,
+  ) async {
     if (forcedBelowTrigger && _pass == 0 && userForced) {
       // gh-2895 (E4): a USER-forced run (`/compact`, the exit fold) that
       // folded nothing — the transcript already lives inside the
