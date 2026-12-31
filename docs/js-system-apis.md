@@ -183,14 +183,23 @@ platform → OS-access gate and resolves with `{__error}` on failure.
 - `home.rooms({homeId?})` → `{rooms: [{id, name, homeName, accessoryCount}]}`
 - `home.list({homeId?, roomId?})` → `{accessories: [{id, name, room,
   homeName, category, reachable, isOn?, brightness?, targetTemperature?,
-  services: [{type, name, characteristics: [{type, value?, readable,
-  writable}]}]}]}` (characteristic values are read for reachable
+  services: [{index, type, name, state, characteristics: [{type, value?,
+  readable, writable}]}]}]}` (characteristic values are read for reachable
   accessories; `category` is `lightbulb`/`switch`/`outlet`/`thermostat` or
-  the raw HomeKit type)
+  the raw HomeKit type). Every service carries `index` (its position — the
+  preferred endpoint selector) and `state` — the per-service endpoint state
+  (`power`, `brightness`, `hue`, `saturation`, `colorTemperature`,
+  `currentPosition`, `targetPosition`, `positionState`,
+  `obstructionDetected`, `active`, `activeIdentifier`, `identifier`;
+  fields the service does not carry are omitted). The flat isOn/brightness/
+  targetTemperature conveniences exist only when exactly one service
+  carries the matching characteristic — multi-service accessories (two-gang
+  switches, TV + inputs) address state per service.
 - `home.read({id})` → `{accessory: …}` — one accessory with freshly-read
   characteristic values
 - `home.write({id, type, value})` → `{written: true}` — writes ANY writable
-  characteristic by its HomeKit type string (bool/number/string)
+  characteristic by its HomeKit type string (bool/number/string; friendly
+  alias names like `powerState`/`brightness` also resolve)
 - `home.scenes({homeId?})` → `{scenes: [{id, name, homeName, actionCount,
   executing}]}`; `home.executeScene({id})` → `{executed: true}`
 - Thin aliases: `home.setPower({id, on})`, `home.setBrightness({id,
@@ -200,6 +209,16 @@ Every write (`write`/`setPower`/`setBrightness`/`setTemperature`) accepts
 optional `name`/`room`: bridge sub-devices can share one `id`, and the
 native side narrows id matches by name+room (falling back to a name+room
 match when the id matches nothing) — pass them from the listed accessory.
+Every write also accepts the service selector `{serviceIndex,
+serviceName, serviceType}` to address one endpoint of a multi-service
+accessory (`serviceIndex` preferred — the index in the list payload;
+`serviceName`/`serviceType` stable across reorders; a `Television`
+service powers via `Active` when written with `setPower`). Without a
+selector exactly one service may carry the characteristic — otherwise the
+native side answers an explicit `ambiguous` error listing every endpoint
+(idx + name + type); it NEVER falls back to a first-match write. TV input
+selection writes the `Television` service's `ActiveIdentifier` with the
+`InputSource` service's `identifier`.
 
 Native-side diagnostics are `NSLog("[fah/home] …")`; the Dart service and
 the bridge mirror them into the in-app log (settings → Copy debug logs).

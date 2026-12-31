@@ -1,4 +1,5 @@
 part of 'js_app_engine.dart';
+
 extension JsAppEngineCapabilityBridges on JsAppEngine {
   /// `jsr.fa.calendar({date, days})` → `{events: [...]}` — system calendar
   /// access, gated on the `calendar` permission.
@@ -38,6 +39,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ],
     };
   }
+
   /// `jsr.fa.calendar.create({title, date, startHour, endHour, allDay,
   /// location, notes, url, calendar, alarms, recurrence})` → `{id}` —
   /// same `calendar` permission gate.
@@ -67,6 +69,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     );
     return {'id': id};
   }
+
   /// `jsr.fa.calendar.delete({id, span})` → `{deleted: true}`.
   Future<Map<String, Object?>> _calendarDelete(
     Map<String, Object?> args,
@@ -77,6 +80,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     await api.deleteEvent(id: id, span: parseCalendarSpan(args['span']));
     return {'deleted': true};
   }
+
   /// The permission gate every `jsr.fa.calendar*` bridge call shares:
   /// the `calendar` permission, a platform backend, and OS access.
   Future<CalendarApi> _gatedCalendar() async {
@@ -87,6 +91,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return _grantedCalendarAccess(api);
   }
+
   /// The OS-access arm of the calendar gate (gh-1848 split): a denied
   /// request rejects with the system privacy settings pointer.
   Future<CalendarApi> _grantedCalendarAccess(CalendarApi api) async {
@@ -98,6 +103,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.contacts.delete({id})` → `{deleted: true}`.
   Future<Map<String, Object?>> _contactsDelete(
     Map<String, Object?> args,
@@ -108,6 +114,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     await api.deleteContact(id: id);
     return {'deleted': true};
   }
+
   /// The permission gate every `jsr.fa.contacts.*` bridge call shares:
   /// the `contacts` permission, a platform backend, and OS access.
   Future<ContactApi> _gatedContacts() async {
@@ -118,6 +125,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return _grantedContactsAccess(api);
   }
+
   /// The OS-access arm of the contacts gate (gh-1848 split): a denied
   /// request rejects with the system privacy settings pointer.
   Future<ContactApi> _grantedContactsAccess(ContactApi api) async {
@@ -129,6 +137,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.health.summary({days?})` → `{steps, restingHeartRate,
   /// sleepHours}` (each a list of {date, value} day entries) — read-only
   /// health data, gated on the `health` permission.
@@ -145,6 +154,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       'sleepHours': entries(summary.sleepHours),
     };
   }
+
   /// The permission gate every `jsr.fa.health.*` bridge call shares:
   /// the `health` permission, a platform backend, and OS access.
   Future<HealthApi> _gatedHealth() async {
@@ -155,6 +165,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return _grantedHealthAccess(api);
   }
+
   /// The OS-access arm of the health gate (gh-1848 split): a denied
   /// request rejects with the Health app pointer.
   Future<HealthApi> _grantedHealthAccess(HealthApi api) async {
@@ -166,22 +177,30 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.home.*` (and the legacy `homekit.<action>`) bridge calls,
   /// gated on the `homekit` permission. Actions: `homes` → `{homes: [{id,
   /// name, primary, roomCount, accessoryCount}]}`, `rooms` {homeId?} →
   /// `{rooms: [{id, name, homeName, accessoryCount}]}`, `list` {homeId?,
   /// roomId?} → `{accessories: [...]}` (each with the flat isOn/brightness/
-  /// targetTemperature conveniences plus a `services` array of {type, name,
-  /// characteristics: [{type, value?, readable, writable}]}), `read` {id} →
-  /// `{accessory: ...}` with fresh values, `write` {id, type, value} →
-  /// `{written: true}` (ANY writable characteristic by HomeKit type
-  /// string), `scenes` {homeId?} → `{scenes: [{id, name, homeName,
+  /// targetTemperature conveniences plus an ordered `services` array of
+  /// {index, type, name, state, characteristics: [{type, value?, readable,
+  /// writable}]}, where `state` carries the per-service endpoint state:
+  /// power/brightness/hue/saturation/colorTemperature/currentPosition/
+  /// targetPosition/active/activeIdentifier/identifier/obstructionDetected),
+  /// `read` {id} → `{accessory: ...}` with fresh values, `write` {id, type,
+  /// value} → `{written: true}` (ANY writable characteristic by HomeKit
+  /// type string), `scenes` {homeId?} → `{scenes: [{id, name, homeName,
   /// actionCount, executing}]}`, `executeScene` {id} → `{executed: true}`,
   /// and the thin aliases `setPower` {id, on}, `setBrightness` {id, value},
   /// `setTemperature` {id, celsius}. Every write accepts optional
   /// {name, room} narrowing for duplicate bridge ids (see
-  /// [HomeApi.setPower]). List sizes and failures are mirrored
-  /// into [AppLog] under the `home` tag.
+  /// [HomeApi.setPower]) and the optional service selector
+  /// {serviceIndex, serviceName, serviceType} to address one endpoint of a
+  /// multi-service accessory (gh-2874); without a selector exactly one
+  /// service may carry the characteristic, otherwise the native side
+  /// answers an explicit ambiguous error listing the endpoints. List sizes
+  /// and failures are mirrored into [AppLog] under the `home` tag.
   Future<Map<String, Object?>> _homeCall(
     String action,
     Map<String, Object?> args,
@@ -196,6 +215,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       rethrow;
     }
   }
+
   /// Test seam over [_homeCall]: the host-side dispatcher runs against an
   /// injected [HomeApi] without a live JS engine, so every per-action
   /// handler stays covered on runners where the live-engine suite is
@@ -224,6 +244,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ],
     };
   }
+
   Future<Map<String, Object?>> _homeRooms(
     HomeApi api,
     Map<String, Object?> args,
@@ -242,6 +263,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ],
     };
   }
+
   Future<Map<String, Object?>> _homeList(
     HomeApi api,
     Map<String, Object?> args,
@@ -257,6 +279,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ],
     };
   }
+
   Future<Map<String, Object?>> _homeRead(
     HomeApi api,
     Map<String, Object?> args,
@@ -267,6 +290,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ),
     };
   }
+
   Future<Map<String, Object?>> _homeWrite(
     HomeApi api,
     Map<String, Object?> args,
@@ -282,9 +306,13 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       value: value,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'written': true};
   }
+
   Future<Map<String, Object?>> _homeScenes(
     HomeApi api,
     Map<String, Object?> args,
@@ -306,6 +334,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       ],
     };
   }
+
   Future<Map<String, Object?>> _homeExecuteScene(
     HomeApi api,
     Map<String, Object?> args,
@@ -313,6 +342,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     await api.executeScene(id: _requiredId(args));
     return {'executed': true};
   }
+
   Future<Map<String, Object?>> _homeSetPower(
     HomeApi api,
     Map<String, Object?> args,
@@ -324,9 +354,13 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       on: on,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'on': on};
   }
+
   Future<Map<String, Object?>> _homeSetBrightness(
     HomeApi api,
     Map<String, Object?> args,
@@ -338,9 +372,13 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       value: value,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'brightness': value};
   }
+
   Future<Map<String, Object?>> _homeSetTemperature(
     HomeApi api,
     Map<String, Object?> args,
@@ -352,11 +390,16 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       celsius: celsius,
       name: _optionalString(args, 'name'),
       room: _optionalString(args, 'room'),
+      serviceIndex: _optionalIndex(args, 'serviceIndex'),
+      serviceName: _optionalString(args, 'serviceName'),
+      serviceType: _optionalString(args, 'serviceType'),
     );
     return {'temperature': celsius};
   }
+
   /// One accessory as the bridge map: the flat conveniences plus the full
-  /// service/characteristic breakdown.
+  /// service/characteristic breakdown (each service carries its `index`
+  /// selector identity and the derived endpoint `state`).
   Map<String, Object?> _homeAccessoryMap(HomeAccessory accessory) => {
     'id': accessory.id,
     'name': accessory.name,
@@ -371,8 +414,10 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     'services': [
       for (final service in accessory.services)
         {
+          'index': service.index,
           'type': service.type,
           'name': service.name,
+          'state': homeServiceStateMap(service),
           'characteristics': [
             for (final characteristic in service.characteristics)
               {
@@ -385,17 +430,34 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
         },
     ],
   };
+
   /// The required `id` argument every single-accessory home call shares.
   String _requiredId(Map<String, Object?> args) {
     final id = (args['id'] ?? '').toString();
     if (id.isEmpty) throw StateError('id is required');
     return id;
   }
+
   /// An optional string argument, null when missing or empty.
   String? _optionalString(Map<String, Object?> args, String key) {
     final value = (args[key] ?? '').toString();
     return value.isEmpty ? null : value;
   }
+
+  /// An optional int argument (service selectors); a non-int or fractional
+  /// value is a caller bug and throws.
+  int? _optionalIndex(Map<String, Object?> args, String key) {
+    final value = args[key];
+    if (value == null) return null;
+    if (value is num) {
+      if (value % 1 != 0) throw StateError('$key must be an integer');
+      return value.toInt();
+    }
+    final parsed = int.tryParse(value.toString());
+    if (parsed == null) throw StateError('$key must be an integer');
+    return parsed;
+  }
+
   /// The permission gate every `jsr.fa.home.*` bridge call shares: the
   /// `homekit` permission, a platform backend, and OS access.
   Future<HomeApi> _gatedHome() async {
@@ -412,6 +474,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.asr.record({seconds?})` → `{path, durationMs, sampleRate}` —
   /// records `seconds` (1–[asrMaxRecordSeconds], default 10) from the
   /// microphone into a temporary .m4a, gated on the `microphone`
@@ -442,6 +505,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       'sampleRate': recording.sampleRate,
     };
   }
+
   /// `jsr.fa.asr.transcribe({path})` → `{text}` — transcribes a recording
   /// (or any readable audio file) through the configured OpenAI-compatible
   /// endpoint; without one the call answers with an actionable error.
@@ -457,6 +521,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
       'text': await transcriber.transcribe(bytes: bytes, filename: filename),
     };
   }
+
   /// The permission gate every `jsr.fa.asr.*` bridge call shares: the
   /// `microphone` permission, a platform backend, and OS access.
   Future<AsrApi> _gatedAsr() async {
@@ -469,6 +534,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return _grantedAsrAccess(api);
   }
+
   /// The OS-access arm of the microphone gate (gh-1848 split): a denied
   /// request rejects with the system privacy settings pointer.
   Future<AsrApi> _grantedAsrAccess(AsrApi api) async {
@@ -480,6 +546,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.notify.schedule({title, body?, delaySeconds?})` → `{id}` —
   /// schedules a local notification (immediate, or after `delaySeconds`;
   /// never repeating), gated on the `notifications` permission.
@@ -498,6 +565,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     );
     return {'id': id};
   }
+
   /// `jsr.fa.notify.cancel({id})` → `{cancelled: true}`.
   Future<Map<String, Object?>> _notifyCancel(Map<String, Object?> args) async {
     final api = await _gatedNotify();
@@ -506,6 +574,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     await api.cancel(id: id);
     return {'cancelled': true};
   }
+
   /// The permission gate every `jsr.fa.notify.*` bridge call shares: the
   /// `notifications` permission, a platform backend, and OS access.
   Future<NotifyApi> _gatedNotify() async {
@@ -518,6 +587,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return _grantedNotifyAccess(api);
   }
+
   /// The OS-access arm of the notifications gate (gh-1848 split): a
   /// denied request rejects with the system settings pointer.
   Future<NotifyApi> _grantedNotifyAccess(NotifyApi api) async {
@@ -529,6 +599,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     }
     return api;
   }
+
   /// `jsr.fa.media.generateImage({prompt, size?})` → `{path, bytes,
   /// detail}` — image generation on the configured imageGeneration
   /// endpoint, gated on the `media` permission.
@@ -542,6 +613,7 @@ extension JsAppEngineCapabilityBridges on JsAppEngine {
     );
     return file.toBridgeJson();
   }
+
   /// `jsr.fa.media.speak({text, voice?})` → `{path, bytes, detail}` —
   /// text-to-speech on the configured audioTts endpoint, same gate.
   Future<Map<String, Object?>> _mediaSpeak(Map<String, Object?> args) async {
