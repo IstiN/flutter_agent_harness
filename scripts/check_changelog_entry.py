@@ -9,12 +9,21 @@ document its user-facing change:
 
   1. HARD (every event): archive history is immutable — MODIFYING or
      DELETING CHANGELOG_ARCHIVE.md or changelog/archive/** fails
-     (ADDITIONS are the migration/housekeeping path). CHANGELOG.md is
-     generated-only: any edit to it must be byte-identical to what
-     scripts/gen_changelog.dart --write-changelog produces from the same
-     entries+archive inputs (verified in a temp dir; the checkout is never
-     mutated) — a hand wording fails, the gh-2463 migration and future
-     regenerations pass.
+     (ADDITIONS are the migration/housekeeping path). CHANGELOG.md is a
+     GLOBAL AGGREGATION ARTIFACT of changelog/entries/* — committing it
+     on a feature branch goes stale after every sibling merge (gh-2894:
+     updatePullRequestBranch folds the sibling's entry file in cleanly,
+     leaving the committed CHANGELOG.md missing its bullet), so ordinary
+     feature/bug PRs are HARD-BANNED from touching it with the fix hint
+     `git checkout origin/main -- CHANGELOG.md`. The `changelog-regen`
+     label / `--allow-changelog-regen` flag keeps the release-time path:
+     the edit must be byte-identical to what scripts/gen_changelog.dart
+     --write-changelog produces from the same entries+archive inputs
+     (verified in a temp dir; the checkout is never mutated) — a hand
+     wording still fails. WITHOUT PR context (push/dispatch arms see no
+     labels) the ban DEGRADES to that byte-equality check so a merged
+     changelog-regen PR landing CHANGELOG.md on main never false-reds a
+     push run (same fail-safe direction as the no-changelog waiver).
   2. ENTRY REQUIREMENT: the diff must ADD at least one
      changelog/entries/*.md file. On pull_request events the `no-changelog`
      label waives this (meta/CI/test-only changes). WITHOUT PR label
@@ -43,6 +52,7 @@ ENTRY_RE = re.compile(r"^changelog/entries/\d+-[a-z0-9-]+\.md$")
 FORBIDDEN = ("CHANGELOG.md", "CHANGELOG_ARCHIVE.md")
 FORBIDDEN_PREFIX = "changelog/archive/"
 NO_CHANGELOG_LABEL = "no-changelog"
+CHANGELOG_REGEN_LABEL = "changelog-regen"
 
 
 def _diff_files(repo: str, base: str, head: str) -> list:
@@ -67,15 +77,17 @@ def _diff_files(repo: str, base: str, head: str) -> list:
     return files
 
 
-def _regenerated_equals(repo: str, labels: str) -> bool | None:
-    """True when the worktree CHANGELOG.md is byte-identical to what
-    scripts/gen_changelog.dart --write-changelog produces from the same
-    entries+archive inputs (run in a TEMP dir — the checkout is never
-    mutated). None when dart is unavailable (skip with a warning)."""
+def _gen_in_tmp(repo: str):
+    """Run scripts/gen_changelog.dart --write-changelog in a TEMP dir seeded
+    with the checkout's changelog/entries + changelog/archive inputs (the
+    checkout is never mutated). Returns (rc, stdout, stderr, made_bytes)
+    where made_bytes is the generated CHANGELOG.md (None when the generator
+    did not write one), or None when dart is unavailable (skip with a
+    warning — the ci.yml static job runs the generator)."""
     dart = shutil.which("dart")
     if dart is None:
         print("::warning::dart not on PATH — skipping the changelog "
-              "regeneration equality check (the ci.yml static job runs it)")
+              "generator dry-run (the ci.yml static job runs it)")
         return None
     tmp = tempfile.mkdtemp(prefix="cl-regen-")
     try:
@@ -88,20 +100,57 @@ def _regenerated_equals(repo: str, labels: str) -> bool | None:
                                 "gen_changelog.dart"), "--write-changelog"],
             cwd=tmp, capture_output=True, text=True,
         )
-        if gen.returncode != 0:
-            print(f"::error::changelog regeneration failed — the committed "
-                  f"CHANGELOG.md cannot be generator-made\n{gen.stdout}"
-                  f"{gen.stderr}")
-            return False
-        made = open(os.path.join(tmp, "CHANGELOG.md"), "rb").read()
-        have = open(os.path.join(repo, "CHANGELOG.md"), "rb").read()
-        return made == have
+        made = None
+        out = os.path.join(tmp, "CHANGELOG.md")
+        if os.path.exists(out):
+            made = open(out, "rb").read()
+        return gen.returncode, gen.stdout, gen.stderr, made
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _regenerated_equals(repo: str) -> bool | None:
+    """True when the worktree CHANGELOG.md is byte-identical to what
+    scripts/gen_changelog.dart --write-changelog produces from the same
+    entries+archive inputs (run in a TEMP dir — the checkout is never
+    mutated). None when dart is unavailable (skip with a warning)."""
+    res = _gen_in_tmp(repo)
+    if res is None:
+        return None
+    rc, out, err, made = res
+    if rc != 0 or made is None:
+        print(f"::error::changelog regeneration failed — the committed "
+              f"CHANGELOG.md cannot be generator-made\n{out}{err}")
+        return False
+    cl = os.path.join(repo, "CHANGELOG.md")
+    if not os.path.exists(cl):
+        return False  # a DELETED CHANGELOG.md is never generator-made
+    have = open(cl, "rb").read()
+    return made == have
+
+
+def _entries_compile(repo: str) -> bool | None:
+    """gh-2894 AC3 dry-run: a PR that adds or EDITS changelog/entries/*.md
+    must compile cleanly through the generator (frontmatter schema,
+    filename convention, non-empty body) — proven in the temp dir, WITHOUT
+    committing CHANGELOG.md anywhere, so a broken entry reds the PR instead
+    of the release train. None when dart is unavailable (warn + skip; the
+    hard bans above never need dart)."""
+    res = _gen_in_tmp(repo)
+    if res is None:
+        return None
+    rc, out, err = res[0], res[1], res[2]
+    if rc != 0:
+        print("::error::changelog entries do not compile through "
+              "gen_changelog.dart (gh-2894 dry-run in a temp dir — a "
+              "broken entry must red the PR, not the release train):\n"
+              f"{out}{err}")
+        return False
+    return True
+
+
 def check(repo: str, base: str | None, head: str | None, labels: str,
-          pr_context: bool) -> int:
+          pr_context: bool, allow_regen: bool = False) -> int:
     if not base:
         base = os.environ.get("BASE_REF", "")
     if not head:
@@ -123,12 +172,16 @@ def check(repo: str, base: str | None, head: str | None, labels: str,
         print("changelog entries guard: empty diff — nothing to check")
         return 0
 
+    label_set = {x.strip() for x in labels.split(",") if x.strip()}
+    regen_allowed = allow_regen or CHANGELOG_REGEN_LABEL in label_set
+
     failures = []
     changelog_touched = False
+    entries_touched = False
     for status, path in files:
         if path == "CHANGELOG.md":
             changelog_touched = True
-            continue  # legitimacy decided by the regeneration check below
+            continue  # legitimacy decided by the CHANGELOG.md rule below
         if path == "CHANGELOG_ARCHIVE.md" or path.startswith(FORBIDDEN_PREFIX):
             if status != "A":
                 failures.append(
@@ -137,6 +190,8 @@ def check(repo: str, base: str | None, head: str | None, labels: str,
                     "ADDING a new file, never editing the existing one "
                     "(gh-2463)"
                 )
+        if ENTRY_RE.match(path) and status in ("A", "M"):
+            entries_touched = True
     if failures:
         print("changelog entries guard: FAILED\n")
         for f in failures:
@@ -144,19 +199,57 @@ def check(repo: str, base: str | None, head: str | None, labels: str,
         return 1
 
     if changelog_touched:
-        # CHANGELOG.md is generated-only: the edit is legitimate iff the
-        # committed bytes equal what the generator produces from the same
-        # entries+archive (the gh-2463 migration + future regenerations
-        # take this path; any hand wording fails).
-        same = _regenerated_equals(repo, labels)
-        if same is False:
-            print("::error::CHANGELOG.md was hand-edited — it must be the "
-                  "exact output of `dart scripts/gen_changelog.dart "
-                  "--write-changelog` (gh-2463); regenerate instead")
+        if regen_allowed:
+            # Escape hatch (gh-2894): release-time regeneration keeps the
+            # gh-2463 byte-equality verification — the edit is legitimate
+            # iff the committed bytes equal what the generator produces
+            # from the same entries+archive; any hand wording fails.
+            same = _regenerated_equals(repo)
+            if same is False:
+                print("::error::CHANGELOG.md was hand-edited — it must be "
+                      "the exact output of `dart scripts/gen_changelog.dart "
+                      "--write-changelog` (gh-2463); regenerate instead")
+                return 1
+            if same:
+                print("CHANGELOG.md matches the regenerated output "
+                      "(generator-made edit)")
+        elif pr_context:
+            # gh-2894 hard ban: CHANGELOG.md aggregates the UNION of
+            # changelog/entries/* — a generator-exact copy committed on a
+            # feature branch goes stale after every sibling merge
+            # (updatePullRequestBranch folds the sibling's entry file in
+            # cleanly), so the only safe branch content is origin/main's.
+            print("::error::Do NOT commit CHANGELOG.md on feature/bug PRs "
+                  "— add only changelog/entries/<id>-<slug>.md (commiting "
+                  "CHANGELOG.md breaks every silent main refresh when "
+                  "sibling PRs add entries). Run: git checkout origin/main "
+                  "-- CHANGELOG.md (gh-2894; the changelog-regen label or "
+                  "--allow-changelog-regen flag keeps the release-time "
+                  "regeneration path)")
             return 1
-        if same:
-            print("CHANGELOG.md matches the regenerated output "
-                  "(generator-made edit)")
+        else:
+            # gh-2894 E3: push/dispatch arms see no PR labels, so a merged
+            # changelog-regen PR legitimately lands a generator-exact
+            # CHANGELOG.md on main — degrade to the byte-equality check
+            # (over-notify, never false-red a label-less event); a hand
+            # wording still fails everywhere.
+            same = _regenerated_equals(repo)
+            if same is False:
+                print("::error::CHANGELOG.md was hand-edited — it must be "
+                      "the exact output of `dart scripts/gen_changelog.dart "
+                      "--write-changelog` (gh-2463); regenerate instead")
+                return 1
+            if same:
+                print("CHANGELOG.md matches the regenerated output "
+                      "(generator-made edit)")
+
+    if entries_touched:
+        # gh-2894 AC3: entries added/edited on this PR must compile cleanly
+        # through the generator (temp-dir dry-run — CHANGELOG.md is never
+        # written into the branch). None (dart missing) degrades to the
+        # ::warning:: above; the bans stay hard.
+        if _entries_compile(repo) is False:
+            return 1
 
     added_entries = [
         p for s, p in files if s == "A" and ENTRY_RE.match(p)
@@ -212,11 +305,11 @@ def self_test() -> int:
             fh.write("---\ntype: fix\nissue: %s\n---\n\n- bullet\n"
                      % name.split("-")[0])
 
-    def run(repo, pr_context="true", labels=""):
+    def run(repo, pr_context="true", labels="", extra=()):
         return subprocess.run(
             [sys.executable, os.path.abspath(__file__),
              "--base", "HEAD~1", "--head", "HEAD",
-             "--pr-context", pr_context, "--labels", labels],
+             "--pr-context", pr_context, "--labels", labels, *extra],
             cwd=repo, capture_output=True, text=True,
         )
 
@@ -248,8 +341,33 @@ def self_test() -> int:
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "x")
         return repo
+    # gh-2894: the ordinary-PR rule is a HARD BAN now — even a generator-
+    # exact CHANGELOG.md fails (it is a global aggregation artifact that
+    # goes stale after every sibling merge).
     r = run(generator_rewrite(fixture("generator-rewrite")))
-    cases.append(("generator-made CHANGELOG.md edit passes", r, 0))
+    cases.append(("generator-made CHANGELOG.md edit hard-banned (gh-2894)",
+                  r, 1))
+    r = run(generator_rewrite(fixture("regen-labeled")),
+            labels=CHANGELOG_REGEN_LABEL)
+    cases.append(("changelog-regen label keeps byte-equality", r, 0))
+    r = run(generator_rewrite(fixture("regen-flag")),
+            extra=("--allow-changelog-regen",))
+    cases.append(("--allow-changelog-regen flag keeps byte-equality", r, 0))
+
+    def bad_entry(repo):
+        d = os.path.join(repo, "changelog", "entries")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "2899-bad.md"), "w") as fh:
+            fh.write("---\ntype: bogus\nissue: 2899\n---\n\n- x\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "x")
+        return repo
+    if shutil.which("dart") is not None:
+        # gh-2894 AC3: a malformed entry (CHANGELOG.md untouched) reds the
+        # PR via the temp-dir generator dry-run. Needs dart; without it the
+        # dry-run degrades to a ::warning:: (E2) and this case passes.
+        r = run(bad_entry(fixture("bad-entry")))
+        cases.append(("malformed entry fails the dry-run (gh-2894)", r, 1))
 
     def add_archive(repo):
         entry(repo, "103-fix.md")
@@ -306,8 +424,9 @@ def self_test() -> int:
             print(f"self-test: {name} FAILED (rc={r.returncode}, "
                   f"want {want})\n{r.stdout}{r.stderr}")
             return 1
-    print("self-test: PASS (entry ok, forbidden edits red, label waiver, "
-          "dispatch warn-only, empty diff)")
+    print("self-test: PASS (entry ok, CHANGELOG.md hard ban + regen hatch, "
+          "forbidden edits red, label waiver, dispatch warn-only, empty "
+          "diff)")
     return 0
 
 
@@ -320,12 +439,16 @@ def main() -> int:
     ap.add_argument("--pr-context",
                     default=os.environ.get("CHANGELOG_PR_CONTEXT", "false"),
                     help="true on pull_request events (label waiver active)")
+    ap.add_argument("--allow-changelog-regen", action="store_true",
+                    help="keep the gh-2463 byte-equality path for a touched "
+                         "CHANGELOG.md (same as the changelog-regen label)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
     return check(os.getcwd(), args.base, args.head, args.labels,
-                 args.pr_context.strip().lower() == "true")
+                 args.pr_context.strip().lower() == "true",
+                 allow_regen=args.allow_changelog_regen)
 
 
 if __name__ == "__main__":

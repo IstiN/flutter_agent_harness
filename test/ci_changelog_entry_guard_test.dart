@@ -46,11 +46,36 @@ String _repo(String name) {
   return dir;
 }
 
-void _commit(String dir, String msg) => Process.runSync(
-  'git',
-  ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', msg],
+void _commit(String dir, String msg) => Process.runSync('git', [
+  '-c',
+  'user.email=t@t',
+  '-c',
+  'user.name=t',
+  'commit',
+  '-qm',
+  msg,
+], workingDirectory: dir);
+
+/// Regenerate CHANGELOG.md in the fixture repo FOR REAL (dart is on PATH in
+/// the test environment) — the committed file equals the generator's output.
+ProcessResult _regen(String dir) => Process.runSync(
+  'dart',
+  [File('scripts/gen_changelog.dart').absolute.path, '--write-changelog'],
   workingDirectory: dir,
+  stdoutEncoding: utf8,
+  stderrEncoding: utf8,
 );
+
+List<String> _prArgs({bool regenFlag = false, String labels = ''}) => [
+  '--base',
+  'HEAD~1',
+  '--head',
+  'HEAD',
+  '--pr-context',
+  'true',
+  if (regenFlag) '--allow-changelog-regen',
+  if (labels.isNotEmpty) ...['--labels', labels],
+];
 
 String _addEntry(String dir, String name) {
   final path = '$dir/changelog/entries/$name';
@@ -71,51 +96,204 @@ void main() {
     _addEntry(dir, '100-fix.md');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'feat: x');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
-  test('PR editing CHANGELOG.md directly (≠ regenerated) → ::error::, exit 1',
+  test(
+    'PR editing CHANGELOG.md directly (≠ regenerated) → ::error::, exit 1',
     () {
-    final dir = _repo('changelog-edit');
-    _addEntry(dir, '101-fix.md'); // has an entry, still forbidden
+      final dir = _repo('changelog-edit');
+      _addEntry(dir, '101-fix.md'); // has an entry, still forbidden
+      File('$dir/CHANGELOG.md').writeAsStringSync('# hand edited\n');
+      Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+      _commit(dir, 'edit');
+      final r = _run([
+        '--base',
+        'HEAD~1',
+        '--head',
+        'HEAD',
+        '--pr-context',
+        'true',
+      ], dir);
+      expect(r.exitCode, 1);
+      expect(r.stdout, contains('::error::'));
+      expect(r.stdout, contains('CHANGELOG.md'));
+    },
+  );
+
+  // gh-2894: a regenerated CHANGELOG.md is a global aggregation artifact of
+  // changelog/entries/* — committing it on a feature branch goes stale after
+  // EVERY sibling merge (updatePullRequestBranch folds the sibling's entry
+  // file in cleanly, leaving CHANGELOG.md missing its bullet → gh-2463
+  // rework loop, live on PR #2873 / run 52911279893). So the ordinary-PR
+  // rule is a HARD BAN; only the changelog-regen escape hatch retains the
+  // byte-equality verification.
+  test('gh-2894 UT-1: generator-exact CHANGELOG.md on an ordinary PR (no '
+      'changelog-regen allowance) → exit 1 + `git checkout origin/main -- '
+      'CHANGELOG.md` hint', () {
+    final dir = _repo('generator-rewrite');
+    _addEntry(dir, '102-fix.md');
+    final gen = _regen(dir);
+    expect(gen.exitCode, 0, reason: gen.stderr);
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'chore: regenerate changelog');
+    final r = _run(_prArgs(), dir);
+    expect(r.exitCode, 1);
+    expect(r.stdout, contains('::error::'));
+    expect(r.stdout, contains('git checkout origin/main -- CHANGELOG.md'));
+  });
+
+  test('gh-2894 UT-4: --labels changelog-regen keeps the byte-equality hatch '
+      '(generator-exact → pass)', () {
+    final dir = _repo('regen-labeled');
+    _addEntry(dir, '102-fix.md');
+    final gen = _regen(dir);
+    expect(gen.exitCode, 0, reason: gen.stderr);
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'chore: regenerate changelog');
+    final r = _run(_prArgs(labels: 'changelog-regen'), dir);
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+  });
+
+  test('gh-2894 UT-4: --allow-changelog-regen flag keeps the hatch '
+      '(generator-exact → pass)', () {
+    final dir = _repo('regen-flag');
+    _addEntry(dir, '102-fix.md');
+    final gen = _regen(dir);
+    expect(gen.exitCode, 0, reason: gen.stderr);
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'chore: regenerate changelog');
+    final r = _run(_prArgs(regenFlag: true), dir);
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+  });
+
+  test('gh-2894 UT-4: HAND-edited CHANGELOG.md still fails WITH the '
+      'changelog-regen label (byte-equality retained)', () {
+    final dir = _repo('regen-hand-edit');
+    _addEntry(dir, '102-fix.md');
     File('$dir/CHANGELOG.md').writeAsStringSync('# hand edited\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'edit');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run(_prArgs(labels: 'changelog-regen'), dir);
     expect(r.exitCode, 1);
     expect(r.stdout, contains('::error::'));
-    expect(r.stdout, contains('CHANGELOG.md'));
+    expect(r.stdout, contains('hand-edited'));
   });
 
-  test(
-    'a pure generator rewrite of CHANGELOG.md passes (gh-2463 migration/'
-    'regeneration path)',
-    () {
-      final dir = _repo('generator-rewrite');
-      _addEntry(dir, '102-fix.md');
-      // Regenerate FOR REAL (dart is on PATH in the test environment):
-      // the committed CHANGELOG.md must equal the generator's output.
-      final gen = Process.runSync('dart', [
-        File('scripts/gen_changelog.dart').absolute.path,
-        '--write-changelog',
-      ], workingDirectory: dir, stdoutEncoding: utf8, stderrEncoding: utf8);
-      expect(gen.exitCode, 0, reason: gen.stderr);
-      Process.runSync('git', ['add', '-A'], workingDirectory: dir);
-      _commit(dir, 'chore: regenerate changelog');
-      final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
-      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
-    },
-  );
+  test('gh-2894 E3: push/dispatch arm (no PR-label context) degrades a touched '
+      'CHANGELOG.md to byte-equality — a merged changelog-regen PR never '
+      'false-reds its main push', () {
+    final dir = _repo('regen-push');
+    _addEntry(dir, '102-fix.md');
+    final gen = _regen(dir);
+    expect(gen.exitCode, 0, reason: gen.stderr);
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'chore: regenerate changelog');
+    // No --pr-context (defaults false), no labels — like the push arm.
+    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD'], dir);
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    expect(r.stdout, contains('generator-made'));
+  });
+
+  test('gh-2894 E3: the push-arm degradation still fails a HAND-edited '
+      'CHANGELOG.md (byte-equality kept everywhere)', () {
+    final dir = _repo('regen-push-hand');
+    _addEntry(dir, '102-fix.md');
+    File('$dir/CHANGELOG.md').writeAsStringSync('# hand edited\n');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'edit');
+    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD'], dir);
+    expect(r.exitCode, 1);
+    expect(r.stdout, contains('::error::'));
+  });
+
+  test('gh-2894 E1: the no-changelog label never authorizes editing '
+      'CHANGELOG.md → exit 1 + checkout hint', () {
+    final dir = _repo('no-changelog-edit');
+    File('$dir/CHANGELOG.md').writeAsStringSync('# hand edited\n');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'edit');
+    final r = _run(_prArgs(labels: 'no-changelog'), dir);
+    expect(r.exitCode, 1);
+    expect(r.stdout, contains('git checkout origin/main -- CHANGELOG.md'));
+  });
+
+  test('gh-2894 UT-3: malformed entry frontmatter (CHANGELOG.md untouched) → '
+      'exit 1 via the temp-dir generator dry-run', () {
+    final dir = _repo('bad-entry');
+    final path = '$dir/changelog/entries/2899-bad.md';
+    File(path).parent.createSync(recursive: true);
+    File(path).writeAsStringSync('---\ntype: bogus\nissue: 2899\n---\n\n- x\n');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'bad entry');
+    final r = _run(_prArgs(), dir);
+    expect(r.exitCode, 1);
+    expect(r.stdout, contains('::error::'));
+    expect(r.stdout, contains('2899-bad.md'));
+  });
+
+  test('gh-2894 E2: dart-less lint container → the dry-run degrades to '
+      '::warning:: (entry-only PR still passes)', () {
+    final dir = _repo('no-dart');
+    final path = '$dir/changelog/entries/2898-bad.md';
+    File(path).parent.createSync(recursive: true);
+    File(path).writeAsStringSync('---\ntype: bogus\n---\n\n- x\n');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'bad entry');
+    final r = Process.runSync(
+      'python3',
+      [_guard, '--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'],
+      workingDirectory: dir,
+      environment: {'PATH': '/usr/bin:/bin'},
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    expect(r.stdout, contains('::warning::'));
+  });
+
+  test('gh-2894 E2: the CHANGELOG.md hard ban enforces WITHOUT dart too', () {
+    final dir = _repo('no-dart-ban');
+    File('$dir/CHANGELOG.md').writeAsStringSync('# hand edited\n');
+    Process.runSync('git', ['add', '-A'], workingDirectory: dir);
+    _commit(dir, 'edit');
+    final r = Process.runSync(
+      'python3',
+      [_guard, '--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'],
+      workingDirectory: dir,
+      environment: {'PATH': '/usr/bin:/bin'},
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+    expect(r.exitCode, 1);
+    expect(r.stdout, contains('git checkout origin/main -- CHANGELOG.md'));
+  });
 
   test('archive ADDITION passes (the migration/housekeeping path)', () {
     final dir = _repo('archive-add');
     _addEntry(dir, '103-fix.md');
-    File('$dir/changelog/archive/1.0.551.md').parent.createSync(recursive: true);
+    File(
+      '$dir/changelog/archive/1.0.551.md',
+    ).parent.createSync(recursive: true);
     File('$dir/changelog/archive/1.0.551.md').writeAsStringSync('## 1.0.551\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'archive add');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
@@ -130,7 +308,14 @@ void main() {
     File(archive).writeAsStringSync('## 1.0.551\n\n- tampered\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'rewrite history');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 1);
     expect(r.stdout, contains('::error::'));
     expect(r.stdout, contains('changelog/archive'));
@@ -145,7 +330,14 @@ void main() {
     File(tail).writeAsStringSync('# rewritten\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'rewrite tail');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 1);
     expect(r.stdout, contains('::error::'));
     expect(r.stdout, contains('CHANGELOG_ARCHIVE.md'));
@@ -156,7 +348,14 @@ void main() {
     File('$dir/lib.dart').writeAsStringSync('void f() {}\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'code');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 1);
     expect(r.stdout, contains('::error::'));
     expect(r.stdout, contains('no-changelog'));
@@ -167,11 +366,16 @@ void main() {
     File('$dir/lib.dart').writeAsStringSync('void f() {}\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'code');
-    final r = _run(
-      ['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true',
-        '--labels', 'no-changelog,ci'],
-      dir,
-    );
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+      '--labels',
+      'no-changelog,ci',
+    ], dir);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
@@ -180,11 +384,16 @@ void main() {
     File('$dir/lib.dart').writeAsStringSync('void f() {}\n');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'code');
-    final r = _run(
-      ['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true',
-        '--labels', 'some-other-label'],
-      dir,
-    );
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+      '--labels',
+      'some-other-label',
+    ], dir);
     expect(r.exitCode, 1);
   });
 
@@ -203,7 +412,14 @@ void main() {
 
   test('empty diff (already-merged push) → pass', () {
     final dir = _repo('empty-diff');
-    final r = _run(['--base', 'HEAD', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
@@ -219,7 +435,14 @@ void main() {
     _addEntry(dir, '210-new.md');
     Process.runSync('git', ['add', '-A'], workingDirectory: dir);
     _commit(dir, 'housekeep');
-    final r = _run(['--base', 'HEAD~1', '--head', 'HEAD', '--pr-context', 'true'], dir);
+    final r = _run([
+      '--base',
+      'HEAD~1',
+      '--head',
+      'HEAD',
+      '--pr-context',
+      'true',
+    ], dir);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
   });
 
@@ -227,6 +450,10 @@ void main() {
     final wf = File('.github/workflows/ci.yml').readAsStringSync();
     expect(wf, contains('scripts/check_changelog_entry.py --self-test'));
     expect(wf, contains('python3 scripts/check_changelog_entry.py'));
+    // gh-2894 REG-1: PR labels ride the event so the changelog-regen
+    // escape hatch and the no-changelog waiver work on pull_request runs.
+    expect(wf, contains('CHANGELOG_LABELS'));
+    expect(wf, contains('join(github.event.pull_request.labels.*.name'));
   });
 
   // gh-2463 review thread 2 (IMPORTANT): `--validate` is the documented
@@ -236,11 +463,22 @@ void main() {
   // the post-release housekeeping arm legitimately has none (git drops an
   // emptied dir), same fail-safe direction as release_notes.sh preference
   // 1b (`[ -d changelog/entries ]`).
-  test('ci.yml static job wires `gen_changelog.dart --validate` as the lint',
+  test(
+    'ci.yml static job wires `gen_changelog.dart --validate` as the lint',
     () {
-    final wf = File('.github/workflows/ci.yml').readAsStringSync();
-    expect(wf, contains('dart scripts/gen_changelog.dart --validate'));
-    expect(wf, contains('[ -d changelog/entries ]'));
+      final wf = File('.github/workflows/ci.yml').readAsStringSync();
+      expect(wf, contains('dart scripts/gen_changelog.dart --validate'));
+      expect(wf, contains('[ -d changelog/entries ]'));
+    },
+  );
+
+  // gh-2894 REG-1: the docs must carry the entry-only rule and must NOT
+  // instruct feature PRs to run --write-changelog / commit CHANGELOG.md.
+  test('docs/agents/commits-releases.md documents the entry-only rule', () {
+    final docs = File('docs/agents/commits-releases.md').readAsStringSync();
+    expect(docs, contains('changelog-regen'));
+    expect(docs, contains('NEVER run `--write-changelog`'));
+    expect(docs, contains('git checkout origin/main -- CHANGELOG.md'));
   });
 
   test('the real repo passes the guard (allow-list carries changelog/)', () {
