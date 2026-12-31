@@ -177,6 +177,8 @@ class VoiceLiveService extends ChangeNotifier {
   String _currentSpokenText = '';
   String? _interruptedSpeech;
   int? _interruptedAtMs;
+  TurnLatencyRecord? _lastTurnLatency;
+  PlayedAudioTruncation? _playedTruncation;
   final List<({String text, DateTime at})> _recentPeerSpeech = [];
   final Map<String, String> _recentPeerNames = {};
   final Map<String, _PendingPeerSpeech> _pendingPeerSpeech = {};
@@ -2790,6 +2792,21 @@ class VoiceLiveService extends ChangeNotifier {
       case VoiceLiveEndCallEvent():
         debugPrint('[voice] assistant requested end call');
         unawaited(stop());
+      case VoiceTurnLatencyEvent(:final record):
+        _lastTurnLatency = record;
+        _logTurnLatency(
+          'turn_${record.status.name}',
+          record.speechToAudioMs?.inMilliseconds ?? 0,
+          {
+            'sttMs': record.sttMs?.inMilliseconds,
+            'llmMs': record.llmMs?.inMilliseconds,
+            'ttsMs': record.ttsMs?.inMilliseconds,
+            'turnMs': record.turnMs?.inMilliseconds,
+            'toolRounds': record.toolRounds,
+          },
+        );
+        _archiveVoiceEvent('turn_latency', {'line': record.logLine});
+        notifyListeners();
       case VoiceLiveErrorEvent(:final message):
         debugPrint('[voice] error $message');
         _archiveVoiceEvent('error', {'message': message});

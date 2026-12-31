@@ -5,6 +5,8 @@
 library;
 
 export 'src/end_of_turn_detector.dart';
+export 'src/false_interruption.dart';
+export 'src/played_truncate.dart';
 export 'src/progressive_transcript.dart';
 export 'src/sentence_chunker.dart';
 export 'src/turn_end_scorer.dart';
