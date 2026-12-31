@@ -148,6 +148,33 @@ void main() {
       expect(code, 1);
       expect(io.buffer.toString(), contains('not found'));
     });
+
+    test(
+      'an archived id reads as the restore-first hint (gh-2864 review)',
+      () async {
+        final repo = JsonlSessionRepo(fs: fs, sessionsRoot: '/sessions');
+        await seedSession('archived-one');
+        final listed = await repo.list();
+        final opening = await repo.open(
+          listed.where((m) => m.id == 'archived-one').single,
+          windowed: true,
+        );
+        await opening.appendArchived(true);
+
+        final io = _RepairIo();
+        final code = await runSessionRepairCliCommand(
+          write: io.write,
+          writeln: io.writeln,
+          env: fs,
+          sessionRoot: '/sessions',
+          sessionId: 'archived-one',
+        );
+        expect(code, 1);
+        final text = io.buffer.toString();
+        expect(text, contains('is archived — restore it first'));
+        expect(text, isNot(contains('not found')));
+      },
+    );
   });
 }
 

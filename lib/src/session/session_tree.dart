@@ -696,6 +696,49 @@ final class Session {
     );
   }
 
+  /// Appends the session archive flag (gh-2864): `true` archives the
+  /// session (it leaves every normal session list), `false` restores it.
+  /// Append-only like [appendSessionName] — the newest
+  /// `session_archived` record decides, so concurrent toggles from two
+  /// hosts converge on the later record and nothing but metadata rides
+  /// the file.
+  Future<String> appendArchived(bool archived) => _append(
+    (id, parentId) => SessionArchivedRecord(
+      id: id,
+      parentId: parentId,
+      timestamp: DateTime.now(),
+      archived: archived,
+    ),
+    sealClass: 'session_archived',
+  );
+
+  /// The session's archive state (gh-2864): the newest
+  /// `session_archived` record's flag, `false` (active) when the session
+  /// carries none. Pages older chunks when the newest record sits
+  /// outside a windowed storage's resident tail, bounded by [maxPages]
+  /// exactly like [resolveSessionName].
+  Future<bool> resolveArchived({int maxPages = 64}) async {
+    bool? flag = await _newestArchivedFlag();
+    final storage = _storage;
+    var pages = 0;
+    while (flag == null && pages < maxPages) {
+      if (storage is! WindowedSessionStorage) break;
+      if (!storage.hasOlder) break;
+      pages++;
+      await storage.loadOlder();
+      flag = await _newestArchivedFlag();
+    }
+    return flag ?? false;
+  }
+
+  /// The newest `session_archived` record among the resident entries,
+  /// or null when none is resident.
+  Future<bool?> _newestArchivedFlag() async {
+    final entries = await _storage.findEntries('session_archived');
+    if (entries.isEmpty) return null;
+    return (entries.last as SessionArchivedRecord).archived;
+  }
+
   /// Moves the active leaf to [entryId] (or the tree root when `null`),
   /// appending a `leaf` record. When [summary] is provided, also appends a
   /// `branch_summary` record and returns its id; otherwise returns `null`.

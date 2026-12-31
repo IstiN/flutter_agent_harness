@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/settings_env.dart';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
@@ -53,6 +54,7 @@ import 'package:fa/ui/widgets/wide_layout_shell.dart';
 
 import 'endpoint_models_controller.dart';
 
+import 'settings_archived_sessions.dart';
 import 'settings_sections.dart';
 import 'settings_flows.dart';
 import 'settings_keys_section.dart';
@@ -956,6 +958,7 @@ class SettingsScreen extends StatefulWidget {
     this.webLlmEngine,
     this.transformersJsEngine,
     this.modelsFetcher,
+    this.sessionManager,
     this.taskModelsStore,
     this.category,
     this.embedded = false,
@@ -1000,6 +1003,12 @@ class SettingsScreen extends StatefulWidget {
   /// `/models` fetch override (tests), forwarded to the default-chat-model
   /// flow and the media slot editor.
   final ModelsEndpointFetcher? modelsFetcher;
+
+  /// The app session manager backing the Archived sessions section
+  /// (gh-2864). Null hides the section (hosts without a local session
+  /// store — the launcher, bare test forms); hosted listings render the
+  /// section's own empty state.
+  final FlutterSessionManager? sessionManager;
 
   /// Per-task-role model overrides (`task_models.json`); `null` hides the
   /// Task models section (tests pumping the bare form).
@@ -1283,6 +1292,12 @@ class SettingsScreenState extends State<SettingsScreen> {
                                 ),
                                 lastConnectionStore: widget.lastConnectionStore,
                                 registry: widget.registry,
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                            if (widget.sessionManager != null) ...[
+                              ArchivedSessionsSection(
+                                manager: widget.sessionManager!,
                               ),
                               const SizedBox(height: 16),
                             ],
@@ -1689,6 +1704,10 @@ class SettingsScreenState extends State<SettingsScreen> {
         if (!_hideHostOnlyWebSections(context)) const CliOnlySettingsSection(),
       ],
       SettingsCategory.others => [
+        if (widget.sessionManager != null) ...[
+          ArchivedSessionsSection(manager: widget.sessionManager!),
+          gap,
+        ],
         if (widget.env != null)
           StoreGetBanner(
             env: widget.env!,
