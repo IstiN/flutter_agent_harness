@@ -2,6 +2,7 @@ import 'package:flutter_agent_harness/src/env/execution_env.dart';
 import 'package:flutter_agent_harness/src/session/session_storage.dart'
     show SessionMetadata;
 import 'package:flutter_agent_harness/src/session/session_repo.dart';
+import 'package:flutter_agent_harness/src/cli/session_archive_command.dart';
 import 'package:flutter_agent_harness/src/session/attach/session_presence.dart';
 import 'package:flutter_agent_harness/src/session_repair.dart';
 
@@ -95,6 +96,16 @@ Future<String?> resolveSessionCliTarget({
     final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
     final metadata = await resolveRepairableSession(repo, target);
     if (metadata == null) {
+      // gh-2864 review: an archived id is not a typo — the hint mirrors
+      // the `/session` refusal instead of a misleading "not found".
+      final archived = await archivedSessionTarget(repo, target);
+      if (archived != null) {
+        writeln(
+          'session $verb: session is archived — restore it first: '
+          '/unarchive-session ${archived.id}',
+        );
+        return null;
+      }
       writeln('session $verb: session not found: $target');
       return null;
     }
