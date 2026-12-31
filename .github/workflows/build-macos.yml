@@ -46,9 +46,56 @@ permissions:
   contents: read
 
 jobs:
+  # ─────────────────────────────────────────────────────────────────────
+  # gh-2872 — the release-train circuit breaker's CHILD GUARD (E8): a
+  # dispatched build-macos run checks the same blocked-scope gate its
+  # dispatchers (ci.yml macos-app pre-stage, the daily-publish cli leg)
+  # already consult, so a side path can never bypass the release-train
+  # skip. `macos` blocked ⇒ every job below green-skips (skipped, never
+  # failed — no ci-red issue, no comment) with the notice naming the open
+  # blocker issue. Fail-open: the gate script never exits non-zero and the
+  # job carries continue-on-error, so an infra outage runs the builds as
+  # before. No manual override in v1 (gh-2872 open question 3 default): a
+  # human dispatch respects the blocker too — resume = fix + close the
+  # ci-red issue (docs/ci.md).
+  # ─────────────────────────────────────────────────────────────────────
+  ci-red-gate:
+    name: ci-red blocked-scope gate (gh-2872)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true # fail-open at the job level too (AC6/E6)
+    permissions:
+      contents: read # shallow checkout for scripts/ci_red_gate.sh
+      issues: read # list OPEN ci-red issues — the gate never writes
+    outputs:
+      blocked_macos: ${{ steps.gate.outputs.blocked_macos }}
+      blocked_scopes: ${{ steps.gate.outputs.blocked_scopes }}
+      blockers: ${{ steps.gate.outputs.blockers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci_red_gate.sh
+
   version:
     name: Derive version
     runs-on: ubuntu-latest
+    # gh-2872: the gate is a SIBLING of version, not a parent — version is
+    # pure git metadata (no build side effect) and must not sit on the
+    # serialized critical path: the daily cli watcher's #351 arithmetic
+    # documents version 20 → publish-gate 10 → build-macos 150×2 →
+    # release-macos 15 = 345m with a ≥15m margin under the 360m leg
+    # timeout; a serialized 5m gate head would push the worst-case to 350
+    # and eat that margin (dispatch_watch_test #351 arithmetic). Every
+    # build/asset job below needs ci-red-gate explicitly and green-skips
+    # when the macos scope is blocked.
     # Explicit ceiling so the daily cli watcher's budget arithmetic (#351)
     # has a real per-job bound instead of GitHub's 360m default. gh-1477:
     # 10m was a time bomb — the full-history fetch outgrew its twin in
@@ -112,7 +159,8 @@ jobs:
   # green no-op (the ci.yml windows-app asset-probe precedent).
   publish-gate:
     name: Publication gate (verdict + freshness + claim)
-    needs: version
+    needs: [version, ci-red-gate]
+    if: needs.ci-red-gate.outputs.blocked_macos != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -147,10 +195,13 @@ jobs:
 
   build-macos:
     name: Build macOS ${{ matrix.arch }}
-    needs: [version, publish-gate]
+    needs: [version, publish-gate, ci-red-gate]
     # gh-2830 AC2: the DMG build never runs ungated (the release-macos
     # attach below is gated the same way; this job is the set's producer).
-    if: needs.publish-gate.outputs.publish == 'proceed'
+    # gh-2872: the macos scope's ci-red circuit breaker joins the gate.
+    if: >-
+      needs.publish-gate.outputs.publish == 'proceed' &&
+      needs.ci-red-gate.outputs.blocked_macos != 'true'
     # gh-1600 F-A: pin the ONE self-hosted macOS runner (fa-m5-1) via its
     # unique registration label — the generic [self-hosted, macOS, ARM64]
     # list also matched the Linux self-hosted box's labels (same routing
@@ -1577,14 +1628,17 @@ jobs:
 
   build-macos-cli:
     name: Build macOS CLI ${{ matrix.arch }}
-    needs: [version, publish-gate]
+    needs: [version, publish-gate, ci-red-gate]
     runs-on: ${{ matrix.runner }}
     # Ceiling for the daily cli watcher's budget arithmetic (#351): dart
     # CLI bundle + release upload; the two arches run in PARALLEL on
     # GitHub-hosted runners (they do not serialize like the self-hosted
     # build-macos matrix does).
     timeout-minutes: 45
-    if: inputs.create_release == 'true' && needs.publish-gate.outputs.publish == 'proceed'
+    if: >-
+      inputs.create_release == 'true' &&
+      needs.publish-gate.outputs.publish == 'proceed' &&
+      needs.ci-red-gate.outputs.blocked_macos != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1880,11 +1934,15 @@ jobs:
 
   release-macos:
     name: Create macOS GitHub Release
-    needs: [version, build-macos, publish-gate]
+    needs: [version, build-macos, publish-gate, ci-red-gate]
     runs-on: ubuntu-latest
     # Ceiling for the daily cli watcher's budget arithmetic (#351).
     timeout-minutes: 15
-    if: inputs.create_release == 'true' && needs.publish-gate.outputs.publish == 'proceed'
+    # gh-2872: the macos scope's ci-red circuit breaker joins the gate.
+    if: >-
+      inputs.create_release == 'true' &&
+      needs.publish-gate.outputs.publish == 'proceed' &&
+      needs.ci-red-gate.outputs.blocked_macos != 'true'
     permissions:
       contents: write
       # gh-2026: defense-in-depth for the release_tag_mint.sh

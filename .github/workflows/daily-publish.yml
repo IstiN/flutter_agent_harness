@@ -206,6 +206,10 @@ jobs:
   #   (gh-2830: every publishing chain gained a publish-gate job (+10m,
   #   +5m for the freshness probes in pages/office-addin); the worst-cases
   #   above grew by exactly that job's ceiling. Margins still clear.)
+  #   (gh-2872: every build child gained a 5m-ceiling ci-red-gate job at
+  #   the head of its chain; the worst-cases grew by its ceiling, and a
+  #   BLOCKED scope short-circuits the child to green-skips in seconds —
+  #   the margins only clear further.)
   #   website    freshness 5 → pages build 45 → deploy 15     65m   ;  180m
   #   addin      freshness 5 → office-addin-suite 45          50m   ;  150m
   #
@@ -421,8 +425,24 @@ jobs:
           echo "::error::injected failure (inject_failure=cli) — exercising the self-filing issue path, nothing dispatched"
           exit 1
 
+      # gh-2872 — the circuit breaker at the DAILY DISPATCHER: while the
+      # `macos` scope is blocked by an open ci-red issue this leg does not
+      # even dispatch build-macos.yml (the child's own ci-red-gate job is
+      # the second layer — E8). Fail-open: a broken probe never blocks
+      # (--is-blocked exits 1 on any read error). Green-neutral skip, the
+      # daily stays green; resume = fix + close the ci-red issue.
+      - name: ci-red blocked-scope probe (gh-2872)
+        id: scope-gate
+        run: |
+          set -euo pipefail
+          if bash scripts/ci_red_gate.sh --is-blocked macos; then
+            echo "::notice::gh-2872: the macos scope is blocked by an open ci-red issue — skipping the build-macos.yml dispatch; the leg stays green (docs/ci.md)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Dispatch build-macos.yml and watch
         id: dispatch
+        if: steps.scope-gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
           # Children derive version themselves (latest tag + 1 at their own
@@ -474,8 +494,21 @@ jobs:
         run: |
           exit 1
 
+      # gh-2872 — the circuit breaker at the DAILY DISPATCHER (windows
+      # twin of the cli leg's probe): `windows` blocked ⇒ no dispatch; the
+      # child's own ci-red-gate job is the second layer (E8). Fail-open.
+      - name: ci-red blocked-scope probe (gh-2872)
+        id: scope-gate
+        run: |
+          set -euo pipefail
+          if bash scripts/ci_red_gate.sh --is-blocked windows; then
+            echo "::notice::gh-2872: the windows scope is blocked by an open ci-red issue — skipping the build-windows.yml dispatch; the leg stays green (docs/ci.md)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Dispatch build-windows.yml and watch
         id: dispatch
+        if: steps.scope-gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
           # The child derives the version itself (same latest-tag+1 math as
