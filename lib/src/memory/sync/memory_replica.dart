@@ -28,7 +28,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import '../fam_api.dart';
 
 import 'memory_sync_event.dart';
 

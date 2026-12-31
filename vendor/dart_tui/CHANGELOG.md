@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.1 - 2026-12-30
+
+IstiN fork release: local Flutter-agent patches (editor, frame tracer, X10 mouse, renderer sync/self-heal, FPS frame drop, program survival, Windows terminal contract) promoted to main.
 
 ### Fixed
 
