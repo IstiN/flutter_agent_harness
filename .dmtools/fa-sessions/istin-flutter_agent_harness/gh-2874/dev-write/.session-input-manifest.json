@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T19:26:34.246Z",
+  "ticketKey": "gh-2874",
+  "headSha": "838f726d60578444fd8b0ba363f146d1c38fcf9c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:a926f7aa0100000f",
+      "size": 4421
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:a03d7378495d5e7d",
+      "size": 104
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:e071f151f9e693fc",
+      "size": 74798
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:8ea4acacd51114b7",
+      "size": 1000138
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:c125e825c12b07ed",
+      "size": 536
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:2071a3b82b2c7b5f",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:d77a0a8f2fbce070",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:b073e4f89bad3533",
+      "size": 11637
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:dc495ccc4403f998",
+      "size": 4725
+    },
+    "request.md": {
+      "hash": "fnv1a64:ff11c8bda75ec181",
+      "size": 17278
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:0f59a29bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:6929c00491613a10",
+      "size": 17452
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ff11c8bda75ec181",
+      "size": 17278
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:de2e7a93",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed — `_resolveSelectedEndpoint` now fails closed exactly like `resolveHomeService`.\n\nWhat changed in `flutter_app/lib/services/home_tool.dart`:\n- The selector-guided path no longer calls `_firstEndpointOf(selected, types)` across the whole selection. It now collects the endpoint per selected service (same preference-ordered type matching as before), and when **more than one** selected service carries the characteristic it returns `homeAmbiguousEndpointsError(accessory, endpoints, label)` — the same shared formatter the selector-less path uses, listing every matching `idx`/name/kind — and no write is issued. Single-match and no-control answers are unchanged, so `serviceIndex`/unique-name/unique-type selections behave exactly as before.\n- The doc comment on `_resolveSelectedEndpoint` was updated: the first-match wording is gone; ambiguity is answered, never a silent pick.\n\nTests (`flutter_app/test/home_tool_test.dart`, power-tools group):\n- New E1 test reproducing this thread's exact scenario — two `Switch` services both named `Key` (idx 0/1), `home_turn_on` with `serviceName: 'Key'` — asserts `powerCalls` stays **empty** and the error lists both `idx 0: Key` and `idx 1: Key` and suggests `serviceIndex`. It failed exactly as reported before the fix (write landed on idx 0) and passes now.\n- The existing AC2/AC3/REG-2 tool tests (`serviceIndex turns exactly one key`, `no selector … is an ambiguity error, never first-match`, `single-service accessories still power without selector args`) all still pass, so the fix changes nothing for non-ambiguous selections.\n\nTwo digest items were also hardened (cheap, same fail-closed spirit): a fractional `serviceIndex` (e.g. `1.5`) is now rejected by `_selectorError` (tools) and `_optionalIndex` (the `jsr.fa.home.*` bridge, which previously truncated to `1`), each with an explicit test; and passing both `serviceName` and its `service` alias with different values is now rejected instead of silently preferring `serviceName` (precedence documented on the `_Selector` typedef). The remaining digest item — checking an `input` identifier exists among the listed `InputSource` identifiers before writing — is a behavior change to the TV-input path, deliberately deferred to the device E2E pass noted in the PR description (a wrong-but-present identifier write is recoverable; a spurious rejection would need the real enumeration semantics settled first).\n\nFollow-up on this push (CI loc guard): the fix's bridge-side additions pushed the `js_app_engine.dart` aggregate-parts loc lens over its 2800 cap (2833 > 2800). Restored headroom by extracting the self-contained `_AppWidgetFileReader` into a standalone library `lib/apps/js_app_widget_file_reader.dart` (public `AppWidgetFileReader`, zero behavior change — it touches no engine-private state), bringing the aggregate back under the cap; `dart pub global run crap4dart check` → `PASS loc: 621 files within 621 limits`.\n\nVerification: `flutter test test/home_tool_test.dart test/apps/js_app_engine_test.dart` → 93 passed / 38 skipped (the skipped ones are the live-engine tests that run on the macOS exclusion-zone job, where the same fix is exercised end-to-end); engine + app-namespace IT suites → 52 passed / 38 skipped after the extraction; `flutter analyze` clean on the touched files; full gate green on the final revision."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:5c209eb6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer d5eaa822902edcb6100764b8ae66caec1dd0ca21 — run 52806423511 still queued at 2026-12-30T18:04:59.858Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:4ef5912d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer cb48835272d565f6ccfccad1a36c94be22356550 — run 52833092477 still queued at 2026-12-30T20:52:58.428Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:28d6945b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 6c82ee1fc7cf014f12e62b18c3b6aeea92deaf6f — run 52854767370 still queued at 2026-12-30T22:50:05.164Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:71a8c715",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: agent tools silently first-match when a service selector matches several endpoints (ticket E1 violated)**\n\n`_resolveSelectedEndpoint` in `flutter_app/lib/services/home_tool.dart:406` takes `_firstEndpointOf(selected, types)` — when the selector (`serviceName`/`serviceType`, e.g. both keys of a two-gang bridge named \"Key\") matches **several** services that carry the characteristic, the **first one wins silently**. The tool then passes that resolved `serviceIndex` into `home.setPower`/`writeCharacteristic`, so the native fail-closed `ambiguous` guard never sees the ambiguity — the write lands on endpoint 0.\n\nThis contradicts the ticket contract the PR implements — gh-2874 ticket.md, Edge cases **E1**: *\"Two services with the same name/type: index disambiguates; name-only selector returns `ambiguous` listing indexes; never silently first-match\"* — and Architecture: *\"never falls back to first-match when more than one endpoint matches\"*. It also diverges from the two other resolvers in this same PR, which both fail closed:\n\n- native `homeWriteCharacteristic` (AppDelegate.swift): `usable.count == 1` guard, else `ambiguous`;\n- `resolveHomeService` (home_service.dart, tested for exactly this case in `home_service_test.dart:368` \"duplicate service names: … name alone is ambiguous (E1)\"): fails closed.\n\nReproduction (two `Switch` services both named `Key`, `home_turn_on` with `serviceName: 'Key'`): expected an ambiguity error and no write; actual — a write to `serviceIndex: 0`.\n\nRoot cause is duplication: the tool layer reimplements endpoint resolution instead of routing through `resolveHomeService`, which is production-dead (only tests call it) — while `homeAmbiguousEndpointsError`'s doc claims it is \"shared by `resolveHomeService` and the agent tools\".\n\n**Fix**: make `_resolveSelectedEndpoint` fail closed exactly like `resolveHomeService` (ambiguous when >1 selected service carries the characteristic), or better, delete the reimplemented resolution and call `resolveHomeService` from the tools; add the E1 duplicate-name case to `home_tool_test.dart`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:83cb4e8e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 4b63943639d794f6b601abe33bf4d3df7f963f46 — run 52890341110 still queued at 2026-12-31T03:29:33.104Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:3b7ca6cd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 3c7ea857e76a38552813088ba8c6df43b1680ce1 — run 52901634937 still queued at 2026-12-31T05:39:22.691Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:119b94d9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer a0b95db0e8954a3fd2f4ea2e38b4d8930dcdaada — run 52955105937 still queued at 2026-12-31T11:26:36.097Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:960d429f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 264c522eec32d49b4bcd321434b82e128230cbcb — stale base at 2026-12-31T14:02:00.309Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:9b9170aa",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2874 is close to the ticket contract end to end (payload model, native routing, JS bridge, docs, and a broad AC-mapped test suite all check out), but one blocking defect remains: the agent-tool layer silently **first-matches** when a service selector matches several endpoints (ticket E1 forbids exactly this), so a duplicate-named two-gang switch can get its wrong key written.\n\n**Key Issues**:\n1. 🚨 `flutter_app/lib/services/home_tool.dart:406` — `_resolveSelectedEndpoint` writes the first of several selector-matched services instead of answering `ambiguous` (native routing and `resolveHomeService` both fail closed; the tools bypass them).\n\n**Digest** (minor, no threads):\n- `flutter_app/ios/Runner/AppDelegate.swift` (setPower) — `setPower` writes a Bool `NSNumber` to the HAP-uint8 `Active` characteristic; covered only by the parse gate here — confirm on the real-device E2E pass (already disclosed in the PR description).\n- `flutter_app/lib/services/home_tool.dart` (`_selector`) — when both `serviceName` and its alias `service` are passed and differ, `serviceName` silently wins; reject the conflict or document the precedence.\n- `flutter_app/lib/apps/js_app_engine_bridges.dart` (`_optionalIndex`) — a fractional `serviceIndex` (e.g. `1.5` from JS) truncates silently to `1` instead of failing loudly like the tool layer does.\n- `flutter_app/lib/services/home_tool.dart` (`_applyInputTarget`) — an `input` identifier is written without checking it exists among the listed `InputSource` identifiers.\n\n**Next Steps**:\n1. Fail closed in `_resolveSelectedEndpoint` (or route the tools through `resolveHomeService`) + add the E1 duplicate-name tool test.\n2. Re-run the Swift-side check on the device E2E pass already planned for IT-2/E2E-manual."
+    }
+  ]
+}
