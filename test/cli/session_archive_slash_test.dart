@@ -69,6 +69,43 @@ void main() {
     },
   );
 
+  test(
+    'UT-ARCHIVE-RETENTION: /archive-session on an EMPTY active session '
+    'keeps the file — the switch-away litter cleanup never trashes it',
+    () async {
+      // A persisted anchor so the post-archive switch has a target — the
+      // repro shape the review pinned: switch → deleteSessionIfEmpty on
+      // the just-archived empty session.
+      final repo = repoFor();
+      final seed = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work', metadata: {'agent': 'cli'}),
+      );
+      await seed.appendSessionName('anchor');
+      await seed.appendMessage(UserMessage.text('anchor turn'));
+
+      final fake = FakeStreamFunction([textTurn('ok')]);
+      final cli = cliFor(fake.call);
+      final run = cli.run();
+      // A fresh EMPTY homegrown session: no name, nothing persisted.
+      io.sendLine('/reset');
+      await io.out.waitUntilContains('new session started');
+
+      io.sendLine('/archive-session');
+      await io.out.waitUntilContains('archived session');
+      await io.out.waitUntilContains('new session started');
+      io.sendLine('/exit');
+      await run;
+
+      // The archived row survives with its file: the reversible hide
+      // must not become an accidental delete (AC7/E10).
+      final archived = await repo.listArchived();
+      expect(archived, hasLength(1));
+      final reopened = await repo.open(archived.single, windowed: true);
+      expect(await reopened.resolveArchived(), isTrue);
+      expect((await env.listDir('/sessions')).valueOrNull, isNotEmpty);
+    },
+  );
+
   test('/archived-sessions lists it; /unarchive-session restores it', () async {
     final fake = FakeStreamFunction([textTurn('ok')]);
     final cli = cliFor(fake.call);

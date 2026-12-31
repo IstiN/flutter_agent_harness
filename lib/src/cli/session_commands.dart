@@ -671,6 +671,15 @@ extension AgentCliSessionCommands on AgentCli {
           await repo.sessionNameQuick(metadata) != null) {
         return;
       }
+      // gh-2864 (AC7): an ARCHIVED session is deliberate state, like a
+      // named one — even an empty one, even one this process minted (the
+      // archive record is the user's explicit keep). Trashing it on the
+      // post-archive switch would turn the reversible hide into an
+      // accidental delete.
+      if (repo is JsonlSessionRepo &&
+          await repo.sessionArchivedQuick(metadata)) {
+        return;
+      }
       await repo.delete(metadata, actor: 'cli:empty-cleanup');
       this.session = null;
       // The session scope is gone — drop it from the resolution.

@@ -3725,12 +3725,6 @@ abstract class AppLocalizations {
   /// **'Could not archive session: {error}'**
   String sidebarArchiveSessionFailed(Object error);
 
-  /// No description provided for @sidebarArchiveSessionTooltip.
-  ///
-  /// In en, this message translates to:
-  /// **'Archive session'**
-  String get sidebarArchiveSessionTooltip;
-
   /// No description provided for @sidebarArchiveUnavailable.
   ///
   /// In en, this message translates to:

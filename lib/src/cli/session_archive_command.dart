@@ -25,11 +25,7 @@ Future<int> runSessionArchiveCliCommand({
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   var candidates = const <SessionMetadata>[];
   try {
-    candidates = (await _resolveArchiveTarget(
-      repo,
-      target,
-      archived,
-    )).candidates;
+    candidates = await _resolveArchiveTarget(repo, target, archived);
   } on Object catch (error) {
     writeln('failed to resolve session: $error');
     return 1;
@@ -64,15 +60,8 @@ Future<int> runSessionArchiveCliCommand({
   return 0;
 }
 
-/// The archive/unarchive target resolution (gh-2864 AC5): [exact] is the
-/// id hit (null when the match came through display names) and
-/// [candidates] is the full match list (>1 = ambiguous, headless refuses
-/// with the list).
-typedef SessionArchiveTargetMatch = ({
-  SessionMetadata? exact,
-  List<SessionMetadata> candidates,
-});
-
+/// The archive/unarchive target resolution (gh-2864 AC5): the full match
+/// list (>1 = ambiguous, headless refuses with the list).
 /// Resolves [target] to its match: the verb's own pool is
 /// searched first — archive resolves active sessions (falling back to
 /// archived so re-archiving stays the idempotent no-op UC-5 pins),
@@ -80,7 +69,7 @@ typedef SessionArchiveTargetMatch = ({
 /// an active session is the pinned no-op). A session sits in exactly one
 /// pool, so candidates never duplicate. An exact id wins over names.
 /// Throws on listing/IO failure (the caller surfaces it as exit 1).
-Future<SessionArchiveTargetMatch> _resolveArchiveTarget(
+Future<List<SessionMetadata>> _resolveArchiveTarget(
   JsonlSessionRepo repo,
   String target,
   bool archived,
@@ -91,17 +80,12 @@ Future<SessionArchiveTargetMatch> _resolveArchiveTarget(
       ? [...archivedList, ...active]
       : [...active, ...archivedList];
   final resolved = pool.where((m) => m.id == target).firstOrNull;
-  if (resolved != null) {
-    return (exact: resolved, candidates: [resolved]);
-  }
+  if (resolved != null) return [resolved];
   final names = await sessionDisplayNames(repo, pool);
-  return (
-    exact: null,
-    candidates: [
-      for (final metadata in pool)
-        if (names[metadata.id]?.trim() == target) metadata,
-    ],
-  );
+  return [
+    for (final metadata in pool)
+      if (names[metadata.id]?.trim() == target) metadata,
+  ];
 }
 
 /// The listing that owns the verb's pool: 'archived ' for unarchive (the
@@ -127,4 +111,27 @@ void _writeAmbiguous(
 Future<String> sessionLabel(SessionRepo repo, SessionMetadata metadata) async {
   final names = await sessionDisplayNames(repo, [metadata]);
   return names[metadata.id] ?? metadata.id;
+}
+
+/// The archived-session hit for [target] — exact id, then unique id
+/// prefix, then display-name match (the lookup ladder the active
+/// listings use). Null when nothing archived matches; the caller owns
+/// the message: the restore-first hint mirrors the `/session` refusal
+/// UX (gh-2864 review — `fa session repair|info <archived-id>` must not
+/// read as a misleading "not found").
+Future<SessionMetadata?> archivedSessionTarget(
+  JsonlSessionRepo repo,
+  String target,
+) async {
+  final archived = await repo.listArchived();
+  for (final metadata in archived) {
+    if (metadata.id == target) return metadata;
+  }
+  final prefix = archived.where((m) => m.id.startsWith(target)).toList();
+  if (prefix.length == 1) return prefix.single;
+  for (final metadata in archived) {
+    final name = await repo.sessionNameQuick(metadata);
+    if (name?.trim() == target) return metadata;
+  }
+  return null;
 }

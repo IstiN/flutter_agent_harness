@@ -872,6 +872,26 @@ final class LabelRecord extends SessionRecord {
 ///
 /// Ported from pi's `SessionInfoEntry` (legacy `session_info` type name
 /// kept for compatibility).
+final class SessionInfoRecord extends SessionRecord {
+  /// Creates a [SessionInfoRecord].
+  const SessionInfoRecord({
+    required super.id,
+    required super.parentId,
+    required super.timestamp,
+    super.timestampDegraded,
+    this.name,
+  });
+
+  /// Display name of the session.
+  final String? name;
+
+  @override
+  String get type => 'session_info';
+
+  @override
+  Map<String, dynamic> payloadJson() => {if (name != null) 'name': name};
+}
+
 /// Marks the session archived (or restored) — the gh-2864 reversible,
 /// cross-host list-visibility flag.
 ///
@@ -900,26 +920,6 @@ final class SessionArchivedRecord extends SessionRecord {
 
   @override
   Map<String, dynamic> payloadJson() => {'archived': archived};
-}
-
-final class SessionInfoRecord extends SessionRecord {
-  /// Creates a [SessionInfoRecord].
-  const SessionInfoRecord({
-    required super.id,
-    required super.parentId,
-    required super.timestamp,
-    super.timestampDegraded,
-    this.name,
-  });
-
-  /// Display name of the session.
-  final String? name;
-
-  @override
-  String get type => 'session_info';
-
-  @override
-  Map<String, dynamic> payloadJson() => {if (name != null) 'name': name};
 }
 
 /// Marks the active leaf of the tree after a branch navigation.

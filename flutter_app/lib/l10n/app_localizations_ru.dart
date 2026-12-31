@@ -2076,9 +2076,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get sidebarArchiveSessionTooltip => 'Архивировать сессию';
-
-  @override
   String get sidebarArchiveUnavailable =>
       'Архивация недоступна — сессия живёт в хост-приложении';
 
