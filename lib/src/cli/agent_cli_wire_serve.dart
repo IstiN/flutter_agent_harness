@@ -109,7 +109,9 @@ extension WireServeBoot on AgentCli {
         // Restart honesty (issue #450) — after the session opens so the
         // gh-2413 owner filter knows which entries are this session's.
         await waiting.captureLostJobs();
-        // gh-2764 (AC1): the owner cap runs after the claim.
+        // gh-2764 (AC1): the owner cap runs after the claim. The
+        // deferred restore model_change record (gh-2889) lands first.
+        await commitRestoredModelChangeIfOwner();
         await capResumedContextIfOwner();
         break;
       case HeadlessLeaseClaimBlocked(:final lease, :final sessionPath):

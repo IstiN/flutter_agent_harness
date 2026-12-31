@@ -588,6 +588,62 @@ void main() {
     io.sendLine('/exit');
     await run;
   });
+
+  test(
+    'gh-2889: a /session switch into a live-leased session (viewer arm) '
+    'adds ZERO bytes — the deferred restore model_change never lands',
+    () async {
+      // The driver boots the launch folder's free session; the target
+      // lives in ANOTHER folder whose own model-state would rebind the
+      // restored session (the write a viewer must never perform).
+      await namedSession('here');
+      final remote = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/other'),
+      );
+      await remote.appendSessionName('remote');
+      final remoteMeta = await remote.getMetadata();
+      await env.writeFile(
+        folderModelStatePath(sessionsRoot: '/sessions', cwd: '/other'),
+        '{"providerKind":"openai-completions","modelId":"folder-model",'
+        '"baseUrl":"https://folder.example.test"}',
+      );
+      await seedLiveLease(remoteMeta.path);
+      final remoteBefore = (await env.readTextFile(
+        remoteMeta.path,
+      )).valueOrNull;
+
+      final cli = cliFor(
+        FakeStreamFunction([]).call,
+        sessionName: 'here',
+        inboxTickInterval: _kFastTick,
+      );
+      final run = cli.run();
+      await waitForIt(
+        () => out().contains('Driven by') || out().isNotEmpty,
+        reason: 'driver boot',
+      );
+      await waitForIt(
+        () => cli.session != null,
+        reason: 'the driver session loaded',
+      );
+
+      io.sendLine('/session remote');
+      await waitForIt(
+        () => cli.viewer != null && out().contains('switched to session'),
+        reason: 'the switch lands in viewer mode (the live lease)',
+      );
+      expect(
+        (await env.readTextFile(remoteMeta.path)).valueOrNull,
+        remoteBefore,
+        reason:
+            'the switched-to viewer appends zero session bytes even when '
+            'its folder model state would rebind (no model_change record)',
+      );
+
+      io.sendLine('/exit');
+      await run;
+    },
+  );
   test('AC9: viewer row rendering, backlog cap, and stale notice text', () {
     expect(
       viewerRowText(
@@ -651,6 +707,24 @@ void main() {
         ),
       ),
       contains('the driving fa CLI (pid 999) looks dead'),
+    );
+    expect(
+      viewerSendRefusal(
+        SessionLease(
+          host: 'cli',
+          sessionId: 's',
+          pid: 999,
+          bootId: 'b',
+          heartbeatAt: '',
+          acquiredAt: '',
+        ),
+      ),
+      allOf(
+        contains('the driving fa CLI (pid 999) looks dead'),
+        contains('message NOT sent'),
+        contains('reopen this session to drive it'),
+      ),
+      reason: 'gh-2889: a stale viewer never delivers into a dead mailbox',
     );
   });
 
@@ -929,6 +1003,64 @@ void main() {
         ourBootId,
         reason: 'the sidecar still names us — the owner kept the lease',
       );
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
+  test(
+    'gh-2889: a stale viewer refuses the composer loudly — the message '
+    'never lands in the dead owner inbox, the notice stays once-only',
+    () async {
+      final meta = await namedSession('deadv');
+      await seedLiveLease(meta.path);
+      final cli = cliFor(
+        FakeStreamFunction([]).call,
+        sessionName: 'deadv',
+        inboxTickInterval: _kFastTick,
+      );
+      final run = cli.run();
+      await waitForIt(
+        () => out().contains('ALREADY DRIVEN — you are a viewer'),
+        reason: 'viewer boot',
+      );
+
+      // The owner dies: freeze the sidecar beyond the 15s window so the
+      // 2s tick flips the viewer stale.
+      env.setMtime(
+        store.sidecarPath(meta.path),
+        DateTime.now().millisecondsSinceEpoch -
+            const Duration(seconds: 20).inMilliseconds,
+      );
+      await waitForIt(
+        () => out().contains('looks dead — reopen this session to drive it'),
+        reason: 'the live→stale flip notice',
+      );
+
+      io.sendLine('message for the dead owner');
+      await waitForIt(
+        () => out().contains(viewerSendRefusal(cli.viewer!.lease)),
+        reason: 'the stale-send refusal names the dead owner',
+      );
+      expect(
+        out().contains('message NOT sent'),
+        isTrue,
+        reason: 'the refusal states the message was not delivered',
+      );
+      final inbox = await env.listDir(
+        '/sessions/--work--/messages/${FileMessagingRepository.sanitizeAgentId('${meta.id}_main')}/inbox',
+      );
+      expect(
+        inbox.valueOrNull ?? const [],
+        isEmpty,
+        reason: 'nothing is written for a dead owner to read',
+      );
+      expect(
+        'looks dead — reopen'.allMatches(out()).length,
+        1,
+        reason: 'the refusal does not duplicate the once-only notice',
+      );
+
       io.sendLine('/exit');
       await run;
     },
