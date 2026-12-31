@@ -749,16 +749,33 @@ final class VoiceLiveSession {
     turn.markSpeaking();
   }
 
+  /// Bytes per resumed-audio replay slice (100 ms of 16 kHz PCM16).
+  static const int _resumeSliceBytes = 3200;
+
   Future<void> _playResumedAudio(Uint8List rewind, Uint8List buffered) async {
     try {
       if (rewind.isNotEmpty) await _playRaw(rewind);
+      if (buffered.isEmpty) return;
       if (_suspended) {
         // Barge-in again before the held audio played: keep it for the next
         // resume (ahead of anything produced since) and stay suspended.
-        if (buffered.isNotEmpty) _suspendedAudio.prepend(buffered);
+        _suspendedAudio.prepend(buffered);
         return;
       }
-      if (buffered.isNotEmpty) await _playRaw(buffered);
+      // Replay the held audio in slices: a barge-in landing mid-replay keeps
+      // the un-played tail (otherwise a middle section of the reply is lost).
+      for (
+        var offset = 0;
+        offset < buffered.length;
+        offset += _resumeSliceBytes
+      ) {
+        if (_suspended) {
+          _suspendedAudio.prepend(Uint8List.sublistView(buffered, offset));
+          return;
+        }
+        final end = math.min(offset + _resumeSliceBytes, buffered.length);
+        await _playRaw(Uint8List.sublistView(buffered, offset, end));
+      }
     } on Object catch (error) {
       _log('resume playback failed: $error');
     }

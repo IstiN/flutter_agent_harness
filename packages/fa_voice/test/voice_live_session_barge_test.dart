@@ -207,6 +207,44 @@ void main() {
     await session.dispose();
   });
 
+  test('a barge-in during the held-audio replay keeps the un-played tail',
+      () async {
+    final session = await startSpeaking(makeSession());
+    session.interrupt();
+    await _flush();
+    final held = Uint8List.fromList(List<int>.filled(6400, 9));
+    tts.controllers.single.add(held);
+    await _flush();
+
+    // Resume with a slow sink so the held audio replays in slices.
+    sink.playDelayMs = 30;
+    await session.submitTranscript('ага');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    session.interrupt();
+    await _flush();
+    expect(session.replySuspended, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await _flush();
+
+    // The next false interruption must replay the un-played tail, not skip it.
+    final mark = sink.played.length;
+    sink.playDelayMs = 0;
+    await session.submitTranscript('ага');
+    await _flush();
+    final replayedNineBytes = sink.played
+        .skip(mark)
+        .expand((c) => c)
+        .where((b) => b == 9)
+        .length;
+    expect(
+      replayedNineBytes,
+      greaterThan(0),
+      reason: 'the held-audio tail must survive a barge-in mid-replay',
+    );
+    await session.stop();
+    await session.dispose();
+  });
+
   test('a real interruption drops the suspended reply as before', () async {
     final session = await startSpeaking(makeSession());
     final events = <VoiceLiveEvent>[];
