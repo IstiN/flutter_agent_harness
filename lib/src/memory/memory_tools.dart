@@ -3,7 +3,7 @@
 /// `memory_delete`. Registered when a [MemoryController] is available.
 library;
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import 'fam_api.dart';
 
 import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';

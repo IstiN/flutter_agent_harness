@@ -19,7 +19,7 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import 'fam_api.dart';
 
 import '../env/execution_env.dart';
 import 'execution_env_kb_storage.dart';

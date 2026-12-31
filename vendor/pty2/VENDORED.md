@@ -1,5 +1,8 @@
 # Vendored: pty2
 
+- **Source fork**: https://github.com/IstiN/pty2 `main` @ `c90f42e`
+  (published as fork release **0.5.8** = upstream 0.5.7 + the `pid`
+  getter; this snapshot's lib/ + test/ are byte-identical to that commit).
 - **Upstream**: https://github.com/jtmcdole/termui/tree/main/packages/pty2
   (pub.dev `pty2 0.5.7`, MIT — see LICENSE).
 - **Why vendored**: gh-2208 — pty2's `BlockingPseudoTerminal` runs a
@@ -23,7 +26,7 @@
   marker (this repo is not a pub workspace). Everything else is verbatim.
 - **Consumers**: the root package's dev_dependencies (`pubspec.yaml`,
   `pty2: {path: vendor/pty2}` — staged like `vendor/xterm`, CI run
-  43851264755); `flutter_app` keeps the hosted 0.5.7 — behavior identical,
-  the patch adds getters only.
+  43851264755); `flutter_app` consumes the SAME fork via its
+  `dependency_overrides` (`pty2: {path: ../vendor/pty2}`, gh-2878).
 - **Un-vendor when**: upstream exposes `pid` in a release; bump the
   dev-dep back to the hosted constraint and delete this directory.

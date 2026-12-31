@@ -16,7 +16,7 @@
 /// the removal report records what and why).
 library;
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import 'fam_api.dart';
 
 /// One note as the engine sees it.
 final class MemoryRevisitNote {

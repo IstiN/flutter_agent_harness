@@ -16,7 +16,7 @@
 /// new id, so that case is a re-creation, not a resurrection.
 library;
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import '../fam_api.dart';
 
 /// The two sync operations a replica can carry for one note id.
 enum SyncOpKind { add, delete }

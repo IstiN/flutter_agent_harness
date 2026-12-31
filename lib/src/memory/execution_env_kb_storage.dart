@@ -17,7 +17,7 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart';
+import 'fam_api.dart';
 
 import '../env/execution_env.dart';
 

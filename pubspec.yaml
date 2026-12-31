@@ -62,7 +62,12 @@ dependencies:
   # `deleted/` files + set-difference consolidation progress, union merge
   # drivers for entity/deleted files. Our ExecutionEnvKbStorage implements
   # KbTombstoneCapable so the project store gets all of it.
-  flutter_agent_memory: ^0.3.2
+  # 0.4.0 (gh-2878, Tier 2 drop): additive embeddings (opt-in — no host
+  # provider configured, behavior unchanged), Memory HTTP service, and
+  # capability flags; the 0.2.6 write contract + 0.3.x retrieval surface
+  # the harness uses is untouched. IstiN owns the package.
+  # (Supersedes the gh-2875 floor cap ^0.3.2.)
+  flutter_agent_memory: ^0.4.0
   http: ^1.7.0
   image: ^4.15.1
   meta: ^1.18.0

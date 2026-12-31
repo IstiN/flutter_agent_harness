@@ -1,5 +1,9 @@
 # Vendored stub: flutter_inappwebview_linux (gh-1265)
 
+**Source fork**: https://github.com/IstiN/flutter_inappwebview `master` @
+`bfb19e45` (`isti_stubs/flutter_inappwebview_linux/`) — byte-identical to
+this snapshot (gh-2878 fork diff; the fork mirrors the stub for reuse).
+
 Replaces the hosted `flutter_inappwebview_linux` (0.1.0-beta.1) via
 `dependency_overrides` in `flutter_app/pubspec.yaml`.
 
