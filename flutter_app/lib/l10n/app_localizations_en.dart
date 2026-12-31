@@ -2060,9 +2060,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get sidebarArchiveSessionTooltip => 'Archive session';
-
-  @override
   String get sidebarArchiveUnavailable =>
       'Archive unavailable — session lives in the host app';
 

@@ -774,7 +774,6 @@
   "sidebarDeleteUnavailable": "Удаление недоступно — сессия живёт в хост-приложении",
   "sidebarArchive": "В архив",
   "sidebarArchiveSessionFailed": "Не удалось архивировать сессию: {error}",
-  "sidebarArchiveSessionTooltip": "Архивировать сессию",
   "sidebarArchiveUnavailable": "Архивация недоступна — сессия живёт в хост-приложении",
   "sidebarRestore": "Восстановить",
   "settingsArchivedRestoreFailed": "Не удалось восстановить сессию: {error}",

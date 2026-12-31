@@ -800,7 +800,6 @@
   "sidebarDeleteUnavailable": "Delete unavailable — session lives in the host app",
   "sidebarArchive": "Archive",
   "sidebarArchiveSessionFailed": "Could not archive session: {error}",
-  "sidebarArchiveSessionTooltip": "Archive session",
   "sidebarArchiveUnavailable": "Archive unavailable — session lives in the host app",
   "sidebarRestore": "Restore",
   "sidebarDeletePersistedContent": "Session {id}",

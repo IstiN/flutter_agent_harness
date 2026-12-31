@@ -4,6 +4,7 @@ import 'package:flutter_agent_harness/src/env/execution_env.dart';
 import 'package:flutter_agent_harness/src/session/session_chunk_reader.dart'
     show sessionHeavyScanWarnBytes;
 import 'package:flutter_agent_harness/src/session/session_repo.dart';
+import 'package:flutter_agent_harness/src/cli/session_archive_command.dart';
 import 'package:flutter_agent_harness/src/session/session_storage.dart'
     show SessionMetadata, formatSessionBytes;
 import 'package:flutter_agent_harness/src/session_line_scanner.dart';
@@ -209,6 +210,18 @@ Future<SessionMetadata?> _resolveInfoTarget({
   required String sessionRoot,
 }) async {
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
+  if (sessionId.isNotEmpty) {
+    // gh-2864 review: an archived id reads as the restore-first hint —
+    // never a misleading "not found" (same UX as the /session refusal).
+    final archived = await archivedSessionTarget(repo, sessionId);
+    if (archived != null) {
+      writeln(
+        'session info: session ${archived.id} is archived — restore it '
+        'first: /unarchive-session ${archived.id}',
+      );
+      return null;
+    }
+  }
   final listed = await repo.list();
   if (listed.isEmpty) {
     writeln('session info: no sessions in $sessionRoot');
