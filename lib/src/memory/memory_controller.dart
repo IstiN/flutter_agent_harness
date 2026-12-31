@@ -7,7 +7,7 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter_agent_memory/flutter_agent_memory.dart'
+import 'fam_api.dart'
         // 0.2.4 began exporting its own MemoryClock / MemoryRevisitReport —
         // both names belong to the harness here (memory_sync_stamp.dart /
         // memory_revisit.dart via memory_sync_event.dart).

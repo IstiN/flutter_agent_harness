@@ -1,22 +1,36 @@
+# 0.4.10 (vendored fork of IstiN/quickjs_runtime@56187df)
+
+Snapshot of https://github.com/IstiN/quickjs_runtime at `56187df`
+(upstream 0.4.10, unpublished — the Android bionic link fix + the
+bridge-level QJS_ATOMIC_* MSVC lowering). Carries only these local
+deltas, pinned by `test/quickjs_runtime_vendor_pin_test.dart`:
+
+- **CodeQL**: retain the three value-identical cast-before-multiply forms
+  in `libbf.c` and `quickjs.c` (`(dlimb_t)q * q`,
+  `(slimb_t)digits_per_limb * radix_bits`, and
+  `(size_t)new_size * elem_size`). Inline CodeQL suppression comments are
+  not honored by GitHub code scanning; the fork HEAD does not carry them.
+- No prebuilt `libquickjs_bridge.so` is vendored; Native Assets builds the
+  C sources for each target.
+- Repo-hygiene pruning: the fork's `.github/`, `.gitignore` and
+  `pubspec.lock` are not copied into `vendor/`.
+
+## 0.4.10
+
+- **Fix the Android bionic link**: Android's NDK has no separate
+  `libpthread.so` (bionic provides pthread entry points in libc), so the
+  upstream `-lpthread` link flag cannot resolve. Link `m` + `dl` on Android
+  (like the vendored fork), keep `pthread` on desktop platforms.
+- **Fix Windows (MSVC) build of the native bridge**: 0.4.9 introduced GCC/Clang
+  builtins (`__atomic_store_n`, `__atomic_load_n`, `__sync_fetch_and_add`) in
+  `quickjs_bridge.c` for the drain-stop flag and host-callback tables — MSVC has
+  no `__atomic_*` builtins (error C2065 `__ATOMIC_RELEASE`) and no
+  `__sync_fetch_and_add`. All six sites now go through `QJS_ATOMIC_*` macros:
+  Interlocked* intrinsics under `_MSC_VER` (full barriers — stronger than the
+  acquire/release used elsewhere, so sound), unchanged GCC/Clang builtins
+  otherwise. GCC/Clang codegen is byte-identical.
+
 # 0.4.9
-
-## Vendored fork (flutter_agent_harness, gh-2215 follow-up)
-
-Tracks upstream quickjs_runtime 0.4.9, including its Windows MSVC shim,
-isolate stack-top fix, and cooperative drain-stop bridge. Carries only these
-local deltas, pinned by `test/quickjs_runtime_vendor_pin_test.dart`:
-
-- **Android**: omit `-lpthread`; bionic provides pthread in libc and the NDK
-  has no separate libpthread.so. Linux/desktop pthread linkage is unchanged.
-- **CodeQL**: retain the three value-identical cast-before-multiply forms in
-  `libbf.c` and `quickjs.c` (`q * q`, `digits_per_limb * radix_bits`, and
-  `new_size * elem_size`). Inline CodeQL suppression comments are not honored
-  by GitHub code scanning.
-- No prebuilt `libquickjs_bridge.so` is vendored; Native Assets builds the C
-  sources for each target. The old 0.4.2 Windows skip-build workaround is
-  removed because upstream 0.4.9 ships the MSVC compatibility shim.
-
-## Upstream
 
 - **Fix the app-exit SIGABRT during pending-job drains**: `DLRT_GetFfiCallbackMetadata`
   FATALs once the Dart VM begins teardown (`IsolateCreationEnabled` goes false

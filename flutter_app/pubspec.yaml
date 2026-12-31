@@ -108,18 +108,25 @@ dependencies:
   # references VoxelDiagnostics, which does not exist below 0.4.189.
   # gh-2215: 0.4.204 carries upstream THREE r186, native/web runtime bundles,
   # R1 and Flutter GPU presentation, and the current QuickJS isolate fixes.
-  # It requires quickjs_runtime ^0.4.9; the vendored 0.4.9 below supplies
-  # that API with the Android libpthread linker fix applied.
+  # It requires quickjs_runtime ^0.4.9; the vendored IstiN fork snapshot
+  # (0.4.10, gh-2878) supplies that API plus the Android libpthread linker
+  # fix and the bridge-level MSVC atomic lowering. Exact pin 0.4.215 is the
+  # deliberate gh-2875 Tier 1 bump (guarded by
+  # test/jsr_host_call_pin_guard_test.dart).
   js_widget_runtime: 0.4.215
 
   # The fa_widgets catalog validator — the SAME rule engine the catalog CI
   # runs (issue #1045): publish pre-flight imports it so a manifest that
   # passes on-device passes in CI, with byte-identical error strings.
   # publish_to: none upstream → git dep, sha-pinned for reproducibility.
+  # gh-2878: pin refreshed 3aa82cfd → IstiN/fa_widgets@07c8e1e (latest
+  # main: HomeKit v1.2.0 per-service endpoints + catalog mirror; the
+  # fa_widgets_tool lib/bin delta is purely additive — new pin_fetcher +
+  # validator entries, no removals).
   fa_widgets_tool:
     git:
       url: https://github.com/IstiN/fa_widgets.git
-      ref: 3aa82cfd381e9b786fde363d7cde63cf31d1ef7a
+      ref: 07c8e1e88aba5defcc8964bc0a5ab66466fb4bfe
 
   # TileProvider type for injecting offline map tiles (tests, custom hosts).
   flutter_map: ^8.4.0
@@ -158,10 +165,14 @@ dependencies:
 
   # Git support for the mobile sandbox: pure-Dart local porcelain (network clone
   # is implemented as a GitHub tarball fallback; full smart HTTP clone is a TODO).
+  # gh-2878: consume the IstiN-owned fork of the SAME commit —
+  # IstiN/dart-git@e8ebb5b = GitJournal 7e1b0547 + an ownership-marker docs
+  # commit on top (every pinned dependency resolves from an IstiN fork);
+  # resolved content is identical.
   dart_git:
     git:
-      url: https://github.com/GitJournal/dart-git.git
-      ref: 7e1b0547145a64ed424667674a4634fe5c4c3782
+      url: https://github.com/IstiN/dart-git.git
+      ref: e8ebb5bda210e2c24ece373ab0c7f1aa51c2037a
 
   path: ^1.9.0
 
@@ -274,7 +285,13 @@ dependency_overrides:
   # meta ^1.18.3 and dart_tui 2.x declares ^1.19.0, so meta 1.19.0
   # resolves for both without an override.)
   freezed_annotation: ^3.1.0
-  flutter_agent_memory: ^0.3.2
+  # Must equal the root harness constraint (guard:
+  # ../test/flutter_app_memory_override_pin_guard_test.dart) — the app
+  # compiles the harness core via `path: ../`. 0.4.0 (gh-2878 Tier 2
+  # drop) is additive: embeddings are opt-in, the 0.2.6 write contract +
+  # 0.3.x retrieval surface is unchanged. (Supersedes the gh-2875 floor
+  # cap ^0.3.2.)
+  flutter_agent_memory: ^0.4.0
   fa_llm:
     path: ../packages/fa_llm
 
@@ -286,11 +303,17 @@ dependency_overrides:
   # (composer fa_tui needs LineEditor, which the hosted 2.x predates.)
   dart_tui:
     path: ../vendor/dart_tui
-  # js_widget_runtime 0.4.208 requires quickjs_runtime ^0.4.9. Upstream
-  # 0.4.9 fixes the old Windows/MSVC and isolate drain/stack issues, but
-  # still links `-lpthread` on Android (the NDK has no libpthread since
-  # r18). Consume vendored 0.4.9 with that one linker delta plus the
-  # existing CodeQL casts; pinned by
+  # gh-2878: align pty2 with the same IstiN fork the root consumes
+  # (IstiN/pty2@c90f42e — 0.5.8 = upstream 0.5.7 + the `pid` getter
+  # gh-2208's PTY harness SIGKILL escalation needs). Hosted pty2 has no
+  # `pid`; the fork patch adds getters only, so behavior is identical.
+  pty2:
+    path: ../vendor/pty2
+  # js_widget_runtime 0.4.213 requires quickjs_runtime ^0.4.9 (satisfied by
+  # 0.4.10). Upstream 0.4.9 fixed the old Windows/MSVC and isolate
+  # drain/stack issues; gh-2878 consumes the IstiN fork snapshot of
+  # unpublished 0.4.10 (Android bionic link fix + the QJS_ATOMIC_* MSVC
+  # lowering in the bridge) with the three CodeQL casts; pinned by
   # ../test/quickjs_runtime_vendor_pin_test.dart (root).
   quickjs_runtime:
     path: ../vendor/quickjs_runtime
@@ -307,6 +330,9 @@ dependency_overrides:
       # engines (launcher tiles + open apps) convert each other's JSValues
       # with the wrong JSContext — SIGSEGV in JSC::JSLock::lock once one of
       # them is disposed (TestFlight feedback-7).
+      # gh-2878: 74a11bf IS the fork `master` HEAD as of 2026-12-30 (the
+      # fix was fast-forwarded onto master) — the SHA pin already resolves
+      # the fork branch tip; keep the exact-ref pin for reproducibility.
       ref: 74a11bf6e7ab2721146cdc4a80e225115a8ccfe3
   # gh-1341: the js_widget_runtime git override (bd1e7c2) is gone —
   # hosted 0.4.156 (= upstream 9d57570, the flutter_js hostCall/capture
