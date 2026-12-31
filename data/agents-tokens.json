@@ -52,18 +52,6 @@
   "pr-2802": [
     {
       "leg": "rework",
-      "at": "2026-12-17T22:29:44Z",
-      "prompt": 130472,
-      "completion": 26512,
-      "total": 156984,
-      "cacheRead": 3836096,
-      "requests": 83,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "50166750623"
-    },
-    {
-      "leg": "rework",
       "at": "2026-12-17T23:41:51Z",
       "prompt": 478101,
       "completion": 19920,
@@ -76,18 +64,6 @@
     }
   ],
   "issue-2800": [
-    {
-      "leg": "review",
-      "at": "2026-12-17T22:36:56Z",
-      "prompt": 61869,
-      "completion": 16464,
-      "total": 78333,
-      "cacheRead": 1928960,
-      "requests": 45,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "50169103234"
-    },
     {
       "leg": "review",
       "at": "2026-12-18T01:54:27Z",
@@ -3223,6 +3199,20 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "53037825978"
+    }
+  ],
+  "pr-2903": [
+    {
+      "leg": "rework",
+      "at": "2026-12-31T22:44:28Z",
+      "prompt": 202586,
+      "completion": 24917,
+      "total": 227503,
+      "cacheRead": 3453760,
+      "requests": 71,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "53046102804"
     }
   ]
 }
