@@ -64,3 +64,36 @@ shared-checkout rules, agent messaging fabric, known fragile files,
 prior false-blame incidents. If the task touches one of those, search
 before you start.
 
+## Corpus provenance audit (gh-2880): historical vs live
+
+The committed corpus carries a provenance contract
+(`.fah/memory/PROVENANCE.md` + `test/memory/provenance_record_test.dart`
++ the frozen snapshot `test/memory/provenance_corpus_audit.json`):
+
+- **Historical** (frozen): the audited id sets — restored keepers,
+  restored tombstones, deletion lists with reasons, the gh-2794
+  supersede. The record's historical prose and headline totals
+  (708 live / 267 tombstones at the gh-2880 freeze) are immutable audit
+  trail; the snapshot lists every audited id. Regenerating the snapshot
+  (`dart run scripts/gen_memory_provenance_snapshot.dart`) is only valid
+  as part of a new full corpus audit, together with the record's
+  headline totals and the `frozenLiveCount`/`frozenTombstoneCount`
+  tripwires in the test.
+- **Live** (free to evolve): NEW notes written through the normal
+  `memory_add` / offline auto-save path need **no** PROVENANCE.md or
+  test edit — the audit test pins the audited sets, not the live count,
+  so an unrelated PR stays green (#2877: the old `notes.length == 708`
+  assertion red-flagged every such PR).
+- Deleting a note via `memory_delete`:
+  - a **post-audit** note (id not in the snapshot) needs no record edit;
+  - a **pre-audit** (audited-live) note must gain a reason entry
+    (`- <id> — <reason>`) in the matching deletion section of
+    PROVENANCE.md — the test failure names the exact id and format
+    (the gh-2794 supersede is the model).
+- The audit still catches real drift: removed/altered audited
+  tombstones, audited-live notes vanishing without a tombstone+reason,
+  tombstoning an audited note without recording it, id collisions,
+  empty/frontmatter-less note files, missing/corrupted record sections
+  or totals. Failure messages name the id and the fixing action.
+
+
