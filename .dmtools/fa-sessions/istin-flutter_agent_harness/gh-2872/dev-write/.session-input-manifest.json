@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T05:51:16.010Z",
+  "ticketKey": "gh-2872",
+  "headSha": "e79039861d87b4854d1bbbf57b42ae5c2da39f7a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:45417b8042b5370f",
+      "size": 3957
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:9871ae0761552c68",
+      "size": 87
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:94990c1205fb63b6",
+      "size": 39690
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:b0a7d4d9c65a55ff",
+      "size": 348513
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:3033546e3b40bf0f",
+      "size": 605
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a3d640ea2b91e05f",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:df3e1725886a0110",
+      "size": 11477
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:c5747d0628a2166d",
+      "size": 3294
+    },
+    "request.md": {
+      "hash": "fnv1a64:a936f221038b3562",
+      "size": 25889
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:bcbbafb1c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:48942e08bf992c3b",
+      "size": 26130
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:a936f221038b3562",
+      "size": 25889
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:552b05ca",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: comment markers are parsed only when the body has no marker — a second platform's red train never engages its scope**\n\nThe writer's dedupe contract (unchanged by this PR, and relied on by the\nticket) comments every further red train onto the **first open `ci-red`\nissue**:\n\n```bash\nexisting=$(gh issue list ... --label ci-red ...)\nif [ -n \"$existing\" ]; then\n  gh issue comment \"$existing\" --repo \"$REPO\" --body \"$body\"   # body carries the marker\n```\n\nThe reader short-circuits the comment hunt:\n\n```bash\nif [ -z \"$found\" ]; then   # ← only fetch comments when the BODY had no marker\n  comment_bodies=\"$(gh api --paginate repos/$repo/issues/$n/comments ...\"\n```\n\nSo once the body carries a marker (every issue `ci-red-report` creates now\ndoes), **markers in later comments are never read**. Concrete scenario,\nreproduced against the committed script with a `gh` stub:\n\n- #286 body: marker `{\"scopes\":[\"macos\"],\"run\":1}` (the run that created it)\n- #286 comment: marker `{\"scopes\":[\"windows\"],\"run\":2}` (a later windows red\n  train, commented per the dedupe rule — no second issue is ever created)\n\nGate output: `blocked_macos=true`, **`blocked_windows=false`**. Control\n(body without marker + same comment): `blocked_windows=true` — proving the\nshort-circuit, not the stub, swallows the comment.\n\nConsequences, per ticket gh-2872 AC1 and E2:\n\n- AC1 requires the parser to \"union scopes from all open `ci-red`\n  issues … handles multiple runs/scopes\" — the union exists only for\n  marker-less bodies.\n- E2 (\"issue with multiple scopes … both blocked\") and the core independence\n  guarantee break in the *only* shape the tracker produces them: because\n  `ci-red-report` never creates a second issue while one is open, a new\n  platform's failure can **only** arrive as a comment.\n- The compounding failure: Windows keeps building and red-failing on every\n  train (never blocked), and the only manual recovery — closing the open\n  issue — also drops the macOS block, since the dedupe is keyed on the first\n  open issue.\n\nThe legacy-fallback arm right below already models the right behavior: it\nunions with `found` unconditionally (\"an old body plus newer marker comments\nboth describe the still-open blocker\"). The comment hunt needs the same\ntreatment — drop the `if [ -z \"$found\" ]` gate and always union body +\ncomment markers (cost: one `gh api` call per open issue, well inside the\n5-minute gate budget). Then pin it: extend the P-1/P-2 group with a \"body\nmarker `macos` + comment marker `windows` ⇒ both blocked\" fixture — today's\nfixtures only cover comment markers on *clean* bodies.\n\nNote: the group is literally named \"P-1/P-2 — marker parser (body + comments,\nopen issues only)\" while the implementation unions body+comments only in the\nbody-less case, so the test name also overstates what is pinned."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:91dccd25",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 5a9208dbf3b06d3799f15b0e415953adb70f9dcb — run 52797820240 still queued at 2026-12-30T18:01:15.089Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:0e1e5dfd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: runner-label fallback classifies every unmatched failed job as its runner's platform — a Watchdog/telemetry/test flake blocks the Linux (or macOS) scope train after train**\n\n`classify_row`'s fallback arm consults runner labels for **any** name that matched nothing:\n\n```bash\n      case \"$labels\" in\n        *macos*) scope=macos ;;\n        *windows*) scope=windows ;;\n        *ubuntu* | *linux*) scope=linux ;;\n      esac\n```\n\nBut the writer (`ci.yml` ci-red-report) feeds labels for **every** failed row:\n`{n: .name, l: ((.labels // []) | join(\",\"))}`. Most train legs run on\n`ubuntu-*`, so any failed job whose display name lacks a platform word is\nclassified `linux` and — once `ci-red-report` files the issue — the marker\n**blocks the Linux binary scope and fail-closes publication on every future\ntrain until a human closes the issue**.\n\nReproduced against the committed script (`classify-row NAME LABELS`):\n\n- `Watchdog (degraded-runner retrigger)` + `ubuntu-latest` → **linux**\n- `Per-step timing telemetry` + `ubuntu-latest` → **linux**\n- `Release asset smoke (landing links + required set)` + `ubuntu-latest` → **linux**\n- `Train draft lifecycle guard` + `ubuntu-latest` → **linux**\n- `Core tests (shard 2/4)` + `ubuntu-24.04-arm` → **linux**\n- `Build web (debug)` + `ubuntu-latest` → **linux**\n- self-hosted twins: `Golden suite (macOS baselines)` / `Exclusion zone (macOS JS-engine tests)` / `Build iOS (debug, unsigned)` on `macos-m5` → **macos**\n\nThis contradicts three pinned sources of truth:\n\n1. **Ticket gh-2872 §2** — the `linux` scope is \"`binaries` rows `os == linux`\"\n   only, and \"unknown scopes **do not block anything** (fail-open, log\n   warning). Never guess a platform.\"\n2. **docs/ci.md (this PR)** — \"runner-label hints ONLY for ambiguous names\n   (the `Build native binaries` matrix rows resolve via labels)\". The\n   implementation has no notion of \"ambiguous name\": the `*)` arm catches\n   every unmatched name.\n3. **The PR's own SEL-3 test pins** (\"no scope for test/telemetry/unknown\n   legs\" — Watchdog, Step timings, Release asset smoke, Train draft\n   lifecycle guard, …). Those tests pass **vacuously**: they call\n   `classify-row NAME` without the labels argument, while production always\n   supplies labels. There is no `rows-to-scopes` fixture with an unknown\n   name *plus* ubuntu labels — exactly the shape the writer produces.\n\nSuggested fix: apply label hints only when the name matches an explicit\nallowlist of genuinely ambiguous matrix display names (at minimum\n`*build native binaries*`; docs/ci.md already promises this shape) — every\nother unmatched name stays unknown/fail-open. Then extend SEL-3 with\n`rows-to-scopes` fixtures that pass `ubuntu-latest` labels for the unknown\nnames and assert `[]`, so the vacuity cannot return.\n\nA real-world consequence to calibrate against: today a flaky core-test shard\nor watchdog trip on a tag train would open a `ci-red` issue whose marker\nreads `linux` — Linux binaries stop building and no release can publish until\nsomeone closes the issue, the exact over-blocking gh-2872 forbids."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:ddfb761e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 8d90d342eb8e90cdab84547a01a3825181c4e8a1 — run 52812991538 still queued at 2026-12-30T20:51:38.349Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:5256605a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 902cb8a23ed604b9ed176cb72e1b5720b7d711a6 — run 52854277485 still queued at 2026-12-30T22:46:09.222Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:88580f9e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The circuit-breaker design matches gh-2872 (fail-open reads, fail-closed publication, green `skipped` legs, scope independence — 53 new tests + existing release guards green locally), but two classifier/parser defects make it block the wrong scopes on real trains; both reproduced against the committed scripts.\n\n**Key Issues**:\n- 🚨 `scripts/ci_red_scopes.sh:63` — the runner-label fallback maps ANY unmatched failed job to its runner's platform (ubuntu → `linux`): Watchdog/telemetry/core-test flakes block Linux builds + publication on every later train.\n- 🚨 `scripts/ci_red_gate.sh:124` — comment markers are parsed only when the body has none; `ci-red-report` posts later reds as comments on the same open issue, so a second platform's blocker never engages until a human closes the issue.\n\n**Digest (ranked; suggestion/nit grade — not threads)**:\n- `scripts/ci_red_gate.sh:130` — `fail_open` inside `$(issue_scopes …)` exits only the subshell; a comment-read API failure makes `GITHUB_OUTPUT` carry every key twice (harmless, Actions last-wins — but contradicts the \"exactly one line per key\" contract).\n- `scripts/ci_red_gate.sh:126` — the sed extractor keeps only the LAST `fa-ci-red-scopes` payload per line; two markers on one line silently lose the earlier one (writer emits one per line — edge only).\n- `test/ci_red_report_release_legs_guard_test.dart` — AC9's letter asks for this guard to be extended with the new gate's needs/if assertions; equivalent coverage landed in the new wiring test instead.\n- `scripts/ci_red_gate.sh:213` — dead `sed 's/|$//'` on comma-joined `blockers` (nit).\n- `scripts/ci_red_gate.sh:99` — `gh issue list --limit 100` silently truncates past 100 open ci-red issues (nit).\n\n**Next Steps**:\n1. Restrict label hints to an allowlist of ambiguous matrix names (docs/ci.md already promises \"ONLY for ambiguous names\"); add `rows-to-scopes` fixtures with unknown names + ubuntu labels asserting `[]`.\n2. Always union comment markers with body markers; add a \"body `macos` + comment `windows` ⇒ both blocked\" parser fixture.\n3. Fold the gate needs/if assertions into `ci_red_report_release_legs_guard_test.dart` to satisfy AC9 as written."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:a4a4d8c4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer fd16f2847d87dabbecbfcfca68d780e4e6fbf5e6 — run 52890311038 still queued at 2026-12-31T03:23:12.859Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:92a28fb4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 31a42508ecd127f523bb044d5147fbab9c4f6a4a — run 52897467798 still queued at 2026-12-31T05:28:54.180Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
