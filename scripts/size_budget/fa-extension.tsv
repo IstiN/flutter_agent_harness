@@ -1,5 +1,5 @@
-177341885	TOTAL
-1644206	panel/app/assets/NOTICES
+177849315	TOTAL
+1644209	panel/app/assets/NOTICES
 90384	panel/app/assets/assets/fonts/Geist-Bold.ttf
 90360	panel/app/assets/assets/fonts/Geist-ExtraBold.ttf
 90388	panel/app/assets/assets/fonts/Geist-Medium.ttf
@@ -47,6 +47,7 @@
 1029324	panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
 990622	panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_web.js
 612752	panel/app/assets/packages/js_widget_runtime/assets/three/three_r1.shaderbundle
+96572	panel/app/assets/packages/liquid_glass_widgets/shaders/liquid_glass_render.frag
 87031	panel/app/canvaskit/<rev>/canvaskit.js
 1363368	panel/app/canvaskit/<rev>/canvaskit.js.symbols
 7315452	panel/app/canvaskit/<rev>/canvaskit.wasm
@@ -62,8 +63,8 @@
 3753480	panel/app/canvaskit/<rev>/webparagraph/canvaskit.wasm
 1810678	panel/app/canvaskit/<rev>/wimp.js.symbols
 3605233	panel/app/canvaskit/<rev>/wimp.wasm
-14652383	panel/app/main.dart.js
-2401026	sw/agent.js
+15035239	panel/app/main.dart.js
+2405212	sw/agent.js
 1070863	vendor/interpreters/asyncify/emscripten-module.wasm
 2224743	vendor/interpreters/index.global.js
 106335	vendor/interpreters/pyodide-lock.json
