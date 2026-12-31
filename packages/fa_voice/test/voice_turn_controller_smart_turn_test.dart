@@ -196,5 +196,33 @@ void main() {
         expect(events.whereType<VoiceBargeInEvent>(), hasLength(1));
       },
     );
+  
+
+    test('warmUpScorer loads the model through the controller', () async {
+      final scorer = _FakeScorer();
+      final c = VoiceTurnController(
+        endOfTurn: EndOfTurnDetector(scorer: scorer),
+      );
+      expect(await c.warmUpScorer(), isTrue);
+      expect(scorer.inits, 1);
+      // A scorer that cannot load its asset never fails the call (E1).
+      final broken = VoiceTurnController(
+        endOfTurn: EndOfTurnDetector(scorer: _BrokenScorer()),
+      );
+      expect(await broken.warmUpScorer(), isFalse);
+      expect(broken.smartTurnActive, isFalse);
+    });
   });
+}
+
+final class _BrokenScorer implements TurnEndScorer {
+  @override
+  Future<void> init() async => throw StateError('model asset missing');
+
+  @override
+  void reset() {}
+
+  @override
+  Future<double> probability(Uint8List pcm16) async =>
+      throw StateError('model asset missing');
 }
