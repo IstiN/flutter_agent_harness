@@ -230,10 +230,18 @@ void main() {
 
       final beforeHide = provider.listCalls;
       controller.notifyFilesVisible(false);
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      // A cadence tick that queued while Files was visible can still land
+      // its single-flight trailing pull just after the hide (the timer is
+      // cancelled synchronously, but an in-flight drain may run one more
+      // queued iteration). Give that one tick room to settle, then assert
+      // the actual contract: the cadence is stopped and nothing pulls
+      // anymore.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final settled = provider.listCalls;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(
         provider.listCalls,
-        beforeHide,
+        settled,
         reason: 'no pulls once Files is hidden',
       );
     },

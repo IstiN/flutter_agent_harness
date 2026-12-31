@@ -48,6 +48,10 @@ final class _UnavailableHomeApi implements HomeApi {
     required Object value,
     String? name,
     String? room,
+
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) => throw _unsupported();
 
   @override
@@ -62,6 +66,10 @@ final class _UnavailableHomeApi implements HomeApi {
     required bool on,
     String? name,
     String? room,
+
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) => throw _unsupported();
 
   @override
@@ -70,6 +78,10 @@ final class _UnavailableHomeApi implements HomeApi {
     required int value,
     String? name,
     String? room,
+
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) => throw _unsupported();
 
   @override
@@ -78,5 +90,9 @@ final class _UnavailableHomeApi implements HomeApi {
     required double celsius,
     String? name,
     String? room,
+
+    int? serviceIndex,
+    String? serviceName,
+    String? serviceType,
   }) => throw _unsupported();
 }
