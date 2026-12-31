@@ -623,10 +623,14 @@ jsr.fa.home.rooms({ homeId });    // { rooms: [{ id, name, homeName, accessoryCo
 jsr.fa.home.list().then(function(result) {
   if (result && result.__error) { jsr.showError(result.__error); return; }
   // result.accessories: [{ id, name, room, homeName, category, reachable,
-  //   isOn?, brightness?, targetTemperature?, services: [{ type, name,
-  //   characteristics: [{ type, value?, readable, writable }] }] }]
+  //   isOn?, brightness?, targetTemperature?, services: [{ index, type, name,
+  //   state, characteristics: [{ type, value?, readable, writable }] }] }]
   // category is 'lightbulb' | 'switch' | 'outlet' | 'thermostat' (or the raw
-  // HomeKit category); values are read for reachable accessories.
+  // HomeKit category); values are read for reachable accessories. Each
+  // service carries `index` (its position — the endpoint selector) and
+  // `state` (power/brightness/hue/saturation/colorTemperature/
+  // currentPosition/targetPosition/active/activeIdentifier/identifier —
+  // whatever that service actually carries).
   renderRooms(result.accessories);
 });
 
@@ -644,10 +648,20 @@ jsr.fa.home.executeScene({ id: sceneId });  // { executed: true }
 // setBrightness {brightness}, setTemperature {temperature}; failures come
 // back as {__error}. Every write accepts optional name/room from the
 // listed accessory — pass them: bridge sub-devices can share one id, and
-// the native side narrows by name+room.
+// the native side narrows by name+room. Multi-service accessories (each
+// key of a two-gang switch, a curtain, a TV) need the service selector:
+// serviceIndex (preferred, from services[].index), serviceName or
+// serviceType. Without a selector exactly one service may carry the
+// characteristic — otherwise the write fails with an explicit ambiguous
+// error listing every endpoint (never a silent first-match).
 jsr.fa.home.setPower({ id: accessoryId, on: true, name: a.name, room: a.room });
-jsr.fa.home.setBrightness({ id: accessoryId, value: 60 });   // 0–100
-jsr.fa.home.setTemperature({ id: accessoryId, celsius: 21.5 }); // °C
+jsr.fa.home.setPower({ id: gangId, on: true, serviceIndex: 1 });       // key "Right" only
+jsr.fa.home.setBrightness({ id: stripId, value: 60, serviceIndex: 0 }); // 0–100
+jsr.fa.home.setTemperature({ id: thermostatId, celsius: 21.5 });        // °C
+jsr.fa.home.write({ id: curtainId, type: 'targetPosition', value: 50, serviceIndex: 0 }); // open 50%
+jsr.fa.home.write({ id: stripId, type: 'hue', value: 30, serviceIndex: 0 });        // color, part 1
+jsr.fa.home.write({ id: stripId, type: 'saturation', value: 80, serviceIndex: 0 }); // color, part 2
+jsr.fa.home.write({ id: tvId, type: 'activeIdentifier', value: 3, serviceIndex: 0 }); // select input
 ```
 
 The legacy `jsr.fa.homekit(action, args)` form still works for the same actions (`'list'`/`'listDevices'`, `'setPower'`, `'setBrightness'`, `'setTemperature'`) — new apps should use `jsr.fa.home.*`. The Fa agent has matching tools (read-tier `home_devices`, write-tier `home_turn_on` / `home_turn_off` / `home_set`), so users can also control their home by chatting.
