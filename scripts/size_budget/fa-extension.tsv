@@ -1,4 +1,4 @@
-168662703	TOTAL
+177341885	TOTAL
 1644206	panel/app/assets/NOTICES
 90384	panel/app/assets/assets/fonts/Geist-Bold.ttf
 90360	panel/app/assets/assets/fonts/Geist-ExtraBold.ttf
@@ -41,6 +41,7 @@
 88300	panel/app/assets/assets/fonts/SpaceGrotesk-Regular.ttf
 88216	panel/app/assets/assets/fonts/SpaceGrotesk-SemiBold.ttf
 2327524	panel/app/assets/assets/models/silero_vad.onnx
+8679182	panel/app/assets/assets/models/smart_turn_v3.onnx
 82244	panel/app/assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html
 89344	panel/app/assets/packages/flutter_inappwebview_web/assets/web/web_support.js
 1029324	panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
