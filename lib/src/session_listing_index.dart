@@ -95,6 +95,7 @@ final class SessionListingIndexEntry {
     this.metadata,
     this.name,
     this.hasParts = false,
+    this.archived,
   });
 
   /// Session id (from the file header).
@@ -137,6 +138,13 @@ final class SessionListingIndexEntry {
   /// Whether the walk saw `.part-NN` segment siblings for this session.
   final bool hasParts;
 
+  /// The learned gh-2864 archive flag (newest `session_archived`
+  /// record): true = archived, false = probed active, null = never
+  /// probed. Survives only while the file's stats stay identical — an
+  /// appended archive/restore record changes the stats and the flag is
+  /// re-probed (same invalidation as [name]).
+  final bool? archived;
+
   /// Returns a copy with [name] replaced.
   SessionListingIndexEntry withName(String? name) => SessionListingIndexEntry(
     id: id,
@@ -150,7 +158,25 @@ final class SessionListingIndexEntry {
     metadata: metadata,
     name: name,
     hasParts: hasParts,
+    archived: archived,
   );
+
+  /// Returns a copy with [archived] replaced.
+  SessionListingIndexEntry withArchived(bool? archived) =>
+      SessionListingIndexEntry(
+        id: id,
+        path: path,
+        sizeBytes: sizeBytes,
+        mtimeMs: mtimeMs,
+        createdAtIso: createdAtIso,
+        cwd: cwd,
+        lastUpdatedAtMs: lastUpdatedAtMs,
+        parentSessionPath: parentSessionPath,
+        metadata: metadata,
+        name: name,
+        hasParts: hasParts,
+        archived: archived,
+      );
 
   /// Returns a copy with the stat pair (and part flag) refreshed — used
   /// by the writer path after a rotation moved records into segments.
@@ -172,32 +198,30 @@ final class SessionListingIndexEntry {
       metadata: metadata,
       name: name,
       hasParts: hasParts ?? currentParts,
+      archived: archived,
     );
   }
 
   /// Decodes one entry; null on any shape drift (the whole index is then
-  /// treated as cold — fail-open, never fail boot).
+  /// treated as cold — fail-open, never fail boot). The field readers
+  /// live in the `_read*` helpers so each branch stays trivial (the CRAP
+  /// gate reads the whole function).
   static SessionListingIndexEntry? fromJson(Object? json) {
     if (json is! Map) return null;
-    final id = json['id'];
-    final path = json['path'];
-    final size = json['size'];
-    final mtime = json['mtime'];
-    final createdAt = json['createdAt'];
-    final cwd = json['cwd'];
-    if (id is! String ||
-        path is! String ||
-        size is! int ||
-        mtime is! int ||
-        createdAt is! String ||
-        cwd is! String) {
+    final id = _readString(json['id']);
+    final path = _readString(json['path']);
+    final size = _readInt(json['size']);
+    final mtime = _readInt(json['mtime']);
+    final createdAt = _readString(json['createdAt']);
+    final cwd = _readString(json['cwd']);
+    if (id == null ||
+        path == null ||
+        size == null ||
+        mtime == null ||
+        createdAt == null ||
+        cwd == null) {
       return null;
     }
-    final lastUpdated = json['lastUpdatedAt'];
-    final parent = json['parent'];
-    final meta = json['meta'];
-    final name = json['name'];
-    final parts = json['parts'];
     return SessionListingIndexEntry(
       id: id,
       path: path,
@@ -205,13 +229,26 @@ final class SessionListingIndexEntry {
       mtimeMs: mtime,
       createdAtIso: createdAt,
       cwd: cwd,
-      lastUpdatedAtMs: lastUpdated is int ? lastUpdated : null,
-      parentSessionPath: parent is String ? parent : null,
-      metadata: meta is Map<String, dynamic> ? meta : null,
-      name: name is String ? name : null,
-      hasParts: parts == true,
+      lastUpdatedAtMs: _readInt(json['lastUpdatedAt']),
+      parentSessionPath: _readString(json['parent']),
+      metadata: _readMeta(json['meta']),
+      name: _readString(json['name']),
+      hasParts: json['parts'] == true,
+      // gh-2864: absent = never probed (null) — an index written before
+      // the field existed fails open to the probe, never to a guess.
+      archived: json['archived'] is bool ? json['archived'] as bool : null,
     );
   }
+
+  /// `String?` field reader (shape drift decodes to null).
+  static String? _readString(Object? value) => value is String ? value : null;
+
+  /// `int?` field reader (shape drift decodes to null).
+  static int? _readInt(Object? value) => value is int ? value : null;
+
+  /// `Map<String, dynamic>?` field reader (shape drift decodes to null).
+  static Map<String, dynamic>? _readMeta(Object? value) =>
+      value is Map<String, dynamic> ? value : null;
 
   /// Encodes the entry (compact keys — hundreds of rows ride in one
   /// small JSON file).
@@ -227,6 +264,7 @@ final class SessionListingIndexEntry {
     'meta': ?metadata,
     'name': ?name,
     'parts': ?(hasParts ? true : null),
+    'archived': ?archived,
   };
 }
 
@@ -300,10 +338,7 @@ final class SessionListingIndex {
     final dirs = json['dirs'];
     final rows = json['entries'];
     final writtenAt = json['writtenAt'];
-    if (version is! int ||
-        dirs is! Map ||
-        rows is! List ||
-        writtenAt is! int) {
+    if (version is! int || dirs is! Map || rows is! List || writtenAt is! int) {
       return null;
     }
     final dirStats = <String, ListingDirStats>{};
@@ -374,7 +409,8 @@ final class SessionListingIndexStore {
         return null; // torn / foreign content — cold scan, never a crash.
       }
       final index = SessionListingIndex.fromJson(decoded);
-      if (index == null || index.version != SessionListingIndex.currentVersion) {
+      if (index == null ||
+          index.version != SessionListingIndex.currentVersion) {
         return null;
       }
       return index;
@@ -387,7 +423,11 @@ final class SessionListingIndexStore {
   /// over the final name (renamable backends), or a direct write of the
   /// final name otherwise. Returns true when a write was observed
   /// successful; any failure is swallowed (cache-only concern).
-  Future<bool> write(FileSystem fs, String root, SessionListingIndex index) async {
+  Future<bool> write(
+    FileSystem fs,
+    String root,
+    SessionListingIndex index,
+  ) async {
     try {
       final finalPath = await _finalPath(fs, root);
       final tmpPath = '$finalPath$_tmpSuffix';

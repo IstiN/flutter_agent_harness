@@ -174,5 +174,27 @@ void main() {
       );
       expect(out.join('\n'), contains('session not found'));
     });
+
+    test(
+      'an archived id reads as the restore-first hint (gh-2864 review)',
+      () async {
+        final metadata = await seedSession();
+        final session = await repo.open(metadata, windowed: true);
+        await session.appendArchived(true);
+
+        expect(
+          await runSessionInfoCliCommand(
+            writeln: out.add,
+            env: fs,
+            sessionRoot: '/sessions',
+            sessionId: metadata.id,
+          ),
+          1,
+        );
+        final text = out.join('\n');
+        expect(text, contains('is archived — restore it first'));
+        expect(text, isNot(contains('session not found')));
+      },
+    );
   });
 }

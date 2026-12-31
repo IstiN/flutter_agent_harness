@@ -73,6 +73,13 @@ final class CloudSessionRepo implements SessionRepo {
   @override
   Future<List<SessionMetadata>> list({String? cwd}) => local.list(cwd: cwd);
 
+  /// gh-2864: the archived-only listing delegates to the local repo like
+  /// [list] — the archive flag rides the session JSONL, so the same
+  /// cross-host store answers both queries.
+  @override
+  Future<List<SessionMetadata>> listArchived({String? cwd}) =>
+      local.listArchived(cwd: cwd);
+
   /// Local delete stays local by design: closing a branch on one device must
   /// not tombstone a shared tree on every other device.
   @override

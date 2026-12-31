@@ -954,6 +954,25 @@ Future<void> showSessionActionsMenu(
         ),
       ),
       PopupMenuItem(
+        value: hostedListing ? null : 'archive',
+        enabled: !hostedListing,
+        child: Row(
+          children: [
+            const Icon(Icons.archive_outlined, size: 16),
+            const SizedBox(width: 8),
+            // Expanded: the gated reason is long — it wraps inside the
+            // menu instead of overflowing on narrow surfaces.
+            Expanded(
+              child: Text(
+                hostedListing
+                    ? l10n.sidebarArchiveUnavailable
+                    : l10n.sidebarArchive,
+              ),
+            ),
+          ],
+        ),
+      ),
+      PopupMenuItem(
         value: hostedListing ? null : 'delete',
         enabled: !hostedListing,
         child: Row(
@@ -985,6 +1004,15 @@ Future<void> showSessionActionsMenu(
         sessionId: sessionId,
         createdAt: createdAt,
       );
+    case 'archive':
+      await _archiveSession(
+        context,
+        manager: manager,
+        sessionId: sessionId,
+        live: live,
+        persisted: persisted,
+        onArchived: onDeleted,
+      );
     case 'delete':
       await _deleteSession(
         context,
@@ -995,6 +1023,48 @@ Future<void> showSessionActionsMenu(
         persisted: persisted,
         onDeleted: onDeleted,
       );
+  }
+}
+
+/// Archives a session from the shared 3-dot menu (gh-2864): appends the
+/// `session_archived` record, resyncs the listing via [onArchived] (the
+/// same reload hook the delete flow uses), and — when the archived
+/// session was active — mints a fresh one on the same connection, the
+/// exact delete-active pattern (the manager's close fallback normally
+/// activates the next session first; this is the belt to its braces).
+/// Never strands the shell on the "No active session" placeholder.
+Future<void> _archiveSession(
+  BuildContext context, {
+  required FlutterSessionManager manager,
+  required String sessionId,
+  required FlutterManagedSession? live,
+  required SessionMetadata? persisted,
+  FutureOr<void> Function()? onArchived,
+}) async {
+  // Defense in depth for the gated menu entry: a hosted row has no
+  // archive path from this surface.
+  if (manager.isHostedListing) return;
+  try {
+    await manager.archiveSession(sessionId, metadata: persisted);
+    await onArchived?.call();
+    if (manager.active == null) {
+      final service = live?.service;
+      final config = service?.configForClone;
+      if (service != null && config != null) {
+        await manager.ensureActiveSession(
+          config: config,
+          serviceFactory: () async => service.clone(),
+        );
+      }
+    }
+  } on Object catch (error) {
+    if (context.mounted) {
+      showFahErrorSnack(
+        context,
+        context.l10n.sidebarArchiveSessionFailed(error.toString()),
+        sessionId: sessionId,
+      );
+    }
   }
 }
 

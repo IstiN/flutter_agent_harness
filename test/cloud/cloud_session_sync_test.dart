@@ -42,6 +42,46 @@ void main() {
     },
   );
 
+  test('IT-ARCHIVE-CROSSHOST: an archived session survives pull without '
+      'duplicating (gh-2864 review)', () async {
+    final remote = FakeRemoteSessionProvider();
+    final a = SessionHarness('a', remote);
+    final session = await a.repo.create(
+      JsonlSessionCreateOptions(cwd: '/work', id: 's1'),
+    );
+    await session.appendMessage(UserMessage.text('hello'));
+    await a.sync.settle();
+    await a.sync.flush(a.identity);
+
+    final b = SessionHarness('b', remote);
+    await b.sync.pull(b.identity);
+    final metadata = await b.sync.localMetadata('s1');
+    expect(metadata, isNotNull);
+    // The repo-level archive surface (gh-2864): append the flag to the
+    // session tree — the same bytes any host (CLI/app) writes.
+    final opening = await b.local.open(metadata!, windowed: true);
+    await opening.appendArchived(true);
+    final filesBefore = (await b.env.listDir('/sessions')).valueOrNull!.length;
+
+    // The archived row must not re-enter pull's materialization loop:
+    // without the both-partitions index, every pull re-downloaded s1
+    // and re-created it as a duplicate `<ts>_<id>.jsonl`.
+    await b.sync.pull(b.identity);
+    expect(await b.local.listArchived(), hasLength(1));
+    final all = [...await b.local.list(), ...await b.local.listArchived()];
+    expect(all.where((m) => m.id == 's1'), hasLength(1));
+    expect(
+      (await b.env.listDir('/sessions')).valueOrNull!.length,
+      filesBefore,
+      reason:
+          'one new duplicate session file per archived session per '
+          'pull cycle is the exact defect the review pinned',
+    );
+    // The CloudSessionRepo.open recovery loop resolves the archived id
+    // too — never a misleading notFound.
+    expect(await b.sync.localMetadata('s1'), isNotNull);
+  });
+
   test(
     'pull persists a page cursor and resumes instead of full-scanning',
     () async {

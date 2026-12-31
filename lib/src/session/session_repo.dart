@@ -104,7 +104,16 @@ abstract interface class SessionRepo {
   });
 
   /// Lists stored sessions, newest first; [cwd] filters to one directory.
+  ///
+  /// gh-2864: the default listing EXCLUDES archived sessions — every
+  /// normal surface (lists, picker, resume) hides them by construction.
+  /// Archived management uses the explicit [listArchived] complement.
   Future<List<SessionMetadata>> list({String? cwd});
+
+  /// Lists ONLY the archived sessions (gh-2864), newest first; [cwd]
+  /// filters to one directory. Together with [list] it partitions the
+  /// store: a session is in exactly one of the two listings.
+  Future<List<SessionMetadata>> listArchived({String? cwd});
 
   /// Deletes a session file.
   ///
@@ -545,7 +554,27 @@ final class JsonlSessionRepo implements SessionRepo {
   }
 
   @override
-  Future<List<SessionMetadata>> list({String? cwd}) async {
+  Future<List<SessionMetadata>> list({String? cwd}) =>
+      _listSessions(cwd: cwd, archived: false);
+
+  /// The archived-only listing (gh-2864): the explicit archived-management
+  /// query behind Settings → Archived sessions and `fa session list
+  /// --archived`. [list] is its exact complement — together they
+  /// partition the store (a session is in exactly one of the two).
+  @override
+  Future<List<SessionMetadata>> listArchived({String? cwd}) =>
+      _listSessions(cwd: cwd, archived: true);
+
+  /// The one listing pass behind [list] and [listArchived]: collect,
+  /// optionally filter by cwd, sort, then keep only the sessions whose
+  /// newest `session_archived` flag matches [archived]. Default listings
+  /// (archived: false) hide archived sessions — the filter lives HERE so
+  /// every existing consumer (CLI lists/picker/resume, app sidebar,
+  /// CloudSessionRepo delegation) hides them without per-caller edits.
+  Future<List<SessionMetadata>> _listSessions({
+    String? cwd,
+    required bool archived,
+  }) async {
     debugOnListingPass?.call();
     // Issue #2248 (border case): a wholesale-failure sweep logged one
     // `session_list_skip` PER directory — 80+ lines in 9s during the
@@ -559,6 +588,8 @@ final class JsonlSessionRepo implements SessionRepo {
         sessions.retainWhere((m) => m.cwd == cwd);
       }
       sessions.sort(compareSessionActivity);
+      final flags = await _archivedFlagsQuick(sessions);
+      sessions.retainWhere((m) => (flags[m.id] ?? false) == archived);
       return sessions;
     } finally {
       if (_listSkipSuppressed > 0) {
@@ -570,6 +601,78 @@ final class JsonlSessionRepo implements SessionRepo {
       }
     }
   }
+
+  /// Archive flags for [sessions], keyed by id (gh-2864). Three cache
+  /// layers keep warm listings content-read-free (the gh-2410 contract):
+  /// this pass's in-memory stat-keyed memo first, then the persisted
+  /// index's learned flags (validated against the metadata this same
+  /// pass collected — zero extra IO), and only unknown stats are probed
+  /// through the bounded [sessionArchivedBatchQuick] fan-out and learned
+  /// into both caches (best effort).
+  Future<Map<String, bool>> _archivedFlagsQuick(
+    List<SessionMetadata> sessions,
+  ) async {
+    final learned = await knownSessionArchived(sessions);
+    final flags = <String, bool>{};
+    final unknown = <SessionMetadata>[];
+    for (final metadata in sessions) {
+      final memo = _archivedFlagMemo[metadata.path];
+      final mtime = metadata.lastUpdatedAt?.millisecondsSinceEpoch;
+      final memoHit =
+          memo != null &&
+          metadata.sizeBytes != null &&
+          mtime != null &&
+          memo.sizeBytes == metadata.sizeBytes &&
+          memo.mtimeMs == mtime;
+      if (memoHit) {
+        flags[metadata.id] = memo.archived;
+      } else if (learned[metadata.id] != null) {
+        flags[metadata.id] = learned[metadata.id]!;
+      } else {
+        unknown.add(metadata);
+      }
+    }
+    final probed = await sessionArchivedBatchQuick(unknown);
+    flags.addAll(probed);
+    for (final metadata in unknown) {
+      final flag = probed[metadata.id];
+      final mtime = metadata.lastUpdatedAt?.millisecondsSinceEpoch;
+      if (flag != null && metadata.sizeBytes != null && mtime != null) {
+        _archivedFlagMemo[metadata.path] = (
+          archived: flag,
+          sizeBytes: metadata.sizeBytes!,
+          mtimeMs: mtime,
+        );
+      }
+    }
+    return flags;
+  }
+
+  /// Folds freshly probed archive [flags] into [entries] (gh-2864) and
+  /// reports whether any entry learned a value it did not carry — the
+  /// listing's OWN snapshot write then heals them (one write, no
+  /// separate remember pass: the gh-2321 one-write settle contract and
+  /// the warm steady state both count writes).
+  static bool _learnArchivedFlags(
+    List<SessionListingIndexEntry> entries,
+    Map<String, bool> flags,
+  ) {
+    var changed = false;
+    for (var i = 0; i < entries.length; i++) {
+      final flag = flags[entries[i].id];
+      if (flag == null || entries[i].archived == flag) continue;
+      entries[i] = entries[i].withArchived(flag);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// The in-process gh-2864 flag memo, keyed by file path and guarded by
+  /// the stat pair the flag was probed under — an appended
+  /// archive/restore record changes the stats and re-probes (the
+  /// index-less hosts' warm listings stay content-read-free, gh-2410).
+  final Map<String, ({bool archived, int sizeBytes, int mtimeMs})>
+  _archivedFlagMemo = {};
 
   /// Test seam (issue #2053 op-count assertions): fired once per [list]
   /// invocation, BEFORE any IO — lets suites count actual repo passes
@@ -1116,6 +1219,36 @@ final class JsonlSessionRepo implements SessionRepo {
     return null;
   }
 
+  /// The session's gh-2864 archive flag via bounded probes: the newest
+  /// `session_archived` record anywhere in the `.part-NN` chain decides
+  /// (gh-1077 — segments newest-first), absent = false (active). A part
+  /// that fails to scan is skipped, like [sessionNameQuick].
+  Future<bool> sessionArchivedQuick(
+    SessionMetadata metadata, {
+    bool? hasRotatedSegments,
+  }) async {
+    final partsKnown = hasRotatedSegments ?? _lastListingParts?[metadata.path];
+    final paths = partsKnown == false
+        ? <String>[metadata.path]
+        : await listSessionSegmentPaths(_fs, metadata.path);
+    for (final path in paths.reversed) {
+      final reader = SessionChunkReader(
+        fs: _fs,
+        path: path,
+        parseExecutor: _parseExecutor,
+      );
+      SessionArchivedRecord? record;
+      try {
+        record = await reader.readNewestSessionArchived();
+      } on SessionException {
+        if (path == metadata.path) return false;
+        continue; // an unreadable part must not kill flag resolution
+      }
+      if (record != null) return record.archived;
+    }
+    return false;
+  }
+
   /// Raw file scan for custom records whose `customType` is in [types]
   /// (issue #437). Custom records are side-leaves of the record tree, so
   /// the windowed storage's branch parse never materializes them into
@@ -1394,6 +1527,35 @@ final class JsonlSessionRepo implements SessionRepo {
     return names;
   }
 
+  /// Batch form of [sessionArchivedQuick] (gh-2864): bounded fan-out,
+  /// flag per session id; a session that fails to scan reports active
+  /// (`false` — fail-open, a broken file must never vanish from the
+  /// normal lists).
+  Future<Map<String, bool>> sessionArchivedBatchQuick(
+    List<SessionMetadata> sessions,
+  ) async {
+    final flags = <String, bool>{};
+    var next = 0;
+    Future<void> worker() async {
+      while (next < sessions.length) {
+        final metadata = sessions[next++];
+        try {
+          flags[metadata.id] = await sessionArchivedQuick(metadata);
+        } on Object {
+          // Broken or foreign session file: report active, never break
+          // the caller.
+          flags[metadata.id] = false;
+        }
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < _listConcurrency && i < sessions.length; i++)
+        worker(),
+    ]);
+    return flags;
+  }
+
   Future<List<SessionMetadata>> _collectRootSessions() async {
     final root = await _getSessionsRoot();
     final exists = _fsOrThrow(
@@ -1496,11 +1658,15 @@ final class JsonlSessionRepo implements SessionRepo {
     final index = await _listingIndexStore.read(_fs, root);
     if (index == null) {
       // Cold / corrupt / foreign-version index: today's full scan, then a
-      // fresh sidecar (no names — those are learned lazily, AC4).
+      // fresh sidecar. The gh-2864 archive flags ride the SAME write —
+      // probed here, learned into the entries, never a second pass.
       final sessions = await _loadSessionMetadataBatch(walk.files);
-      await _writeIndexSnapshot(root, walk, [
+      final entries = [
         for (final session in sessions) _entryFromMetadata(session),
-      ]);
+      ];
+      final flags = await _archivedFlagsQuick(sessions);
+      _learnArchivedFlags(entries, flags);
+      await _writeIndexSnapshot(root, walk, entries);
       return sessions;
     }
     final byPath = {for (final entry in index.entries) entry.path: entry};
@@ -1528,10 +1694,17 @@ final class JsonlSessionRepo implements SessionRepo {
       byPath: byPath,
       freshByPath: freshByPath,
     );
+    // gh-2864: probed archive flags ride the listing's OWN snapshot
+    // write — a learn never costs a second pass (gh-2321 one-write
+    // settle, AC1's zero-write steady state).
+    final flags = await _archivedFlagsQuick(merged.sessions);
+    final learnedFlags = _learnArchivedFlags(merged.entries, flags);
     // Skip the rewrite when the walk agreed with the sidecar completely —
     // repeated warm boots must not churn the root (AC1's zero-write
     // steady state; the file's own mtime is then stable too).
-    if (merged.mutated || !_sameDirStats(root, walk, index.dirStats)) {
+    if (merged.mutated ||
+        learnedFlags ||
+        !_sameDirStats(root, walk, index.dirStats)) {
       await _writeIndexSnapshot(root, walk, merged.entries);
     }
     return merged.sessions;
@@ -1963,6 +2136,45 @@ final class JsonlSessionRepo implements SessionRepo {
         file.mtimeMs == entry.mtimeMs;
     if (!unchanged) return null;
     return entry.withName(name);
+  }
+
+  /// Archive flags known WITHOUT any probe (gh-2864): the persisted
+  /// listing index's learned flags, validated against the metadata this
+  /// same listing pass collected ([sessions]) — zero extra IO. The index
+  /// entries were already cross-checked per file against the walk's stat
+  /// data upstream (issue #2053), so an entry whose stat pair still
+  /// matches its served metadata is exactly "unchanged since the flag
+  /// was learned"; a mismatch means the file moved past the index (or
+  /// the index write failed and a stale row disagrees with the fresh
+  /// header) and the flag is withheld until the probe re-learns it.
+  /// Absent ids mean "unknown", never "active".
+  Future<Map<String, bool>> knownSessionArchived(
+    List<SessionMetadata> sessions,
+  ) async {
+    try {
+      if (!persistListingIndex) return const {};
+      final index = await _listingIndexStore.read(
+        _fs,
+        await _getSessionsRoot(),
+      );
+      if (index == null) return const {};
+      final byId = {for (final metadata in sessions) metadata.id: metadata};
+      final flags = <String, bool>{};
+      for (final entry in index.entries) {
+        final flag = entry.archived;
+        if (flag == null) continue;
+        final metadata = byId[entry.id];
+        final unchanged =
+            metadata != null &&
+            metadata.sizeBytes == entry.sizeBytes &&
+            (metadata.lastUpdatedAt?.millisecondsSinceEpoch ?? -1) ==
+                entry.mtimeMs;
+        if (unchanged) flags[entry.id] = flag;
+      }
+      return flags;
+    } on Object {
+      return const {};
+    }
   }
 
   /// Runs [task] over [items] with at most [_listConcurrency] in flight;

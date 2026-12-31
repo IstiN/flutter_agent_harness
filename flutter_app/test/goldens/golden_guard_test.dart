@@ -56,6 +56,8 @@ const _coverage = <String, String>{
       'test/goldens/settings_golden_test.dart',
   'lib/ui/screens/tools_availability_section.dart':
       'test/goldens/settings_golden_test.dart',
+  'lib/ui/screens/settings_archived_sessions.dart':
+      'test/goldens/settings_golden_test.dart',
   'lib/ui/screens/redaction_section.dart':
       'test/goldens/settings_golden_test.dart',
   'lib/ui/screens/models_settings_page.dart':
