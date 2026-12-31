@@ -51,7 +51,10 @@ extension AgentCliRunOrchestration on AgentCli {
       await waiting.captureLostJobs();
     }
     // gh-2764 (AC1): the deferred resume cap is an OWNER effect — it
-    // runs now, after the claim, and never for a viewer.
+    // runs now, after the claim, and never for a viewer. The restore
+    // model binding record (gh-2889) is the same kind of owner effect
+    // and lands first (the resume's record order).
+    await commitRestoredModelChangeIfOwner();
     await capResumedContextIfOwner();
     // gh-1241: NO segment marker here — an idle owner boot must add zero
     // session bytes (issue #428 invariant); the marker lands lazily at the
@@ -204,7 +207,9 @@ extension AgentCliRunOrchestration on AgentCli {
     // Restart honesty (issue #450): detached jobs from the previous run.
     await waiting.captureLostJobs();
     // gh-2764 (AC1): the owner cap runs after the claim, never for a
-    // blocked (exit 3) run.
+    // blocked (exit 3) run. The deferred restore model_change record
+    // (gh-2889) lands first, before the cap's compaction records.
+    await commitRestoredModelChangeIfOwner();
     await capResumedContextIfOwner();
     // Headless has no REPL mailbox sync; project this session explicitly.
     await startNetworkPresenceFor(this);

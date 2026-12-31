@@ -2321,6 +2321,12 @@ Future<void> runApp(List<String> args) async {
             await cli.waitForIdle();
           }
           await cli.deleteSessionIfEmpty();
+          // gh-2889: a graceful interactive exit releases OUR lease
+          // exactly like teardownAfterRepl — a leaked `_owner.json`
+          // reads LIVE for staleAfter (~15s), so an immediate reopen
+          // landed as a viewer of a dead owner (and typed into its
+          // mailbox). A viewer release is a no-op on the owner's lease.
+          await cli.releaseSessionLease();
           // Real stdout, not io: the TUI is being torn down by this very
           // exit — an io-routed line would land in a dead transcript. A
           // session with nothing persisted prints the honest no-op line —
