@@ -180,6 +180,58 @@ void main() {
         );
       }
     });
+
+    test('no scope for unknown names even WITH runner labels '
+        '(production shape: the writer always supplies labels — review '
+        'PRRT_kwDOTXdlLc7KtNjH: the old fallback guessed ubuntu → linux)', () {
+      final rows = jsonEncode([
+        {'n': 'Watchdog (degraded-runner retrigger)', 'l': 'ubuntu-latest'},
+        {'n': 'Per-step timing telemetry', 'l': 'ubuntu-latest'},
+        {
+          'n': 'Release asset smoke (landing links + required set)',
+          'l': 'ubuntu-latest',
+        },
+        {'n': 'Train draft lifecycle guard', 'l': 'ubuntu-latest'},
+        {'n': 'Core tests (shard 2/4)', 'l': 'ubuntu-24.04-arm'},
+        {'n': 'Build web (debug)', 'l': 'ubuntu-latest'},
+        {'n': 'Some brand new leg', 'l': 'macos-m5'},
+      ]);
+      expect(
+        _stdoutOf('rows-to-scopes', [rows]),
+        '[]',
+        reason:
+            'label hints are allowlisted to the ambiguous matrix '
+            'names only — an unmatched name stays unknown',
+      );
+      for (final pair in <List<String>>[
+        <String>['Watchdog (degraded-runner retrigger)', 'ubuntu-latest'],
+        <String>['Core tests (shard 2/4)', 'ubuntu-24.04-arm'],
+        <String>['Some brand new leg', 'windows-latest'],
+      ]) {
+        expect(
+          _stdoutOf('classify-row', pair),
+          isEmpty,
+          reason: '"${pair[0]}" + labels "${pair[1]}" must stay unknown',
+        );
+      }
+    });
+
+    test('label hints still resolve the AMBIGUOUS matrix name '
+        '(Build native binaries — the allowlist), for every os', () {
+      expect(
+        _stdoutOf('rows-to-scopes', [
+          jsonEncode([
+            {'n': 'Build native binaries', 'l': 'self-hosted,macos-m5'},
+            {'n': 'Build native binaries', 'l': 'windows-latest'},
+            {'n': 'Build native binaries', 'l': 'ubuntu-latest'},
+          ]),
+        ]),
+        '["macos","windows","linux"]',
+        reason:
+            'first-seen dedupe order (the SEL-4 pin), one scope per '
+            'os resolved via the allowlisted ambiguous name',
+      );
+    });
   });
 
   group('SEL-4 — rows-to-scopes dedupes and unions', () {

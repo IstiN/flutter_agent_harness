@@ -57,13 +57,20 @@ classify_row() {
       ;;
     *"quality gate"*) scope=quality-gate ;;
     *)
-      # Label hints ONLY when the name is ambiguous (SEL-2): this is what
-      # resolves the `Build native binaries` matrix rows; named jobs that
-      # merely run on ubuntu never reach this arm.
-      case "$labels" in
-        *macos*) scope=macos ;;
-        *windows*) scope=windows ;;
-        *ubuntu* | *linux*) scope=linux ;;
+      # Label hints ONLY for genuinely ambiguous matrix display names
+      # (docs/ci.md, SEL-2): the `Build native binaries` rows share one
+      # static name across os-matrix runners, so their labels decide.
+      # Every other unmatched name stays unknown — fail-open (gh-2872 §2:
+      # unknown scopes never block anything; never guess a platform from
+      # the runner a watchdog/telemetry/test flake happened to land on).
+      case "$name" in
+        *"build native binaries"*)
+          case "$labels" in
+            *macos*) scope=macos ;;
+            *windows*) scope=windows ;;
+            *ubuntu* | *linux*) scope=linux ;;
+          esac
+          ;;
       esac
       ;;
   esac

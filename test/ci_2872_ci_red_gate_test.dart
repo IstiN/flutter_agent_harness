@@ -207,6 +207,32 @@ void main() {
       expect(g.blocked('macos'), isTrue, reason: g.output);
     });
 
+    test('body marker + comment marker UNION (dedupe: a later train comments '
+        'on the open issue, so the second platform arrives ONLY as a '
+        'comment — review PRRT_kwDOTXdlLc7KtNlL/AC1/E2)', () {
+      final g = _install(
+        'body-plus-comment-union',
+        seed: (stubDir) {
+          File('$stubDir/issues.json').writeAsStringSync(
+            _issuesJson([
+              _issue(286, '${_marker(scopes: ['macos'])}\nbody'),
+            ]),
+          );
+          File('$stubDir/comments-286.json').writeAsStringSync(
+            _commentsJson([
+              _marker(scopes: ['windows'], run: 2),
+            ]),
+          );
+        },
+      );
+      expect(g.exitCode, 0, reason: g.output);
+      expect(g.blocked('macos'), isTrue, reason: g.output);
+      expect(g.blocked('windows'), isTrue, reason: g.output);
+      expect(g['blocked_scopes'], 'macos,windows', reason: g.output);
+      expect(g['publish_fail_closed'], 'true', reason: g.output);
+      expect(g.blocked('linux'), isFalse, reason: g.output);
+    });
+
     test('multiple issues/runs/scopes aggregate', () {
       final g = _install(
         'multi-issue',

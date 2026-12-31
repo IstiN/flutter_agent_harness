@@ -121,28 +121,29 @@ issue_scopes() {
   done <<EOF_MARKERS
 $(printf '%s' "$body" | sed -n 's/.*<!-- fa-ci-red-scopes \(.*\) -->.*/\1/p')
 EOF_MARKERS
-  if [ -z "$found" ]; then
-    # Marker hunt continues in the comments (writer comments on the open
-    # issue for every further red train).
-    if ! comment_bodies="$(gh api --paginate "repos/$repo/issues/$n/comments" \
-      2>&1 | jq -r '.[].body // ""' 2>/dev/null)"; then
-      # Any read error is an infrastructure failure: bubble to fail-open.
-      fail_open "comment listing for #$n failed"
-    fi
-    while IFS= read -r c; do
-      [ -n "$c" ] || continue
-      while IFS= read -r payload; do
-        [ -n "$payload" ] || continue
-        scopes="$(payload_scopes "$payload")" || continue
-        [ -n "$scopes" ] || continue
-        found="$found$scopes"$'\n'
-      done <<EOF_C2
+  # Marker hunt continues in the comments ALWAYS (not only when the body
+  # was marker-less): the writer's dedupe contract comments every further
+  # red train onto the FIRST open ci-red issue — whose body already
+  # carries a marker — so a second platform's blocker can only ever
+  # arrive as a comment (P-1/P-2, AC1/E2: union body + comment markers).
+  if ! comment_bodies="$(gh api --paginate "repos/$repo/issues/$n/comments" \
+    2>&1 | jq -r '.[].body // ""' 2>/dev/null)"; then
+    # Any read error is an infrastructure failure: bubble to fail-open.
+    fail_open "comment listing for #$n failed"
+  fi
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    while IFS= read -r payload; do
+      [ -n "$payload" ] || continue
+      scopes="$(payload_scopes "$payload")" || continue
+      [ -n "$scopes" ] || continue
+      found="$found$scopes"$'\n'
+    done <<EOF_C2
 $(printf '%s' "$c" | sed -n 's/.*<!-- fa-ci-red-scopes \(.*\) -->.*/\1/p')
 EOF_C2
-    done <<EOF_COMMENTS
+  done <<EOF_COMMENTS
 $comment_bodies
 EOF_COMMENTS
-  fi
   # Legacy fallback (gh-2872 §1, AC2) — ALWAYS unioned with the markers:
   # marker-less legacy issues (#2866) classify the ci-red-report
   # failed-jobs line with the SAME table the writer uses, and an old body
