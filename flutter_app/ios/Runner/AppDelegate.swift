@@ -1432,10 +1432,13 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
       homeRunWhenHomesReady {
         homeWriteCharacteristic(
           id: args["id"] as? String ?? "",
-          type: type,
+          types: [type],
           value: value,
           name: args["name"] as? String,
           room: args["room"] as? String,
+          serviceIndex: (args["serviceIndex"] as? NSNumber)?.intValue,
+          serviceName: args["serviceName"] as? String,
+          serviceType: args["serviceType"] as? String,
           result: result,
         )
       }
@@ -1448,13 +1451,19 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
         homeExecuteScene(id: args["id"] as? String ?? "", result: result)
       }
     case "setPower":
+      // gh-2874: a Television service has no On — Active is the power
+      // characteristic there; the resolved service picks the first it
+      // carries.
       homeRunWhenHomesReady {
         homeWriteCharacteristic(
           id: args["id"] as? String ?? "",
-          type: HMCharacteristicTypePowerState,
+          types: [HMCharacteristicTypePowerState, HMCharacteristicTypeActive],
           value: args["on"] as? Bool ?? false,
           name: args["name"] as? String,
           room: args["room"] as? String,
+          serviceIndex: (args["serviceIndex"] as? NSNumber)?.intValue,
+          serviceName: args["serviceName"] as? String,
+          serviceType: args["serviceType"] as? String,
           result: result,
         )
       }
@@ -1473,10 +1482,13 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
       homeRunWhenHomesReady {
         homeWriteCharacteristic(
           id: args["id"] as? String ?? "",
-          type: HMCharacteristicTypeBrightness,
+          types: [HMCharacteristicTypeBrightness],
           value: value,
           name: args["name"] as? String,
           room: args["room"] as? String,
+          serviceIndex: (args["serviceIndex"] as? NSNumber)?.intValue,
+          serviceName: args["serviceName"] as? String,
+          serviceType: args["serviceType"] as? String,
           result: result,
         )
       }
@@ -1494,10 +1506,13 @@ private func registerHomeChannel(messenger: FlutterBinaryMessenger) {
       homeRunWhenHomesReady {
         homeWriteCharacteristic(
           id: args["id"] as? String ?? "",
-          type: HMCharacteristicTypeTargetTemperature,
+          types: [HMCharacteristicTypeTargetTemperature],
           value: celsius,
           name: args["name"] as? String,
           room: args["room"] as? String,
+          serviceIndex: (args["serviceIndex"] as? NSNumber)?.intValue,
+          serviceName: args["serviceName"] as? String,
+          serviceType: args["serviceType"] as? String,
           result: result,
         )
       }
@@ -1688,18 +1703,123 @@ private func homeCategory(_ accessory: HMAccessory) -> String {
   }
 }
 
-/// Finds the first characteristic of [type] across the accessory's services.
-private func homeCharacteristic(
+/// The lowercase base chunk of a HomeKit type UUID (`0008C-000-100-800-…`
+/// → `0008c`) — identical across the Apple short and HAP long spellings.
+private func homeUuidBase(_ uuid: String) -> String {
+  uuid.split(separator: "-").first.map { $0.lowercased() } ?? ""
+}
+
+/// The comparison key of a UUID: the base chunk without leading zeros.
+private func homeUuidKey(_ uuid: String) -> String {
+  let base = homeUuidBase(uuid).drop { $0 == "0" }
+  return base.isEmpty ? "0" : String(base)
+}
+
+/// Whether two HomeKit type strings denote the same UUID (the Apple short
+/// `0008C-000-100-800-…` and the HAP long `0000008C-0000-1000-8000-…`
+/// spellings both resolve).
+private func homeSameUuid(_ a: String, _ b: String) -> Bool {
+  if a.count == b.count { return a.lowercased() == b.lowercased() }
+  return homeUuidKey(a) == homeUuidKey(b)
+}
+
+/// Friendly aliases the JS bridge contract (and legacy callers) use for
+/// characteristic types (`jsr.fa.home.write({type: "powerState"})`).
+private let homeCharacteristicAliases: [String: String] = [
+  "powerstate": HMCharacteristicTypePowerState,
+  "on": HMCharacteristicTypePowerState,
+  "brightness": HMCharacteristicTypeBrightness,
+  "hue": HMCharacteristicTypeHue,
+  "saturation": HMCharacteristicTypeSaturation,
+  "colortemperature": HMCharacteristicTypeColorTemperature,
+  "targetposition": HMCharacteristicTypeTargetPosition,
+  "position": HMCharacteristicTypeTargetPosition,
+  "currentposition": HMCharacteristicTypeCurrentPosition,
+  "positionstate": HMCharacteristicTypePositionState,
+  "obstructiondetected": HMCharacteristicTypeObstructionDetected,
+  "active": HMCharacteristicTypeActive,
+  "activeidentifier": homeActiveIdentifierCharacteristicType,
+  "input": homeActiveIdentifierCharacteristicType,
+  "identifier": homeIdentifierCharacteristicType,
+  "targettemperature": HMCharacteristicTypeTargetTemperature,
+  "temperature": HMCharacteristicTypeTargetTemperature,
+]
+
+/// Whether [requested] addresses the characteristic [actual]: UUID equality
+/// in either spelling plus the friendly alias names.
+private func homeSameCharacteristicType(
+  _ requested: String,
+  _ actual: String,
+) -> Bool {
+  if homeSameUuid(requested, actual) { return true }
+  guard let alias = homeCharacteristicAliases[requested.lowercased()] else {
+    return false
+  }
+  return homeSameUuid(alias, actual)
+}
+
+/// Finds the characteristic of [type] within one service.
+private func homeServiceCharacteristic(
+  _ service: HMService,
+  type: String,
+) -> HMCharacteristic? {
+  service.characteristics.first {
+    homeSameCharacteristicType(type, $0.characteristicType)
+  }
+}
+
+/// Finds the characteristic of [type] across the accessory's services when
+/// exactly one service carries it (the flat state conveniences only exist
+/// for unambiguous accessories — multi-service ones expose state per
+/// service, gh-2874).
+private func homeUniqueCharacteristic(
   _ accessory: HMAccessory,
   type: String,
 ) -> HMCharacteristic? {
-  for service in accessory.services {
-    for characteristic in service.characteristics
-    where characteristic.characteristicType == type {
-      return characteristic
-    }
+  let matches = accessory.services.compactMap {
+    homeServiceCharacteristic($0, type: type)
   }
-  return nil
+  return matches.count == 1 ? matches[0] : nil
+}
+
+/// Whether [service] (at payload position [index]) satisfies the endpoint
+/// selector: exact index, exact name (case-insensitive), type UUID in
+/// either spelling — every provided part must match.
+private func homeServiceMatchesSelector(
+  _ service: HMService,
+  index: Int,
+  serviceIndex: Int?,
+  serviceName: String?,
+  serviceType: String?,
+) -> Bool {
+  if let serviceIndex, index != serviceIndex { return false }
+  if let serviceName, !serviceName.isEmpty,
+     service.name.lowercased() != serviceName.lowercased() {
+    return false
+  }
+  if let serviceType, !serviceType.isEmpty,
+     !homeSameUuid(service.serviceType, serviceType) {
+    return false
+  }
+  return true
+}
+
+/// The payload-index/service candidates of [accessory].
+private func homeServiceCandidates(
+  _ accessory: HMAccessory,
+) -> [(index: Int, service: HMService)] {
+  accessory.services.enumerated().map { (index: $0.offset, service: $0.element) }
+}
+
+/// The endpoint list for the ambiguity error: `idx 0: Left (00049-…)`.
+private func homeEndpointList(
+  _ candidates: [(index: Int, service: HMService)],
+) -> String {
+  candidates
+    .map {
+      "idx \($0.index): \($0.service.name.isEmpty ? "(unnamed)" : $0.service.name) (\($0.service.serviceType))"
+    }
+    .joined(separator: ", ")
 }
 
 /// All accessories across the matching homes and rooms (including the room
@@ -1732,16 +1852,34 @@ private func homeAllAccessories(
   return out
 }
 
-/// One service with its characteristics as a Flutter-friendly map.
-/// Characteristic values are included when [includeValues] (reachable
-/// accessories only) and channel-safe (Bool/Number/String).
+/// The `Identifier` characteristic of an `InputSource` service (no public
+/// HomeKit.h constant — the HAP base is 000E6, Apple short form).
+private let homeIdentifierCharacteristicType = "000E6-000-100-800-0026BB765291"
+
+/// The `ActiveIdentifier` characteristic of a `Television` service (HAP
+/// base 000E7, Apple short form). The typed
+/// `HMCharacteristicTypeActiveIdentifier` constant is iOS 18.0+ only and
+/// red'd the CI iOS build; the raw UUID is spelled the same way HomeKit
+/// reports `characteristicType`, so it matches on every deployment target.
+private let homeActiveIdentifierCharacteristicType =
+  "000E7-000-100-800-0026BB765291"
+
+/// One service with its characteristics as a Flutter-friendly map. `index`
+/// is the position in the accessory's service payload (the preferred
+/// selector); `state` carries the per-service endpoint state computed from
+/// that service's characteristics (gh-2874). Characteristic values are
+/// included when [includeValues] (reachable accessories only) and
+/// channel-safe (Bool/Number/String).
 private func homeServiceMap(
   _ service: HMService,
+  index: Int,
   includeValues: Bool,
 ) -> [String: Any] {
   [
+    "index": index,
     "type": service.serviceType,
     "name": service.name,
+    "state": homeServiceStateMap(service, includeValues: includeValues),
     "characteristics": service.characteristics.map { characteristic in
       var map: [String: Any] = [
         "type": characteristic.characteristicType,
@@ -1760,6 +1898,40 @@ private func homeServiceMap(
   ]
 }
 
+/// The per-service endpoint state (gh-2874): power/brightness/hue/
+/// saturation/colorTemperature/currentPosition/targetPosition/positionState/
+/// obstructionDetected/active/activeIdentifier/identifier — every field the
+/// service carries a read value for, omitted otherwise.
+private func homeServiceStateMap(
+  _ service: HMService,
+  includeValues: Bool,
+) -> [String: Any] {
+  var map: [String: Any] = [:]
+  func add(_ key: String, _ type: String, transform: (NSNumber) -> Any) {
+    guard
+      includeValues,
+      let characteristic = service.characteristics.first(
+        where: { $0.characteristicType == type }
+      ),
+      let number = characteristic.value as? NSNumber
+    else { return }
+    map[key] = transform(number)
+  }
+  add("power", HMCharacteristicTypePowerState) { $0.boolValue }
+  add("brightness", HMCharacteristicTypeBrightness) { $0.intValue }
+  add("hue", HMCharacteristicTypeHue) { $0.doubleValue }
+  add("saturation", HMCharacteristicTypeSaturation) { $0.doubleValue }
+  add("colorTemperature", HMCharacteristicTypeColorTemperature) { $0.doubleValue }
+  add("currentPosition", HMCharacteristicTypeCurrentPosition) { $0.doubleValue }
+  add("targetPosition", HMCharacteristicTypeTargetPosition) { $0.doubleValue }
+  add("positionState", HMCharacteristicTypePositionState) { $0.intValue }
+  add("obstructionDetected", HMCharacteristicTypeObstructionDetected) { $0.boolValue }
+  add("active", HMCharacteristicTypeActive) { $0.boolValue }
+  add("activeIdentifier", homeActiveIdentifierCharacteristicType) { $0.intValue }
+  add("identifier", homeIdentifierCharacteristicType) { $0.intValue }
+  return map
+}
+
 /// Converts a characteristic value to a channel-safe type (Number/String —
 /// boolean NSNumbers cross the standard codec as Dart bools); anything else
 /// is dropped (the map then omits `value`).
@@ -1770,34 +1942,40 @@ private func homeFlutterValue(_ value: Any?) -> Any? {
 }
 
 /// The full accessory map: the static fields, the flat isOn / brightness /
-/// targetTemperature conveniences (read from the current characteristic
-/// values), and the whole `services` breakdown.
+/// targetTemperature conveniences — derived only when exactly ONE service
+/// carries the matching characteristic (multi-service accessories expose
+/// their state per service instead, gh-2874) — and the whole `services`
+/// breakdown with per-service index/state.
 private func homeFullAccessoryMap(
   _ accessory: HMAccessory,
   room: String,
   homeName: String,
 ) -> [String: Any] {
   var map = homeAccessoryMap(accessory, room: room, homeName: homeName)
-  if let characteristic = homeCharacteristic(
+  if let characteristic = homeUniqueCharacteristic(
     accessory,
     type: HMCharacteristicTypePowerState,
   ), let number = characteristic.value as? NSNumber {
     map["isOn"] = number.boolValue
   }
-  if let characteristic = homeCharacteristic(
+  if let characteristic = homeUniqueCharacteristic(
     accessory,
     type: HMCharacteristicTypeBrightness,
   ), let number = characteristic.value as? NSNumber {
     map["brightness"] = number
   }
-  if let characteristic = homeCharacteristic(
+  if let characteristic = homeUniqueCharacteristic(
     accessory,
     type: HMCharacteristicTypeTargetTemperature,
   ), let number = characteristic.value as? NSNumber {
     map["targetTemperature"] = number
   }
-  map["services"] = accessory.services.map {
-    homeServiceMap($0, includeValues: accessory.isReachable)
+  map["services"] = accessory.services.enumerated().map { entry in
+    homeServiceMap(
+      entry.element,
+      index: entry.offset,
+      includeValues: accessory.isReachable,
+    )
   }
   return map
 }
@@ -1924,9 +2102,9 @@ private func homeNarrowAccessories(
   return candidates.filter { field($0).lowercased().contains(needle) }
 }
 
-/// Writes [value] to the characteristic [type] of an accessory; answers
-/// true or a FlutterError (denied / not_found / ambiguous / unsupported /
-/// write_failed).
+/// Writes [value] to the characteristic [types.first] of an accessory;
+/// answers true or a FlutterError (denied / not_found / ambiguous /
+/// unsupported / write_failed).
 ///
 /// Routing: candidates are the accessories whose `uniqueIdentifier` equals
 /// [id] (bridge sub-devices — Aqara/Mi — can share ONE id across many
@@ -1934,12 +2112,24 @@ private func homeNarrowAccessories(
 /// (case-insensitive, an exact match wins over partial). An id matching
 /// nothing falls back to a name+room match, so a renamed/re-paired
 /// accessory still resolves. The write only proceeds on a single survivor.
+///
+/// gh-2874: the resolved accessory's service is then selected with the
+/// endpoint selector — [serviceIndex] (preferred), [serviceName],
+/// [serviceType]; every provided part must match. Without a selector
+/// exactly ONE service may carry any of [types] (the first listed type wins
+/// on a service carrying several — the `setPower` On→Active preference);
+/// several matchers answer `ambiguous` listing every endpoint, a selected
+/// service without the characteristic answers `unsupported` — never a
+/// first-match write into a sibling service.
 private func homeWriteCharacteristic(
   id: String,
-  type: String,
+  types: [String],
   value: Any,
   name: String? = nil,
   room: String? = nil,
+  serviceIndex: Int? = nil,
+  serviceName: String? = nil,
+  serviceType: String? = nil,
   result: @escaping FlutterResult,
 ) {
   guard homeAccessGranted() else {
@@ -1980,7 +2170,7 @@ private func homeWriteCharacteristic(
   }
   guard candidates.count <= 1 else {
     NSLog(
-      "[fah/home] write \(type): id \(id) matches \(candidates.count) "
+      "[fah/home] write \(types.first ?? "-"): id \(id) matches \(candidates.count) "
         + "accessories (name: \(name ?? "-"), room: \(room ?? "-"))",
     )
     result(
@@ -2002,7 +2192,121 @@ private func homeWriteCharacteristic(
     )
     return
   }
-  guard let characteristic = homeCharacteristic(accessory, type: type) else {
+
+  // ── gh-2874: service (endpoint) resolution ──
+  let hasSelector = serviceIndex != nil
+    || (serviceName != nil && !serviceName!.isEmpty)
+    || (serviceType != nil && !serviceType!.isEmpty)
+  let allServices = homeServiceCandidates(accessory)
+  let withCharacteristic = allServices.filter { entry in
+    types.contains { type in
+      homeServiceCharacteristic(entry.service, type: type) != nil
+    }
+  }
+  var target: HMService?
+  if hasSelector {
+    let selected = allServices.filter { entry in
+      homeServiceMatchesSelector(
+        entry.service,
+        index: entry.index,
+        serviceIndex: serviceIndex,
+        serviceName: serviceName,
+        serviceType: serviceType,
+      )
+    }
+    guard !selected.isEmpty else {
+      result(
+        FlutterError(
+          code: "not_found",
+          message:
+            "service not found on \(accessory.name) (serviceIndex: \(serviceIndex ?? -1), "
+            + "serviceName: \(serviceName ?? "-"), serviceType: \(serviceType ?? "-"))",
+          details: nil,
+        ),
+      )
+      return
+    }
+    let usable = selected.filter { entry in
+      types.contains { type in
+        homeServiceCharacteristic(entry.service, type: type) != nil
+      }
+    }
+    guard !usable.isEmpty else {
+      NSLog(
+        "[fah/home] write \(types.first ?? "-"): selected service "
+          + "\(selected[0].service.name) (idx \(selected[0].index)) on "
+          + "\(accessory.name) has no such characteristic",
+      )
+      result(
+        FlutterError(
+          code: "unsupported",
+          message:
+            "service \"\(selected[0].service.name)\" (idx \(selected[0].index)) has no "
+            + "such characteristic",
+          details: nil,
+        ),
+      )
+      return
+    }
+    guard usable.count == 1 else {
+      NSLog(
+        "[fah/home] write \(types.first ?? "-"): \(usable.count) services of "
+          + "\(accessory.name) match the selector",
+      )
+      result(
+        FlutterError(
+          code: "ambiguous",
+          message:
+            "\(accessory.name) has \(usable.count) endpoints with this characteristic "
+            + "— pass serviceIndex (or serviceName/serviceType): "
+            + homeEndpointList(usable),
+          details: nil,
+        ),
+      )
+      return
+    }
+    target = usable[0].service
+  } else {
+    guard !withCharacteristic.isEmpty else {
+      result(
+        FlutterError(
+          code: "unsupported",
+          message: "this accessory has no such characteristic",
+          details: nil,
+        ),
+      )
+      return
+    }
+    guard withCharacteristic.count == 1 else {
+      NSLog(
+        "[fah/home] write \(types.first ?? "-"): \(withCharacteristic.count) services of "
+          + "\(accessory.name) carry it — no selector given",
+      )
+      result(
+        FlutterError(
+          code: "ambiguous",
+          message:
+            "\(accessory.name) has \(withCharacteristic.count) endpoints with this "
+            + "characteristic — pass serviceIndex (or serviceName/serviceType): "
+            + homeEndpointList(withCharacteristic),
+          details: nil,
+        ),
+      )
+      return
+    }
+    target = withCharacteristic[0].service
+  }
+
+  // The write characteristic: the first of [types] the target service
+  // actually carries.
+  var characteristic: HMCharacteristic?
+  for type in types {
+    if let found = homeServiceCharacteristic(target!, type: type) {
+      characteristic = found
+      break
+    }
+  }
+  guard let writeTarget = characteristic else {
     result(
       FlutterError(
         code: "unsupported",
@@ -2012,11 +2316,11 @@ private func homeWriteCharacteristic(
     )
     return
   }
-  characteristic.writeValue(value) { error in
+  writeTarget.writeValue(value) { error in
     DispatchQueue.main.async {
       if let error = error {
         NSLog(
-          "[fah/home] writeValue \(type) on \(accessory.name) failed: "
+          "[fah/home] writeValue \(types.first ?? "-") on \(accessory.name) failed: "
             + error.localizedDescription,
         )
         result(
