@@ -54,7 +54,7 @@ Future<bool> runCodemieSsoFlow({
   required LastConnectionStore lastConnectionStore,
   String orgUrl = defaultCodeMieBaseUrl,
   // Injectable hop seams (tests); production passes the defaults.
-  Future<CodeMieSsoCredentials?> Function(BuildContext, String orgUrl)?
+  Future<CodeMieBrowserCredentials?> Function(BuildContext, String orgUrl)?
   authenticate,
   Future<List<String>> Function(String apiBase, String cookie)? fetchProjects,
   Future<List<String>> Function(String baseUrl, String cookie)? fetchModels,
@@ -136,7 +136,7 @@ Future<bool> _webSignin({
 /// (local server + system browser), iOS the system auth session with the
 /// in-app WebView as the fallback, every other platform the in-app
 /// WebView directly.
-Future<CodeMieSsoCredentials?> _authenticate(
+Future<CodeMieBrowserCredentials?> _authenticate(
   BuildContext context,
   String orgUrl,
 ) async {
@@ -155,7 +155,7 @@ Future<CodeMieSsoCredentials?> _authenticate(
 /// The two remaining surfaces (gh-1848 split): iOS the system auth
 /// session with the in-app WebView as the fallback, every other platform
 /// the in-app WebView directly.
-Future<CodeMieSsoCredentials?> _nonLoopbackCodeMieSso(
+Future<CodeMieBrowserCredentials?> _nonLoopbackCodeMieSso(
   BuildContext context,
   String orgUrl,
   ProviderAuthSurfaceKind primary,
@@ -171,7 +171,7 @@ Future<CodeMieSsoCredentials?> _nonLoopbackCodeMieSso(
 /// iOS: the system auth session first; when the session cannot even start
 /// (`sessionUnavailable`), falls back to the in-app WebView (no passkeys,
 /// but password login works).
-Future<CodeMieSsoCredentials?> _iosSso(
+Future<CodeMieBrowserCredentials?> _iosSso(
   BuildContext context,
   String orgUrl,
 ) async {
@@ -183,11 +183,11 @@ Future<CodeMieSsoCredentials?> _iosSso(
 
 /// The in-app WebView hop: intercepts `http://localhost:<port>/?token=...`
 /// via its `NavigationDelegate`.
-Future<CodeMieSsoCredentials?> _webViewSso(
+Future<CodeMieBrowserCredentials?> _webViewSso(
   BuildContext context,
   String orgUrl,
 ) {
-  return Navigator.of(context).push<CodeMieSsoCredentials?>(
+  return Navigator.of(context).push<CodeMieBrowserCredentials?>(
     MaterialPageRoute(builder: (_) => CodeMieSsoWebViewPage(orgUrl: orgUrl)),
   );
 }
@@ -201,26 +201,39 @@ Future<bool> _completeSignIn({
   required AgentService? service,
   required LastConnectionStore lastConnectionStore,
   required String orgUrl,
-  required CodeMieSsoCredentials credentials,
+  required CodeMieBrowserCredentials credentials,
   Future<List<String>> Function(String apiBase, String cookie)? fetchProjects,
   Future<List<String>> Function(String baseUrl, String cookie)? fetchModels,
 }) async {
   final baseUrl = '${credentials.apiUrl}/v1';
-  final cookie = credentials.authToken;
+  // gh-2795: the browser login may mint a cookie jar OR a Bearer JWT.
+  // The JWT rides the saved key and the Bearer restore path; the cookie
+  // keeps the Cookie-header model headers. Never both at once.
+  final isJwt = credentials is CodeMieJwtCredentials;
+  final credential = switch (credentials) {
+    CodeMieJwtCredentials(:final jwtToken) => jwtToken,
+    CodeMieCookieCredentials(:final authToken) => authToken,
+  };
 
   // Check for an existing provider (re-login keeps the same model).
   final existing = registry.providers
       .where((p) => p.baseUrl == baseUrl)
       .firstOrNull;
 
-  if (!await _projectStep(context, credentials, fetchProjects: fetchProjects)) {
+  if (!await _projectStep(
+    context,
+    credentials,
+    credential: credential,
+    fetchProjects: fetchProjects,
+  )) {
     return false;
   }
 
-  final models = await (fetchModels ?? fetchCodeMieModelsLenient)(
-    baseUrl,
-    cookie,
-  );
+  final models =
+      await (fetchModels ??
+          (isJwt
+              ? fetchCodeMieModelsWithJwtLenient
+              : fetchCodeMieModelsLenient))(baseUrl, credential);
 
   if (!context.mounted) return false;
 
@@ -266,7 +279,7 @@ Future<bool> _completeSignIn({
     orgUrl: orgUrl,
     baseUrl: baseUrl,
     modelId: modelId,
-    key: cookie,
+    key: credential,
     name: name,
     existing: existingByName,
   );
@@ -277,13 +290,15 @@ Future<bool> _completeSignIn({
 /// skip it entirely). Returns false when the flow must abort (unmounted).
 Future<bool> _projectStep(
   BuildContext context,
-  CodeMieSsoCredentials credentials, {
+  CodeMieBrowserCredentials credentials, {
+  required String credential,
   Future<List<String>> Function(String apiBase, String cookie)? fetchProjects,
 }) async {
-  final projects = await (fetchProjects ?? fetchCodeMieProjectsLenient)(
-    credentials.apiUrl,
-    credentials.authToken,
-  );
+  final projects =
+      await (fetchProjects ??
+          (credentials is CodeMieJwtCredentials
+              ? fetchCodeMieProjectsWithJwtLenient
+              : fetchCodeMieProjectsLenient))(credentials.apiUrl, credential);
   if (!context.mounted) return false;
   if (projects.isNotEmpty) {
     await showCodeMieProjectPicker(context, projects);

@@ -6,13 +6,14 @@ import 'dart:convert';
 
 import 'package:fa/services/codemie_sso_flow_steps.dart';
 import 'package:fa/ui/screens/codemie_sso_webview.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show CodeMieCookieCredentials;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// A valid callback token: base64 JSON with a `cookies` object.
-String _token(Map<String, Object?> cookies) => base64.encode(
-  utf8.encode(jsonEncode({'cookies': cookies})),
-);
+String _token(Map<String, Object?> cookies) =>
+    base64.encode(utf8.encode(jsonEncode({'cookies': cookies})));
 
 void main() {
   group('codeMieNavigationDecision', () {
@@ -88,9 +89,14 @@ void main() {
         'https://codemie.lab.epam.com',
       );
 
-      expect(credentials.cookies, {'codemie_access_token': 'jwt-1'});
+      // gh-2795: 'jwt-1' is not a decodable JWT — the expiry is unknown
+      // (null), never a fabricated 24h value.
+      expect((credentials as CodeMieCookieCredentials).cookies, {
+        'codemie_access_token': 'jwt-1',
+      });
       expect(credentials.apiUrl, isNotEmpty);
-      expect(credentials.expiresAt, greaterThan(0));
+      expect(credentials.expiresAt, isNull);
+      expect(credentials.isExpired, isFalse);
     });
   });
 }

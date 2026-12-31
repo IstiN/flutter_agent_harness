@@ -38,7 +38,7 @@ const _dummyPort = 48127;
 /// never bind that port — the [NavigationDelegate] intercepts the redirect
 /// inside the WebView and extracts the token before the navigation happens.
 ///
-/// Pops with [CodeMieSsoCredentials] on success, or `null` when the user
+/// Pops with [CodeMieBrowserCredentials] on success, or `null` when the user
 /// cancels / the flow times out.
 class CodeMieSsoWebViewPage extends StatelessWidget {
   /// Creates the SSO page.
@@ -57,7 +57,7 @@ class CodeMieSsoWebViewPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return OAuthWebViewScaffold<CodeMieSsoCredentials>(
+    return OAuthWebViewScaffold<CodeMieBrowserCredentials>(
       title:
           'CodeMie Sign In', // l10n:ignore — proper noun, fallback-only screen
       initialUrl: buildCodeMieSsoUrl(orgUrl, _dummyPort),

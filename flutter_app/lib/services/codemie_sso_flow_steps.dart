@@ -16,7 +16,7 @@ import 'package:fa/ui/screens/codemie_sso_pickers.dart';
 import 'package:fa_ui/fa_ui.dart';
 
 typedef CredentialsSessionUnavailable = ({
-  CodeMieSsoCredentials? credentials,
+  CodeMieBrowserCredentials? credentials,
   bool sessionUnavailable,
 });
 
@@ -212,6 +212,31 @@ Future<List<String>> fetchCodeMieModelsLenient(
   }
 }
 
+/// The JWT Bearer twin of [fetchCodeMieProjectsLenient] (gh-2795): a
+/// JWT-only browser login fetches its project list Bearer-authenticated.
+Future<List<String>> fetchCodeMieProjectsWithJwtLenient(
+  String apiBase,
+  String jwtToken,
+) async {
+  try {
+    return await fetchCodeMieProjectsWithJwt(apiBase, jwtToken);
+  } on Object {
+    return const [];
+  }
+}
+
+/// The JWT Bearer twin of [fetchCodeMieModelsLenient] (gh-2795).
+Future<List<String>> fetchCodeMieModelsWithJwtLenient(
+  String apiBase,
+  String jwtToken,
+) async {
+  try {
+    return await fetchCodeMieModelsWithJwt(apiBase, jwtToken);
+  } on Object {
+    return const [];
+  }
+}
+
 /// Saves the org as a [CustomProvider] (or updates the existing one) and
 /// reconfigures [service], then persists the last connection.
 ///
@@ -290,7 +315,7 @@ void showCodeMieBrowserHint(BuildContext context) {
 ///
 /// Returns `null` if the browser could not be opened or the callback timed
 /// out / was cancelled.
-Future<CodeMieSsoCredentials?> desktopCodeMieSso(
+Future<CodeMieBrowserCredentials?> desktopCodeMieSso(
   BuildContext context,
   String orgUrl,
 ) {
@@ -377,16 +402,27 @@ Future<CredentialsSessionUnavailable> systemAuthSessionCodeMieSso(
   }
 }
 
-/// Decodes the callback token into session credentials — the golden
-/// credential assembly: the full cookie jar, the resolved API base, and the
-/// JWT-derived expiry. Throws on a malformed token.
-CodeMieSsoCredentials decodeCodeMieSsoCredentials(String token, String orgUrl) {
-  final cookies = decodeCodeMieSsoToken(token);
-  return CodeMieSsoCredentials(
-    cookies: cookies,
-    apiUrl: codeMieApiBase(orgUrl),
-    expiresAt: deriveCodeMieExpiresAt(cookies),
-  );
+/// Decodes the callback token into typed session credentials (gh-2795):
+/// the shared callback parser accepts the cookie jar and/or an
+/// `authorization` JWT (optional `Bearer ` prefix stripped). A JWT-only
+/// callback yields [CodeMieJwtCredentials]; a cookie-bearing callback
+/// yields [CodeMieCookieCredentials] with the REAL JWT-derived expiry or
+/// null (unknown — the synthetic 24h invention is gone). When BOTH forms
+/// arrive the app decode path prefers cookies without an acceptance probe
+/// (the CLI flow owns the bounded `/v1/user` check); a deployment that
+/// rejects them surfaces the typed auth-expired flow. Throws on a
+/// malformed token or a callback carrying neither form.
+CodeMieBrowserCredentials decodeCodeMieSsoCredentials(
+  String token,
+  String orgUrl,
+) {
+  final callback = decodeCodeMieBrowserCallback(token);
+  final apiUrl = codeMieApiBase(orgUrl);
+  final authorization = callback.authorization;
+  if (authorization != null && !callback.hasCookies) {
+    return CodeMieJwtCredentials(jwtToken: authorization, apiUrl: apiUrl);
+  }
+  return CodeMieCookieCredentials(cookies: callback.cookies, apiUrl: apiUrl);
 }
 
 /// The extension-host branch of the CodeMie sign-in: no SSO redirect and

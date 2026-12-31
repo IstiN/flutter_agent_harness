@@ -217,6 +217,7 @@ extension AgentCliCodeMieCommands on AgentCli {
         trimmedToken,
         modelId,
         project: project,
+        offerName: true,
       );
     } catch (e) {
       io.writeln('CodeMie JWT setup failed: $e');
@@ -293,17 +294,61 @@ extension AgentCliCodeMieCommands on AgentCli {
     return existing?.name ?? 'codemie';
   }
 
+  /// The shared JWT-apply entry for a BROWSER-obtained JWT credential
+  /// (gh-2795): a JWT-only SSO callback — or a both-forms callback whose
+  /// cookies lost the `/v1/user` acceptance check — lands here after the
+  /// flow already holds the validated token. Runs the guided project →
+  /// model setup (Bearer-authenticated) and saves/switches the provider,
+  /// replacing the saved entry for the same origin (a stale cookie cannot
+  /// shadow a fresh JWT and vice versa — AC5). [offerName] gates the
+  /// provider-name step (explicit add flows only).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyCodeMieJwtBrowserCredentials(
+    String orgUrl,
+    String jwtToken, {
+    bool offerName = false,
+  }) async {
+    final apiBase = codeMieApiBase(orgUrl);
+    final baseUrl = '$apiBase/v1';
+    final registry = config.customProviders;
+    final existing = registry != null
+        ? entryForBaseUrl(registry, baseUrl)
+        : null;
+    final (project, modelId) = await _codemieJwtGuidedSetup(
+      apiBase,
+      jwtToken,
+      currentProject: existing?.project,
+      currentModelId: existing?.modelId,
+    );
+    if (modelId == null || modelId.isEmpty) {
+      io.writeln('CodeMie JWT setup cancelled');
+      return;
+    }
+    await _applyCodeMieJwtCredentials(
+      orgUrl,
+      baseUrl,
+      jwtToken,
+      modelId,
+      project: project,
+      offerName: offerName,
+    );
+  }
+
   /// Saves a CodeMie JWT Bearer provider entry and switches to it. A first
   /// connect offers the provider-name step every add flow has (a cancel
   /// keeps the derived default — the token is already validated); a
   /// re-connect keeps the existing entry's name. [project] is the guided
   /// setup's pick, sent as the `x-codemie-project` header (issue #1809).
+  /// [offerName] (gh-2795) gates the name step: false keeps the existing /
+  /// derived name silently (the browser-credential apply path).
   Future<void> _applyCodeMieJwtCredentials(
     String orgUrl,
     String baseUrl,
     String jwtToken,
     String modelId, {
     String? project,
+    bool offerName = true,
   }) async {
     final registry = config.customProviders;
     final existing = registry != null
@@ -313,8 +358,9 @@ extension AgentCliCodeMieCommands on AgentCli {
         existing?.name ?? registry?.deriveName(baseUrl) ?? 'codemie';
     // Explicit JWT connect always asks for a name — Enter keeps the
     // existing entry (same-account token refresh), a new name creates a
-    // separate entry for a second account.
-    final name = registry == null
+    // separate entry for a second account. The browser-credential apply
+    // path (offerName: false) keeps the derived name silently (gh-2795).
+    final name = registry == null || !offerName
         ? defaultName
         : (await askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
               defaultName;

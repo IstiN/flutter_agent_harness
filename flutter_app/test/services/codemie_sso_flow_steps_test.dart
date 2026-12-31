@@ -271,33 +271,81 @@ void main() {
   });
 
   group('decodeCodeMieSsoCredentials — the credential-assembly golden', () {
-    test('full cookie jar + resolved API base + expiry', () {
-      final token = base64Encode(
+    String tokenFor(Object body) =>
+        base64.encode(utf8.encode(jsonEncode(body)));
+    String jwtWithExp(int exp) {
+      final header = base64Url.encode(utf8.encode('{"alg":"HS256"}'));
+      final payload = base64Url.encode(
         utf8.encode(
-          jsonEncode({
-            'cookies': {'codemie_access_token': 'aaa.bbb.ccc'},
-          }),
+          '{"exp":'
+          '$exp'
+          '}',
         ),
       );
+      return '$header.$payload.signature';
+    }
+
+    test(
+      'full cookie jar + resolved API base; real exp enforced (gh-2795)',
+      () {
+        final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+        final jwt = jwtWithExp(exp);
+        final credentials = decodeCodeMieSsoCredentials(
+          tokenFor({
+            'cookies': {'codemie_access_token': jwt},
+          }),
+          'https://codemie.lab.epam.com',
+        );
+
+        expect((credentials as CodeMieCookieCredentials).cookies, {
+          'codemie_access_token': jwt,
+        });
+        // The CodeMie API expects the COMPLETE cookie jar, not a bearer JWT.
+        expect(
+          (credentials as CodeMieCookieCredentials).authToken,
+          'codemie_access_token='
+          '$jwt',
+        );
+        expect(
+          credentials.apiUrl,
+          'https://codemie.lab.epam.com/code-assistant-api',
+        );
+        expect(credentials.expiresAt, exp * 1000);
+        expect(credentials.isExpired, isFalse);
+        expect(credentials.authType, CodeMieAuthType.cookie);
+      },
+    );
+
+    test('opaque cookie jar: UNKNOWN expiry — no 24h invention (gh-2795)', () {
       final credentials = decodeCodeMieSsoCredentials(
-        token,
+        tokenFor({
+          'cookies': {'_oauth2_proxy': 'proxy-val'},
+        }),
         'https://codemie.lab.epam.com',
       );
 
-      expect(credentials.cookies, {'codemie_access_token': 'aaa.bbb.ccc'});
-      // The CodeMie API expects the COMPLETE cookie jar, not a bearer JWT.
-      expect(credentials.authToken, 'codemie_access_token=aaa.bbb.ccc');
-      expect(
-        credentials.apiUrl,
-        'https://codemie.lab.epam.com/code-assistant-api',
-      );
-      final now = DateTime.now().millisecondsSinceEpoch;
-      expect(credentials.expiresAt, greaterThan(now));
-      expect(
-        credentials.expiresAt,
-        lessThan(now + const Duration(hours: 25).inMilliseconds),
-      );
+      expect(credentials.expiresAt, isNull);
+      expect(credentials.isExpired, isFalse);
     });
+
+    test(
+      'a JWT-only callback yields JWT credentials, prefix stripped (AC1)',
+      () {
+        final jwt = jwtWithExp(9999999999);
+        final credentials = decodeCodeMieSsoCredentials(
+          tokenFor({
+            'authorization':
+                'Bearer '
+                '$jwt',
+          }),
+          'https://codemie.lab.epam.com',
+        );
+
+        expect(credentials, isA<CodeMieJwtCredentials>());
+        expect((credentials as CodeMieJwtCredentials).jwtToken, jwt);
+        expect(credentials.authType, CodeMieAuthType.jwt);
+      },
+    );
 
     test('malformed token throws (never a silent empty session)', () {
       expect(

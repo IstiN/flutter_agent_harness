@@ -75,9 +75,24 @@ extension ProviderCodeMieSso on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> applyCodeMieSsoCredentials(
-    CodeMieSsoCredentials credentials, {
+    CodeMieBrowserCredentials credentials, {
     bool offerName = false,
   }) async {
+    // A JWT-only callback (or a both-forms callback whose cookies lost the
+    // /v1/user acceptance check — gh-2795 AC1/AC3) follows the existing JWT
+    // apply path: guided project/model setup, saved entry, Bearer auth.
+    if (credentials is CodeMieJwtCredentials) {
+      await applyCodeMieJwtBrowserCredentials(
+        codeMieOrgUrl(credentials.apiUrl),
+        credentials.jwtToken,
+        offerName: offerName,
+      );
+      return;
+    }
+    if (credentials is! CodeMieCookieCredentials) {
+      io.writeln('CodeMie SSO carried no usable credential form — aborted');
+      return;
+    }
     final cookie = credentials.authToken;
     if (cookie.isEmpty) {
       io.writeln('CodeMie SSO carried no cookies — aborted');
@@ -149,12 +164,14 @@ extension ProviderCodeMieSso on AgentCli {
       project: project,
       providerName: name,
     );
-    final hours =
-        (credentials.expiresAt - DateTime.now().millisecondsSinceEpoch) ~/
-        3600000;
+    final expiresAt = credentials.expiresAt;
     io.writeln(
-      'CodeMie session expires in ~${hours}h — re-run '
-      '/provider codemie sso to renew',
+      expiresAt == null
+          ? 'CodeMie session expiry unknown — used until the server '
+                'rejects it — re-run /provider codemie sso to renew'
+          : 'CodeMie session expires in '
+                '~${(expiresAt - DateTime.now().millisecondsSinceEpoch) ~/ 3600000}h '
+                '— re-run /provider codemie sso to renew',
     );
   }
 

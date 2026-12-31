@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../exceptions.dart';
+import 'provider_common.dart' show authExpiredProvider;
 
 /// The hosted CodeMie default (an on-prem org URL can always be typed).
 const defaultCodeMieBaseUrl = 'https://codemie.lab.epam.com';
@@ -109,24 +110,75 @@ String codeMieOrgUrl(String baseUrl) => baseUrl.trim().replaceFirst(
   '',
 );
 
-/// The result of a successful CodeMie SSO login: the session cookies plus
-/// the resolved API base URL.
-final class CodeMieSsoCredentials {
-  const CodeMieSsoCredentials({
+/// Which credential form a CodeMie browser login produced (gh-2795): the
+/// upstream contract (`codemie-code@68c97aa6`) accepts BOTH cookie and Bearer
+/// JWT browser sessions — the deployment, not the client, decides which one
+/// is live.
+enum CodeMieAuthType { cookie, jwt }
+
+/// The typed result of a CodeMie browser login (gh-2795): either a full
+/// cookie jar or a raw Bearer JWT — never a silent mix of both. Both
+/// variants carry [authType], [storedAt] and the host/API origin so a newer
+/// login replaces the stale credential deliberately and an account /
+/// environment cannot be mixed accidentally.
+sealed class CodeMieBrowserCredentials {
+  const CodeMieBrowserCredentials({required this.apiUrl, this.storedAt = 0});
+
+  /// The API base (`<org>/code-assistant-api`).
+  final String apiUrl;
+
+  /// Construction stamp in ms epoch; 0 = not recorded (the const default
+  /// for literal instances). [storedAtMs] is the effective ordering value.
+  final int storedAt;
+
+  /// The effective construction stamp: [storedAt] when recorded, "now"
+  /// otherwise (a lazily-stamped literal never orders older than itself).
+  int get storedAtMs =>
+      storedAt > 0 ? storedAt : DateTime.now().millisecondsSinceEpoch;
+
+  /// Which form this credential authenticates with.
+  CodeMieAuthType get authType;
+
+  /// Real expiry in ms epoch, or null when locally UNKNOWABLE (gh-2795,
+  /// upstream bcdf67a1): an opaque cookie-only session has no locally
+  /// knowable lifetime — no synthetic 24h value is invented. A real `exp`
+  /// (from a `codemie_access_token` cookie or a standalone JWT) is enforced.
+  int? get expiresAt;
+
+  /// Whether the credentials are past a REAL, decodable [expiresAt]. Unknown
+  /// expiry is never locally fatal — the server rejection stays authoritative.
+  bool get isExpired {
+    final at = expiresAt;
+    return at != null && DateTime.now().millisecondsSinceEpoch > at;
+  }
+}
+
+/// The cookie variant of the browser login result: the complete sanitized
+/// cookie jar, sent as one `Cookie:` header. A cookie value is never
+/// reparented into `Authorization: Bearer` merely because it looks like a
+/// JWT (gh-2795 AC2).
+final class CodeMieCookieCredentials extends CodeMieBrowserCredentials {
+  const CodeMieCookieCredentials({
     required this.cookies,
-    required this.apiUrl,
-    required this.expiresAt,
+    required super.apiUrl,
+    this._expiresAt,
+    super.storedAt,
   });
 
   /// The session cookies from the callback token.
   final Map<String, String> cookies;
 
-  /// The API base (`<org>/code-assistant-api`).
-  final String apiUrl;
+  /// An explicit expiry override (ms epoch); null derives the expiry from
+  /// the jar's JWT cookies ([deriveCodeMieExpiresAt]) — null result = the
+  /// jar is opaque and its expiry is locally unknown. A legacy synthetic
+  /// value (e.g. the old 24h fallback, or `0`) rides the override verbatim.
+  final int? _expiresAt;
 
-  /// Expiry in milliseconds since epoch (from the access-token JWT `exp`,
-  /// 24h fallback).
-  final int expiresAt;
+  @override
+  int? get expiresAt => _expiresAt ?? deriveCodeMieExpiresAt(cookies);
+
+  @override
+  CodeMieAuthType get authType => CodeMieAuthType.cookie;
 
   /// The full cookie string (`key=value;key=value`) used for Cookie-header
   /// authentication against the CodeMie API. All cookies from the SSO
@@ -134,14 +186,84 @@ final class CodeMieSsoCredentials {
   /// not a single Bearer JWT.
   String get authToken =>
       cookies.entries.map((e) => '${e.key}=${e.value}').join(';');
-
-  /// Whether the credentials are past [expiresAt].
-  bool get isExpired => DateTime.now().millisecondsSinceEpoch > expiresAt;
 }
 
-/// Decodes the callback `token` parameter: base64 JSON with a `cookies`
-/// object. Throws [FormatException] on any malformed shape.
-Map<String, String> decodeCodeMieSsoToken(String raw) {
+/// Back-compat name of [CodeMieCookieCredentials] — the SSO flow's original
+/// (cookie-only) result type. Existing callers and persisted configs keep
+/// working; `expiresAt` became nullable with gh-2795 (unknown ≠ expired).
+typedef CodeMieSsoCredentials = CodeMieCookieCredentials;
+
+/// The JWT variant of the browser login result: the raw Bearer token
+/// WITHOUT the callback's optional `Bearer ` prefix (upstream 68c97aa6),
+/// riding the existing JWT path (project/model/chat via
+/// `Authorization: Bearer`).
+final class CodeMieJwtCredentials extends CodeMieBrowserCredentials {
+  const CodeMieJwtCredentials({
+    required this.jwtToken,
+    required super.apiUrl,
+    super.storedAt,
+  });
+
+  /// The raw Bearer JWT, prefix stripped.
+  final String jwtToken;
+
+  @override
+  CodeMieAuthType get authType => CodeMieAuthType.jwt;
+
+  @override
+  int? get expiresAt => codeMieJwtExpiresAtMs(jwtToken);
+}
+
+/// The decoded CodeMie browser callback payload (gh-2795): a `cookies`
+/// object and/or an `authorization` JWT — one of the two must be present,
+/// otherwise the decoder throws [FormatException].
+final class CodeMieSsoCallback {
+  const CodeMieSsoCallback({this.cookies = const {}, this.authorization});
+
+  /// The sanitized cookie jar (empty when the callback carried none).
+  final Map<String, String> cookies;
+
+  /// The raw JWT with any case-insensitive `Bearer ` prefix stripped
+  /// (null when the callback carried none).
+  final String? authorization;
+
+  bool get hasCookies => cookies.isNotEmpty;
+
+  bool get hasAuthorization =>
+      authorization != null && authorization!.isNotEmpty;
+}
+
+/// Strips one optional case-insensitive `Bearer ` prefix (upstream
+/// sso.auth.ts); trims the rest. Returns null for a blank value.
+String? _stripCodeMieBearerPrefix(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.length > 7 &&
+      trimmed.substring(0, 7).toLowerCase() == 'bearer ') {
+    final rest = trimmed.substring(7).trim();
+    return rest.isEmpty ? null : rest;
+  }
+  return trimmed;
+}
+
+/// True when a cookie name/value can ride an HTTP header safely: non-empty
+/// (name only) and free of control characters (RFC 9110 field-value rejects
+/// them; `package:http` would throw at request time).
+bool _isSafeCookiePart(String value, {required bool isName}) {
+  if (isName && value.isEmpty) return false;
+  for (final rune in value.runes) {
+    if (rune < 0x20 || rune == 0x7f) return false;
+  }
+  return true;
+}
+
+/// Decodes the browser callback `token`/`auth`/`data` parameter: base64 JSON
+/// carrying a `cookies` object and/or an `authorization` JWT (upstream
+/// aliases, gh-2795). Any case-insensitive `Bearer ` prefix is stripped from
+/// the JWT. Cookies with empty/control-character names or control-character
+/// values are dropped (they cannot ride a header). Throws [FormatException]
+/// on any malformed shape or when neither usable form is present.
+CodeMieSsoCallback decodeCodeMieBrowserCallback(String raw) {
   final Object? decoded;
   try {
     decoded = jsonDecode(utf8.decode(base64.decode(base64.normalize(raw))));
@@ -151,28 +273,52 @@ Map<String, String> decodeCodeMieSsoToken(String raw) {
   if (decoded is! Map) {
     throw const FormatException('CodeMie SSO token is not an object');
   }
-  final cookies = decoded['cookies'];
-  if (cookies is! Map) {
-    throw const FormatException('CodeMie SSO token has no cookies');
+  final cookiesRaw = decoded['cookies'];
+  final cookies = cookiesRaw is Map
+      ? <String, String>{
+          for (final entry in cookiesRaw.entries)
+            if (entry.value is String &&
+                _isSafeCookiePart(entry.key.toString(), isName: true) &&
+                _isSafeCookiePart(entry.value as String, isName: false))
+              entry.key.toString(): entry.value as String,
+        }
+      : const <String, String>{};
+  final authorizationRaw = decoded['authorization'];
+  final authorization = authorizationRaw is String
+      ? _stripCodeMieBearerPrefix(authorizationRaw)
+      : null;
+  if (cookies.isEmpty && (authorization == null || authorization.isEmpty)) {
+    throw const FormatException(
+      'CodeMie SSO callback carries neither cookies nor an authorization '
+      'token',
+    );
   }
-  return {
-    for (final entry in cookies.entries)
-      if (entry.value is String) entry.key.toString(): entry.value as String,
-  };
+  return CodeMieSsoCallback(cookies: cookies, authorization: authorization);
 }
 
-/// The expiry (ms epoch) of the first JWT cookie's `exp` claim.
-///
-/// CodeMie instances have been observed using `codemie_access_token`,
-/// `access_token`, and other cookie names, so every cookie value that looks
-/// like a JWT is inspected. When no JWT with an `exp` claim is found, falls
-/// back to 24h from now.
-int deriveCodeMieExpiresAt(Map<String, String> cookies) {
+/// The cookie-only view of the callback token (legacy contract): base64 JSON
+/// with a `cookies` object. Throws [FormatException] on any malformed shape
+/// or a JWT-only callback (use [decodeCodeMieBrowserCallback] for the full
+/// gh-2795 contract).
+Map<String, String> decodeCodeMieSsoToken(String raw) {
+  final callback = decodeCodeMieBrowserCallback(raw);
+  if (!callback.hasCookies) {
+    throw const FormatException('CodeMie SSO token has no cookies');
+  }
+  return callback.cookies;
+}
+
+/// The expiry (ms epoch) of the first JWT cookie's `exp` claim, or null when
+/// no cookie carries a decodable one — cookie-only sessions such as
+/// `_oauth2_proxy` have NO locally knowable expiry (gh-2795, upstream
+/// bcdf67a1): the previous synthetic 24h fallback invented lifetime the
+/// server never promised. A real `exp` is still enforced.
+int? deriveCodeMieExpiresAt(Map<String, String> cookies) {
   for (final value in cookies.values) {
     final expiresAt = _codeMieJwtExpMs(value);
     if (expiresAt != null) return expiresAt;
   }
-  return DateTime.now().millisecondsSinceEpoch + 24 * 60 * 60 * 1000;
+  return null;
 }
 
 /// Extracts the `exp` claim from [value] when it is a JWT, or null otherwise.
@@ -195,10 +341,13 @@ int? _codeMieJwtExpMs(String value) {
 }
 
 /// Parses a CodeMie cookie string (`k=v; k=v`) and checks whether the
-/// access-token JWT is past its `exp` claim. If parsing fails, treats the
-/// cookie as expired so the caller can force a fresh SSO login.
+/// access-token JWT is past its `exp` claim. A jar with NO decodable `exp`
+/// is NOT expired — an opaque cookie-only session has unknown local expiry
+/// and is attempted until the server rejects it (gh-2795 AC4). An empty or
+/// unparseable header counts as expired: there is nothing to attempt.
 bool codeMieCookieExpired(String cookie) {
   try {
+    if (cookie.trim().isEmpty) return true;
     final cookies = <String, String>{};
     for (final part in cookie.split(';')) {
       final trimmed = part.trim();
@@ -208,6 +357,7 @@ bool codeMieCookieExpired(String cookie) {
       cookies[trimmed.substring(0, eq)] = trimmed.substring(eq + 1);
     }
     final expiresAt = deriveCodeMieExpiresAt(cookies);
+    if (expiresAt == null) return false;
     return DateTime.now().millisecondsSinceEpoch > expiresAt;
   } on Object {
     return true;
@@ -261,6 +411,124 @@ bool codeMieJwtExpired(String token) {
   final expiresAt = codeMieJwtExpiresAtMs(token);
   if (expiresAt == null) return false;
   return DateTime.now().millisecondsSinceEpoch > expiresAt;
+}
+
+/// True when [body] looks like a JSON payload (leading `{` or `[` after
+/// whitespace) — the `/v1/user` acceptance probe's minimal shape check.
+bool _looksLikeJsonBody(String body) {
+  final trimmed = body.trimLeft();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+/// Resolves a decoded browser callback into the ONE credential the
+/// deployment accepts (gh-2795 AC3, upstream 68c97aa6):
+///
+/// - a JWT-only callback follows the JWT variant without any request;
+/// - a cookie-only callback follows the cookie variant without any request;
+/// - when BOTH forms arrive, the cookies are offered first but only after a
+///   bounded `/v1/user` acceptance check with redirects disabled: a non-2xx,
+///   redirect, HTML login page, or non-JSON response selects the JWT
+///   alternative; a NETWORK failure (transport error, timeout) is not an
+///   authoritative rejection and keeps the cookie offer.
+///
+/// [storedAt] stamps the resolved credential (0 = unstamped).
+Future<CodeMieBrowserCredentials> resolveCodeMieBrowserCredentials({
+  required Map<String, String> cookies,
+  required String? authorization,
+  required String apiUrl,
+  int? storedAt,
+  http.Client? client,
+}) async {
+  final stamp = storedAt ?? 0;
+  final jwt = (authorization == null || authorization.isEmpty)
+      ? null
+      : authorization;
+  if (jwt != null && cookies.isEmpty) {
+    return CodeMieJwtCredentials(
+      jwtToken: jwt,
+      apiUrl: apiUrl,
+      storedAt: stamp,
+    );
+  }
+  final cookieCredentials = CodeMieCookieCredentials(
+    cookies: cookies,
+    apiUrl: apiUrl,
+    expiresAt: deriveCodeMieExpiresAt(cookies),
+    storedAt: stamp,
+  );
+  if (jwt == null) return cookieCredentials;
+  final httpClient = client ?? http.Client();
+  final ownsClient = client == null;
+  try {
+    final request = http.Request('GET', Uri.parse('$apiUrl/v1/user'))
+      ..followRedirects = false
+      ..headers.addAll({
+        ...codeMieRequestHeaders,
+        'cookie': cookieCredentials.authToken,
+      });
+    final response = await httpClient
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    final body = await response.stream.bytesToString();
+    final accepted =
+        response.statusCode >= 200 &&
+        response.statusCode < 300 &&
+        _looksLikeJsonBody(body);
+    if (accepted) return cookieCredentials;
+    // Authoritative rejection (non-2xx / redirect / HTML login / garbage
+    // body): the deployment does not take these cookies — fall back to the
+    // JWT alternative.
+    return CodeMieJwtCredentials(
+      jwtToken: jwt,
+      apiUrl: apiUrl,
+      storedAt: stamp,
+    );
+  } on Object {
+    // Transport/timeout failure is NOT proof the cookies are invalid —
+    // keep the cookie offer instead of manufacturing a fallback.
+    return cookieCredentials;
+  } finally {
+    if (ownsClient) httpClient.close();
+  }
+}
+
+/// The typed auth-expired outcome an embedded host acts on (gh-2795 AC7):
+/// the provider id, the org origin (never the API path, never query/state),
+/// and the host-neutral reauthorization action name. Embedded consumers
+/// render their own sign-in affordance from this — the formatted error's
+/// prose is a hint, not the contract.
+final class CodeMieAuthExpiredOutcome {
+  const CodeMieAuthExpiredOutcome({required this.provider, this.orgUrl});
+
+  /// The expired provider id (the `[[auth-expired:<id>]]` marker value).
+  final String provider;
+
+  /// The organization origin of the failed request when known — origin
+  /// only: no API path, no query, no fragment (query/state are
+  /// secret-bearing and never ride metadata).
+  final String? orgUrl;
+
+  /// The host-neutral reauthorization action: every surface opens its own
+  /// CodeMie browser sign-in under this name (CLI maps it to
+  /// `/provider codemie sso`, embedded hosts map it to their own action).
+  String get reauthAction => 'codemie-browser-signin';
+}
+
+/// Parses a formatted provider error into a [CodeMieAuthExpiredOutcome] when
+/// it carries a CodeMie auth-expired marker ([[auth-expired:codemie]]),
+/// null otherwise. [requestBaseUrl] (the failed request's model baseUrl)
+/// resolves [CodeMieAuthExpiredOutcome.orgUrl] — origin only.
+CodeMieAuthExpiredOutcome? parseCodeMieAuthExpired(
+  String formattedError, {
+  String? requestBaseUrl,
+}) {
+  final provider = authExpiredProvider(formattedError);
+  if (provider == null || provider != 'codemie') return null;
+  final org = requestBaseUrl == null ? null : codeMieOrgUrl(requestBaseUrl);
+  return CodeMieAuthExpiredOutcome(
+    provider: provider,
+    orgUrl: (org == null || org.isEmpty) ? null : org,
+  );
 }
 
 /// Collects application names from the three known fields of the `/v1/user`
