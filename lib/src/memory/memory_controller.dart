@@ -1108,7 +1108,7 @@ final class MemoryController {
       query,
       limit: limit,
       scope: scope,
-      tags: tags,
+      tags: _normalizeTagFilter(tags),
       sensitive: sensitive,
     ),
   );
@@ -1197,9 +1197,67 @@ final class MemoryController {
     List<String>? tags,
     bool? sensitive,
   }) => _redirectPackagePrints(
-    () =>
-        _listImpl(limit: limit, scope: scope, tags: tags, sensitive: sensitive),
+    () => _listImpl(
+      limit: limit,
+      scope: scope,
+      tags: _normalizeTagFilter(tags),
+      sensitive: sensitive,
+    ),
   );
+
+  /// Tag-only retrieval backing `memory_search(tags: [...])`: any-of
+  /// [tags], project scope first then user, `[match=tag]` attribution.
+  ///
+  /// The [list] path stamps `matchKind` so tool output names how each
+  /// entry matched; empty [tags] returns nothing instead of listing all
+  /// notes (the store treats an empty requested set as "no filter").
+  Future<List<MemoryEntry>> searchByTags(
+    List<String> tags, {
+    int limit = 20,
+    String? scope,
+    bool? sensitive,
+  }) async {
+    final filter = _normalizeTagFilter(tags);
+    if (filter == null || filter.isEmpty) return const [];
+    final entries = await list(
+      limit: limit,
+      scope: scope,
+      tags: filter,
+      sensitive: sensitive,
+    );
+    return [
+      for (final entry in entries)
+        MemoryEntry(
+          id: entry.id,
+          type: entry.type,
+          text: entry.text,
+          tags: entry.tags,
+          importance: entry.importance,
+          scope: entry.scope,
+          sensitive: entry.sensitive,
+          matchKind: 'tag',
+        ),
+    ];
+  }
+
+  /// Expands `#`-prefixed tag filters into both the given and the bare
+  /// form and drops blanks, so `#review-watch` reaches notes tagged
+  /// `review-watch` (system tags carry `#note`, user/role tags are stored
+  /// bare; the store matches tag strings exactly after lowercasing).
+  /// Null stays null (= no filter); an all-blank list degrades to null
+  /// rather than an empty set (which the store reads as "no filter").
+  static List<String>? _normalizeTagFilter(List<String>? tags) {
+    if (tags == null) return null;
+    final out = <String>{};
+    for (final tag in tags) {
+      final trimmed = tag.trim();
+      if (trimmed.isEmpty) continue;
+      out.add(trimmed);
+      final bare = trimmed.replaceFirst(RegExp(r'^#+'), '');
+      if (bare.isNotEmpty && bare != trimmed) out.add(bare);
+    }
+    return out.isEmpty ? null : out.toList();
+  }
 
   Future<List<MemoryEntry>> _listImpl({
     int? limit = 20,

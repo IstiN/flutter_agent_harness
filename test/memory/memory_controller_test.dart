@@ -245,5 +245,79 @@ void main() {
       await controller.add(text: 'three');
       expect(swaps, 1);
     });
+
+    test(
+      'gh-290 IT-1: searchByTags retrieves by tag without keyword overlap',
+      () async {
+        final env = MemoryExecutionEnv();
+        final controller = MemoryController(env: env, userRoot: '/user');
+        final watch = await controller.add(
+          text: 'always reseed the size budget before the train',
+          tags: ['review-watch', 'ci'],
+        );
+        final timers = await controller.add(
+          text: 'timers drain zero tokens when idle',
+          tags: ['test-gap', 'timers'],
+        );
+        final global = await controller.add(
+          text: 'global tag fact',
+          tags: ['ci'],
+          scope: 'user',
+        );
+
+        // One call, no shared keywords between the two notes.
+        final hits = await controller.searchByTags(['review-watch']);
+        expect(hits, hasLength(1));
+        expect(hits.single.id, watch.id);
+        expect(hits.single.matchKind, 'tag');
+        expect(hits.single.searchLine, contains('[match=tag]'));
+        expect(hits.single.text, isNot(contains('timers')));
+
+        // any-of across tags and scopes, project entries first.
+        final both = await controller.searchByTags(['review-watch', 'ci']);
+        expect(both.map((e) => e.id), containsAll([watch.id, global.id]));
+        expect(
+          both.indexWhere((e) => e.id == watch.id),
+          lessThan(both.indexWhere((e) => e.id == global.id)),
+          reason: 'project scope is scanned first',
+        );
+        expect(both.map((e) => e.id), isNot(contains(timers.id)));
+
+        // An empty tag set retrieves nothing (never "list all").
+        expect(await controller.searchByTags([]), isEmpty);
+      },
+    );
+
+    test('gh-290 AC3: #-prefixed query tags match bare stored tags on search '
+        'and list', () async {
+      final env = MemoryExecutionEnv();
+      final controller = MemoryController(env: env);
+      final note = await controller.add(
+        text: 'reseed the budget',
+        tags: ['review-watch', 'ci'],
+      );
+
+      // BM25 path: the query still must hit the text, the #-prefixed
+      // tag filter must not hide the note.
+      final searched = await controller.search(
+        'reseed',
+        tags: ['#review-watch'],
+      );
+      expect(searched.map((e) => e.id), contains(note.id));
+
+      // Tag-only listing path (what memory_list passes through).
+      final listed = await controller.list(tags: ['#review-watch']);
+      expect(listed.map((e) => e.id), contains(note.id));
+
+      // Case-insensitivity parity on both paths.
+      expect(
+        (await controller.search('reseed', tags: ['REVIEW-WATCH'])).single.id,
+        note.id,
+      );
+      expect(
+        (await controller.list(tags: ['Review-Watch'])).single.id,
+        note.id,
+      );
+    });
   });
 }
