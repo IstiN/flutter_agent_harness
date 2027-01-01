@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T18:42:16.483Z",
+  "ticketKey": "gh-2892",
+  "headSha": "bcdd7c83dc8639e46347ae37ce46c959bdbb901e",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9871ae0761552c68",
+      "size": 87
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:819bbcf21494a933",
+      "size": 41549
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:bf140f5674921766",
+      "size": 358766
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:e92b4947eb760e5f",
+      "size": 865
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:2071a3b82b2c7b5f",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b30dfe76570138e6",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:69d37ab59bb591cb",
+      "size": 11146
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:521e4317f5c5516e",
+      "size": 585
+    },
+    "request.md": {
+      "hash": "fnv1a64:626c8e400eda3f64",
+      "size": 14394
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:3f07faa8c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2421a8437d1bcf77",
+      "size": 14561
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:626c8e400eda3f64",
+      "size": 14394
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:e4fc6974",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the parity registry documents `headless.compactOnExitAlways` as a YAML knob the parser rejects**\n\nThis registry entry — the canonical classification of the `headless:` config section — now tells readers the section carries \"the force-even-unnamed-runs switch (`compactOnExitAlways`, also the `--[no-]compact-on-exit` flag / `FA_COMPACT_ON_EXIT` env)\". But `HeadlessConfig.fromYaml` does **not** accept the key — its allow-list is only `compactOnExit`, `compactOnExitMinWindowRatio`, `compactOnExitTimeoutSeconds`. Verified on this branch:\n\n```\nCliConfig.fromYaml(loadYaml('headless:\\n  compactOnExitAlways: true'))\n→ ConfigException: unknown \"headless\" key: compactOnExitAlways\n```\n\nA user following the registry's own documentation gets a hard boot failure. It also means there is **no config-file escape hatch** back to the pre-gh-2892 behavior for scripted bare `fa -p` runs: the kill switch has a YAML form (`compactOnExit: false`), but its inverse (force folding on unnamed runs) is reachable only per-call via the flag/env. Callers who cannot edit every invocation (shared wrappers, pinned CI commands) lose gh-2507 folding with no file-level restore.\n\n**Fix**: either accept `compactOnExitAlways` in `fromYaml` (parse it like the other two knobs and feed it into the field — the registry text then becomes true), or correct the registry wording to state the switch is flag/env-only and add a sentence to the help text saying so."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:186c16d7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Fixed — the floor below a known ratio window is now token-only\n\n**Finding (accepted):** `compactOnExitFloorReached` kept the gh-2507 OR semantics (`messageCount > 16 || estimatedTokens > tokenFloor`), so any session with >16 foldable messages cleared the floor regardless of window fill — the flagship AC2 shape (a named review leg at 136k/700k with 20–30 sequential tool calls) still paid the exit-pass stall.\n\n**The fix** (`lib/src/cli/headless_config.dart`):\n- `compactOnExitFloorReached` gains `bool messageDimension = true`; the gate is now `(messageDimension && messageCount > compactOnExitMinMessages) || estimatedTokens > tokenFloor`.\n- The gh-2892 gate (`_belowFloorSkipReason`) passes `messageDimension: false` whenever a ratio actually scales the floor (`minWindowRatio > 0` and a usable window). The static message dimension survives **only** where no ratio scaling is in play — the `ratio 0.0` byte-identical legacy restore and the unknown-window flat floor — exactly per the ticket's gate tree (`tokens < max(4096, window × minWindowRatio) && !nearLearnedMessageCap → skip`; the gh-1680 learned-cap bypass remains the sole message escape under a scaled floor).\n\n**TDD evidence** (RED before the production change, both reproduced exactly as predicted):\n- Unit RED: `compactOnExitSkipReason(messageCount: 40, estimatedTokens: 136000, contextWindowTokens: 700000, …, named)` — `Expected: contains 'below window ratio floor' / Actual: <null>` (your probe verbatim). GREEN: `'below window ratio floor (19% < 20%)'`.\n- IT RED (new test `a low-fill named session with MANY SEQUENTIAL turns skips`): 9 sequential single-read rounds ≈ 20 foldable messages > 16, ≈16% of the 700k window — `Expected: <10> / Actual: <11>` stream calls (the exit pass spent a summarizer call). GREEN: 10 calls, zero hide records.\n- Truth-table rows added for the token-only gate (`messageDimension: false`), the legacy restore rows (ratio 0.0 → 40 messages still folds at 500 tokens; unknown window likewise), and the corrected cap-proximity edge (margin 0 fires only AT the cap — the old row passed via the legacy dimension).\n- Suites: `headless_config_test` 76 passed, `agent_cli_exit_compaction_test` 19 passed, `cli_config`/`cli_args`/`cli_help`/`hep` neighborhood 555 passed, `test/parity` 34 passed; `crap4dart 0.32.0 check --baseline` exit 0 (the helper stays single-digit under the ratchet)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:0bf7aa33",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Fixed — `headless.compactOnExitAlways` is now a real, parsed YAML knob\n\n**Finding (accepted):** the parity registry documented `headless.compactOnExitAlways` as a section knob, but `HeadlessConfig.fromYaml` rejected it (`ConfigException: unknown \"headless\" key: compactOnExitAlways`) — a user following the registry hard-fails at boot, and there was no config-file escape hatch back to gh-2507 folding for scripted bare `fa -p` runs.\n\n**The fix** (option 1 of your two — accept the key; the registry text becomes true):\n- `HeadlessConfig.fromYaml` allow-lists `compactOnExitAlways`, parses it strictly (`ConfigException '\"headless.compactOnExitAlways\" must be a boolean'` on a non-bool), and feeds the existing `compactOnExitAlways` field the gate already consumes (`agent_cli_exit_compaction.dart:82` reads `headless.compactOnExitAlways` — no further wiring needed).\n- `toYaml` emits `compactOnExitAlways: true` only when non-default (the legacy default shape stays byte-stable), and the round-trip is pinned.\n- This also restores the file-level inverse of the kill switch you called out: a shared wrapper or pinned CI command can now put `compactOnExitAlways: true` in the project YAML instead of editing every invocation.\n\n**TDD evidence** (RED before the production change, as predicted):\n- RED: `HeadlessConfig.fromYaml({'compactOnExitAlways': true})` → `ConfigException: unknown \"headless\" key: compactOnExitAlways`.\n- GREEN: true/false accepted, untouched knobs keep defaults, non-bool rejected, `toYaml` round-trip.\n- Suites: `headless_config_test` 76 passed; repo static gate (`crap4dart 0.32.0 check --baseline`) exit 0."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:75b88b8a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2027-01-01T01:28:35.828Z"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:edca405c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the legacy `messageCount > 16` OR-dimension defeats the window-ratio floor — AC2's flagship scenario still stalls**\n\nThe new floor keeps the gh-2507 OR semantics (`messageCount > 16 || estimatedTokens > tokenFloor`, line 76), so **any session with more than 16 foldable messages clears the floor regardless of window fill** — and the window-ratio gate can then never skip it.\n\nThe ticket's flagship shape is exactly that session (ticket.md:64, AC2): a named `--session` `pr_review`/`rework` leg at `136,000` tokens on a `700,000` window (`19.4% < 20%`). A real review leg makes 20–30 mostly-sequential tool calls ≈ 40–60 foldable messages, so `messageCount > 16` wins, the floor \"clears\", and the exit pass **still runs** — the 2m28s / 44%-wall-clock stall gh-2892 exists to kill (ticket.md:9, run 529206438) persists for precisely the workload named in the ticket.\n\nThe ticket specifies a **token-only** skip below the floor (ticket.md:36–37, gate line 5): `tokens < max(4096, window * minWindowRatio) && !nearLearnedMessageCap → skip`. The only message-count escape it defines is the **learned** provider cap proximity (gh-1680) — which this PR correctly adds via `compactOnExitNearMessageCap` — not the static 16-message floor.\n\nVerified on this branch (named session, default knobs):\n\n```dart\ncompactOnExitSkipReason(\n  hasSession: true, compactOnExit: true, compactionEnabled: true,\n  abortRequested: false, messageCount: 40, estimatedTokens: 136000,\n  explicitSessionTarget: true, compactOnExitAlways: false,\n  contextWindowTokens: 700000, minWindowRatio: 0.20,\n  learnedMessageCap: null) // → null — compaction RUNS (AC2 says: skip)\n```\n\nThe new tests only exercise ≤16-message shapes, so none catches this: the UT-2 truth table pins `messageCount: 4` (helper default in `test/cli/headless_config_test.dart`), IT-1 uses a single parallel tool turn (≈12 foldable messages), and the E2E counterfactual's own doc comment concedes it clears \"on the MESSAGE dimension … the gate's OR\". No test pins the `>16`-message variant of the 136k/700k skip.\n\n**Fix**: below the learned-cap exception, make the token floor the sole gate — e.g. `estimatedTokens > tokenFloor` when `minWindowRatio > 0` (the message dimension keeps meaning only under the legacy `ratio 0.0` restore), per the ticket's gate tree. Then add the missing truth-table row: `(named session, ratio 0.20, tokens 136k, window 700k, messageCount > 16) → skip`, plus an IT variant with ≥9 sequential tool turns."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:c6fcfb65",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The window-ratio floor cannot skip any session with >16 foldable messages (the `messageCount > 16` OR-dimension survives inside `compactOnExitFloorReached`), so AC2's flagship shape — a named `--session` review/rework leg at 136k/700k with the usual 20–30 tool calls — still pays the exit-compaction stall gh-2892 exists to remove. One important config-contract mismatch and the changelog gate round it out; the flag/env surface, precedence, timeout budget and test suites are otherwise solid.\n\n**Key Issues**:\n- 🚨 `lib/src/cli/headless_config.dart:76` — legacy `messageCount > 16` OR defeats the window-ratio floor; AC2 violated for real review-leg shapes (probe: `messageCount: 40, 136k/700k, named` → compaction runs). See comment thread 1.\n- ⚠️ `lib/src/parity/settings_registry.dart:404` — registry documents `headless.compactOnExitAlways` as a YAML knob, but `fromYaml` rejects it (`unknown \"headless\" key`); no YAML escape hatch exists to restore always-fold for scripted `fa -p`. See comment thread 2.\n- ⚠️ No `changelog/entries/2892-*.md` added — `scripts/check_changelog_entry.py` hard-fails PR CI on user-facing changes without the `no-changelog` label; this PR adds a new CLI flag + env var + config knobs, which warrants an entry.\n- 💡 `docs/compaction.md:944–977` + `docs/agents/cli.md:7` — the canonical docs still describe the gh-2507 gate only (16 msgs / 4096 tokens); none of the named-only default, ratio floor, exit timeout or ephemeral-run skip is documented.\n- 🪶 `lib/src/cli/headless_config.dart:131` — skip wording names `--continue`, which the CLI does not have (`--resume`/`--r` is the actual flag); same wording in `fa --help`.\n- 🪶 `lib/src/cli/headless_config.dart:17` — the new `../agent/message_cap.dart` import pulls `dart:io` transitively into the library the ticket bills as the \"pure … zero dart:io\" policy module; harmless today, but the two reused symbols (`messageCapTriggerReached`, `kMessageCapDefaultMargin`) are pure and could live dart:io-free if that property is ever gated.\n\n**Next Steps**:\n1. Make the token floor the sole gate below the learned-cap exception (keep the message dimension only for the legacy `ratio 0.0` mode) and pin the `>16`-message truth-table row + an IT variant with sequential tool turns.\n2. Accept `compactOnExitAlways` in `HeadlessConfig.fromYaml` (or fix the registry text + help) so the documented surface matches the parser.\n3. Add `changelog/entries/2892-<slug>.md`; refresh `docs/compaction.md` / `docs/agents/cli.md` for the new gate semantics."
+    }
+  ]
+}
