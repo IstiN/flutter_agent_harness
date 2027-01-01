@@ -1,5 +1,5 @@
 ---
-type: feature
+type: feat
 scope: cli
 issue: 2892
 ---
