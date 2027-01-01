@@ -106,13 +106,30 @@ no scope is ever guessed, and no issue text is ever eval'd).
 
 **Gate.** `scripts/ci_red_gate.sh` runs as the cheap `ci-red-gate`
 preflight on tag pushes + `release: published` trains (never on PR
-validation or schedule ticks), lists OPEN `ci-red` issues, unions the
-markers from every body + comment, and applies a LEGACY fallback for
-marker-less issues (#2866): the ci-red-report body line
-`**Failed/cancelled jobs:** …` is re-classified with the same table —
-#2866 already blocks `macos` with no manual issue editing. It exports
-`blocked_<scope>` booleans + `blocked_scopes` + `blockers` and writes a
-run summary naming the blocker issue(s).
+validation or schedule ticks), lists OPEN `ci-red` issues, folds the
+markers from every body + comment REPLACE-AWARE and AUTHOR-GATED
+(gh-2893: only `github-actions[bot]` / `dmtools-factory-bot[bot]` /
+OWNER / MEMBER markers are honored — untrusted commenters can neither
+add nor clear a block), and applies a LEGACY fallback for marker-less
+issues (#2866): the ci-red-report body line `**Failed/cancelled
+jobs:** …` is re-classified with the same table — #2866 already blocks
+`macos` with no manual issue editing. It exports `blocked_<scope>`
+booleans + `blocked_scopes` + `blockers` and writes a run summary naming
+the blocker issue(s).
+
+**Marker modes.** The payload shape is either the gh-2872 union marker
+or the gh-2893 replace snapshot:
+
+```
+<!-- fa-ci-red-scopes {"scopes":["macos"],"run":52688137435,"jobs":["macOS app set (pre-stage wait)"]} -->
+<!-- fa-ci-red-scopes {"v":2,"mode":"replace","scopes":["macos"],"run":52999999999,"jobs":[]} -->
+```
+
+Markers fold chronologically (body first, then comments in API order):
+`union` accumulates, `mode:"replace"` SNAPS the active scope set to the
+payload's scopes (a later union re-widens). A trusted replace also
+suppresses the legacy body fallback — the freshest machine state wins.
+Only `ci_red_reconcile.sh` ever writes `replace`.
 
 **Skip rules.**
 
@@ -154,15 +171,57 @@ probe before dispatching). `build-mobile.yml` is not gated — there is
 no `ios`/`android` scope in the table (fail-open by design; adding one
 is an owner decision).
 
-**How to clear a block.** Fix the root cause, then CLOSE the open
-`ci-red` issue. There is no auto-close, no hidden config state, no
-self-unblocking (E9): until a human closes the issue, the scope keeps
-skipping; closing before the fix re-enables builds and the next red
-files a new issue — expected.
+**Green recovery (gh-2893).** The breaker is no longer human-closed
+only: `scripts/ci_red_reconcile.sh` runs as the `ci-green-reconcile` leg
+after every push train (main / v* tag) and after every standalone
+`build-macos.yml` / `build-windows.yml` run, and for each OPEN `ci-red`
+issue subtracts the scopes PROVEN green by THAT run — a scope counts
+only when at least one of its jobs ran and EVERY job classified into it
+concluded `success` (`skipped` NEVER proves green: a train blocked by
+the circuit breaker cannot clear its own blocker), and only when the run
+STARTED after the issue's last trusted red marker (strict
+`run_started_at` compare — a stale green run proves nothing about a
+newer failure). Partial recovery narrows the issue via a trusted
+`mode:"replace"` marker comment; full recovery posts a `✅ … verified
+green in <run url>` receipt and CLOSES the issue. Issues labeled
+`pinned` or `needs-human` are human-held and never auto-closed; the
+legacy body fallback only ever auto-closes bot-authored issues.
+Deliberate strictness (gh-2893 review): a SKIPPED
+release-attach leg (`Create macOS/Windows GitHub Release` — a
+`create_release=false` dispatch or a publish-gate hold) also disqualifies
+its scope for that run, because name-match classifies it into
+`macos`/`windows` and `skipped` never proves green. That is stricter
+than the ticket's proof table (which names the BUILD jobs as canonical
+proof): safe direction — a missed auto-close, never a wrong one — so
+such a run merely delays auto-close to the next full release train that
+actually runs the release legs.
+Reconciliation is BEST-EFFORT: any GitHub API failure warns and exits 0
+— it must never turn a green build run red.
+
+**Routing: code vs infra (gh-2893).** `ci-red-report` classifies the
+red rows with `ci_red_scopes.sh classify-failures` before filing. Pure
+wait/queue/signing timeouts — the bounded pre-stage wait, the gh-2718
+completeness gate, ci-sign provisioning, any `cancelled` leg with ZERO
+failed steps — route `infra-or-queue`: the issue still FILES (the
+breaker must see the red scope) but carries `ci-red:infra` +
+`agent:skip` and NO `ai-teammate` assignee, so queue/host timeouts stop
+burning `dev` laps. Any deterministic failure row routes `code-defect`
+(assignment unchanged). The class transition applies on UPDATE too — a
+later code train re-arms `ai-teammate`, a later infra train de-arms it.
+
+**How to clear a block.** Fix the root cause; the next train that really
+builds the scope green closes the issue automatically (green recovery
+above). Closing manually still works and takes effect immediately — the
+query is `state=open`, so a closed issue blocks nothing; closing before
+the fix re-enables builds and the next red files a new issue —
+expected.
 
 Pinned by `test/ci_2872_ci_red_scopes_test.dart` (classifier + marker),
-`test/ci_2872_ci_red_gate_test.dart` (parser/fallback/fail-open), and
-`test/ci_2872_ci_red_gate_wiring_test.dart` (workflow shape).
+`test/ci_2872_ci_red_gate_test.dart` (parser/fallback/fail-open),
+`test/ci_2872_ci_red_gate_wiring_test.dart` (workflow shape),
+`test/ci_red_circuit_breaker_test.dart` (gh-2893 replace fold,
+classifier, reconciler, IT replay), and
+`test/ci_workflow_invariants_test.dart` (REG-1 workflow invariants).
 
 ## Legs
 
