@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T21:02:55.041Z",
+  "ticketKey": "pr-2919",
+  "headSha": "8e2ba459a258dd5d807caeeb8a7b8a3ce4ac2bf1",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:d1130d3109fe450f",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:57b0f60ec8ec94c5",
+      "size": 5717
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:79ff98439763cb5f",
+      "size": 2152
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:11dd095946039cb5",
+      "size": 4372
+    },
+    "request.md": {
+      "hash": "fnv1a64:5f7e184809d4df19",
+      "size": 3974
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f320ecea8f9ae82f",
+      "size": 706
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e6b77dcec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:5943a657a9488b24",
+      "size": 4096
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5f7e184809d4df19",
+      "size": 3974
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LNAvr",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/size_project_pr.py:50",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: tooling errors exit 1 (RED) with a raw traceback — the documented exit contract says exit 2**\n\nThe module docstring commits this tool to a two-tier exit contract (`scripts/size_project_pr.py:49-50`): *\"Exit 1 on any budget breach (the real gate's output), 2 on tooling errors.\"* The implementation never enforces the second tier: every unhandled I/O path (`read_text_at` → `Path.read_text`, `_is_dir_at`/`file_exists_at`, `git_blob_size`/`git_deltas` subprocess failures, `int(parts[1])` on a malformed delta row in `read_delta_file`) escapes as a raw Python traceback, and CPython exits **1** — the same code class the gate uses to signal a budget breach.\n\nReproduced against this PR's tree (run from a cwd that is not the repo root, e.g. following the `size_project_pr.py reseed` escape hatch documented in `docs/agents/quality-gates.md` from outside the checkout root):\n\n```\n$ cd /tmp && python3 <repo>/scripts/size_project_pr.py check \\\n    --delta-file delta937.tsv --baseline fa-macos-arm64.tsv\nFileNotFoundError: [Errno 2] No such file or directory: '/tmp/flutter_app/pubspec.yaml'\n$ echo $?   # → 1  — indistinguishable from \"TOTAL-1P +7.5% RED\"\n```\n\nThe CI step happens to run at the checkout root so today's leg is unaffected — but the tool's whole value is a *trustworthy* red/green signal, and right now a misconfigured invocation reports the same exit code as a hard budget breach, both to humans running the documented reseed flow and to any wrapper that distinguishes the tiers. Fix is small: wrap the root/pubspec/git access paths (or a top-level `except OSError/ValueError` in `main()`) in `SystemExit(2)` with a one-line `size_project_pr:` message, and pin it in the selftest (`selftest` already asserts exit codes elsewhere)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:816f33a3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: tooling errors exit 1 (RED) with a raw traceback — the documented exit contract says exit 2**\n\nThe module docstring commits this tool to a two-tier exit contract (`scripts/size_project_pr.py:49-50`): *\"Exit 1 on any budget breach (the real gate's output), 2 on tooling errors.\"* The implementation never enforces the second tier: every unhandled I/O path (`read_text_at` → `Path.read_text`, `_is_dir_at`/`file_exists_at`, `git_blob_size`/`git_deltas` subprocess failures, `int(parts[1])` on a malformed delta row in `read_delta_file`) escapes as a raw Python traceback, and CPython exits **1** — the same code class the gate uses to signal a budget breach.\n\nReproduced against this PR's tree (run from a cwd that is not the repo root, e.g. following the `size_project_pr.py reseed` escape hatch documented in `docs/agents/quality-gates.md` from outside the checkout root):\n\n```\n$ cd /tmp && python3 <repo>/scripts/size_project_pr.py check \\\n    --delta-file delta937.tsv --baseline fa-macos-arm64.tsv\nFileNotFoundError: [Errno 2] No such file or directory: '/tmp/flutter_app/pubspec.yaml'\n$ echo $?   # → 1  — indistinguishable from \"TOTAL-1P +7.5% RED\"\n```\n\nThe CI step happens to run at the checkout root so today's leg is unaffected — but the tool's whole value is a *trustworthy* red/green signal, and right now a misconfigured invocation reports the same exit code as a hard budget breach, both to humans running the documented reseed flow and to any wrapper that distinguishes the tiers. Fix is small: wrap the root/pubspec/git access paths (or a top-level `except OSError/ValueError` in `main()`) in `SystemExit(2)` with a one-line `size_project_pr:` message, and pin it in the selftest (`selftest` already asserts exit codes elsewhere)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:04762a32",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2918 is a solid, well-verified fix — the projection reproduces the exact v1.0.937 breach numbers (+7.5/+7.0/+5.8 + NEW-line) against the pre-reseed floors, the committed floors are byte-identical to the tool's own reseed output, and all touched guard tests pass (32 new + 87 touched). One ⚠️ IMPORTANT contract defect in the new tool blocks the merge: tooling errors exit 1 (the RED signal) with a raw traceback instead of the documented exit 2.\n\n**Key Issues**:\n- ⚠️ `scripts/size_project_pr.py:50` — the docstring's exit contract (\"2 on tooling errors\") is unenforced: unhandled `OSError`/`ValueError` paths exit 1 + traceback, indistinguishable from a budget breach (verified: running from a non-root cwd → `FileNotFoundError`, exit 1).\n\n**Ranked digest** (no threads — below the necessity bar):\n- `flutter_app/test/agent_service_compaction_it_test.dart:9` — unrelated ride-along: raises a compaction IT timeout to 2m (justified by CI-shard contention, run 53175496016 — fine, just not gh-2918 scope).\n- `scripts/size_project_pr.py:311` — `git_blob_size` captures the full blob to peek 4 KiB for an LFS pointer; memory-heavier than needed on multi-MB assets.\n- `docs/agents/quality-gates.md:225` — \"`--forbid` deny-lists carried for iOS\" is imprecise: the projection passes `--forbid` for all three families (stricter than the tag-train mac gate, which carries none — safe direction, worth a sentence).\n\n**Next Steps**:\n1. Enforce the exit-2 tooling-error tier in `size_project_pr.py` (wrap root/pubspec/git access in `SystemExit(2)` with a one-line message; add a selftest pin) — then this converges to APPROVE without another lap.\n2. Optionally address the three digest lines in the same push."
+    }
+  ]
+}
