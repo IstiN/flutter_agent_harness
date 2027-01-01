@@ -98,15 +98,19 @@ final class AgentConfig {
     thinkingLevel: thinkingLevel,
     contextWindow: contextWindow,
     maxTokens: maxTokens,
-    // CodeMie authenticates via cookies: the stored apiKey is the full
-    // cookie string, which rides in model.headers as a `cookie` entry. The
-    // openai-completions adapter skips `Authorization: Bearer` when the key
-    // is empty, so the cookie is the sole auth credential — plus the
-    // always-on client header (issue #2426): the gateway picks the billing
-    // budget by it, and a header-less request 429s against the personal
-    // budget.
+    // CodeMie auth splits by credential form (gh-2795): a COOKIE jar
+    // rides model.headers as the `cookie` entry (the adapter skips
+    // `Authorization: Bearer` when the key is empty), while a JWT
+    // credential IS the key — `Authorization: Bearer <jwt>` — and must
+    // never be copied into the cookie slot (a raw JWT is not a
+    // `name=value` pair; the gateway would see neither form). The
+    // always-on client header (issue #2426) rides either way: the
+    // gateway picks the billing budget by it, and a header-less request
+    // 429s against the personal budget.
     headers: isCodeMieProvider(baseUrl) && apiKey.isNotEmpty
-        ? {...codeMieRequestHeaders, 'cookie': apiKey}
+        ? isCodeMieJwtToken(apiKey)
+              ? codeMieRequestHeaders // Bearer key — no cookie header
+              : {...codeMieRequestHeaders, 'cookie': apiKey}
         : null,
     input: [
       'text',

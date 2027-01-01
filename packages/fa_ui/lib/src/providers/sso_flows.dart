@@ -23,7 +23,7 @@ import 'package:fa_ui/src/widgets/snackbars.dart';
 /// The desktop sign-in hop for CodeMie: the CLI's loopback-callback SSO
 /// flow, or an injected fake in tests.
 typedef FaUiCodeMieSsoFlow =
-    Future<CodeMieSsoCredentials?> Function(
+    Future<CodeMieBrowserCredentials?> Function(
       String orgUrl,
       void Function(String) onStatus,
     );
@@ -131,19 +131,26 @@ class FaUiSso {
       'CodeMie',
       () => codeMieSsoFn(orgUrl, _logStatus),
     );
-    if (credentials == null || credentials.authToken.isEmpty) return false;
+    if (credentials == null) return false;
     final baseUrl = '${credentials.apiUrl}/v1';
+    // gh-2795: the browser login may mint a cookie jar OR a Bearer JWT —
+    // the saved key carries whichever form the deployment accepted (the
+    // restore path classifies the stored value by shape).
+    final credential = switch (credentials) {
+      CodeMieJwtCredentials(:final jwtToken) => jwtToken,
+      CodeMieCookieCredentials(:final authToken) => authToken,
+    };
     // Re-auth: the endpoint already has an entry — refresh its key only.
     final existing = registry.byBaseUrl(baseUrl);
     if (existing != null) {
-      registry.rememberKey(existing.id, credentials.authToken);
+      registry.rememberKey(existing.id, credential);
       if (context.mounted) {
         showFahSnack(context, 'CodeMie re-authorized', hideCurrent: true);
       }
       return true;
     }
     final models = await _fetchLenient(
-      () => fetchCodeMieModelsFn(baseUrl, credentials.authToken),
+      () => fetchCodeMieModelsFn(baseUrl, credential),
     );
     if (!context.mounted) return false;
     final modelId = await _pickModel(context, 'CodeMie', models);
@@ -155,7 +162,7 @@ class FaUiSso {
       baseUrl: baseUrl,
       modelId: modelId,
     );
-    registry.rememberKey(provider.id, credentials.authToken);
+    registry.rememberKey(provider.id, credential);
     _notify(provider);
     if (context.mounted) {
       showFahSnack(context, 'CodeMie connected', hideCurrent: true);
