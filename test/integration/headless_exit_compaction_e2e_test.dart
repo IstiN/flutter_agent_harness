@@ -7,15 +7,16 @@
 ///   body carries the compaction checkpoint prompt (zero compaction
 ///   calls), the session file stays raw, and the run exits 0;
 /// - `FA_COMPACT_ON_EXIT=0` (the env twin) does the same without any flag;
-/// - the counterfactual (no flag, no env) folds: a request body carries
-///   the checkpoint prompt and the session carries the folded summary —
-///   proving the flag, not a broken exit pass, is what skipped it
-///   (AC1: the precedence surface works end to end).
+/// - the counterfactual (`--compact-on-exit`, the explicit force) folds on
+///   the unnamed one-shot run: a request body carries the merged hand-over
+///   checkpoint prompt and the session carries the folded summary —
+///   proving the flag defeats the ephemeral-run gate end to end and the
+///   exit pass itself is not broken (AC1: the precedence surface works).
 ///
-/// The mock model has no context window, so the window-ratio floor
-/// degrades to the flat 4096-token floor (gh-2892 E4) — each tool result
-/// is padded to ≈1k estimated tokens so the 22-turn transcript clears it
-/// and the counterfactual's exit pass genuinely fires.
+/// The mock model window resolves through the documented unknown-model
+/// default, so the exit gate clears on the MESSAGE dimension (45 foldable
+/// records > `compactOnExitMinMessages`), not the token dimension — the
+/// gate's OR (headless_config_test pins both sides).
 @TestOn('vm')
 @Tags(['integration'])
 @Timeout(Duration(minutes: 10))
@@ -42,10 +43,16 @@ const _pad =
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /// The checkpoint-prompt needle: the exit-pass digest request's last user
-/// message carries the compaction prompt verbatim. Two shapes depending
-/// on the mode the real CLI selects: the merged hand-over prompt
-/// ("complete context checkpoint") or the structured standalone
-/// checkpoint ("Write a checkpoint of the conversation above").
+/// message carries the compaction prompt verbatim. Three shapes depending
+/// on the engine/mode the real CLI selects ([selectCompactionMode]): the
+/// structured MERGED hand-over (the default topology — structured engine,
+/// no separate digest role — and the one this test exercises), the
+/// classic merged summarization ("complete context checkpoint"), or the
+/// structured standalone checkpoint ("Write a checkpoint of the
+/// conversation above", only on a separate digest role).
+const _mergedHandOverNeedle =
+    'This is a hand-over: a successor model continues from this '
+    'conversation';
 const _compactionNeedle = 'complete context checkpoint';
 const _standaloneCheckpointNeedle =
     'Write a checkpoint of the conversation above';
@@ -63,6 +70,25 @@ MockLlmScript script({required int toolTurns}) {
   ];
   return MockLlmScript(
     scenarios: const [
+      // The default topology's shape (structured engine, no digest role →
+      // merged hand-over). The reply must satisfy the hand-over reply
+      // protocol (parseHandOverReply): the first line names no hide id, so
+      // the whole text is the transfer; the mandatory `## Open User
+      // Requests` heading avoids the corrective retry, and the `##
+      // Hand-over` body carries the folded summary that must land in the
+      // session.
+      MockScenario(
+        match: _mergedHandOverNeedle,
+        sticky: true,
+        responses: [
+          MockText(
+            '## Open User Requests\n'
+            '- none\n'
+            '## Hand-over\n'
+            '$_summaryNeedle',
+          ),
+        ],
+      ),
       MockScenario(
         match: _compactionNeedle,
         sticky: true,
@@ -202,6 +228,7 @@ void main() {
       expect(
         requestBodies().where(
           (b) =>
+              b.contains(_mergedHandOverNeedle) ||
               b.contains(_compactionNeedle) ||
               b.contains(_standaloneCheckpointNeedle),
         ),
