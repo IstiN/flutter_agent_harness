@@ -140,32 +140,47 @@ String? compactOnExitSkipReason({
   )) {
     return null;
   }
-  final tokenFloor = compactOnExitTokenFloor(
-    contextWindowTokens,
-    minWindowRatio,
-  );
-  if (!compactOnExitFloorReached(
+  return _belowFloorSkipReason(
     messageCount: messageCount,
     estimatedTokens: estimatedTokens,
-    tokenFloor: tokenFloor,
+    contextWindowTokens: contextWindowTokens,
+    minWindowRatio: minWindowRatio,
+  );
+}
+
+/// The token-side skip wording (gh-2892): null when the floor is met;
+/// otherwise the skip reason. Split out of [compactOnExitSkipReason]
+/// for the CRAP ratchet — the merged gate counted 13 decisions on the
+/// combined body (13.00 > 12.0 at 100% coverage); each half stays
+/// single-digit. Pure, byte-identical wording.
+String? _belowFloorSkipReason({
+  required int messageCount,
+  required int estimatedTokens,
+  required int? contextWindowTokens,
+  required double minWindowRatio,
+}) {
+  if (compactOnExitFloorReached(
+    messageCount: messageCount,
+    estimatedTokens: estimatedTokens,
+    tokenFloor: compactOnExitTokenFloor(contextWindowTokens, minWindowRatio),
   )) {
-    // The message dimension fired neither — this is the token side.
-    // When the ratio actually raised the effective floor over the flat
-    // one, the skip is the ratio gate's own and names the fill the A/B
-    // measurement reads; with ratio 0.0 (or no known window) the legacy
-    // flat-floor wording stands byte-identically.
-    final window = contextWindowTokens;
-    final ratioFloor = (window != null && window > 0)
-        ? (window * minWindowRatio).round()
-        : compactOnExitMinTokens;
-    if (ratioFloor > compactOnExitMinTokens) {
-      final fillPct = ((estimatedTokens * 100) / window!).round();
-      final ratioPct = (minWindowRatio * 100).round();
-      return 'below window ratio floor ($fillPct% < $ratioPct%)';
-    }
-    return 'below the floor';
+    return null;
   }
-  return null;
+  // The message dimension fired neither — this is the token side.
+  // When the ratio actually raised the effective floor over the flat
+  // one, the skip is the ratio gate's own and names the fill the A/B
+  // measurement reads; with ratio 0.0 (or no known window) the legacy
+  // flat-floor wording stands byte-identically.
+  final window = contextWindowTokens;
+  final ratioFloor = (window != null && window > 0)
+      ? (window * minWindowRatio).round()
+      : compactOnExitMinTokens;
+  if (ratioFloor > compactOnExitMinTokens) {
+    final fillPct = ((estimatedTokens * 100) / window!).round();
+    final ratioPct = (minWindowRatio * 100).round();
+    return 'below window ratio floor ($fillPct% < $ratioPct%)';
+  }
+  return 'below the floor';
 }
 
 /// The `headless:` yaml section (gh-1459): knobs of the headless
