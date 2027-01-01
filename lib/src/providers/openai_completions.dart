@@ -55,6 +55,7 @@ final class OpenAICompletionsOptions {
     this.headers,
     this.cancelToken,
     this.reasoningEffort,
+    this.thinkingDisabled = false,
     this.toolChoice,
     this.sessionId,
     this.cacheRetention,
@@ -92,6 +93,14 @@ final class OpenAICompletionsOptions {
   /// `max`), sent per [OpenAICompletionsCompat.thinkingFormat]. pi's
   /// thinking-level clamping/mapping is not ported yet.
   final String? reasoningEffort;
+
+  /// Request extended reasoning OFF for this call (gh-2895): on
+  /// `ThinkingFormat.zai` this emits `thinking: {type: 'disabled'}`, on
+  /// `openrouter` `reasoning: {effort: 'none'}`, on AIIN
+  /// `reasoning_effort: 'none'`, and on OpenAI reasoning models clamps to
+  /// `'low'` (never `'none'` — OpenAI rejects it with HTTP 400). The
+  /// compaction call classes set this via `StreamCallShape.disableThinking`.
+  final bool thinkingDisabled;
 
   /// Tool choice: `'auto'`, `'none'`, `'required'`, or a
   /// `{type: 'function', function: {name: ...}}` map.
@@ -1132,6 +1141,12 @@ bool _isAiinModel(Model model) {
   return model.provider == 'aiin' || model.baseUrl.contains('api.aiin.by');
 }
 
+/// Z.AI models think by default; the top-level `thinking` object — never
+/// OpenAI's `reasoning_effort` — controls it (gh-2895 Platform Fact 1).
+bool _isZaiModel(Model model) {
+  return model.provider == 'zai' || model.baseUrl.contains('api.z.ai');
+}
+
 /// Matches a 400 whose body rejects the request's content-block types —
 /// the text-only-endpoint shape (issue #42, z.ai glm-5.3:
 /// `messages.content.type is invalid, allowed values: ['text']`; other
@@ -1169,7 +1184,11 @@ _ResolvedCompat _getCompat(Model model) {
     supportsUsageInStreaming: compat?.supportsUsageInStreaming ?? true,
     thinkingFormat:
         compat?.thinkingFormat ??
-        (isOpenRouter ? ThinkingFormat.openrouter : ThinkingFormat.openai),
+        (isOpenRouter
+            ? ThinkingFormat.openrouter
+            : _isZaiModel(model)
+            ? ThinkingFormat.zai
+            : ThinkingFormat.openai),
     requiresToolResultName: compat?.requiresToolResultName ?? false,
     cacheControlFormat: isOpenRouter && model.id.startsWith('anthropic/')
         ? 'anthropic'
@@ -1402,6 +1421,77 @@ void _applyReasoningParam(
   final effort =
       options?.reasoningEffort ??
       (model.reasoning ? model.thinkingLevel : null);
+  final thinkingDisabled = options?.thinkingDisabled ?? false;
+  // CRAP-ratchet decomposition (gh-2895 CI): one dispatcher, one helper
+  // per dialect decision — the wire shape each branch emits is unchanged.
+  if (compat.thinkingFormat == ThinkingFormat.zai) {
+    _applyZaiThinkingSwitch(params, model, thinkingDisabled, effort);
+    return;
+  }
+  if (thinkingDisabled) {
+    _applyDisableRequest(params, model, compat, effort);
+    return;
+  }
+  _applyReasoningEffort(params, model, compat, effort);
+}
+
+/// The Z.AI thinking switch (`thinking: {type: …}`), gh-2895.
+///
+/// gh-2895 (Platform Fact 1, docs.z.ai): Z.AI chat-completions is
+/// controlled by the top-level `thinking` object, and every documented
+/// reasoning generation defaults it ON — GLM-4.5: "dynamic thinking is
+/// enabled by default" (thinking.type = enabled/disabled;
+/// `reasoning_effort` unsupported there); GLM-5.3 / 5.3-flash: default
+/// `enabled`, `enabled` ONLY ("disabling reasoning is no longer
+/// supported"), `reasoning_effort` low/high/max added on 5.3+. The
+/// always-pin below is behavior-preserving for plain chat (enabled ==
+/// the documented server default on every generation) and keeps the
+/// disable decision explicit; non-reasoning models carry no thinking
+/// field at all. Known follow-up: GLM-5.3+ endpoints REJECT the
+/// disable shape below — those generations need a per-model clamp
+/// (like the openai/anthropic/google ones) before disable lands there.
+void _applyZaiThinkingSwitch(
+  Map<String, dynamic> params,
+  Model model,
+  bool thinkingDisabled,
+  String? effort,
+) {
+  if (!model.reasoning) return;
+  final off =
+      thinkingDisabled || effort == 'none' || model.thinkingLevel == 'off';
+  params['thinking'] = {'type': off ? 'disabled' : 'enabled'};
+}
+
+/// An explicit disable request (`thinkingDisabled`), gh-2895 (AC2/E2).
+///
+/// Each dialect lands its own shape. OpenAI reasoning models reject
+/// `reasoning_effort: 'none'` with HTTP 400 — clamp to `'low'` (or
+/// omit when no level was ever pinned); AIIN accepts `'none'`.
+void _applyDisableRequest(
+  Map<String, dynamic> params,
+  Model model,
+  _ResolvedCompat compat,
+  String? effort,
+) {
+  if (compat.thinkingFormat == ThinkingFormat.openrouter) {
+    params['reasoning'] = {'effort': 'none'};
+  } else if (_isAiinModel(model)) {
+    params['reasoning_effort'] = 'none';
+  } else if (model.reasoning && effort != null) {
+    // E2: OpenAI reasoning models reject `'none'` with HTTP 400 — a
+    // pinned level clamps to `'low'`; an unpinned model omits the field
+    // (the endpoint's own default effort stands).
+    params['reasoning_effort'] = 'low';
+  }
+}
+
+/// The plain pinned-effort path (gh-1426 AC6 + the AIIN default-off rung).
+void _applyReasoningEffort(
+  Map<String, dynamic> params,
+  Model model,
+  _ResolvedCompat compat,
+  String? effort,
+) {
   if (model.reasoning && effort != null) {
     if (compat.thinkingFormat == ThinkingFormat.openrouter) {
       // OpenRouter normalizes reasoning across providers via a nested

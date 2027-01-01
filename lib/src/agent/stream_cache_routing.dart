@@ -98,6 +98,7 @@ final class StreamCallShape {
     this.maxTokens,
     this.prefixLength,
     this.copilotInitiator,
+    this.disableThinking = false,
   });
 
   /// `tool_choice` for adapters that support it (`'none'` on the
@@ -114,4 +115,14 @@ final class StreamCallShape {
 
   /// The pinned Copilot `x-initiator` (`agent`/`user`) — the value S0 rode.
   final String? copilotInitiator;
+
+  /// Request extended reasoning OFF for this call (gh-2895): each wired
+  /// adapter lands its own dialect's disable shape (Z.AI
+  /// `thinking: {type: 'disabled'}`, OpenRouter `reasoning: {effort:
+  /// 'none'}`, AIIN `reasoning_effort: 'none'`, a `'low'` clamp on OpenAI
+  /// reasoning models, `thinking: {type: 'disabled'}` on Anthropic
+  /// standalone calls, a thinking-budget zero/floor on Google). The
+  /// unwired adapters (copilot/dial/chatgpt-codex) ignore it cleanly —
+  /// the payload stays byte-identical.
+  final bool disableThinking;
 }
