@@ -3,7 +3,7 @@
 // in the LICENSE file.
 
 // gh-2910 — the v1.0.937 release train (CI run 53051985509, dispatched
-// build-macos producer run 5305802930) failed the "Size manifest +
+// build-macos producer run 53058029330) failed the "Size manifest +
 // budget gate (mac zip)" step on BOTH arches: the gh-2897 voice
 // smart-turn endpointing feature (changelog/entries/
 // 2897-voice-reliability.md) shipped the Smart Turn v3.2 ONNX scorer
@@ -31,7 +31,7 @@
 // The zips again were NOT uploaded (the size-baselines-macos artifact
 // carries the stale committed floors; the app zips are never attached
 // on a red gate), so the authoritative evidence is the manifest table
-// the gate itself printed into the run 5305802930 logs, byte-copied
+// the gate itself printed into the run 53058029330 logs, byte-copied
 // into the embedded manifests below (the exact `--reseed` output
 // shape):
 //   - arm64: 63 rows + TOTAL 125055694
@@ -79,7 +79,7 @@ const arm64Baseline = 'scripts/size_budget/fa-macos-arm64.tsv';
 /// x86_64 matrix leg).
 const x64Baseline = 'scripts/size_budget/fa-macos-x64.tsv';
 
-/// v1.0.937 arm64 zip TOTAL (run 5305802930 gate output, uncompressed
+/// v1.0.937 arm64 zip TOTAL (run 53058029330 gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor;
 /// the gh-2910 reseed of the v1.0.932 floor 116293892).
 const arm64ArtifactTotalBytes = 125055694;
@@ -88,7 +88,7 @@ const arm64ArtifactTotalBytes = 125055694;
 /// gh-2910 reseed of the v1.0.932 floor 123267041).
 const x64ArtifactTotalBytes = 132014685;
 
-/// The row that breached the gate and red run 5305802930, per
+/// The row that breached the gate and red run 53058029330, per
 /// baseline_arch — the gate's exact printed breach line, the
 /// pre-recorded RED prediction: the NEW smart_turn_v3.onx row (old 0 =
 /// it did not exist in the pre-reseed v1.0.932 floor) whose 8679182
@@ -115,7 +115,7 @@ const gh2910Breaches = <String, List<List<Object>>>{
 };
 
 /// The gate-printed manifest of the failing run's arm64 artifact
-/// (run 5305802930, job "Build macOS arm64", the gh-2897
+/// (run 53058029330, job "Build macOS arm64", the gh-2897
 /// smart-turn-onx shape): every row ≥ 64 KiB, path-sorted — the exact
 /// `size_manifest.py --reseed` output shape.
 const arm64ArtifactManifest = [
@@ -360,7 +360,7 @@ const arm64ArtifactManifest = [
 ];
 
 /// The gate-printed manifest of the failing run's x86_64 artifact
-/// (run 5305802930, job "Build macOS x86_64", the gh-2897
+/// (run 53058029330, job "Build macOS x86_64", the gh-2897
 /// smart-turn-onx shape).
 const x64ArtifactManifest = [
   [32382048, 'Fa.app/Contents/Frameworks/App.framework/Versions/A/App'],
@@ -710,7 +710,7 @@ void main() {
               '$name shipped at ${breach[2]} bytes in the gh-2897 '
               'voice smart-turn feature (bundled via '
               'flutter_app/pubspec.yaml — the NEW-line breach that red '
-              'run 5305802930 on both arches, dragging TOTAL-1P past '
+              'run 53058029330 on both arches, dragging TOTAL-1P past '
               'the +5% budget) — the committed floor in ${spec.path} '
               'must carry the shipped size or the gate re-reds the '
               'leg on the next publish',
@@ -727,7 +727,7 @@ void main() {
       arm64ArtifactTotalBytes,
       reason:
           "the committed arm64 floor must be the reseeded v1.0.937 shape "
-          '(run 5305802930 "Build macOS arm64" gate-printed manifest) — '
+          '(run 53058029330 "Build macOS arm64" gate-printed manifest) — '
           'the gh-2897 smart-turn asset is intentional, the '
           "gate's own reseed case",
     );
@@ -747,7 +747,7 @@ void main() {
       x64ArtifactTotalBytes,
       reason:
           'the committed x64 floor must be the reseeded v1.0.937 shape '
-          '(run 5305802930 "Build macOS x86_64" gate-printed manifest)',
+          '(run 53058029330 "Build macOS x86_64" gate-printed manifest)',
     );
     expect(rows.length, 63, reason: '62 tracked rows + TOTAL');
   });
@@ -763,7 +763,7 @@ void main() {
       0,
       reason:
           'the committed arm64 floor must accept the shipped v1.0.937 '
-          'shape — the pre-reseed floor (v1.0.932) red run 5305802930 '
+          'shape — the pre-reseed floor (v1.0.932) red run 53058029330 '
           '`TOTAL-1P +7.5% 116293892 -> 125055694` + `NEW '
           'smart_turn_v3.onnx 8679182` (intentional gh-2897 '
           "growth, the gate's own reseed case). Gate "
@@ -814,7 +814,7 @@ void main() {
       0,
       reason:
           'the committed x64 floor must accept the shipped v1.0.937 '
-          'shape — the pre-reseed floor (v1.0.932) red run 5305802930 '
+          'shape — the pre-reseed floor (v1.0.932) red run 53058029330 '
           'x86_64 with `TOTAL-1P +7.1% 123267041 -> 132014685` + `NEW '
           'smart_turn_v3.onx 8679182`). Gate '
           'output:\n${result.stdout}\n${result.stderr}',

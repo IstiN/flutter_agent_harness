@@ -41,11 +41,18 @@ issue: 2910
   loop's bare `rm -rf "$CLONE_TARGET"` then hit the moving directory
   and aborted the step under `set -euo pipefail` before attempt 3
   could run — violating the step's own "log-and-prune, never fail the
-  checkout" invariant. Both mirror-seeded copies (ci.yml `binaries`
-  desktop matrix + build-macos.yml `build-macos-cli`) now tolerate
-  every cleanup rm (`2>/dev/null || true`) and re-check the primary
-  path before each clone, falling back to the existing
+  checkout" invariant. ALL FIVE mirror-seeded copies (ci.yml
+  `binaries` desktop matrix; build-macos.yml `build-macos-cli` AND
+  `build-macos` — the producer that owns the size-budget gate this
+  train must pass; build-mobile.yml `build-ios` AND `submit-ios`) now
+  tolerate every cleanup rm (`2>/dev/null || true`) and re-check the
+  primary path before each clone, falling back to the existing
   `$GITHUB_WORKSPACE.checkout` sidecar when a concurrent writer
   re-populated it (the gh-1600 move-back loop already handles a
-  sidecar target). Guard tests extended RED-first: ci_2612 AC10/AC11
-  and ci_2453 AC9/AC10.
+  sidecar target); the `build-macos` copy also gained the bounded
+  retry loop it lacked (it was a single un-retried clone).
+  Guard tests extended RED-first: ci_2612 AC10/AC11, ci_2453 AC9/AC10,
+  and the new ci_2910 guard discovers EVERY mirror-seeded checkout by
+  pattern across all workflow files (tolerated rms + in-loop fallback
+  + gh-1644 stall guard), so a sixth copy added tomorrow is guarded
+  from birth.

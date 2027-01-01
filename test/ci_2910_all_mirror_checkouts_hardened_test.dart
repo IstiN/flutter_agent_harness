@@ -171,7 +171,10 @@ void main() {
         );
         continue;
       }
-      final clone = body.indexOf('clone ');
+      // `clone --` only matches the real git command — the loop's
+      // own 'clone attempt N/M' echo line precedes it and must not
+      // count.
+      final clone = body.indexOf('clone --');
       if (fallback > clone) {
         violations.add(
           '${c.id}: the fallback must run BEFORE the git clone of the '
