@@ -19,7 +19,9 @@ void main() {
         timeout: const Duration(seconds: 5),
         ports: const [0],
       );
-      expect(url, startsWith('http://localhost:'));
+      // gh-2797 AC1: the canonical Codex loopback origin is 127.0.0.1
+      // (upstream 4b97832 moved off `localhost`), never an alias.
+      expect(url, startsWith('http://127.0.0.1:'));
       expect(url, endsWith('/auth/callback'));
 
       final uri = Uri.parse(
@@ -209,6 +211,48 @@ void main() {
       _expectExactlyOneAuthorizationUrlLine(statuses);
     });
 
+    test('authorize and exchange travel the same redirect URI '
+        '(gh-2797 AC2)', () async {
+      final statuses = <String>[];
+      final driver = _FlowDriver();
+      String? exchangeRedirect;
+
+      final flowFuture = runChatGptOAuthCliFlow(
+        ports: const [0],
+        onStatus: (status) => driver.record(statuses, status),
+        openBrowserFn: (_) async => false,
+        shouldOpenBrowserFn: () => true,
+        exchangeFn:
+            ({
+              required String code,
+              required String redirectUri,
+              required String verifier,
+            }) async {
+              exchangeRedirect = redirectUri;
+              return const ChatGptOAuthCredentials(
+                accessToken: 'at',
+                refreshToken: 'rt',
+                idToken: 'it',
+              );
+            },
+      );
+
+      final state = await driver.authorizeState();
+      await driver.getCallback({'code': 'flow-code', 'state': state});
+      await flowFuture;
+
+      final authLine = statuses
+          .firstWhere((s) => s.startsWith(authorizationUrlPrefix))
+          .substring(authorizationUrlPrefix.length);
+      final authorizeRedirect = Uri.parse(
+        authLine,
+      ).queryParameters['redirect_uri'];
+      expect(authorizeRedirect, isNotNull);
+      // Byte-identical, no alias substitution between the two hops.
+      expect(exchangeRedirect, authorizeRedirect);
+      expect(Uri.parse(exchangeRedirect!).host, '127.0.0.1');
+    });
+
     test('returns null on a state mismatch', () async {
       final statuses = <String>[];
       final driver = _FlowDriver();
@@ -283,30 +327,33 @@ void main() {
       );
     });
 
-    test('skips the launch when the policy says so (gh-1450 AC2/AC3)', () async {
-      final statuses = <String>[];
-      final driver = _FlowDriver();
-      var launches = 0;
+    test(
+      'skips the launch when the policy says so (gh-1450 AC2/AC3)',
+      () async {
+        final statuses = <String>[];
+        final driver = _FlowDriver();
+        var launches = 0;
 
-      final flowFuture = runChatGptOAuthCliFlow(
-        ports: const [0],
-        onStatus: (status) => driver.record(statuses, status),
-        openBrowserFn: (_) async {
-          launches++;
-          return true;
-        },
-        shouldOpenBrowserFn: () => false,
-      );
+        final flowFuture = runChatGptOAuthCliFlow(
+          ports: const [0],
+          onStatus: (status) => driver.record(statuses, status),
+          openBrowserFn: (_) async {
+            launches++;
+            return true;
+          },
+          shouldOpenBrowserFn: () => false,
+        );
 
-      final state = await driver.authorizeState();
-      await driver.getCallback({'code': 'flow-code', 'state': state});
-      await flowFuture;
+        final state = await driver.authorizeState();
+        await driver.getCallback({'code': 'flow-code', 'state': state});
+        await flowFuture;
 
-      // The launch function is never called; the URL still prints.
-      expect(launches, 0);
-      expect(statuses, contains(contains('browser launch skipped')));
-      _expectExactlyOneAuthorizationUrlLine(statuses);
-    });
+        // The launch function is never called; the URL still prints.
+        expect(launches, 0);
+        expect(statuses, contains(contains('browser launch skipped')));
+        _expectExactlyOneAuthorizationUrlLine(statuses);
+      },
+    );
 
     test('a throwing launcher degrades to the failure branch with the URL '
         '(gh-1450 E3)', () async {

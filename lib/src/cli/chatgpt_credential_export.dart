@@ -169,7 +169,7 @@ Future<int> _exportChatGptCredential(
   final clock = now ?? DateTime.now;
   if (credentials.needsRefresh(clock())) {
     try {
-      credentials = await (refreshFn ?? refreshChatGptCredentials)(credentials);
+      credentials = await (refreshFn ?? _proactiveRefresh)(credentials);
     } on ConfigException catch (error) {
       io.writeln(
         'fa: could not refresh the ChatGPT credential for '
@@ -184,3 +184,13 @@ Future<int> _exportChatGptCredential(
   io.writeln(chatGptExportLines(accessToken: credentials.accessToken));
   return 0;
 }
+
+/// The export refresh runs when the stored access token is at/near JWT
+/// expiry — a proactive refresh in the upstream `refresh_reason` contract
+/// (gh-2797); test fakes replace it wholesale through [refreshFn].
+Future<ChatGptOAuthCredentials> _proactiveRefresh(
+  ChatGptOAuthCredentials credentials,
+) => refreshChatGptCredentials(
+  credentials,
+  reason: ChatGptTokenRefreshReason.proactiveExpiry,
+);

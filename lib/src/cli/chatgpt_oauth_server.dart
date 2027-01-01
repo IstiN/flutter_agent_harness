@@ -36,10 +36,10 @@ final class ChatGptOAuthLocalCallbackServer {
     final server = _server;
     return server == null
         ? null
-        // Mirror the original codex-rs redirect URI exactly
-        // (server.rs: `format!("http://localhost:{port}/auth/callback")`)
-        // — auth.openai.com rejects 127.0.0.1 as an off-list host.
-        : 'http://localhost:${server.port}/auth/callback';
+        // gh-2797: the canonical Codex loopback origin (upstream 4b97832
+        // moved off `localhost`). One builder feeds the authorize URL and
+        // the token exchange, so both travel one byte-identical redirect.
+        : chatGptLoopbackCallbackUri(server.port).toString();
   }
 
   /// Starts listening and returns the callback redirect URL.
