@@ -197,6 +197,9 @@ module StoreAppearance
     return nil if parsed.nil? || !parsed.is_a?(Hash) # empty/null output = no run found
 
     {
+      # gh-2913: the run id — the leg-job read (`gh run view <id> --json
+      # jobs`) hangs off it; nil on an old shape keeps the run-level fallback.
+      "database_id" => parsed["databaseId"].is_a?(Integer) ? parsed["databaseId"] : nil,
       "created_at" => parsed["createdAt"].is_a?(String) ? parsed["createdAt"] : nil,
       "status" => parsed["status"].is_a?(String) ? parsed["status"] : nil,
       "conclusion" => parsed["conclusion"].is_a?(String) ? parsed["conclusion"] : nil,
@@ -216,6 +219,52 @@ module StoreAppearance
       next nil unless issue.is_a?(Hash) && issue["number"].is_a?(Integer)
 
       { "number" => issue["number"], "title" => issue["title"].is_a?(String) ? issue["title"] : "" }
+    end
+  end
+
+  # ── daily-publish leg jobs (gh-2913) ──────────────────────────────────────
+  # The absence premise is "a green submit's version should be live" (review
+  # gh-1041 thread 7) — but a daily-publish RUN concluding success does not
+  # mean anything was submitted: the plan gate (gh-2830 red/pending/unknown
+  # head, #159 quiet main) green-skips EVERY leg job while the run still
+  # concludes success (job conclusion `skipped`), and a leg's own guard does
+  # the same (e.g. the Play-secrets green skip). gh-2913 is exactly that
+  # false-premise stub («Play 1.0.939 absent» / «submit leg success» filed on
+  # a no-op day). Each store's stub is therefore gated on ITS OWN leg job's
+  # conclusion, resolved from the day's run's job list.
+
+  # daily-publish.yml's leg job `name:` fields → the store each leg submits.
+  LEG_JOB_PREFIXES = {
+    "testflight" => "Leg: TestFlight",
+    "play" => "Leg: Play",
+    "pubdev" => "Leg: pub.dev",
+  }.freeze
+
+  # `gh run view <id> --json jobs --jq '[.jobs[] | {name, conclusion}]'`
+  # output → [{ "name" =>, "conclusion" => }]. raw nil (gh failed) or
+  # unparsable output → raise — the caller aborts the lifecycle rather than
+  # gating absence stubs on partially-read leg state (review threads 3/8).
+  def parse_leg_jobs(raw:)
+    raise "gh run view (jobs) failed — aborting instead of gating stubs on unread leg state" if raw.nil?
+
+    parsed = JSON.parse(raw.to_s) rescue nil
+    raise "gh run view (jobs) returned unparsable output — aborting the lifecycle" unless parsed.is_a?(Array)
+
+    parsed.filter_map do |job|
+      next nil unless job.is_a?(Hash) && job["name"].is_a?(String)
+
+      { "name" => job["name"], "conclusion" => job["conclusion"].is_a?(String) ? job["conclusion"] : nil }
+    end
+  end
+
+  # jobs list → { store => its leg job's conclusion }; nil per store when the
+  # run carries no matching leg job (old gh shape / renamed job) — the caller
+  # then falls back to the run-level conclusion (pre-gh-2913 semantics).
+  def leg_job_conclusions(jobs:)
+    jobs = jobs.to_a
+    LEG_JOB_PREFIXES.transform_values do |prefix|
+      job = jobs.find { |j| j.is_a?(Hash) && j["name"].to_s.start_with?(prefix) }
+      job.is_a?(Hash) ? job["conclusion"] : nil
     end
   end
 
@@ -305,7 +354,9 @@ module StoreAppearance
   #   errors            — { "testflight" => "ASC answered 500 …", ... }: an
   #                       API error blocks the green summary (an unchecked
   #                       store must never be reported as "all green")
-  #   stub_due          — Horizon.stub_due? result
+  #   stub_due          — the horizon/leg gate; EITHER the legacy all-stores
+  #                       bool OR a per-store Hash store→bool (gh-2913: each
+  #                       store's premise rides its OWN leg job's conclusion)
   #   open_stubs        — open issues labeled store-appearance-check:
   #                       [{ "number" => 12, "title" => "[store-appearance-check] …" }]
   #   publish_stub_numbers — open [daily-publish] leg-failure stubs that get
@@ -318,6 +369,9 @@ module StoreAppearance
   #   create_stub / comment_stub / close_stub / comment_summary
   def plan_lifecycle(expected:, verdicts:, stub_due:, open_stubs:, publish_stub_numbers:, summarized:, run_url:, now:, errors: {}, leg: nil)
     actions = []
+    # Normalize the gate to per-store: a bool applies to every store, a Hash
+    # is taken literally (a missing key = not due).
+    due_by_store = STORES.keys.to_h { |s| [s, stub_due.is_a?(Hash) ? stub_due[s] == true : stub_due == true] }
     STORES.each do |store, display|
       verdict = verdicts[store]
       next if verdict.nil? # skipped or errored — never stubbed, never resolved
@@ -348,7 +402,9 @@ module StoreAppearance
                        "store" => store,
                        "reason" => "expectation rolled over to #{expected_version} (still absent) — superseding this stub" }
         end
-        if stub_due
+        # gh-2913: gate on THIS store's leg — a green-no-op day (leg job
+        # skipped, run still success) owns no absence premise here.
+        if due_by_store[store]
           body = absence_body(
             display: display, version: expected_version, verdict: verdict,
             run_url: run_url, now: now, updated: !exact_stub.nil?, leg: leg

@@ -460,6 +460,7 @@ void main() {
       List<int> publishStubs = const [],
       String summarizedBodies = '',
       String dailyRunJson = '',
+      List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
     }) {
       final root = Directory.systemTemp.createTempSync('gh-stub-');
@@ -471,6 +472,12 @@ void main() {
       );
       File('$stubDir/summarized.txt').writeAsStringSync(summarizedBodies);
       File('$stubDir/daily_run.json').writeAsStringSync(dailyRunJson);
+      // gh-2913: the day's daily-publish run's JOB list (gh run view --json
+      // jobs) — empty by default, which keeps the pre-gh-2913 scenarios on
+      // the run-level fallback semantics.
+      File(
+        '$stubDir/daily_jobs.json',
+      ).writeAsStringSync(jsonEncode(dailyRunJobs));
       File('$stubDir/log').writeAsStringSync('');
       final gh = File('$stubDir/bin/gh');
       gh.writeAsStringSync('''
@@ -485,6 +492,7 @@ case "\$1 \$2" in
     exit 0 ;;
   "issue view"*) cat "\$GH_STUB_DIR/summarized.txt"; exit 0 ;;
   "run list"*) cat "\$GH_STUB_DIR/daily_run.json"; exit 0 ;;
+  "run view"*) cat "\$GH_STUB_DIR/daily_jobs.json"; exit 0 ;;
 esac
 copy=0
 for arg in "\$@"; do
@@ -511,6 +519,7 @@ exit 0
       List<int> publishStubs = const [],
       String summarizedBodies = '',
       String dailyRunJson = '',
+      List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
       String? ghFailVerb,
     }) async {
@@ -521,6 +530,7 @@ exit 0
         publishStubs: publishStubs,
         summarizedBodies: summarizedBodies,
         dailyRunJson: dailyRunJson,
+        dailyRunJobs: dailyRunJobs,
         failIssueList: failIssueList,
       );
       final summaryFile = File('$fixtureRepo/step-summary.md');
@@ -586,6 +596,11 @@ exit 0
       return jsonDecode(line.substring('STORE_APPEARANCE_RESULT '.length))
           as Map<String, dynamic>;
     }
+
+    /// gh-2913: `stub_due` in the result JSON is per-store now — true only
+    /// where the store's own leg job green-submitted (or no job state exists).
+    bool stubDueAllFalse(Map<String, dynamic> r) =>
+        (r['stub_due'] as Map).values.every((v) => v == false);
 
     List<String> ghLog() => File('$stubDir/log').readAsLinesSync();
 
@@ -747,7 +762,7 @@ exit 0
         now: '2026-09-29T06:00:00Z',
       );
       expect(r.exitCode, 0, reason: 'an early manual check must not alarm');
-      expect(resultOf(r)['stub_due'], false);
+      expect(stubDueAllFalse(resultOf(r)), isTrue);
       expect(ghLog().where((l) => l.contains('issue create')), isEmpty);
     });
 
@@ -888,7 +903,8 @@ exit 0
           expect(
             ct,
             contains('application/json'),
-            reason: 'Google rejects the form-typed body with '
+            reason:
+                'Google rejects the form-typed body with '
                 '"Cannot bind query parameter" (gh-2207)',
           );
         }
@@ -1003,7 +1019,85 @@ exit 0
         isEmpty,
         reason: 'an absence stub would just duplicate the leg failure stub',
       );
-      expect(resultOf(failed)['stub_due'], isFalse);
+      expect(stubDueAllFalse(resultOf(failed)), isTrue);
+    });
+
+    test('a green NO-OP day never stubs absences: the store\'s leg job was '
+        'SKIPPED while the run concluded success (gh-2913)', () async {
+      if (!rubyAvailable) return;
+      // gh-2913 shape: the daily run is completed/success (that is all the
+      // pre-gh-2913 check ever read), but the plan gate green-skipped the
+      // legs — the Play leg job's own conclusion is `skipped`, so nothing
+      // was submitted and the absence premise ("a green submit's version
+      // should be live") is false for Play only.
+      final noPlay = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"databaseId":77,"createdAt":"2026-09-29T05:17:00Z",'
+            '"status":"completed","conclusion":"success"}',
+        dailyRunJobs: [
+          {'name': 'plan', 'conclusion': 'success'},
+          {'name': 'Leg: TestFlight', 'conclusion': 'success'},
+          {
+            'name': 'Leg: Play (Android external beta)',
+            'conclusion': 'skipped',
+          },
+          {'name': 'Leg: pub.dev', 'conclusion': 'success'},
+        ],
+      );
+      expect(
+        noPlay.exitCode,
+        1,
+        reason: 'the other stores still hold the premise',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')).length,
+        2,
+        reason: 'only the stores whose leg actually submitted file stubs',
+      );
+      expect(
+        ghLog().where((l) => l.contains('Play 1.0.485 absent')),
+        isEmpty,
+        reason:
+            'a skipped Play leg never submitted — no absence stub (gh-2913)',
+      );
+      final due = resultOf(noPlay)['stub_due'] as Map;
+      expect(due['play'], isFalse, reason: 'the skipped leg owns no premise');
+      expect(due['testflight'], isTrue);
+      expect(due['pubdev'], isTrue);
+    });
+
+    test('an all-skipped green day (plan gate: red head / quiet main) never '
+        'stubs absences (gh-2913)', () async {
+      if (!rubyAvailable) return;
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"databaseId":77,"createdAt":"2026-09-29T05:17:00Z",'
+            '"status":"completed","conclusion":"success"}',
+        dailyRunJobs: [
+          {'name': 'plan', 'conclusion': 'success'},
+          {'name': 'Leg: TestFlight', 'conclusion': 'skipped'},
+          {
+            'name': 'Leg: Play (Android external beta)',
+            'conclusion': 'skipped',
+          },
+          {'name': 'Leg: pub.dev', 'conclusion': 'skipped'},
+        ],
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason: 'a no-op day owns no absence premise at all',
+      );
+      expect(ghLog().where((l) => l.contains('issue create')), isEmpty);
+      expect(stubDueAllFalse(resultOf(r)), isTrue);
     });
 
     test('a failed gh WRITE turns the run red and is recorded '

@@ -267,14 +267,30 @@ end
 # `actions: read` on the workflow token; review thread 3: a FAILED read
 # aborts the lifecycle — it is never "no run found").
 leg = nil
+leg_job_conclusions = {}
 since = env("STORE_APPEARANCE_SINCE")
 lifecycle_error = nil
 if since.nil? && !repo.to_s.empty?
   begin
     leg = S.daily_run(raw: gh!("run", "list", "--repo", repo, "--workflow", "daily-publish.yml",
-                               "--event", "schedule", "--limit", "5", "--json", "createdAt,status,conclusion",
+                               "--event", "schedule", "--limit", "5",
+                               "--json", "databaseId,createdAt,status,conclusion",
                                "--jq", ".[0]"))
     since = leg&.dig("created_at")
+    # gh-2913: the run-level conclusion cannot tell a real submit from a
+    # green NO-OP day — the plan gate (gh-2830 red/pending/unknown head,
+    # #159 quiet main) skips EVERY leg job (conclusion `skipped`) while the
+    # run still concludes success, so "Play 1.0.939 absent / submit leg
+    # success" gets filed on a day nothing was submitted. Gate each store's
+    # absence premise on its OWN leg job's conclusion; a run with no
+    # readable id/job list (old gh shape) falls back to the run-level read.
+    if leg.is_a?(Hash) && leg["database_id"]
+      leg_job_conclusions = S.leg_job_conclusions(
+        jobs: S.parse_leg_jobs(raw: gh!("run", "view", leg["database_id"].to_s, "--repo", repo,
+                                        "--json", "jobs",
+                                        "--jq", "[.jobs[] | {name, conclusion}]"))
+      )
+    end
   rescue StandardError => e
     lifecycle_error = e.message
     warn "store-appearance-check: #{e.message}"
@@ -284,9 +300,13 @@ end
 # possibly not uploaded yet — report only, never stub. review thread 7:
 # a leg that ended NON-success never went green — its own [daily-publish]
 # failure stub owns the "version missing" signal, not this check.
-stub_due = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
-                       leg_status: leg&.dig("status"),
-                       leg_conclusion: leg&.dig("conclusion"))
+# gh-2913: the gate is PER STORE — the store's own leg-job conclusion when
+# the day's run carries its leg job, the run-level conclusion otherwise.
+stub_due = S::STORES.keys.to_h do |store|
+  [store, S.stub_due?(now: now, since: since, horizon_minutes: horizon,
+                      leg_status: leg&.dig("status"),
+                      leg_conclusion: leg_job_conclusions[store] || leg&.dig("conclusion"))]
+end
 
 dry_run = %w[1 true yes].include?(env("STORE_APPEARANCE_DRY_RUN", "").to_s.downcase) || repo.to_s.empty?
 open_stubs = []
@@ -368,7 +388,7 @@ end
 
 # ── report ───────────────────────────────────────────────────────────────────
 failed = errors.any? || !lifecycle_error.nil? || write_failures.any? ||
-         verdicts.any? { |_, v| v["verdict"] == "absent" && stub_due }
+         verdicts.any? { |store, v| v["verdict"] == "absent" && stub_due[store] }
 result = {
   "expected" => expected, "now" => now, "since" => since, "stub_due" => stub_due,
   "verdicts" => verdicts, "errors" => errors, "skips" => skips,
@@ -392,12 +412,17 @@ if (path = ENV["GITHUB_STEP_SUMMARY"])
   names = (dry_run ? actions : executed).map { |a| a['action'] }
   leg_bits = leg&.dig('status') ? " • leg: #{leg['status']}#{leg['conclusion'] ? "/#{leg['conclusion']}" : ''}" : ''
   bits = +""
-  bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}" if lifecycle_error
-  bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}" if write_failures.any?
+  if lifecycle_error
+    bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}"
+  end
+  if write_failures.any?
+    bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}"
+  end
+  due_bits = S::STORES.keys.map { |s| "#{s}=#{stub_due[s]}" }.join(' ')
   File.write(path, <<~SUMMARY, mode: "a")
     ## Store appearance check (gh-1041)
 
-    Expected: app `#{expected['app']}` • pub.dev `#{expected['pubdev']}` • horizon #{horizon} min (legs started: `#{since || 'unknown'}`#{leg_bits}) • stub due: #{stub_due}#{bits}
+    Expected: app `#{expected['app']}` • pub.dev `#{expected['pubdev']}` • horizon #{horizon} min (legs started: `#{since || 'unknown'}`#{leg_bits}) • stub due: #{due_bits}#{bits}
 
     | Store | Expected | Verdict |
     | --- | --- | --- |
