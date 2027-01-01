@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -21,6 +22,23 @@ String _b64(Object payload) => base64.encode(utf8.encode(jsonEncode(payload)));
 http.Client _prohibitingClient() => http_testing.MockClient((request) async {
   fail('unexpected request: ${request.url}');
 });
+
+/// Answers the headers immediately but never completes the body — the
+/// gateway-stall shape the bounded-probe contract must survive.
+final class _StallingBodyClient extends http.BaseClient {
+  final _stalled = StreamController<List<int>>();
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(_stalled.stream, 200);
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
 
 void main() {
   group('codeMieApiBase', () {
@@ -478,6 +496,77 @@ void main() {
     test('non-CodeMie auth-expired markers yield null', () {
       expect(parseCodeMieAuthExpired('x [[auth-expired:openai]]'), isNull);
       expect(parseCodeMieAuthExpired('plain failure'), isNull);
+    });
+  });
+
+  group('IT-5 — the yoclip 302 through the REAL formatter (gh-2795 AC7)', () {
+    test('harness 302 error → formatProviderError → parseCodeMieAuthExpired '
+        'carries the full consumer contract', () {
+      // The yoclip incident shape (2026-12-17): a persisted cookie session
+      // on /v1/chat/completions 302s to the authorization endpoint with the
+      // original path as state.
+      final error = ProviderHttpError(
+        302,
+        '<html>redirecting…</html>',
+        requestUrl: Uri.parse(
+          'https://codemie.lab.epam.com/code-assistant-api/v1/'
+          'chat/completions',
+        ),
+        redirectLocation:
+            'https://codemie.lab.epam.com/oauth2/auth?'
+            'client_id=fa-cli&response_type=code&'
+            'state=%2Fcode-assistant-api%2Fv1%2Fchat%2Fcompletions',
+      );
+      final formatted = formatProviderError(error);
+      final outcome = parseCodeMieAuthExpired(
+        formatted,
+        requestBaseUrl: 'https://codemie.lab.epam.com/code-assistant-api/v1',
+      );
+      // Byte-drift guard: the REAL produced message must stay parseable by
+      // the embedded-host contract — a wording change cannot silently
+      // strand the only consumer shim.
+      expect(
+        outcome,
+        isNotNull,
+        reason:
+            'the real formatter output must satisfy parseCodeMieAuthExpired',
+      );
+      expect(outcome!.provider, 'codemie');
+      // Origin only — no API path, no query/state, no fragment.
+      expect(outcome.orgUrl, 'https://codemie.lab.epam.com');
+      expect(outcome.orgUrl, isNot(contains('/v1')));
+      expect(outcome.orgUrl, isNot(contains('?')));
+      // No secret-bearing query survives anywhere in the typed metadata.
+      expect(outcome.orgUrl, isNot(contains('client_id')));
+      expect(outcome.orgUrl, isNot(contains('state')));
+      expect(outcome.reauthAction, 'codemie-browser-signin');
+    });
+  });
+
+  group('the /v1/user probe body read is bounded (gh-2795 review)', () {
+    test('a gateway that stalls the body after the headers still resolves '
+        '— keep the cookies (transport ≠ rejection)', () async {
+      final client = _StallingBodyClient();
+      final result =
+          await resolveCodeMieBrowserCredentials(
+            cookies: const {'_oauth2_proxy': 'proxy'},
+            authorization: _jwtFor(9999999999),
+            apiUrl: 'https://org/code-assistant-api',
+            probeTimeout: const Duration(milliseconds: 20),
+            client: client,
+          ).timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => fail(
+              'the probe hung past the injected deadline — the body read is '
+              'unbounded',
+            ),
+          );
+      // A read timeout is NOT an authoritative rejection: the resolver
+      // keeps the cookie offer (its transport-error contract).
+      expect(result, isA<CodeMieCookieCredentials>());
+      // An INJECTED client is caller-owned — the resolver must not close
+      // it (its finally only disposes a self-created client).
+      expect(client.closed, isFalse);
     });
   });
 

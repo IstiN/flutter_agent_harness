@@ -432,11 +432,18 @@ bool _looksLikeJsonBody(String body) {
 ///   authoritative rejection and keeps the cookie offer.
 ///
 /// [storedAt] stamps the resolved credential (0 = unstamped).
+///
+/// [probeTimeout] bounds EACH leg of the acceptance probe — the request
+/// (connection + response headers) AND the body read (gh-2795 review: a
+/// gateway that answers headers and stalls the body must not hang the
+/// whole `/provider codemie sso` completion). A fired timeout rides the
+/// transport-error path: the cookies are kept, not rejected.
 Future<CodeMieBrowserCredentials> resolveCodeMieBrowserCredentials({
   required Map<String, String> cookies,
   required String? authorization,
   required String apiUrl,
   int? storedAt,
+  Duration probeTimeout = const Duration(seconds: 30),
   http.Client? client,
 }) async {
   final stamp = storedAt ?? 0;
@@ -466,10 +473,10 @@ Future<CodeMieBrowserCredentials> resolveCodeMieBrowserCredentials({
         ...codeMieRequestHeaders,
         'cookie': cookieCredentials.authToken,
       });
-    final response = await httpClient
-        .send(request)
-        .timeout(const Duration(seconds: 30));
-    final body = await response.stream.bytesToString();
+    final response = await httpClient.send(request).timeout(probeTimeout);
+    // The body read is bounded too (gh-2795 review): headers-only answers
+    // with a stalled stream resolve through the same transport path.
+    final body = await response.stream.bytesToString().timeout(probeTimeout);
     final accepted =
         response.statusCode >= 200 &&
         response.statusCode < 300 &&

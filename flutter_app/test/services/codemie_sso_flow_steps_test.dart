@@ -328,6 +328,82 @@ void main() {
       expect(credentials.isExpired, isFalse);
     });
 
+    test('jwt-only short-circuit makes NO probe request (gh-2795 review)',
+        () async {
+      final credentials = await decodeCodeMieSsoCredentials(
+        tokenFor({'authorization': jwtWithExp(9999999999)}),
+        'https://codemie.lab.epam.com',
+        probeClient: prohibitingClient,
+      );
+      expect(credentials, isA<CodeMieJwtCredentials>());
+    });
+
+    test('cookie-only short-circuit makes NO probe request (gh-2795 review)',
+        () async {
+      final credentials = await decodeCodeMieSsoCredentials(
+        tokenFor({
+          'cookies': {'_oauth2_proxy': 'proxy-val'},
+        }),
+        'https://codemie.lab.epam.com',
+        probeClient: prohibitingClient,
+      );
+      expect(credentials, isA<CodeMieCookieCredentials>());
+    });
+
+    test('BOTH forms + a rejecting /v1/user probe → the JWT survives '
+        '(gh-2795 AC3 app leg)', () async {
+      final jwt = jwtWithExp(9999999999);
+      final probe = http_testing.MockClient(
+        (request) async => http.Response(
+          'Found — <html>please sign in</html>',
+          302,
+        ),
+      );
+      final credentials = await decodeCodeMieSsoCredentials(
+        tokenFor({
+          'cookies': {'_oauth2_proxy': 'proxy-val'},
+          'authorization': 'Bearer $jwt',
+        }),
+        'https://codemie.lab.epam.com',
+        probeClient: probe,
+      );
+      // A dead jar must never shadow a live JWT: the deployment rejects
+      // the cookies, so the resolver selects the JWT alternative.
+      expect(credentials, isA<CodeMieJwtCredentials>());
+    });
+
+    test('BOTH forms + an accepting /v1/user probe → the cookies are kept '
+        '(upstream default)', () async {
+      final probe = http_testing.MockClient(
+        (request) async => http.Response('{"user":{"name":"u"}}', 200),
+      );
+      final credentials = await decodeCodeMieSsoCredentials(
+        tokenFor({
+          'cookies': {'_oauth2_proxy': 'proxy-val'},
+          'authorization': 'Bearer ${jwtWithExp(9999999999)}',
+        }),
+        'https://codemie.lab.epam.com',
+        probeClient: probe,
+      );
+      expect(credentials, isA<CodeMieCookieCredentials>());
+    });
+
+    test('BOTH forms + a probe transport error → NO false rejection — '
+        'cookies kept', () async {
+      final probe = http_testing.MockClient((request) async {
+        throw Exception('connection reset');
+      });
+      final credentials = await decodeCodeMieSsoCredentials(
+        tokenFor({
+          'cookies': {'_oauth2_proxy': 'proxy-val'},
+          'authorization': 'Bearer ${jwtWithExp(9999999999)}',
+        }),
+        'https://codemie.lab.epam.com',
+        probeClient: probe,
+      );
+      expect(credentials, isA<CodeMieCookieCredentials>());
+    });
+
     test(
       'a JWT-only callback yields JWT credentials, prefix stripped (AC1)',
       () {
