@@ -12,6 +12,8 @@ import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa_ui/fa_ui.dart' show FaChatMessage;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,7 +84,11 @@ class _TranscriptHost extends StatefulWidget {
   final _RecordingService service;
 
   final LastConnectionStore store;
-  final Future<CodeMieSsoCredentials?> Function(BuildContext, String)
+  final Future<CodeMieSsoCredentials?> Function(
+    BuildContext,
+    String, {
+    http.Client? probeClient,
+  })
   authenticate;
   final Future<List<String>> Function(String, String) fetchProjects;
   final List<String> models;
@@ -271,6 +277,12 @@ void main() {
   });
 
   group('decodeCodeMieSsoCredentials — the credential-assembly golden', () {
+    /// Fails the test when the code under test makes ANY request — the
+    /// single-form short-circuits must stay request-free (gh-2795 review).
+    final prohibitingClient = http_testing.MockClient((request) async {
+      fail('unexpected probe request: ${request.url}');
+    });
+
     String tokenFor(Object body) =>
         base64.encode(utf8.encode(jsonEncode(body)));
     String jwtWithExp(int exp) {
@@ -287,10 +299,10 @@ void main() {
 
     test(
       'full cookie jar + resolved API base; real exp enforced (gh-2795)',
-      () {
+      () async {
         final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
         final jwt = jwtWithExp(exp);
-        final credentials = decodeCodeMieSsoCredentials(
+        final credentials = await decodeCodeMieSsoCredentials(
           tokenFor({
             'cookies': {'codemie_access_token': jwt},
           }),
@@ -316,48 +328,53 @@ void main() {
       },
     );
 
-    test('opaque cookie jar: UNKNOWN expiry — no 24h invention (gh-2795)', () {
-      final credentials = decodeCodeMieSsoCredentials(
-        tokenFor({
-          'cookies': {'_oauth2_proxy': 'proxy-val'},
-        }),
-        'https://codemie.lab.epam.com',
-      );
+    test(
+      'opaque cookie jar: UNKNOWN expiry — no 24h invention (gh-2795)',
+      () async {
+        final credentials = await decodeCodeMieSsoCredentials(
+          tokenFor({
+            'cookies': {'_oauth2_proxy': 'proxy-val'},
+          }),
+          'https://codemie.lab.epam.com',
+        );
 
-      expect(credentials.expiresAt, isNull);
-      expect(credentials.isExpired, isFalse);
-    });
+        expect(credentials.expiresAt, isNull);
+        expect(credentials.isExpired, isFalse);
+      },
+    );
 
-    test('jwt-only short-circuit makes NO probe request (gh-2795 review)',
-        () async {
-      final credentials = await decodeCodeMieSsoCredentials(
-        tokenFor({'authorization': jwtWithExp(9999999999)}),
-        'https://codemie.lab.epam.com',
-        probeClient: prohibitingClient,
-      );
-      expect(credentials, isA<CodeMieJwtCredentials>());
-    });
+    test(
+      'jwt-only short-circuit makes NO probe request (gh-2795 review)',
+      () async {
+        final credentials = await decodeCodeMieSsoCredentials(
+          tokenFor({'authorization': jwtWithExp(9999999999)}),
+          'https://codemie.lab.epam.com',
+          probeClient: prohibitingClient,
+        );
+        expect(credentials, isA<CodeMieJwtCredentials>());
+      },
+    );
 
-    test('cookie-only short-circuit makes NO probe request (gh-2795 review)',
-        () async {
-      final credentials = await decodeCodeMieSsoCredentials(
-        tokenFor({
-          'cookies': {'_oauth2_proxy': 'proxy-val'},
-        }),
-        'https://codemie.lab.epam.com',
-        probeClient: prohibitingClient,
-      );
-      expect(credentials, isA<CodeMieCookieCredentials>());
-    });
+    test(
+      'cookie-only short-circuit makes NO probe request (gh-2795 review)',
+      () async {
+        final credentials = await decodeCodeMieSsoCredentials(
+          tokenFor({
+            'cookies': {'_oauth2_proxy': 'proxy-val'},
+          }),
+          'https://codemie.lab.epam.com',
+          probeClient: prohibitingClient,
+        );
+        expect(credentials, isA<CodeMieCookieCredentials>());
+      },
+    );
 
     test('BOTH forms + a rejecting /v1/user probe → the JWT survives '
         '(gh-2795 AC3 app leg)', () async {
       final jwt = jwtWithExp(9999999999);
       final probe = http_testing.MockClient(
-        (request) async => http.Response(
-          'Found — <html>please sign in</html>',
-          302,
-        ),
+        (request) async =>
+            http.Response('Found — <html>please sign in</html>', 302),
       );
       final credentials = await decodeCodeMieSsoCredentials(
         tokenFor({
@@ -406,9 +423,9 @@ void main() {
 
     test(
       'a JWT-only callback yields JWT credentials, prefix stripped (AC1)',
-      () {
+      () async {
         final jwt = jwtWithExp(9999999999);
-        final credentials = decodeCodeMieSsoCredentials(
+        final credentials = await decodeCodeMieSsoCredentials(
           tokenFor({
             'authorization':
                 'Bearer '
@@ -425,7 +442,7 @@ void main() {
 
     test('malformed token throws (never a silent empty session)', () {
       expect(
-        () => decodeCodeMieSsoCredentials(
+        () async => decodeCodeMieSsoCredentials(
           '!!!not-base64!!!',
           'https://codemie.lab.epam.com',
         ),
@@ -1044,7 +1061,11 @@ void main() {
       required ProviderRegistry registry,
       AgentService? service,
       LastConnectionStore? store,
-      Future<CodeMieSsoCredentials?> Function(BuildContext, String)?
+      Future<CodeMieSsoCredentials?> Function(
+        BuildContext,
+        String, {
+        http.Client? probeClient,
+      })?
       authenticate,
       List<String> projects = const [],
       List<String> models = const ['m1'],
@@ -1092,7 +1113,7 @@ void main() {
         registry: registry,
         service: service,
         store: store,
-        authenticate: (_, __) async => _credentials(),
+        authenticate: (_, __, {probeClient}) async => _credentials(),
       );
       await tester.pumpAndSettle();
 
@@ -1131,7 +1152,7 @@ void main() {
           done: done,
           registry: registry,
           service: _RecordingService(env),
-          authenticate: (_, __) async => _credentials(),
+          authenticate: (_, __, {probeClient}) async => _credentials(),
         );
         await tester.pumpAndSettle();
 
@@ -1181,7 +1202,7 @@ void main() {
           done: done,
           registry: registry,
           service: _RecordingService(env),
-          authenticate: (_, __) async => _credentials(),
+          authenticate: (_, __, {probeClient}) async => _credentials(),
         );
         await tester.pumpAndSettle();
 
@@ -1218,7 +1239,7 @@ void main() {
         tester: tester,
         done: done,
         registry: registry,
-        authenticate: (_, __) async => null,
+        authenticate: (_, __, {probeClient}) async => null,
       );
       await tester.pumpAndSettle();
 
@@ -1237,7 +1258,7 @@ void main() {
         tester: tester,
         done: done,
         registry: registry,
-        authenticate: (_, __) async => _credentials(),
+        authenticate: (_, __, {probeClient}) async => _credentials(),
       );
       await tester.pumpAndSettle();
 
@@ -1271,7 +1292,8 @@ void main() {
                 registry: registry,
                 service: service,
                 store: store,
-                authenticate: (_, __) async => _expiredCredentials(),
+                authenticate: (_, __, {probeClient}) async =>
+                    _expiredCredentials(),
                 fetchProjects: (_, __) => projectsGate.future,
                 models: const ['m1'],
               ),

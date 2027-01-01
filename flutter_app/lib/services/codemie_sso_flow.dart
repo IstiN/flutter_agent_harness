@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/codemie_sso_flow_steps.dart';
@@ -54,7 +55,11 @@ Future<bool> runCodemieSsoFlow({
   required LastConnectionStore lastConnectionStore,
   String orgUrl = defaultCodeMieBaseUrl,
   // Injectable hop seams (tests); production passes the defaults.
-  Future<CodeMieBrowserCredentials?> Function(BuildContext, String orgUrl)?
+  Future<CodeMieBrowserCredentials?> Function(
+    BuildContext,
+    String orgUrl, {
+    http.Client? probeClient,
+  })?
   authenticate,
   Future<List<String>> Function(String apiBase, String cookie)? fetchProjects,
   Future<List<String>> Function(String baseUrl, String cookie)? fetchModels,
@@ -86,6 +91,7 @@ Future<bool> runCodemieSsoFlow({
   final credentials = await (authenticate ?? _authenticate)(
     flowContext,
     orgUrl,
+    probeClient: probeClient,
   );
   if (credentials == null || !flowContext.mounted) {
     return false; // cancelled / timed out
@@ -138,8 +144,9 @@ Future<bool> _webSignin({
 /// WebView directly.
 Future<CodeMieBrowserCredentials?> _authenticate(
   BuildContext context,
-  String orgUrl,
-) async {
+  String orgUrl, {
+  http.Client? probeClient,
+}) async {
   final surface = resolveProviderAuthSurface(
     provider: ProviderAuthId.codemie,
     isMacOS: Platform.isMacOS,
@@ -149,7 +156,12 @@ Future<CodeMieBrowserCredentials?> _authenticate(
   if (surface.primary == ProviderAuthSurfaceKind.systemBrowserLoopback) {
     return desktopCodeMieSso(context, orgUrl);
   }
-  return _nonLoopbackCodeMieSso(context, orgUrl, surface.primary);
+  return _nonLoopbackCodeMieSso(
+    context,
+    orgUrl,
+    surface.primary,
+    probeClient: probeClient,
+  );
 }
 
 /// The two remaining surfaces (gh-1848 split): iOS the system auth
@@ -158,13 +170,14 @@ Future<CodeMieBrowserCredentials?> _authenticate(
 Future<CodeMieBrowserCredentials?> _nonLoopbackCodeMieSso(
   BuildContext context,
   String orgUrl,
-  ProviderAuthSurfaceKind primary,
-) {
+  ProviderAuthSurfaceKind primary, {
+  http.Client? probeClient,
+}) {
   switch (primary) {
     case ProviderAuthSurfaceKind.systemAuthSession:
-      return _iosSso(context, orgUrl);
+      return _iosSso(context, orgUrl, probeClient: probeClient);
     case _:
-      return _webViewSso(context, orgUrl);
+      return _webViewSso(context, orgUrl, probeClient: probeClient);
   }
 }
 
@@ -173,22 +186,30 @@ Future<CodeMieBrowserCredentials?> _nonLoopbackCodeMieSso(
 /// but password login works).
 Future<CodeMieBrowserCredentials?> _iosSso(
   BuildContext context,
-  String orgUrl,
-) async {
-  final session = await systemAuthSessionCodeMieSso(orgUrl);
+  String orgUrl, {
+  http.Client? probeClient,
+}) async {
+  final session = await systemAuthSessionCodeMieSso(
+    orgUrl,
+    probeClient: probeClient,
+  );
   if (!session.sessionUnavailable) return session.credentials;
   if (!context.mounted) return null;
-  return _webViewSso(context, orgUrl);
+  return _webViewSso(context, orgUrl, probeClient: probeClient);
 }
 
 /// The in-app WebView hop: intercepts `http://localhost:<port>/?token=...`
 /// via its `NavigationDelegate`.
 Future<CodeMieBrowserCredentials?> _webViewSso(
   BuildContext context,
-  String orgUrl,
-) {
+  String orgUrl, {
+  http.Client? probeClient,
+}) {
   return Navigator.of(context).push<CodeMieBrowserCredentials?>(
-    MaterialPageRoute(builder: (_) => CodeMieSsoWebViewPage(orgUrl: orgUrl)),
+    MaterialPageRoute(
+      builder: (_) =>
+          CodeMieSsoWebViewPage(orgUrl: orgUrl, probeClient: probeClient),
+    ),
   );
 }
 

@@ -80,11 +80,11 @@ void main() {
       expect(decision, NavigationDecision.navigate);
     });
 
-    test('the intercepted token feeds the real credentials decoder', () {
+    test('the intercepted token feeds the real credentials decoder', () async {
       // _completeWithToken routes the callback token through
       // decodeCodeMieSsoCredentials — the exact payload CodeMie bakes into
       // the redirect must complete the flow.
-      final credentials = decodeCodeMieSsoCredentials(
+      final credentials = await decodeCodeMieSsoCredentials(
         _token({'codemie_access_token': 'jwt-1'}),
         'https://codemie.lab.epam.com',
       );

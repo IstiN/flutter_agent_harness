@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/services/codemie_sso_flow_steps.dart';
@@ -46,6 +47,7 @@ class CodeMieSsoWebViewPage extends StatelessWidget {
     super.key,
     required this.orgUrl,
     this.timeout = const Duration(minutes: 5),
+    this.probeClient,
   });
 
   /// The CodeMie organization URL (e.g. `https://codemie.lab.epam.com`).
@@ -54,6 +56,11 @@ class CodeMieSsoWebViewPage extends StatelessWidget {
   /// How long to wait before giving up (the user may be slow on the SSO
   /// page). Defaults to 5 minutes.
   final Duration timeout;
+
+  /// Injected transport for the both-forms `/v1/user` acceptance probe
+  /// (gh-2795 AC3, review): tests pass a fake `http.Client`; production
+  /// passes null — the resolver builds and owns a throwaway client.
+  final http.Client? probeClient;
 
   @override
   Widget build(BuildContext context) {
@@ -68,9 +75,15 @@ class CodeMieSsoWebViewPage extends StatelessWidget {
       degradedNotice: oauthWebViewPasskeyNotice,
       onNavigationRequest: (request, ops) => codeMieNavigationDecision(
         request.url,
-        onToken: (rawToken) {
+        onToken: (rawToken) async {
           try {
-            ops.popWith(decodeCodeMieSsoCredentials(rawToken, orgUrl));
+            ops.popWith(
+              await decodeCodeMieSsoCredentials(
+                rawToken,
+                orgUrl,
+                probeClient: probeClient,
+              ),
+            );
           } on Object catch (e) {
             // The token never decodes: surface the error and re-arm the
             // flow (the user may retry through the SSO host).
