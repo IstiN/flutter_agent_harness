@@ -2489,6 +2489,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get sessionMintFailed => 'Не удалось создать новую сессию.';
 
   @override
+  String get sessionBusyTurn =>
+      'Выполняется запрос — завершите или отмените его перед переключением сессий.';
+
+  @override
   String sessionBootSkippedOversize(String name, String size) {
     return 'Открыта новая сессия — «$name» ($size МБ) превышает бюджет мгновенного открытия.';
   }

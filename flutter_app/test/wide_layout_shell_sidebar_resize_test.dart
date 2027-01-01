@@ -104,6 +104,47 @@ final class _FailingRelayService extends AgentService {
       () async => throw StateError('mint exploded');
 }
 
+/// A hosted (relay-like) service with NO clonable config — the extension
+/// panel's shape (RelayAgentService is built from a pre-constructed
+/// agent). gh-2796 AC5/AC6: the new-session pencil must still dispatch
+/// `session_new` there.
+final class _ConfiglessRelayService extends AgentService {
+  _ConfiglessRelayService({
+    required super.agent,
+    required super.env,
+    required super.sessionsRoot,
+  }) : super(config: null);
+
+  int resets = 0;
+
+  @override
+  Future<void> Function()? get newSessionAction => () async {
+    resets++;
+  };
+}
+
+/// A hosted (relay-like) service whose session-OPEN dispatch always
+/// throws the structured busy rejection (gh-2796 E6): the shell must
+/// surface the reason and keep the running transcript — never fall
+/// through to a local clone/open.
+final class _BusyOpenRelayService extends AgentService {
+  _BusyOpenRelayService({
+    required super.agent,
+    required super.env,
+    required super.sessionsRoot,
+    required super.config,
+  });
+
+  int opens = 0;
+
+  @override
+  Future<void> Function(String sessionId)? get openSessionAction =>
+      (sessionId) async {
+        opens++;
+        throw RelaySessionBusyError();
+      };
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting('en');
@@ -412,6 +453,151 @@ void main() {
       expect(gated.resets, 1);
       expect(manager.sessions, hasLength(1));
       expect(manager.activeId, 'fake-session');
+    });
+
+    testWidgets('gh-2796 AC6: the brand mint is session_new on a relay '
+        'panel with NO clonable config (unconfigured/setup state)',
+        (tester) async {
+      final env = MemoryExecutionEnv();
+      final configless = _ConfiglessRelayService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'You are Fa.',
+          streamFunction: _singleTextResponse('ok'),
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+      );
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', configless);
+
+      await pumpShell(tester, manager: manager);
+      await tester.longPress(find.byKey(const ValueKey('wideShellFaBrand')));
+      await tester.pumpAndSettle();
+
+      // The relay reset ran although configForClone is null — the pencil
+      // is never a no-op for missing provider configuration.
+      expect(configless.resets, 1);
+      // No local clone was minted.
+      expect(manager.sessions, hasLength(1));
+      expect(manager.activeId, 'fake-session');
+    });
+
+    testWidgets('gh-2796 E6: a busy relay open of a LIVE row surfaces the '
+        'reason and keeps the transcript (no fall-through)', (tester) async {
+      final env = MemoryExecutionEnv();
+      final busy = _BusyOpenRelayService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'You are Fa.',
+          streamFunction: _singleTextResponse('ok'),
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+        config: AgentConfig(
+          providerKind: 'test',
+          modelId: 'test-model',
+          baseUrl: 'https://example.com',
+          apiKey: '',
+        ),
+      );
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', busy);
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      await state.openLiveSession('fake-session');
+      await tester.pump();
+      // The dispatch DID happen — the busy rejection came from the relay
+      // action, and the shell surfaced it instead of hiding it.
+      expect(busy.opens, 1);
+      expect(
+        find.text(
+          'A turn is running — finish or cancel it before switching '
+          'sessions.',
+        ),
+        findsOneWidget,
+      );
+      // The pending selection is released (no stuck row highlight).
+      expect(state.pendingOpenId, isNull);
+      // No local clone was minted; the active session is preserved.
+      expect(manager.sessions, hasLength(1));
+      expect(manager.activeId, 'fake-session');
+      await tester.pump(const Duration(seconds: 5)); // expire the snack
+    });
+
+    testWidgets('gh-2796 E6: a busy relay open of a PERSISTED row surfaces '
+        'the reason and never falls through to a local clone', (tester) async {
+      final env = MemoryExecutionEnv();
+      final busy = _BusyOpenRelayService(
+        agent: Agent(
+          model: Model(
+            id: 'test-model',
+            api: 'test-api',
+            provider: 'test',
+            baseUrl: 'https://example.com',
+            contextWindow: 100000,
+            maxTokens: 4096,
+          ),
+          systemPrompt: 'You are Fa.',
+          streamFunction: _singleTextResponse('ok'),
+          toolRegistry: ToolRegistry(const []),
+        ),
+        env: env,
+        sessionsRoot: '/sessions',
+        config: AgentConfig(
+          providerKind: 'test',
+          modelId: 'test-model',
+          baseUrl: 'https://example.com',
+          apiKey: '',
+        ),
+      );
+      final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+        ..addSession('fake-session', busy);
+      await pumpShell(tester, manager: manager);
+      final state = tester.state<WideLayoutShellState>(
+        find.byType(WideLayoutShell),
+      );
+      await state.openPersistedSession(
+        SessionMetadata(
+          id: 'persisted-1',
+          createdAt: DateTime(2026, 12, 31),
+          cwd: '/work',
+          path: '/sessions/persisted-1.jsonl',
+        ),
+      );
+      await tester.pump();
+      expect(busy.opens, 1);
+      expect(
+        find.text(
+          'A turn is running — finish or cancel it before switching '
+          'sessions.',
+        ),
+        findsOneWidget,
+      );
+      expect(state.pendingOpenId, isNull);
+      // The busy refusal must NOT degrade into a local clone of a hosted
+      // session (the page-side service has no config to clone).
+      expect(manager.sessions, hasLength(1));
+      expect(manager.activeId, 'fake-session');
+      await tester.pump(const Duration(seconds: 5)); // expire the snack
     });
 
     testWidgets('narrow drops a second long-press while mint is in flight', (

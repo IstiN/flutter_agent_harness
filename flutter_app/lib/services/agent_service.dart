@@ -99,6 +99,8 @@ export 'agent_service_connection_guard.dart'
     show
         isCodeMieProvider,
         ProviderConnectionException,
+        RelaySessionBusyError,
+        throwAddFlowRefusal,
         providerConnectionProblem,
         modelRowMismatch,
         placeholderModelId,
@@ -2682,11 +2684,7 @@ class AgentService extends ChangeNotifier
     bool fromProviderAddFlow = false,
   }) async {
     if (reconfigureRefusedByAddFlow(fromProviderAddFlow)) {
-      debugPrint(
-        '[Fa] reconfigure refused: a provider add flow is in progress — '
-        'the active connection stays untouched until it finishes',
-      );
-      return;
+      throwAddFlowRefusal(logPrefix: '[Fa]', depth: providerAddFlowDepth);
     }
     // Issue #327: refuse a connection whose model and auth resolve from
     // DIFFERENT registry rows, or a hosted/CodeMie endpoint with no

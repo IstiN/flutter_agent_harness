@@ -40,6 +40,17 @@ class ProviderConnectionException implements Exception {
   String toString() => message;
 }
 
+/// gh-2796 E6: the structured busy rejection a relay New-session/open
+/// carries while a turn runs — the shell surfaces it as a visible reason
+/// (never a silent no-op, never a local-clone fall-through). Lives on the
+/// connection-guard seam (exported through `agent_service.dart`) so UI
+/// surfaces catch it without importing the relay file.
+final class RelaySessionBusyError implements Exception {
+  @override
+  String toString() =>
+      'a turn is running — finish or cancel it before switching sessions';
+}
+
 /// Hosted-preset display names (data table, issue #1713); unmapped
 /// presets fall back to the enum name.
 const Map<ProviderPreset, String> _presetDisplayNames = {
@@ -64,6 +75,23 @@ String? connectionDisplayName(ProviderRegistry? registry, String baseUrl) {
     final CustomProvider custom => custom.name,
     _ => provider.toString(),
   };
+}
+
+/// gh-2796 AC2/UT-2: the add-flow latch refusal is a REJECTED outcome —
+/// it throws the connection-guard exception so no upper layer can report
+/// a confirmed apply (or log `apply done`) for a settings change that was
+/// dropped. [logPrefix] keeps each host's own log shape (`[Fa]` local /
+/// `[fah][relay]` panel); the depth makes the latch observable (AC9).
+Never throwAddFlowRefusal({required String logPrefix, required int depth}) {
+  debugPrint(
+    '$logPrefix reconfigure refused: a provider add flow is in progress '
+    '(depth=$depth) — the active connection stays untouched until it '
+    'finishes',
+  );
+  throw ProviderConnectionException(
+    'a provider add flow is in progress — the active connection stays '
+    'untouched until it finishes',
+  );
 }
 
 /// Issue #327: `null` when [config] can assemble model AND auth from the

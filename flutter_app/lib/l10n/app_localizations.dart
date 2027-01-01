@@ -4421,6 +4421,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t create a new session.'**
   String get sessionMintFailed;
 
+  /// gh-2796 E6: a New-session/open attempt while a turn runs is a structured busy rejection, surfaced with a visible reason; the running transcript is preserved
+  ///
+  /// In en, this message translates to:
+  /// **'A turn is running — finish or cancel it before switching sessions.'**
+  String get sessionBusyTurn;
+
   /// Boot notice when the last-active session is over the instant-open budget and was not resumed (issue #381); the action opens it windowed
   ///
   /// In en, this message translates to:

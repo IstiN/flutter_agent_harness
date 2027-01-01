@@ -71,3 +71,6 @@ test/goldens/failures/
 fastlane/report.xml
 fastlane/README.md
 .crap-local.*
+
+# local ad-hoc CRAP reports (never commit; CI artifact is crap_report.json)
+/crap_report_local.json

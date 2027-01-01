@@ -549,9 +549,14 @@ void main() {
 
     service.beginProviderAddFlow();
     try {
-      // A restore-shaped reconfigure mid-flow: refused, connection
+      // A restore-shaped reconfigure mid-flow: a REJECTED outcome — the
+      // refusal is distinguishable (gh-2796 AC2: a latch refusal must
+      // never log or present as `apply done`), and the connection stays
       // untouched (the F4 hijack must be impossible).
-      await service.reconfigure(codemieConfig.withModelId('restored-model'));
+      await expectLater(
+        service.reconfigure(codemieConfig.withModelId('restored-model')),
+        throwsA(isA<ProviderConnectionException>()),
+      );
       expect(service.agentModelId, 'codemie-model');
       expect(service.activeBaseUrl, codemieConfig.baseUrl);
 

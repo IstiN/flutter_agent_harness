@@ -2324,11 +2324,16 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Personal sandbox. The created session's cwd (and its drawer group)
   /// follows the folder.
   Future<void> newSession() async {
+    final active = widget.manager.active?.service;
+    if (active == null) return;
+    // Relay sessions (extension panel) live in the service worker: reset
+    // there FIRST and without any config — gh-2796 AC5/AC6: the pencil is
+    // `session_new` on the relay, working with a configured provider AND
+    // from the unconfigured/setup state (configForClone is null there and
+    // must not gate the pencil).
+    if (await resetViaRelay(active)) return;
     final target = newSessionTarget;
     if (target == null) return;
-    // Relay sessions (extension panel) live in the service worker: reset
-    // there instead of cloning a local config.
-    if (await resetViaRelay(target.service)) return;
     // Resolve the shared title overlay against the ORIGINAL root env before
     // a Personal session clone moves cwd into chats/<id>.
     await _ensureNamesStore();
@@ -2386,7 +2391,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (relayOpen != null) {
       debugPrint('[fah][shell] open live session $sessionId via relay');
       setState(() => pendingOpenId = sessionId);
-      await relayOpen(sessionId);
+      try {
+        await relayOpen(sessionId);
+      } on RelaySessionBusyError {
+        // gh-2796 E6: a busy refusal keeps the running transcript — clear
+        // the pending selection so the row doesn't look stuck.
+        if (mounted) setState(() => pendingOpenId = null);
+        if (mounted) {
+          showFahErrorSnack(context, context.l10n.sessionBusyTurn);
+        }
+        return;
+      }
       return;
     }
     if (widget.manager.active?.id == sessionId) return;
@@ -2414,7 +2429,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
         '[fah][shell] open session ${metadata.id} via relay (session_open)',
       );
       setState(() => pendingOpenId = metadata.id);
-      await relayOpen(metadata.id);
+      try {
+        await relayOpen(metadata.id);
+      } on RelaySessionBusyError {
+        if (mounted) setState(() => pendingOpenId = null);
+        if (mounted) {
+          showFahErrorSnack(context, context.l10n.sessionBusyTurn);
+        }
+        return;
+      }
       return;
     }
     debugPrint('[fah][shell] open session ${metadata.id} via local clone');
