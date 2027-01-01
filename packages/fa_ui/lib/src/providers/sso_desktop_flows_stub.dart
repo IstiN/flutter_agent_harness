@@ -20,7 +20,7 @@ Never _unsupported(String what) => throw UnsupportedError(
 );
 
 /// Web stub — never returns; throws [UnsupportedError].
-Future<CodeMieSsoCredentials?> desktopCodeMieSso(
+Future<CodeMieBrowserCredentials?> desktopCodeMieSso(
   String orgUrl,
   void Function(String) onStatus,
 ) => _unsupported('CodeMie');
