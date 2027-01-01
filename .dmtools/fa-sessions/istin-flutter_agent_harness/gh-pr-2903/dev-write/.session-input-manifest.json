@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-31T23:46:17.228Z",
+  "ticketKey": "pr-2903",
+  "headSha": "29ea9a11d31e5059cf604dbf74338b61f1c15c6c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b47344c9a743e70d",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:5cea8da0da142cb9",
+      "size": 9339
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:31b3fd4a621d46c8",
+      "size": 4362
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:22151cb4eed438fe",
+      "size": 2479
+    },
+    "request.md": {
+      "hash": "fnv1a64:b211e558224a3c43",
+      "size": 2082
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:0cea40d50d09b3f2",
+      "size": 928
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:dad4d281c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8b0b7607bf404816",
+      "size": 2149
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:b211e558224a3c43",
+      "size": 2082
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LAC2S",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/actions/android-gradle-build-retry/action.yml:116",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: Undisclosed scope expansion — Gradle retry semantics changed on a changelog-policy PR**\n\nThe gh-2894 ticket is exclusively about the `CHANGELOG.md` hard ban. This PR also changes the retry behavior of the shared `android-gradle-build-retry` composite action (attempts 2–5 now pass `--refresh-dependencies` at `.github/actions/android-gradle-build-retry/action.yml:116`), which alters the ride-out semantics of **every** Android build in the repo — but:\n\n- the PR description (`input/gh-2894/pr_info.md`) does not mention this change at all — root cause, fix, and test-coverage sections cover only the changelog guard;\n- the PR's changelog entry (`changelog/entries/2894-changelog-pr-hard-ban.md`, `type: ci`) documents only the changelog ban, so this CI behavior change ships with no changelog entry;\n- the hunks attribute the change to \"gh-2894\", but the cited run (53042051019) is this PR's own Android CI failure — a separate incident from the ticket's changelog-staleness root cause, so the fix has no ticket of its own.\n\nThe change itself looks correct and is pin-tested (`test/ci_android_gradle_prewarm_guard_test.dart`, AC6 — I verified the fork: attempt 1 stays plain, retries bust the cached 404 verdict). It also repairs this PR's own red Android job, so reverting it here would re-red CI. What's missing is disclosure, not correctness: either (a) update the PR description and add a changelog entry line for the retry change, or (b) split it into its own ticket + PR. As shipped, a future auditor tracing gh-2894 (changelog staleness) will find Gradle retry semantics entangled with it, and the mixed-concern PR cannot be reverted or cherry-picked independently."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LAC3T",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_changelog_entry_guard_test.dart:139",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: The ticket's UT-2 pin does not exist — AC2's mapped test is missing**\n\nThe ticket's test plan (ticket.md, Test matrix) maps AC2 (entry-only PR survives sibling merges) to **UT-2** and IT-1, and the PR description claims \"UT-1..UT-4 + E1/E2/E3/REG-1 pins\". `test/ci_changelog_entry_guard_test.dart` contains UT-1 (line 139), UT-3 (line 229) and UT-4 ×3 — but **no UT-2**.\n\nAC2's behavior is functionally verified today (the \"PR adding an entry file and nothing else → pass\" test plus \"the real repo passes the guard\", which runs against a repo full of sibling entries), and IT-1's substance pre-exists in `test/changelog_gen_test.dart`. But the specific AC2 scenario — base gaining `changelog/entries/<sibling>.md` while the PR adds only its own entry, proving the hard ban does **not** fire on the union change — is never pinned by name. Add a small fixture (base commit carries entry A + `CHANGELOG.md`, head adds entry B, guard runs with `--pr-context true`, expects rc 0), or correct the \"UT-1..UT-4\" claim in the PR description and the ticket mapping. Since the description is the machine- and human-readable record of what this PR validates, the claim/pin mismatch is worth closing while the PR is open."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LAC4I",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/check_changelog_entry.py:223",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: Typo in the user-facing fix hint — \"commiting\" → \"committing\"**\n\n`scripts/check_changelog_entry.py:223` prints `\"— add only changelog/entries/<id>-<slug>.md (commiting \"`. This is the exact error message every agent and contributor sees when the new hard ban fires — it's the surface this PR adds, so spell it correctly: **\"committing\"**. (The actionable part — the `git checkout origin/main -- CHANGELOG.md` hint — is present and pinned by UT-1; only the prose is off.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:0ddf124b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: Undisclosed scope expansion — Gradle retry semantics changed on a changelog-policy PR**\n\nThe gh-2894 ticket is exclusively about the `CHANGELOG.md` hard ban. This PR also changes the retry behavior of the shared `android-gradle-build-retry` composite action (attempts 2–5 now pass `--refresh-dependencies` at `.github/actions/android-gradle-build-retry/action.yml:116`), which alters the ride-out semantics of **every** Android build in the repo — but:\n\n- the PR description (`input/gh-2894/pr_info.md`) does not mention this change at all — root cause, fix, and test-coverage sections cover only the changelog guard;\n- the PR's changelog entry (`changelog/entries/2894-changelog-pr-hard-ban.md`, `type: ci`) documents only the changelog ban, so this CI behavior change ships with no changelog entry;\n- the hunks attribute the change to \"gh-2894\", but the cited run (53042051019) is this PR's own Android CI failure — a separate incident from the ticket's changelog-staleness root cause, so the fix has no ticket of its own.\n\nThe change itself looks correct and is pin-tested (`test/ci_android_gradle_prewarm_guard_test.dart`, AC6 — I verified the fork: attempt 1 stays plain, retries bust the cached 404 verdict). It also repairs this PR's own red Android job, so reverting it here would re-red CI. What's missing is disclosure, not correctness: either (a) update the PR description and add a changelog entry line for the retry change, or (b) split it into its own ticket + PR. As shipped, a future auditor tracing gh-2894 (changelog staleness) will find Gradle retry semantics entangled with it, and the mixed-concern PR cannot be reverted or cherry-picked independently."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:5fb63512",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: The ticket's UT-2 pin does not exist — AC2's mapped test is missing**\n\nThe ticket's test plan (ticket.md, Test matrix) maps AC2 (entry-only PR survives sibling merges) to **UT-2** and IT-1, and the PR description claims \"UT-1..UT-4 + E1/E2/E3/REG-1 pins\". `test/ci_changelog_entry_guard_test.dart` contains UT-1 (line 139), UT-3 (line 229) and UT-4 ×3 — but **no UT-2**.\n\nAC2's behavior is functionally verified today (the \"PR adding an entry file and nothing else → pass\" test plus \"the real repo passes the guard\", which runs against a repo full of sibling entries), and IT-1's substance pre-exists in `test/changelog_gen_test.dart`. But the specific AC2 scenario — base gaining `changelog/entries/<sibling>.md` while the PR adds only its own entry, proving the hard ban does **not** fire on the union change — is never pinned by name. Add a small fixture (base commit carries entry A + `CHANGELOG.md`, head adds entry B, guard runs with `--pr-context true`, expects rc 0), or correct the \"UT-1..UT-4\" claim in the PR description and the ticket mapping. Since the description is the machine- and human-readable record of what this PR validates, the claim/pin mismatch is worth closing while the PR is open."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:2f9fcd84",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: Typo in the user-facing fix hint — \"commiting\" → \"committing\"**\n\n`scripts/check_changelog_entry.py:223` prints `\"— add only changelog/entries/<id>-<slug>.md (commiting \"`. This is the exact error message every agent and contributor sees when the new hard ban fires — it's the surface this PR adds, so spell it correctly: **\"committing\"**. (The actionable part — the `git checkout origin/main -- CHANGELOG.md` hint — is present and pinned by UT-1; only the prose is off.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:8200bb81",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The core gh-2894 fix is correct, well-tested (45/45 guard+generator tests, Python self-test PASS re-verified in this review), and satisfies AC1/AC3/AC4/AC5 with E1/E2/E3 edges — but it bundles an undisclosed functional change to the shared Android Gradle retry action.\n\n**Key Issues**:\n- ⚠️ `.github/actions/android-gradle-build-retry/action.yml:116` — Gradle retry semantics changed (attempts 2–5 add `--refresh-dependencies`) on a changelog-policy PR: absent from the PR description and from the changelog entry; the change is correct and pin-tested, but it needs disclosure + its own entry, or its own PR.\n- 💡 `test/ci_changelog_entry_guard_test.dart:139` — ticket maps AC2 to UT-2 and the PR description claims \"UT-1..UT-4\", but no UT-2 test exists (behavior covered elsewhere; add the sibling-merge fixture or fix the claim).\n- 🪶 `scripts/check_changelog_entry.py:223` — \"commiting\" typo in the new hard-ban error message.\n\nDigest (advisory, no thread): `check_changelog_entry.py` runs the temp-dir generator twice when both the regen path and entries dry-run fire; `_regenerated_equals` reports a *deleted* `CHANGELOG.md` as \"hand-edited\" (behavior correct, wording misleading); the two-dot `git diff base..head` window can briefly red a PR after a release-time `CHANGELOG.md` regen lands on main — the checkout hint plus the fresh base on the next synchronize already resolves it.\n\n**Next Steps**:\n1. Disclose the Gradle-retry change: PR description paragraph + a changelog entry line (or split into its own ticketed PR).\n2. Add the literal UT-2 sibling-merge fixture (or correct the UT-1..UT-4 claim).\n3. Fix the \"committing\" typo in the ban message."
+    }
+  ]
+}
