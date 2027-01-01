@@ -614,10 +614,13 @@ String stripAuthExpiredMarker(String formattedError) {
 String _formatHtmlAnswer(ProviderHttpError error) {
   final requestUrl = error.requestUrl?.toString() ?? '';
   if (_isKnownAuthExpiredHost(requestUrl)) {
+    // Host-neutral recovery wording (gh-2795 AC7) — same diagnosis as the
+    // 3xx path, CLI hint only.
     return 'CodeMie session expired — the endpoint answered the API call '
         'with the SSO login page instead of the event stream (the dead '
-        'session cookie was silently redirected). Re-authorize to refresh '
-        'the session (CLI: /provider codemie sso). '
+        'session cookie was silently redirected). Re-authorize through '
+        "this host's CodeMie sign-in to refresh the session (in the fa "
+        'CLI: /provider codemie sso). '
         '$authExpiredMarkerPrefix'
         'codemie]]';
   }
@@ -665,6 +668,19 @@ String _endpointName(ProviderHttpError error) {
   return (host == null || host.isEmpty) ? 'the endpoint' : host;
 }
 
+/// The Location preview safe for the transcript (gh-2795 UT-3): origin +
+/// path only — query and fragment are dropped. An auth redirect's query
+/// (`rd=`, `state=`, `code=`) is secret-bearing and never rides the error
+/// text an embedded host surfaces.
+String _sanitizeAuthRedirectLocation(String location) {
+  final uri = Uri.tryParse(location);
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    return '(redirect target)';
+  }
+  final port = uri.port == 0 ? '' : ':${uri.port}';
+  return '${uri.scheme}://${uri.host}$port${uri.path}';
+}
+
 /// Produces a friendly explanation for an HTTP redirect (3xx). These are
 /// almost always expired SSO sessions or wrong URLs — the raw HTML redirect
 /// page is not useful in the transcript, and we want a human-readable hint
@@ -674,7 +690,7 @@ String? _formatAuthRedirect(ProviderHttpError error) {
 
   final location = error.redirectLocation;
   final locationBit = location != null && location.isNotEmpty
-      ? ' → $location'
+      ? ' → ${_sanitizeAuthRedirectLocation(location)}'
       : '';
 
   final requestUrl = error.requestUrl?.toString().toLowerCase() ?? '';
@@ -684,9 +700,12 @@ String? _formatAuthRedirect(ProviderHttpError error) {
       _isKnownAuthExpiredHost(locationLower);
 
   if (isCodemie) {
+    // Host-neutral recovery wording (gh-2795 AC7): every surface opens its
+    // own CodeMie sign-in; the CLI command is a hint, never the only path.
     return '${error.statusCode}: CodeMie session expired — the endpoint '
         'redirected the request to the SSO login portal$locationBit. '
-        'Re-authorize to refresh the token (CLI: /provider codemie sso). '
+        "Re-authorize through this host's CodeMie sign-in to refresh the "
+        'session (in the fa CLI: /provider codemie sso). '
         '$authExpiredMarkerPrefix'
         'codemie]]';
   }

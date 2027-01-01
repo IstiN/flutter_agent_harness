@@ -30,6 +30,12 @@ void main() {
       expect(msg, contains('CodeMie'));
       expect(msg, contains('expired'));
       expect(msg, contains('/provider codemie sso'));
+      // gh-2795 AC7: the CLI is a hint, never the only recovery path.
+      expect(msg, contains("this host's CodeMie sign-in"));
+      // gh-2795 UT-3: the redirect target's QUERY is secret-bearing —
+      // only the origin (+ path) previews, never query/state.
+      expect(msg, isNot(contains('rd=')));
+      expect(msg, isNot(contains('oauth2/start?')));
       // The raw HTML page is NOT dumped into the transcript.
       expect(msg, isNot(contains('<html>')));
       // Machine-readable marker for UIs.
