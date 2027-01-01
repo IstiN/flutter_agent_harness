@@ -2,7 +2,7 @@ library;
 
 import 'dart:convert';
 
-import '../../agent/agent_loop.dart' show StreamFunction;
+import '../../agent/agent_loop.dart' show StreamCallShape, StreamFunction;
 import '../../cancel_token.dart' show CancelToken;
 import '../../context.dart';
 import '../../model.dart' show Model;
@@ -152,6 +152,10 @@ HideJudgeFn streamFunctionHideJudge(
           cancelToken: cancelToken,
         ),
         CompactionCallClass.judge,
+        // gh-2895 (AC1): the judge is a mechanical JSON task — extended
+        // reasoning off on the wire (each wired adapter lands its own
+        // dialect's disable shape).
+        shape: const StreamCallShape(disableThinking: true),
       );
       if (onDelta != null) {
         stream.listen((event) {

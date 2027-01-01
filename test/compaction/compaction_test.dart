@@ -681,7 +681,7 @@ void main() {
         ),
         _toolResult(20),
       ];
-      final text = serializeConversation(messages);
+      final text = serializeConversation(messages, includeThinking: true);
       expect(text, contains('[User]: hello there'));
       expect(text, contains('[Assistant thinking]: let me think'));
       expect(text, contains('[Assistant]: the answer'));
@@ -709,6 +709,44 @@ void main() {
       expect(text, contains('r' * 2000));
       expect(text, contains('[... 500 more characters truncated]'));
       expect(text, isNot(contains('r' * 2001)));
+    });
+
+    test('omits assistant thinking blocks by default (gh-2895 AC5)', () {
+      // RED prediction (gh-2895): the default serialization must drop the
+      // `[Assistant thinking]:` scratchpads — the compile/reference error
+      // on the missing `includeThinking` parameter is the predicted first
+      // failure; after the production symbol lands, the assertion below
+      // pins the omission while every other segment survives verbatim.
+      final messages = [
+        UserMessage.text('hello there'),
+        _assistant(
+          0,
+          content: [
+            const ThinkingContent(thinking: 'deep internal monologue'),
+            const TextContent(text: 'the answer'),
+            ToolCall(
+              id: 'c1',
+              name: 'read',
+              arguments: {'path': '/x', 'limit': 3},
+            ),
+          ],
+        ),
+        _toolResult(20),
+      ];
+      final text = serializeConversation(messages);
+      expect(text, isNot(contains('[Assistant thinking]:')));
+      expect(text, isNot(contains('deep internal monologue')));
+      expect(text, contains('[User]: hello there'));
+      expect(text, contains('[Assistant]: the answer'));
+      expect(
+        text,
+        contains('[Assistant tool calls]: read(path="/x", limit=3)'),
+      );
+      expect(text, contains('[Tool result]: ${'r' * 20}'));
+      // The legacy shape stays reachable for explicit callers.
+      final legacy = serializeConversation(messages, includeThinking: true);
+      expect(legacy, contains('[Assistant thinking]: deep internal'));
+      expect(legacy, contains('[Assistant]: the answer'));
     });
   });
 
