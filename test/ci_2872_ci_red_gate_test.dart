@@ -148,7 +148,15 @@ class Issue {
   final int number;
   final String body;
   Issue(this.number, this.body);
-  String toJson() => '{"number":$number,"body":${_jsonString(body)}}';
+  // gh-2893: the gate's author gate is FAIL-CLOSED (is-trusted-author no
+  // longer honors the empty/empty fixture shortcut), and the trust
+  // surfaces fetch author_association per issue. These fixtures model the
+  // ci-red-report writer, so they name the bot author explicitly —
+  // `gh issue list --json author` + the per-issue association fetch
+  // resolve to a trusted author again.
+  String toJson() =>
+      '{"number":$number,"body":${_jsonString(body)},'
+      '"author":{"login":"github-actions[bot]"}}';
 }
 
 String _jsonString(String s) =>
@@ -158,7 +166,10 @@ String _issuesJson(List<Issue> issues) =>
     '[${issues.map((i) => i.toJson()).join(',')}]';
 
 String _commentsJson(List<String> bodies) =>
-    '[${bodies.map((b) => '{"body":${_jsonString(b)}}').join(',')}]';
+    // gh-2893: comment trust is fail-closed — name the bot author (these
+    // fixtures model the ci-red-report comments) instead of relying on
+    // the removed empty/empty fail-open.
+    '[${bodies.map((b) => '{"body":${_jsonString(b)},"user":{"login":"github-actions[bot]"},"author_association":"NONE"}').join(',')}]';
 
 void main() {
   setUp(() {
