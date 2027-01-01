@@ -14,6 +14,9 @@
 #   * absent past the horizon (default 120 min) → EXACTLY ONE stub per store
 #                     (label store-appearance-check), updated in place by
 #                     later checks until the version appears or rolls over;
+#   * the day's daily run being a green-neutral publication-gate skip
+#                     (gh-2830: every `Leg:` job skipped, run still success —
+#                     gh-2912) submits NOTHING → report only, never a stub;
 #   * API error     → reported, never stubbed (noise guard) — the run goes
 #                     red but files nothing.
 #
@@ -272,7 +275,7 @@ lifecycle_error = nil
 if since.nil? && !repo.to_s.empty?
   begin
     leg = S.daily_run(raw: gh!("run", "list", "--repo", repo, "--workflow", "daily-publish.yml",
-                               "--event", "schedule", "--limit", "5", "--json", "createdAt,status,conclusion",
+                               "--event", "schedule", "--limit", "5", "--json", "createdAt,databaseId,status,conclusion",
                                "--jq", ".[0]"))
     since = leg&.dig("created_at")
   rescue StandardError => e
@@ -280,13 +283,41 @@ if since.nil? && !repo.to_s.empty?
     warn "store-appearance-check: #{e.message}"
   end
 end
+# gh-2912: status/conclusion alone can no longer certify "a submit happened" —
+# the gh-2830 publication gate skips every `Leg:` job on a red/pending CI head
+# while the run still reports success. Read the day's jobs and judge the
+# dispatch; a failed read is loud (lifecycle abort), never "dispatched".
+leg_jobs = nil
+if leg.is_a?(Hash) && leg["run_id"].is_a?(Integer)
+  begin
+    leg_jobs = S.parse_daily_run_jobs(
+      gh!("run", "view", leg["run_id"].to_s, "--repo", repo, "--json", "jobs",
+          "--jq", "[.jobs[] | {name: .name, conclusion: .conclusion}]"),
+      run_id: leg["run_id"]
+    )
+  rescue StandardError => e
+    lifecycle_error = e.message
+    warn "store-appearance-check: #{e.message}"
+  end
+end
+leg_dispatched = S.leg_dispatched?(leg_jobs)
+# Shape drift (the day's run carries no `Leg:` jobs at all): the dispatch
+# state is unknowable, and post-gh-2830 guessing from the run-level
+# conclusion is what filed the false gh-2912 stubs. A SUCCESSFUL read with
+# an unclassifiable shape is the failed-read family: abort the lifecycle
+# loud (red run, plan nothing) instead of filing on an uncertified premise.
+if leg_jobs && leg_dispatched.nil?
+  lifecycle_error = "daily run #{leg['run_id']} has no `Leg:` jobs — cannot judge whether the legs dispatched (aborting, not guessing from the conclusion)"
+  warn "store-appearance-check: #{lifecycle_error}"
+end
 # review thread 5: a daily-publish leg still running at check time has
 # possibly not uploaded yet — report only, never stub. review thread 7:
 # a leg that ended NON-success never went green — its own [daily-publish]
 # failure stub owns the "version missing" signal, not this check.
 stub_due = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
                        leg_status: leg&.dig("status"),
-                       leg_conclusion: leg&.dig("conclusion"))
+                       leg_conclusion: leg&.dig("conclusion"),
+                       leg_dispatched: leg_dispatched)
 
 dry_run = %w[1 true yes].include?(env("STORE_APPEARANCE_DRY_RUN", "").to_s.downcase) || repo.to_s.empty?
 open_stubs = []
@@ -371,6 +402,7 @@ failed = errors.any? || !lifecycle_error.nil? || write_failures.any? ||
          verdicts.any? { |_, v| v["verdict"] == "absent" && stub_due }
 result = {
   "expected" => expected, "now" => now, "since" => since, "stub_due" => stub_due,
+  "leg_dispatched" => leg_dispatched,
   "verdicts" => verdicts, "errors" => errors, "skips" => skips,
   "lifecycle_error" => lifecycle_error, "write_failures" => write_failures,
   "actions" => dry_run ? actions : executed, "dry_run" => dry_run
@@ -391,6 +423,8 @@ end
 if (path = ENV["GITHUB_STEP_SUMMARY"])
   names = (dry_run ? actions : executed).map { |a| a['action'] }
   leg_bits = leg&.dig('status') ? " • leg: #{leg['status']}#{leg['conclusion'] ? "/#{leg['conclusion']}" : ''}" : ''
+  leg_bits << " • legs all skipped by the publication gate (gh-2830) — no submit, stub suppressed" if leg_dispatched == false
+  leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
   bits = +""
   bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}" if lifecycle_error
   bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}" if write_failures.any?
