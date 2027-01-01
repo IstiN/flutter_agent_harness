@@ -107,6 +107,7 @@ void main() {
     String? homeDir,
     Model? model,
     String? sessionName = _sessionName,
+    CompactionEngine compactionEngine = CompactionEngine.classic,
   }) => AgentCli(
     config: AgentCliConfig(
       systemPrompt: tinyPrompt,
@@ -117,7 +118,7 @@ void main() {
       sessionRoot: '/sessions',
       sessionName: sessionName,
       providerKind: 'openai-completions',
-      compactionEngine: CompactionEngine.classic,
+      compactionEngine: compactionEngine,
       compactionSettings: _settings,
       initialOverheadCalibration: _measured,
       headless: headless ?? _legacy,
@@ -724,6 +725,105 @@ void main() {
         contains('exit compaction'),
         reason: 'one dim diagnostic line names the bounded failure',
       );
+    },
+  );
+  /// A VALID hand-over reply (the `## Open User Requests` heading is
+  /// graded — a missing heading buys ONE corrective retry): the transfer
+  /// text rides after the `## Hand-over` heading.
+  List<AssistantMessageEvent> handOverSummaryTurn() => textTurn(
+    '## Open User Requests\n- none open\n## Hand-over\n'
+    'checkpoint: original ask "count the words"; branch ai/gh-2507; '
+    'PR #42 open; tests green',
+  );
+
+  test(
+    'structured engine + no smol role: the exit fold rides the warm-cache '
+    'merged hand-over — ONE call replaying the S0 prefix (gh-2895 AC4)',
+    timeout: const Timeout(Duration(seconds: 180)),
+    () async {
+      final stream = FakeStreamFunction([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+        handOverSummaryTurn(),
+      ]);
+      final cli = buildCli(
+        stream,
+        compactionEngine: CompactionEngine.structured,
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        3,
+        reason:
+            'the turn + the ONE bounded exit fold — the merged '
+            'hand-over rides the main stream (the session model) over '
+            'the S0 prefix',
+      );
+      final exitCall = stream.contexts.last;
+      // The merged hand-over REPLAYS the S0 prefix (the original
+      // assignment and its tool result ride as history) and appends the
+      // hand-over instruction — never the flat serialized digest prompt
+      // of the standalone path (1 message, 0 cache hits).
+      expect(
+        exitCall.messages.map(messageText).join('\n'),
+        contains('count the words'),
+        reason: 'the S0 prefix rides the request (cache-warm)',
+      );
+      expect(exitCall.messages.length, greaterThan(1));
+      expect(
+        messageText(exitCall.messages.last),
+        isNot(contains('[User]:')),
+        reason: 'no serialized-conversation digest prompt',
+      );
+    },
+  );
+
+  test(
+    'structured engine + a DISTINCT smol role: the exit digest still '
+    'rides the smol stream standalone (gh-2895 AC4, mode table row 3)',
+    timeout: const Timeout(Duration(seconds: 180)),
+    () async {
+      final smolStream = FakeStreamFunction([exitSummaryTurn()]);
+      final resolver = ModelRolesResolver(
+        config: ModelRolesConfig(
+          roles: {
+            smolModelRole: [
+              const ModelRef(
+                provider: 'anthropic',
+                modelId: 'test-smol',
+                contextWindow: 34000,
+                maxTokens: 128,
+              ),
+            ],
+          },
+        ),
+        secrets: const {'ANTHROPIC_API_KEY': 'test-key'},
+        streamFactory: (kind, apiKey) => smolStream.call,
+      );
+      final stream = FakeStreamFunction([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+      ]);
+      final cli = buildCli(
+        stream,
+        compactionEngine: CompactionEngine.structured,
+        rolesResolver: resolver,
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        2,
+        reason: 'the exit pass never touches the main stream',
+      );
+      expect(smolStream.calls, 1, reason: 'ONE bounded smol digest call');
+      // Standalone digest shape: ONE flat serialized prompt on smol.
+      expect(smolStream.contexts.single.messages, hasLength(1));
     },
   );
 }

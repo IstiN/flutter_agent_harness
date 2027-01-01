@@ -1495,8 +1495,8 @@ void main() {
       );
     });
 
-    test('IT-ESC-5: a cap-forced run does not escalate (cap channel keeps '
-        'its existing classic fall-through)', () async {
+    test('IT-ESC-5: a cap-forced run does not escalate (gh-2895 AC3: it '
+        'stays structured — the fold runs, no classic fall-through)', () async {
       // 4 messages at ~100 tok each: under the 600 token trigger, over
       // the message-cap trigger (cap 4, margin 2 → fires at count >= 2).
       final session = await repo.create(
@@ -1517,7 +1517,7 @@ void main() {
           smolStream: null,
           smolModel: null,
           mainStream: (m, c, {cancelToken}) {
-            final message = streamMessage(StopReason.stop, 'classic fold');
+            final message = streamMessage(StopReason.stop, 'structured fold');
             return streamOf(message, [
               TextStartEvent(
                 contentIndex: 0,
@@ -1541,10 +1541,15 @@ void main() {
         isEmpty,
         reason: 'cap-forced runs never escalate',
       );
+      // gh-2895 (AC3): the cap channel is a forced run below the token
+      // trigger — the structured engine now FOLDS toward the keep-recent
+      // target (the same force path as `/compact` and the exit fold)
+      // instead of exiting with 0 passes and falling through to the
+      // lossy classic compactor.
       expect(
         hooks.passes.map((p) => p.fallback),
-        everyElement(isNot(startsWith('structured'))),
-        reason: 'the cap channel falls through to the classic engine',
+        everyElement(startsWith('structured')),
+        reason: 'the cap-forced fold stays on the structured engine',
       );
     });
   });

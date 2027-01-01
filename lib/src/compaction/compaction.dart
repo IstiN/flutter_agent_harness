@@ -245,7 +245,14 @@ String _truncateForSummary(String text, int maxChars) {
 /// Ported from pi's `serializeConversation`: `[User]:`, `[Assistant]:`,
 /// `[Assistant thinking]:`, `[Assistant tool calls]:`, and truncated
 /// `[Tool result]:` lines, joined by blank lines. Image blocks are skipped.
-String serializeConversation(List<Message> messages) {
+/// `includeThinking: true` restores the legacy verbatim shape for callers
+/// that explicitly want the scratchpads (session JSONL records and
+/// `compact_expand` always keep thinking losslessly regardless — this flag
+/// only shapes the summarization prompt text).
+String serializeConversation(
+  List<Message> messages, {
+  bool includeThinking = false,
+}) {
   final parts = <String>[];
 
   for (final msg in messages) {
@@ -262,7 +269,7 @@ String serializeConversation(List<Message> messages) {
       case UserMessage(:final content):
         _serializeUserMessage(content, parts);
       case AssistantMessage(:final content):
-        _serializeAssistantMessage(content, parts);
+        _serializeAssistantMessage(content, parts, includeThinking);
       case ToolResultMessage(:final content):
         _serializeToolResultMessage(content, parts);
       default:
@@ -303,9 +310,13 @@ void _serializeToolResultMessage(
 
 /// Serializes one assistant message into `[Assistant thinking]:`,
 /// `[Assistant]:`, and `[Assistant tool calls]:` lines appended to [parts].
+/// Thinking blocks ride only when [includeThinking] is true (gh-2895: the
+/// summarization prompt omits historical scratchpads by default — they
+/// add 35–55% of prompt characters with zero durable state).
 void _serializeAssistantMessage(
   List<ContentBlock> content,
   List<String> parts,
+  bool includeThinking,
 ) {
   final textParts = <String>[];
   final thinkingParts = <String>[];
@@ -313,7 +324,7 @@ void _serializeAssistantMessage(
   for (final block in content) {
     _classifyAssistantBlock(block, textParts, thinkingParts, toolCalls);
   }
-  if (thinkingParts.isNotEmpty) {
+  if (thinkingParts.isNotEmpty && includeThinking) {
     parts.add('[Assistant thinking]: ${thinkingParts.join('\n')}');
   }
   if (textParts.isNotEmpty) {
@@ -914,6 +925,9 @@ SummarizeFn streamFunctionSummarizer(
           cancelToken: request.cancelToken,
         ),
         CompactionCallClass.digest,
+        // gh-2895 (AC1): the digest is a mechanical summarization task —
+        // extended reasoning off on the wire.
+        shape: const StreamCallShape(disableThinking: true),
       );
       // Surface streaming deltas (text + thinking) to the host UI while the
       // result future resolves: EventStream buffers until listened, and
