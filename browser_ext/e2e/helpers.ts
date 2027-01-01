@@ -342,12 +342,24 @@ export class FaHarness {
       return await run(await this.sw());
     }
   }
-  /** mode: 'ask' makes every tool call prompt (approval specs decide()). */
+  /**
+   * mode: 'ask' makes every tool call prompt (approval specs decide()).
+   *
+   * gh-2796 AC4/E8/REG-3: the SW host refuses ordinary turns on an
+   * UNCONFIGURED provider (the auto `fake:not-configured` fallback must
+   * never masquerade as an assistant), so the harness boots with the
+   * DECLARED CI fake provider — the seam the turn gate lets through
+   * (providerTurnRefusal is null for an explicit `fake:*` model) and the
+   * deterministic scripted answers these specs assert on keep flowing.
+   */
   async bootAgent(mode = 'unattended'): Promise<void> {
     await this.swEval((config) => {
       const sw = globalThis as unknown as SwGlobals; // seams bound by sw/agent.js
       return sw.faAgent.boot(config);
-    }, { approvalMode: mode });
+    }, {
+      approvalMode: mode,
+      provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
+    });
     await expect
       .poll(() =>
         this.swEval(() => {
@@ -367,10 +379,23 @@ export class FaHarness {
     });
   }
 
+  /**
+   * Collected events, re-arming the collector when an MV3 idle-revive
+   * dropped it (the buffer lives on the dead SW's globalThis — the same
+   * guard waitEvent applies; gh-2796 CI red: the dap specs' raw events()
+   * polls starved after the SW revived during the CLI's `dart run`
+   * enrollment wait). Every events() consumer installs the collector via
+   * collectEvents() first, so re-binding here never steals onEvent from
+   * a pusher-only SW (mail-visible's DOM-polling leg holds the note).
+   */
   events(): Promise<FaEvent[]> {
     return this.swEval(() => {
       const sw = globalThis as unknown as SwGlobals; // seams bound by sw/agent.js
-      return sw.__faEvents ?? [];
+      if (!sw.__faEvents) {
+        sw.__faEvents = [];
+        sw.faAgent.onEvent((event) => sw.__faEvents?.push(event));
+      }
+      return sw.__faEvents;
     });
   }
 

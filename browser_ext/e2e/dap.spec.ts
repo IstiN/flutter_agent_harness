@@ -266,13 +266,31 @@ class CliProc {
         + `allowedTools: []\n`,
     );
     let output = '';
+    // Hermetic provider env: the CLI's provider resolution ranks env-held
+    // configuration ABOVE the saved config — the FA_PROVIDER_* preconfig,
+    // the FA_PROVIDERS_QUEUE failover queue ("the queue is the main
+    // model"), and the catalog env auto-pick (ZAI_CODE_KEY,
+    // OPENAI_API_KEY, COPILOT_EPAM_KEY, …) — so on any runner that carries
+    // real provider credentials the CLI's LM silently stops being the
+    // scripted mock (observed live: glm-5.3-flash answered 'dm the
+    // extension agent' with a greeting instead of the dap_dm tool call —
+    // the ext never got the scripted DM and the step-3/4 polls starved).
+    // Strip every provider/credential-shaped var: the dap specs NEED the
+    // mock to drive the turn script (the spawn re-adds everything the CLI
+    // actually needs: HOME, DAP_MASTER_SECRET).
+    const credShape = /(^FA_PROVIDERS?_)|(_API_KEY$)|(_KEY$)|(_TOKEN$)|(_SECRET$)|(_KEY_\d+$)/;
+    const cliEnv = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name, value]) => value != null && !credShape.test(name),
+      ),
+    );
     const proc = spawn(
       'dart',
       [`${repoRoot}/bin/fah.dart`, '--plugin', 'hub'],
       {
         cwd: repoRoot,
         env: {
-          ...process.env,
+          ...cliEnv,
           HOME: home,
           DAP_MASTER_SECRET: masterSecret,
         },
@@ -345,6 +363,10 @@ test.describe('DAP: CLI agent ↔ extension agent', () => {
         },
         {
           approvalMode: 'unattended',
+          // gh-2796 AC4: the declared CI fake provider — an unconfigured
+          // SW refuses ordinary turns, and the ext side answers the CLI's
+          // DMs with the scripted provider (fake: dm …).
+          provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
           dap: { url: hub.url, name: 'ext-agent' },
         },
       );
@@ -402,6 +424,10 @@ test.describe('DAP: CLI agent ↔ extension agent', () => {
       // be online when the turn fires milliseconds later.
       mock.dmTarget = await bootExtAgent();
       expect(mock.dmTarget).toBe(extAgentId); // identity must persist across re-boots
+      // The re-wake above may have been a REVIVAL (idle-out during the
+      // enrollment wait): the fresh SW lost the event collector — re-arm
+      // it BEFORE the turn so step 4's dap_dm poll sees the tool result.
+      await fa.collectEvents();
       cli.prompt('dm the extension agent');
 
       // 3. The hub routed CLI → ext …
@@ -452,10 +478,12 @@ test.describe('DAP: CLI agent ↔ extension agent', () => {
       // 1. The extension boots WITHOUT the password: the hub rejects the
       //    upgrade with 401 (no websocket, no hello ever seen) and the
       //    client stays in the reconnect loop.
-      const bootWithout = { approvalMode: 'unattended' } as Record<
-        string,
-        unknown
-      >;
+      const bootWithout = {
+        approvalMode: 'unattended',
+        // gh-2796 AC4: declared CI fake provider (see bootExtAgent) —
+        // this spec drives real ext-side turns after the hub upgrade.
+        provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
+      } as Record<string, unknown>;
       bootWithout['dap'] = { url: phub.url, name: 'ext-agent' };
       await fa.swEval(
         (config) => {
@@ -483,10 +511,10 @@ test.describe('DAP: CLI agent ↔ extension agent', () => {
 
       // 2. Re-boot WITH the password: the upgrade succeeds, the hub sees
       //    the hello, phase reaches connected.
-      const bootWith = { approvalMode: 'unattended' } as Record<
-        string,
-        unknown
-      >;
+      const bootWith = {
+        approvalMode: 'unattended',
+        provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
+      } as Record<string, unknown>;
       bootWith['dap'] = { url: phub.url, name: 'ext-agent' };
       (bootWith['dap'] as Record<string, unknown>)[secKey] = pwd;
       await fa.swEval(
