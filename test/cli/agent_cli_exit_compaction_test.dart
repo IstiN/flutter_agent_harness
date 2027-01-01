@@ -36,11 +36,14 @@ import 'agent_cli_test_support.dart';
 // transcript, so the ONLY LM pass of the run is the exit pass.
 const _window = 131072;
 
-const _settings = CompactionSettings(
-  enabled: true,
-  reserveTokens: 100,
-  keepRecentTokens: 100,
-);
+// gh-2892 REG-1: the whole legacy suite exercises TINY synthetic
+// transcripts (≈12k tokens against a 131k window — 9% fill), which the
+// new window-ratio floor would rightly skip. Every legacy shape here
+// pins ratio 0.0 (the ticket-sanctioned legacy restore) so the gh-2507
+// assertions keep byte-identical meaning; the ratio gate itself is
+// pinned by the dedicated gh-2892 tests below, which pass the default
+// explicitly.
+const _legacy = HeadlessConfig(compactOnExitMinWindowRatio: 0.0);
 
 Model _model() => const Model(
   id: 'test-model',
@@ -49,6 +52,26 @@ Model _model() => const Model(
   baseUrl: 'https://example.test',
   contextWindow: _window,
   maxTokens: 4096,
+);
+
+// gh-2892 AC2's live-stall shape: the glm-class 700k window the pr_review
+// legs ride. 136k foldable tokens = 19.4% (< 20% — skip); 160k = 22.8%
+// (≥ 20% — fold).
+const _wideWindow = 700000;
+
+Model _wideModel() => const Model(
+  id: 'test-model-wide',
+  api: 'test-api',
+  provider: 'test-provider',
+  baseUrl: 'https://example.test',
+  contextWindow: _wideWindow,
+  maxTokens: 4096,
+);
+
+const _settings = CompactionSettings(
+  enabled: true,
+  reserveTokens: 100,
+  keepRecentTokens: 100,
 );
 
 const _measured = OverheadCalibration(1.0, measured: true);
@@ -66,6 +89,13 @@ void main() {
     // chars ≈ 12k estimated tokens) — big enough to clear the exit floor
     // (4096 transcript tokens), far below the mid-run trigger.
     env.writeFile('big.txt', List.filled(1080, 'x' * 45).join('\n'));
+    // gh-2892 AC2 fixtures on the 700k window: the `read` tool caps a
+    // single result at ~50KB (≈ 12k estimated tokens), so the 136k/160k
+    // transcripts stack N reads (10 ≈ 121k — below the 140k floor; 13 ≈
+    // 158k — above it).
+    for (var i = 1; i <= 13; i++) {
+      env.writeFile('wide$i.txt', List.filled(1080, 'w' * 45).join('\n'));
+    }
   });
 
   tearDown(() => io.close());
@@ -75,21 +105,23 @@ void main() {
     HeadlessConfig? headless,
     ModelRolesResolver? rolesResolver,
     String? homeDir,
+    Model? model,
+    String? sessionName = _sessionName,
     CompactionEngine compactionEngine = CompactionEngine.classic,
   }) => AgentCli(
     config: AgentCliConfig(
       systemPrompt: tinyPrompt,
       runtimeTools: tinyTools(const ['read', 'bash']),
-      model: _model(),
+      model: model ?? _model(),
       apiKey: '[REDACTED:Sensitive-Value]',
       env: env,
       sessionRoot: '/sessions',
-      sessionName: _sessionName,
+      sessionName: sessionName,
       providerKind: 'openai-completions',
       compactionEngine: compactionEngine,
       compactionSettings: _settings,
       initialOverheadCalibration: _measured,
-      headless: headless ?? const HeadlessConfig(),
+      headless: headless ?? _legacy,
       modelRolesResolver: rolesResolver,
       homeDir: homeDir,
     ),
@@ -257,7 +289,7 @@ void main() {
       }
 
       final compacted = await leg2FirstRequestTokens(
-        headless: const HeadlessConfig(),
+        headless: _legacy,
         expectedSummaryNeedle: 'tests green',
       );
       final raw = await leg2FirstRequestTokens(
@@ -474,6 +506,276 @@ void main() {
     },
   );
 
+  // ── gh-2892: the window-ratio floor, the session-reuse intent and the
+  // bounded exit budget. RED prediction (behavioral, recorded in
+  // outputs/gh-2892/rca.md before any production change): the ratio-floor
+  // test below fails at the exit-pass gate site with stream.calls == 3
+  // where the mandated behavior is 2 — the gate did not exist.
+
+  /// One turn reading [count] wide fixtures — the executed tool results
+  /// carry ~12k estimated tokens each as raw foldable history.
+  List<AssistantMessageEvent> wideReadTurn(int count) => toolTurn([
+    for (var i = 1; i <= count; i++)
+      ToolCall(id: 't-wide$i', name: 'read', arguments: {'path': 'wide$i.txt'}),
+  ]);
+
+  test(
+    'a low-fill named session skips the exit pass — the window ratio '
+    'floor (gh-2892 AC2: 136k/700k = 19.4% < 20%)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        wideReadTurn(10),
+        textTurn('task complete: all files counted'),
+      ]);
+      final cli = buildCli(
+        stream,
+        model: _wideModel(),
+        // Explicitly the DEFAULT config: the ratio gate must hold at
+        // default settings, with no knob pinning.
+        headless: const HeadlessConfig(),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        2,
+        reason:
+            'the turn + the reply only — folding 19% of a 700k window '
+            'spends 40s-180s of uncached summarization to shrink a '
+            'session the next leg resumes cheaper raw (prompt-cached)',
+      );
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isEmpty);
+      expect([
+        for (final record in records)
+          if (record is MessageRecord) messageText(record.message),
+      ], everyElement(isNot(contains('records hidden at run exit'))));
+    },
+  );
+
+  test(
+    'the same session folds when it clears the ratio floor '
+    '(gh-2892 AC2: 160k/700k = 22.8% >= 20%)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        wideReadTurn(13),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ]);
+      final cli = buildCli(
+        stream,
+        model: _wideModel(),
+        headless: const HeadlessConfig(),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(stream.calls, 3, reason: 'the exit pass fires above the floor');
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isNotEmpty);
+    },
+  );
+
+  test(
+    'a low-fill named session with MANY SEQUENTIAL turns skips — the '
+    'ratio floor is token-only (review PRRT_…uNM: 9 sequential tool '
+    'rounds ≈ 20 foldable messages > 16 must not clear the floor)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      // RED prediction: the exit pass RUNS today — the legacy gh-2507
+      // message dimension (messageCount > 16) clears the floor inside
+      // compactOnExitFloorReached even though ≈108k/700k = 15.4% sits
+      // far below the 140k ratio floor — exactly the real review-leg
+      // shape (20–30 mostly-sequential tool calls) the ticket names.
+      final turns = [
+        for (var i = 1; i <= 9; i++)
+          toolTurn([
+            ToolCall(
+              id: 't-seq$i',
+              name: 'read',
+              arguments: {'path': 'wide$i.txt'},
+            ),
+          ]),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ];
+      final stream = FakeStreamFunction(turns);
+      final cli = buildCli(
+        stream,
+        model: _wideModel(),
+        headless: const HeadlessConfig(),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        // 9 sequential read rounds + the final reply ONLY — the exit
+        // pass must not spend a single summarizer call (the scripted
+        // exitSummaryTurn stays unconsumed when the gate skips).
+        10,
+        reason:
+            '9 sequential read rounds + the reply only — the ~16% fill '
+            'skips the exit pass no matter how many small turns it took',
+      );
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isEmpty);
+    },
+  );
+
+  test(
+    'ratio 0.0 restores the legacy flat floor on the wide window '
+    '(gh-2892 AC2: byte-identical legacy behavior)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        wideReadTurn(10),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ]);
+      final cli = buildCli(
+        stream,
+        model: _wideModel(),
+        headless: const HeadlessConfig(compactOnExitMinWindowRatio: 0.0),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        3,
+        reason: '12k tokens > the flat 4096 floor — the legacy pass fires',
+      );
+    },
+  );
+
+  test(
+    'an unnamed one-shot print run skips the exit pass — session-reuse '
+    'intent (gh-2892 AC1: no --session/--resume on argv)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+      ]);
+      final cli = buildCli(
+        stream,
+        sessionName: null,
+        homeDir: '/home',
+        headless: const HeadlessConfig(),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        2,
+        reason: 'a throwaway session nobody can resume by name never folds',
+      );
+      final log =
+          (await env.readTextFile('/home/.fah/logs/fa.log')).valueOrNull ?? '';
+      expect(log, contains('exit-compaction skipped'));
+      expect(log, contains('ephemeral print run'));
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isEmpty);
+    },
+  );
+
+  test(
+    'an explicit always-force compacts even an unnamed print run '
+    '(gh-2892: --compact-on-exit / FA_COMPACT_ON_EXIT=1 mode)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ]);
+      final cli = buildCli(
+        stream,
+        sessionName: null,
+        headless: const HeadlessConfig(
+          compactOnExitAlways: true,
+          // The tiny synthetic transcript sits below the default ratio
+          // floor — the force test isolates the session-intent gate, so
+          // the legacy floor keeps it eligible.
+          compactOnExitMinWindowRatio: 0.0,
+        ),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(stream.calls, 3, reason: 'the explicit force wins');
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isNotEmpty);
+    },
+  );
+
+  test(
+    'a stalled exit summarizer is cancelled at the configured budget — '
+    'raw session, verdict untouched (gh-2892 AC4/IT-2)',
+    timeout: const Timeout(Duration(seconds: 60)),
+    () async {
+      final stream = _HangingSmolStream([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+      ]);
+      final cli = buildCli(
+        stream,
+        rolesResolver: _hangingSmolResolver(stream),
+        // The tiny synthetic transcript sits below the default ratio
+        // floor — this test isolates the BUDGET gate (AC4), so the
+        // legacy floor keeps the pass eligible (the ratio gate itself is
+        // pinned by the AC2 tests above).
+        headless: const HeadlessConfig(
+          compactOnExitTimeoutSeconds: 1,
+          compactOnExitMinWindowRatio: 0.0,
+        ),
+      );
+
+      final watch = Stopwatch()..start();
+      final exitCode = await cli.runHeadless('count the words');
+      watch.stop();
+      expect(exitCode, 0, reason: 'the finished run keeps its verdict');
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 30)),
+        reason:
+            'the 1s exit budget bounds the pass — a hung summarizer '
+            'never stalls the exit for the mid-run 300s',
+      );
+      expect(
+        stream.cancelledTokens,
+        isNotEmpty,
+        reason: 'the deadline cancels the child cancel token',
+      );
+      final records = await recordsOnDisk();
+      expect(
+        records.where(isHideRecord),
+        isEmpty,
+        reason: 'no partial checkpoint lands past the deadline',
+      );
+      expect([
+        for (final record in records)
+          if (record is MessageRecord) messageText(record.message),
+      ], everyElement(isNot(contains('records hidden at run exit'))));
+      expect(
+        io.out.toString(),
+        contains('exit compaction'),
+        reason: 'one dim diagnostic line names the bounded failure',
+      );
+    },
+  );
+
   /// A VALID hand-over reply (the `## Open User Requests` heading is
   /// graded — a missing heading buys ONE corrective retry): the transfer
   /// text rides after the `## Hand-over` heading.
@@ -583,6 +885,65 @@ SessionMetadata singles(List<SessionMetadata> sessions) {
   }
   return sessions.single;
 }
+
+/// gh-2892 IT-2: the smol summarizer endpoint that accepts and never
+/// answers. The first [turns] calls replay normally (the run's own
+/// turns); every later call — the exit pass's digest request — pushes
+/// NOTHING and never ends, until the cancellation the deadline fires
+/// reaches its cancel token. Records every token it was handed so the
+/// test can assert the child-token cancellation actually arrived.
+final class _HangingSmolStream extends FakeStreamFunction {
+  _HangingSmolStream(super.turns);
+
+  final cancelledTokens = <CancelToken>[];
+
+  @override
+  AssistantMessageEventStream call(
+    Model model,
+    Context context, {
+    CancelToken? cancelToken,
+  }) {
+    // Serve the scripted turns FIFO; hang ONLY once the script is
+    // exhausted (the smol digest request arrives after the run's own
+    // turns are all served). `turns` shrinks as super.call serves it, so
+    // a calls-vs-length comparison goes false one turn early.
+    if (turns.isNotEmpty) {
+      return super.call(model, context, cancelToken: cancelToken);
+    }
+    final stream = AssistantMessageEventStream();
+    if (cancelToken != null) {
+      cancelledTokens.add(cancelToken);
+      unawaited(
+        cancelToken.onCancel.then((_) {
+          // The honest cancellation shape: the request aborts, the
+          // stream closes without a digest.
+          stream.end();
+        }),
+      );
+    }
+    return stream;
+  }
+}
+
+/// Wires [_HangingSmolStream] as the smol role's stream (the digest rides
+/// smol when the role exists — gh-2507's cheap-summarizer rule).
+ModelRolesResolver _hangingSmolResolver(_HangingSmolStream stream) =>
+    ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: {
+          smolModelRole: [
+            const ModelRef(
+              provider: 'anthropic',
+              modelId: 'test-smol',
+              contextWindow: 34000,
+              maxTokens: 128,
+            ),
+          ],
+        },
+      ),
+      secrets: const {'ANTHROPIC_API_KEY': 'test-key'},
+      streamFactory: (kind, apiKey) => stream.call,
+    );
 
 /// The exit-pass fault switches (the review-thread regression seam): the
 /// snapshot read ([SessionStorage.getEntries]) the pass takes before its

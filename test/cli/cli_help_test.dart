@@ -46,6 +46,9 @@ void main() {
       '--prompt-file',
       '-f',
       '--stream-thinking',
+      '--no-stream-thinking',
+      '--compact-on-exit',
+      '--no-compact-on-exit',
     ];
     for (final flag in flags) {
       test('mentions flag $flag', () {
@@ -189,6 +192,7 @@ void main() {
       'transcribe_audio',
       'FA_TOOLS',
       'FA_LOG_FILE',
+      'FA_COMPACT_ON_EXIT',
       'tools:',
       '.fah/lsp.json',
       // Plugins and templates.

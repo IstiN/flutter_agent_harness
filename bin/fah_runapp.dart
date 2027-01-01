@@ -1993,7 +1993,14 @@ Future<void> runApp(List<String> args) async {
         foregroundCall: saved.foregroundCall,
         subagents: saved.subagents,
         jobs: saved.jobs,
-        headless: saved.headless,
+        headless: saved.headless.withCompactOnExitPrecedence(
+          // gh-2892 AC1: `--[no-]compact-on-exit` > `FA_COMPACT_ON_EXIT`
+          // > `headless.compactOnExit` > default. The malformed-env check
+          // runs inside the merge (fails fast at boot, E1) even when a
+          // flag would have overridden it.
+          flag: parsed.compactOnExit,
+          env: Platform.environment,
+        ),
         // The gh-1198 thinking stream: the `--stream-thinking` flag wins
         // over the `output.streamThinking` config for this run.
         streamThinking: resolveStreamThinking(

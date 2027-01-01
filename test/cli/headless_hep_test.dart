@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/cli/headless_config.dart';
 import 'package:test/test.dart';
 
 import 'agent_cli_test_support.dart';
@@ -164,6 +165,10 @@ void main() {
     // the 16384 window's 12288 trigger: the soft-window regime, where no
     // compaction run opens by design.
     bool tinyOverhead = false,
+    // gh-2892: the exit pass skips unnamed print runs (session-reuse
+    // intent); these HEP-counting tests predate that gate and pin the
+    // pre-gh-2892 unnamed-run folding, so they force 'always'.
+    HeadlessConfig headless = const HeadlessConfig(compactOnExitAlways: true),
   }) {
     return AgentCli(
       config: AgentCliConfig(
@@ -174,6 +179,7 @@ void main() {
         persistAbortedPartials: persistAbortedPartials,
         systemPrompt: tinyOverhead ? tinyPrompt : null,
         runtimeTools: tinyOverhead ? tinyTools(const ['read']) : null,
+        headless: headless,
       ),
       io: io,
       streamFunction: streamFunction,

@@ -5,7 +5,10 @@
 /// crossing, skipped when the model probed the job since the last one).
 library;
 
+import 'package:flutter_agent_harness/src/agent/message_cap.dart'
+    show kMessageCapDefaultMargin;
 import 'package:flutter_agent_harness/src/cli/headless_config.dart';
+import 'package:flutter_agent_harness/src/exceptions.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
@@ -116,6 +119,48 @@ void main() {
         isFalse,
       );
     });
+
+    test('fromYaml accepts compactOnExitAlways (review PRRT_…uPe: the '
+        'registry-documented force switch + the YAML escape hatch back to '
+        'gh-2507 folding for scripted bare `fa -p` runs)', () {
+      // RED prediction: ConfigException
+      // 'unknown "headless" key: compactOnExitAlways' today — the
+      // parity registry (settings_registry.dart) documents the key,
+      // but the parser's allow-list rejects it, so a user following
+      // the registry hard-fails at boot.
+      expect(
+        HeadlessConfig.fromYaml({
+          'compactOnExitAlways': true,
+        }).compactOnExitAlways,
+        isTrue,
+      );
+      expect(
+        HeadlessConfig.fromYaml({
+          'compactOnExitAlways': false,
+        }).compactOnExitAlways,
+        isFalse,
+      );
+      // Untouched knobs keep their defaults.
+      expect(
+        HeadlessConfig.fromYaml({'compactOnExitAlways': true}).compactOnExit,
+        isTrue,
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitAlways': 'yes'}),
+        throwsA(anything),
+      );
+    });
+
+    test('toYaml emits compactOnExitAlways only when non-default', () {
+      expect(const HeadlessConfig().toYaml(), isNot(contains('Always')));
+      const forced = HeadlessConfig(compactOnExitAlways: true);
+      final yaml = forced.toYaml();
+      expect(yaml, contains('compactOnExitAlways: true'));
+      expect(
+        HeadlessConfig.fromYaml(loadYaml(yaml)['headless']).compactOnExitAlways,
+        isTrue,
+      );
+    });
   });
 
   group('compactOnExitFloorReached (the raw-history floor, gh-2507)', () {
@@ -169,6 +214,75 @@ void main() {
         isFalse,
       );
     });
+
+    test(
+      'the window-scaled token floor (gh-2892): max(flat, ratio × window)',
+      () {
+        const window = 700000;
+        const ratio = 0.20;
+        final ratioFloor = (window * ratio).round();
+        expect(ratioFloor, 140000);
+        // Under the scaled floor (but over the flat one) does NOT clear it.
+        expect(
+          compactOnExitFloorReached(
+            messageCount: 4,
+            estimatedTokens: 136000,
+            tokenFloor: ratioFloor,
+          ),
+          isFalse,
+        );
+        // Over the scaled floor clears it.
+        expect(
+          compactOnExitFloorReached(
+            messageCount: 4,
+            estimatedTokens: 160000,
+            tokenFloor: ratioFloor,
+          ),
+          isTrue,
+        );
+        // Ratio 0.0 → the flat floor again (legacy byte-identical).
+        expect(
+          compactOnExitFloorReached(
+            messageCount: 4,
+            estimatedTokens: compactOnExitMinTokens + 1,
+            tokenFloor: compactOnExitMinTokens,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('the window-ratio gate is token-only: the message dimension is '
+        'opt-in (gh-2892 review round 2)', () {
+      // Token-only: 40 messages at 136k on a 140k floor do NOT clear.
+      expect(
+        compactOnExitFloorReached(
+          messageCount: 40,
+          estimatedTokens: 136000,
+          tokenFloor: 140000,
+          messageDimension: false,
+        ),
+        isFalse,
+      );
+      // …but over the floor still clears, message count aside.
+      expect(
+        compactOnExitFloorReached(
+          messageCount: 40,
+          estimatedTokens: 160000,
+          tokenFloor: 140000,
+          messageDimension: false,
+        ),
+        isTrue,
+      );
+      // Default keeps gh-2507: the message dimension is on.
+      expect(
+        compactOnExitFloorReached(
+          messageCount: compactOnExitMinMessages + 1,
+          estimatedTokens: 100,
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('compactOnExitSkipReason (the exit-pass gate, gh-2507)', () {
@@ -212,6 +326,516 @@ void main() {
       expect(skip(messageCount: 0), contains('empty'));
       expect(skip(messageCount: 2, estimatedTokens: 100), contains('floor'));
     });
+  });
+
+  /// gh-2892 UT-2/UT-3: the pure truth-table for the extended gate —
+  /// session-reuse intent, the window-ratio floor and the learned
+  /// message-cap bypass, across the ticket's window × token × ratio
+  /// matrix. Defaults keep the legacy gh-2507 behavior (named session,
+  /// no window → flat floor).
+  group('compactOnExitSkipReason: session intent + window floor (gh-2892)', () {
+    String? skip({
+      bool hasSession = true,
+      bool compactOnExit = true,
+      bool compactionEnabled = true,
+      bool abortRequested = false,
+      int messageCount = 4,
+      required int estimatedTokens,
+      bool explicitSessionTarget = true,
+      bool compactOnExitAlways = false,
+      int? contextWindowTokens,
+      double minWindowRatio = defaultCompactOnExitMinWindowRatio,
+      int? learnedMessageCap,
+      int learnedMessageCapMargin = kMessageCapDefaultMargin,
+    }) => compactOnExitSkipReason(
+      hasSession: hasSession,
+      compactOnExit: compactOnExit,
+      compactionEnabled: compactionEnabled,
+      abortRequested: abortRequested,
+      messageCount: messageCount,
+      estimatedTokens: estimatedTokens,
+      explicitSessionTarget: explicitSessionTarget,
+      compactOnExitAlways: compactOnExitAlways,
+      contextWindowTokens: contextWindowTokens,
+      minWindowRatio: minWindowRatio,
+      learnedMessageCap: learnedMessageCap,
+      learnedMessageCapMargin: learnedMessageCapMargin,
+    );
+
+    test('an unnamed one-shot print run skips (session-reuse intent)', () {
+      expect(
+        skip(explicitSessionTarget: false, estimatedTokens: 250000),
+        'ephemeral print run (no --session/--resume)',
+      );
+    });
+
+    test('an explicit --compact-on-exit forces always on an unnamed run', () {
+      expect(
+        skip(
+          explicitSessionTarget: false,
+          compactOnExitAlways: true,
+          estimatedTokens: 250000,
+        ),
+        isNull,
+      );
+    });
+
+    test('the ephemeral gate sits AFTER the kill switch', () {
+      final reason = skip(
+        explicitSessionTarget: false,
+        compactOnExit: false,
+        estimatedTokens: 250000,
+      );
+      expect(reason, contains('kill switch'));
+      expect(reason, isNot(contains('ephemeral')));
+    });
+
+    test('the ephemeral gate sits BEFORE engine-disabled and abort', () {
+      final disabled = skip(
+        explicitSessionTarget: false,
+        compactionEnabled: false,
+        estimatedTokens: 250000,
+      );
+      expect(disabled, contains('ephemeral'));
+      final aborted = skip(
+        explicitSessionTarget: false,
+        abortRequested: true,
+        estimatedTokens: 250000,
+      );
+      expect(aborted, contains('ephemeral'));
+    });
+
+    test(
+      'window truth-table: (200k, 700k, 1M) × (3k..250k) × ratio (0.0, 0.20)',
+      () {
+        // Ratio 0.20: the floor is max(4096, round(window * 0.20)).
+        // 200k → 40k: only 3k is under it.
+        expect(
+          skip(contextWindowTokens: 200000, estimatedTokens: 3000),
+          contains('below window ratio floor'),
+        );
+        expect(
+          skip(contextWindowTokens: 200000, estimatedTokens: 50000),
+          isNull,
+        );
+        expect(
+          skip(contextWindowTokens: 200000, estimatedTokens: 136000),
+          isNull,
+        );
+        // 700k → 140k: the live pr_review stall shape (136k = 19.4%).
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 50000),
+          'below window ratio floor (7% < 20%)',
+        );
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 136000),
+          'below window ratio floor (19% < 20%)',
+        );
+        // AT the exact ratio floor is NOT over it (strictly-greater, the
+        // legacy gate semantic — a session AT a floor is under it).
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 140000),
+          'below window ratio floor (20% < 20%)',
+        );
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 139999),
+          contains('below window ratio floor'),
+        );
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 140001),
+          isNull,
+        );
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 150000),
+          isNull,
+        );
+        expect(
+          skip(contextWindowTokens: 700000, estimatedTokens: 250000),
+          isNull,
+        );
+        // 1M → 200k: everything under it skips.
+        expect(
+          skip(contextWindowTokens: 1000000, estimatedTokens: 136000),
+          'below window ratio floor (14% < 20%)',
+        );
+        expect(
+          skip(contextWindowTokens: 1000000, estimatedTokens: 150000),
+          contains('below window ratio floor'),
+        );
+        expect(
+          skip(contextWindowTokens: 1000000, estimatedTokens: 250000),
+          isNull,
+        );
+
+        // Ratio 0.0 restores the legacy flat 4096 floor byte-identically.
+        expect(
+          skip(
+            contextWindowTokens: 700000,
+            minWindowRatio: 0.0,
+            estimatedTokens: 3000,
+          ),
+          'below the floor',
+        );
+        expect(
+          skip(
+            contextWindowTokens: 700000,
+            minWindowRatio: 0.0,
+            estimatedTokens: 50000,
+          ),
+          isNull,
+        );
+        // The message dimension survives ratio 0.0 unchanged.
+        expect(
+          skip(
+            contextWindowTokens: 700000,
+            minWindowRatio: 0.0,
+            messageCount: compactOnExitMinMessages + 1,
+            estimatedTokens: 100,
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test('unknown/zero window falls back to the flat floor (E4)', () {
+      expect(
+        skip(contextWindowTokens: 0, estimatedTokens: 3000),
+        'below the floor',
+      );
+      expect(
+        skip(contextWindowTokens: -1, estimatedTokens: 3000),
+        'below the floor',
+      );
+      expect(
+        skip(contextWindowTokens: null, estimatedTokens: 3000),
+        'below the floor',
+      );
+      expect(skip(contextWindowTokens: 0, estimatedTokens: 50000), isNull);
+    });
+
+    test('gh-1680 learned message-cap proximity bypasses the ratio floor '
+        '(AC3: fires at 100k/700k with cap 50 and 45 msgs)', () {
+      // 136k/700k = 19.4% < 20% → the ratio floor alone would skip.
+      expect(
+        skip(contextWindowTokens: 700000, estimatedTokens: 136000),
+        contains('below window ratio floor'),
+      );
+      // Near the learned cap the pass runs even below the ratio floor.
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 136000,
+          learnedMessageCap: 50,
+          messageCount: 45,
+        ),
+        isNull,
+      );
+      // At the cap itself (margin 0) still fires; well below it — with
+      // the ratio floor now token-only — skips (the legacy > 16
+      // message dimension no longer rescues it; gh-2892 review round 2).
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 136000,
+          learnedMessageCap: 50,
+          messageCount: 50,
+          learnedMessageCapMargin: 0,
+        ),
+        isNull,
+      );
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 136000,
+          learnedMessageCap: 50,
+          messageCount: 45,
+          learnedMessageCapMargin: 0,
+        ),
+        contains('below window ratio floor'),
+      );
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 500,
+          learnedMessageCap: 50,
+          messageCount: 12,
+        ),
+        contains('below window ratio floor'),
+      );
+      // A cap at/below the margin stands down (gh-1680 PR #1695 rule)
+      // — and the legacy message dimension (> 16 msgs) is untouched:
+      // with only 12 messages and 500 tokens the ratio floor skips.
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 500,
+          learnedMessageCap: 10,
+          messageCount: 12,
+        ),
+        contains('below window ratio floor'),
+      );
+    });
+
+    test('the ratio floor is token-only: many messages do not clear it '
+        '(review PRRT_…uNM: a named leg at 136k/700k with 40 foldable '
+        'messages must skip)', () {
+      // RED prediction: compactOnExitSkipReason returns null today —
+      // the legacy gh-2507 message dimension (messageCount > 16)
+      // clears the floor inside compactOnExitFloorReached regardless
+      // of window fill, so the flagship AC2 shape (a named review leg
+      // at 136k/700k = 19.4% with 20–30 sequential tool calls) still
+      // pays the exit-pass stall the ticket exists to kill.
+      expect(
+        skip(
+          messageCount: 40,
+          estimatedTokens: 136000,
+          contextWindowTokens: 700000,
+        ),
+        contains('below window ratio floor'),
+      );
+      // A tiny fill with many messages skips the same way: the
+      // window-ratio gate never sees the message dimension.
+      expect(
+        skip(
+          messageCount: 40,
+          estimatedTokens: 900,
+          contextWindowTokens: 700000,
+        ),
+        contains('below window ratio floor'),
+      );
+    });
+
+    test('the legacy message dimension survives only where no ratio scaling '
+        'is in play (the ratio-0.0 restore and the unknown window)', () {
+      // ratio 0.0 → gh-2507 byte-identical: > 16 messages folds even
+      // far below the flat token floor.
+      expect(
+        skip(
+          messageCount: 40,
+          estimatedTokens: 500,
+          contextWindowTokens: 700000,
+          minWindowRatio: 0.0,
+        ),
+        isNull,
+      );
+      // No known window → the flat floor + the legacy message
+      // dimension (no ratio knowledge to gate on).
+      expect(skip(messageCount: 40, estimatedTokens: 500), isNull);
+    });
+
+    test('the cap bypass never overrides the kill switch or an abort', () {
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 136000,
+          learnedMessageCap: 50,
+          messageCount: 45,
+          compactOnExit: false,
+        ),
+        contains('kill switch'),
+      );
+      expect(
+        skip(
+          contextWindowTokens: 700000,
+          estimatedTokens: 136000,
+          learnedMessageCap: 50,
+          messageCount: 45,
+          abortRequested: true,
+        ),
+        contains('abort'),
+      );
+    });
+  });
+
+  group('HeadlessConfig exit-knobs (gh-2892)', () {
+    test('defaults: ratio 0.20, exit timeout 45s', () {
+      const config = HeadlessConfig();
+      expect(config.compactOnExitMinWindowRatio, 0.20);
+      expect(config.compactOnExitTimeoutSeconds, 45);
+      expect(defaultCompactOnExitMinWindowRatio, 0.20);
+      expect(defaultCompactOnExitTimeoutSeconds, 45);
+    });
+
+    test(
+      'fromYaml parses the ratio (int and double forms) and the timeout',
+      () {
+        expect(
+          HeadlessConfig.fromYaml({
+            'compactOnExitMinWindowRatio': 0.25,
+          }).compactOnExitMinWindowRatio,
+          0.25,
+        );
+        // YAML `0` parses as an int — the legacy-restore value.
+        expect(
+          HeadlessConfig.fromYaml({
+            'compactOnExitMinWindowRatio': 0,
+          }).compactOnExitMinWindowRatio,
+          0.0,
+        );
+        expect(
+          HeadlessConfig.fromYaml({
+            'compactOnExitTimeoutSeconds': 90,
+          }).compactOnExitTimeoutSeconds,
+          90,
+        );
+      },
+    );
+
+    test('fromYaml rejects ratios outside [0.0, 1.0] and non-numbers', () {
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitMinWindowRatio': -0.1}),
+        throwsA(anything),
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitMinWindowRatio': 1.5}),
+        throwsA(anything),
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitMinWindowRatio': 'low'}),
+        throwsA(anything),
+      );
+    });
+
+    test('fromYaml rejects negative and zero timeouts (AC5)', () {
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitTimeoutSeconds': -1}),
+        throwsA(anything),
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitTimeoutSeconds': 0}),
+        throwsA(anything),
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitTimeoutSeconds': 1.5}),
+        throwsA(anything),
+      );
+    });
+
+    test('toYaml round-trips the new knobs through fromYaml', () {
+      const config = HeadlessConfig(
+        compactOnExitMinWindowRatio: 0.3,
+        compactOnExitTimeoutSeconds: 60,
+      );
+      final yaml = config.toYaml();
+      expect(yaml, contains('compactOnExitMinWindowRatio: 0.3'));
+      expect(yaml, contains('compactOnExitTimeoutSeconds: 60'));
+      final parsed = HeadlessConfig.fromYaml(loadYaml(yaml)['headless']);
+      expect(parsed.compactOnExitMinWindowRatio, 0.3);
+      expect(parsed.compactOnExitTimeoutSeconds, 60);
+    });
+
+    test('toYaml omits at-default knobs (the legacy shape stays stable)', () {
+      const config = HeadlessConfig();
+      final yaml = config.toYaml();
+      expect(yaml, isNot(contains('compactOnExitMinWindowRatio')));
+      expect(yaml, isNot(contains('compactOnExitTimeoutSeconds')));
+    });
+
+    test('fromYaml rejects unknown keys next to the new knobs', () {
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExitMinWindow': 0.2}),
+        throwsA(anything),
+      );
+    });
+  });
+
+  group('compactOnExit precedence (gh-2892 AC1)', () {
+    test('CLI flag > FA_COMPACT_ON_EXIT > config > default true', () {
+      // Default.
+      expect(resolveCompactOnExit(config: true), isTrue);
+      expect(resolveCompactOnExit(config: true, flag: null, env: null), isTrue);
+      // Config loses to env, env loses to flag.
+      expect(
+        resolveCompactOnExit(config: true, env: false),
+        isFalse,
+        reason: 'FA_COMPACT_ON_EXIT=0 beats headless.compactOnExit: true',
+      );
+      expect(
+        resolveCompactOnExit(config: false, env: true),
+        isTrue,
+        reason: 'FA_COMPACT_ON_EXIT=1 beats headless.compactOnExit: false',
+      );
+      expect(
+        resolveCompactOnExit(config: false, env: false, flag: true),
+        isTrue,
+        reason: '--compact-on-exit beats FA_COMPACT_ON_EXIT=0',
+      );
+      expect(
+        resolveCompactOnExit(config: true, env: true, flag: false),
+        isFalse,
+        reason: '--no-compact-on-exit beats everything',
+      );
+    });
+
+    test('FA_COMPACT_ON_EXIT parses the on/off/off-word spellings', () {
+      expect(compactOnExitFromEnv(const {}), isNull);
+      expect(compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': ''}), isNull);
+      expect(compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': '1'}), isTrue);
+      expect(
+        compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'true'}),
+        isTrue,
+      );
+      expect(compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'on'}), isTrue);
+      expect(compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': '0'}), isFalse);
+      expect(
+        compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'false'}),
+        isFalse,
+      );
+      expect(
+        compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'off'}),
+        isFalse,
+      );
+    });
+
+    test('malformed FA_COMPACT_ON_EXIT fails fast naming the var (E1)', () {
+      expect(
+        () => compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'maybe'}),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            contains('FA_COMPACT_ON_EXIT'),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'withCompactOnExitPrecedence merges flag/env ahead of the YAML bool',
+      () {
+        const base = HeadlessConfig(compactOnExit: true);
+        final envOff = base.withCompactOnExitPrecedence(
+          env: const {'FA_COMPACT_ON_EXIT': '0'},
+        );
+        expect(envOff.compactOnExit, isFalse);
+        expect(envOff.compactOnExitAlways, isFalse);
+        expect(
+          envOff.compactOnExitMinWindowRatio,
+          base.compactOnExitMinWindowRatio,
+        );
+
+        final flagOff = envOff.withCompactOnExitPrecedence(flag: false);
+        expect(flagOff.compactOnExit, isFalse);
+
+        final forced = base.withCompactOnExitPrecedence(
+          flag: true,
+          env: const {'FA_COMPACT_ON_EXIT': '0'},
+        );
+        expect(forced.compactOnExit, isTrue);
+        expect(forced.compactOnExitAlways, isTrue);
+
+        final envOn = base.withCompactOnExitPrecedence(
+          env: const {'FA_COMPACT_ON_EXIT': '1'},
+        );
+        expect(envOn.compactOnExit, isTrue);
+        expect(envOn.compactOnExitAlways, isTrue);
+
+        // Config-only true stays named-only (no explicit force).
+        expect(base.compactOnExitAlways, isFalse);
+        // Untouched values keep the identity (no copy churn).
+        expect(base.withCompactOnExitPrecedence(env: const {}), same(base));
+      },
+    );
   });
 
   group('headlessJobDrainAction (the pure drain decision, gh-1459)', () {
