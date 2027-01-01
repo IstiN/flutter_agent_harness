@@ -1489,8 +1489,11 @@ void main() {
           cookies: {'_oauth2_proxy': 'wizard-fresh'},
           apiUrl: 'https://codemie.lab.epam.com/code-assistant-api',
         ),
-        expectProbe: 'switched provider to openai',
-        extraLines: <String>[], // mint applied — straight to the model line
+        expectProbe: 'fetching models from', // mint applied — the wizard
+        // rolls straight into the model step; 'switched provider' only
+        // prints after the model-id answer below (asking for it here
+        // deadlocks: the prompt waits on us, we wait on its output).
+        extraLines: <String>[],
       );
     });
   });
