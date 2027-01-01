@@ -1011,8 +1011,16 @@ final class RelayAgentService extends AgentService {
     bool silent = false,
   }) {
     if (event['type'] == 'error') {
-      _error = event['error'] as String? ?? 'unknown relay error';
+      final errorText = event['error'] as String? ?? 'unknown relay error';
+      _error = errorText;
       _pendingEchoes.clear();
+      // gh-2796 AC4 (review PRT_kwDOTXdlLc7LEQxl): the error slot had no
+      // renderer on the main panel chat — the "Connect a provider" turn
+      // refusal (and every other host error) was invisible there,
+      // indistinguishable from a hang. Surface it as a system row,
+      // exactly like the notice path; the slot stays for the surfaces
+      // that render it (voice chat panel).
+      _append(fa_ui.FaChatMessage(role: 'system', content: errorText));
     } else if (event['type'] == 'debug') {
       debugPrint('[fah][sw] ${event['text']}');
     }

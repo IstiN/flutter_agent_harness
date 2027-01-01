@@ -1124,7 +1124,8 @@ final class AgentHost implements UiHostBackend {
     // gh-2796 AC4: the real-provider boundary — an unconfigured SW must
     // never answer an ordinary turn with the auto `fake:not-configured`
     // fallback; the user gets an explicit setup refusal instead (the
-    // panel surfaces `error` host events in its error slot).
+    // panel surfaces `error` host events in its error slot AND as a
+    // system chat row — review PRT_kwDOTXdlLc7LEQxl).
     final refusal = providerTurnRefusal(_provider);
     if (refusal != null) {
       print('[fah][sw] turn refused: no provider configured');

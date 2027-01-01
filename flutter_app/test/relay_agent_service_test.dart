@@ -396,6 +396,31 @@ opening it now
     expect(channel.sentOf('session_open'), isNull);
   });
 
+  test('host error events surface as a system chat row (gh-2796 AC4: '
+      'the "Connect a provider" refusal is VISIBLE on the panel chat, '
+      'not only in the relay error slot)', () async {
+    final (:service, :channel) = await _attached();
+    addTearDown(channel.close);
+    channel.fromWorker(
+      const StreamMsg(
+        event: {
+          'type': 'error',
+          'error': 'Connect a provider — no AI provider is configured. '
+              'Open the extension settings and sign in (or pick a model) '
+              'to chat.',
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final system = service.messages
+        .where((m) => m.role == 'system')
+        .toList();
+    expect(system, hasLength(1));
+    expect(system.single.content, contains('Connect a provider'));
+    // The slot stays for surfaces that render it (voice chat panel).
+    expect(service.error, contains('Connect a provider'));
+  });
+
   test('isStreaming rides the SW status, not the link-phase machine', () async {
     // A turn spans approval/tool waits where NO data flows: message_done
     // (a tool-call step boundary) flips the link back to attached, and
