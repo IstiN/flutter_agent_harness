@@ -1245,6 +1245,7 @@ class AutoCompactorFactory {
     this.requestSnapshot,
     this.handOverMaxTokens,
     this.softTriggered = false,
+    this.userForced = false,
     this.pinnedMessages = const [],
   });
 
@@ -1304,6 +1305,12 @@ class AutoCompactorFactory {
   /// it (the soft line never arms a standalone digest or the classic
   /// engine).
   final bool softTriggered;
+
+  /// gh-2895 (E4): the forced run was USER-invoked (`/compact`, the exit
+  /// fold) rather than observation-forced (provider-reported usage over
+  /// the headroom line, gh-1742). Only user-forced zero-pass outcomes
+  /// below the trigger may claim the nothing-foldable relief.
+  final bool userForced;
 
   /// The pinned-operative payload derived from [operativeSkills] (null
   /// when the skills declare no operative lines).
@@ -1428,7 +1435,13 @@ class AutoCompactorFactory {
       mode: mode,
     );
     if (outcome.ok &&
-        _zeroPassIsRelief(merged, adapter.passCount, force, capTriggered)) {
+        _zeroPassIsRelief(
+          merged,
+          adapter.passCount,
+          force,
+          capTriggered,
+          outcome.reason,
+        )) {
       // Close the hooks bracket the classic [AutoCompactor.run] closes
       // on every terminal path: hosts key off [AutoCompactorHooks.onDone]
       // (the CLI's HEP `compaction_end` frame, the Flutter chat sheet),
@@ -1453,13 +1466,21 @@ class AutoCompactorFactory {
   /// stays the success short-circuit. GOAL #2394 (AC4): the merged
   /// hand-over has no residual classic fallback — its zero-pass run is
   /// a valid "nothing to dispose" verdict, never a reason to start
-  /// another engine.
+  /// another engine. gh-2895 (E4): the engine's explicit
+  /// nothing-foldable verdict (every foldable entry inside the
+  /// protected tail) is a quiet relief too — 0 LLM calls and NO
+  /// fall-through to the classic compactor.
   bool _zeroPassIsRelief(
     bool merged,
     int passCount,
     bool force,
     bool capTriggered,
-  ) => merged || passCount > 0 || !(force || capTriggered);
+    String? exitReason,
+  ) =>
+      merged ||
+      passCount > 0 ||
+      !(force || capTriggered) ||
+      exitReason == StructuredCompactor.nothingFoldableExit;
 
   /// GOAL #2394 (AC4/I9) — NO fallback on the merged path: a failed
   /// merged call reports loudly and the run is a failure; the classic
@@ -1664,6 +1685,11 @@ class AutoCompactorFactory {
     final running = compactor.run(
       force: force || capTriggered,
       softTriggered: merged && softTriggered,
+      // gh-2895 (E4): only USER-invoked forced runs (`/compact`, the
+      // exit fold) may end a zero-pass below-trigger run as the named
+      // nothing-foldable relief; observation-forced runs (gh-1742)
+      // keep the classic belt.
+      userForced: userForced && !capTriggered,
     );
     try {
       final ok = await running.timeout(
