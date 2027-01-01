@@ -27,9 +27,9 @@ void main() {
     });
   });
 
-  group('FaBootEnvScruber.scrub', () {
+  group('FaBootEnvScrubber.scrub', () {
     test('removes FA_LOG_FILE and keeps session-correlation vars', () {
-      const scruber = FaBootEnvScruber();
+      const scrubber = FaBootEnvScrubber();
       final env = {
         'FA_LOG_FILE': '/workspace/.dmtools/fa-trace.log',
         sessionIdEnvVar: 'sess-1',
@@ -39,7 +39,7 @@ void main() {
         'HOME': '/home/ci',
       };
 
-      final scrubed = scruber.scrub(env);
+      final scrubed = scrubber.scrub(env);
 
       expect(
         scrubed.containsKey('FA_LOG_FILE'),
@@ -56,18 +56,18 @@ void main() {
     });
 
     test('does not mutate the input map', () {
-      const scruber = FaBootEnvScruber();
+      const scrubber = FaBootEnvScrubber();
       final env = {'FA_LOG_FILE': '/parent/trace.log', 'A': '1'};
 
-      scruber.scrub(env);
+      scrubber.scrub(env);
 
       expect(env['FA_LOG_FILE'], '/parent/trace.log');
       expect(env['A'], '1');
     });
 
     test('removes blank-pinned entries too (blank reads as unset)', () {
-      const scruber = FaBootEnvScruber();
-      final scrubed = scruber.scrub({
+      const scrubber = FaBootEnvScrubber();
+      final scrubed = scrubber.scrub({
         'FA_LOG_FILE': '',
         'FA_PROVIDER_TYPE': '',
       });
@@ -81,8 +81,8 @@ void main() {
     });
 
     test('does not touch non-boot FA_ vars', () {
-      const scruber = FaBootEnvScruber();
-      final scrubed = scruber.scrub({
+      const scrubber = FaBootEnvScrubber();
+      final scrubed = scrubber.scrub({
         'FA_BIN': '/usr/local/bin/fa',
         'FA_TOOLS': 'bash,read',
         'FA_LOG_FILE': '/parent/trace.log',
@@ -94,7 +94,7 @@ void main() {
     });
 
     test('provider tier joins the scrub only when explicitly requested', () {
-      final optIn = const FaBootEnvScruber().withVars({
+      final optIn = const FaBootEnvScrubber().withVars({
         ...faPerProcessBootEnvVars,
         ...faProviderBootEnvVars,
       });
@@ -116,15 +116,15 @@ void main() {
     });
 
     test('POSIX default is case-sensitive (fa_log_file survives)', () {
-      const scruber = FaBootEnvScruber();
-      final scrubed = scruber.scrub({'fa_log_file': '/parent/trace.log'});
+      const scrubber = FaBootEnvScrubber();
+      final scrubed = scrubber.scrub({'fa_log_file': '/parent/trace.log'});
 
       expect(scrubed['fa_log_file'], '/parent/trace.log');
     });
 
     test('caseInsensitive mode removes every casing variant', () {
-      const scruber = FaBootEnvScruber(caseInsensitive: true);
-      final scrubed = scruber.scrub({
+      const scrubber = FaBootEnvScrubber(caseInsensitive: true);
+      final scrubed = scrubber.scrub({
         'fa_log_file': '/a.log',
         'Fa_Log_File': '/b.log',
         'FA_LOG_FILE': '/c.log',
@@ -138,10 +138,10 @@ void main() {
     });
   });
 
-  group('FaBootEnvScruber.ambientValues', () {
+  group('FaBootEnvScrubber.ambientValues', () {
     test('collects the parent ambient values under canonical names', () {
-      const scruber = FaBootEnvScruber();
-      final values = scruber.ambientValues({
+      const scrubber = FaBootEnvScrubber();
+      final values = scrubber.ambientValues({
         'FA_LOG_FILE': '/parent/trace.log',
         sessionIdEnvVar: 'sess-1',
       });
@@ -150,13 +150,13 @@ void main() {
     });
 
     test('omits targets absent from the ambient map', () {
-      const scruber = FaBootEnvScruber();
-      expect(scruber.ambientValues({'PATH': '/bin'}), isEmpty);
+      const scrubber = FaBootEnvScrubber();
+      expect(scrubber.ambientValues({'PATH': '/bin'}), isEmpty);
     });
 
     test('caseInsensitive mode maps variants to the canonical name', () {
-      const scruber = FaBootEnvScruber(caseInsensitive: true);
-      final values = scruber.ambientValues({'Fa_Log_File': '/windows.log'});
+      const scrubber = FaBootEnvScrubber(caseInsensitive: true);
+      final values = scrubber.ambientValues({'Fa_Log_File': '/windows.log'});
 
       expect(values, {'FA_LOG_FILE': '/windows.log'});
     });

@@ -2,7 +2,7 @@
 /// the shell boundary (gh-2891).
 ///
 /// Wraps any [ExecutionEnv] and removes `fa`'s own per-process boot
-/// variables (see [FaBootEnvScruber]) from child shell environments on BOTH
+/// variables (see [FaBootEnvScrubber]) from child shell environments on BOTH
 /// [ExecutionEnv.exec] and [BackgroundShell.startShellJob], so a nested
 /// `fa` spawned inside a bash tool call never inherits — and with
 /// `FileMode.write` truncates — the parent's live `--log-file`/`FA_LOG_FILE`
@@ -57,7 +57,7 @@ final class BootEnvScrubExecutionEnv extends ForwardingFs
     Set<String> vars = faPerProcessBootEnvVars,
     this.caseInsensitive = false,
   }) : _parentBootEnv = Map.of(parentBootEnv),
-       _scruber = FaBootEnvScruber(
+       _scrubber = FaBootEnvScrubber(
          vars: vars,
          caseInsensitive: caseInsensitive,
        );
@@ -65,7 +65,7 @@ final class BootEnvScrubExecutionEnv extends ForwardingFs
   /// The parent process's own ambient boot values (canonical key → value).
   final Map<String, String> _parentBootEnv;
 
-  final FaBootEnvScruber _scruber;
+  final FaBootEnvScrubber _scrubber;
 
   /// Windows-style case-insensitive key matching (gh-2891 E1).
   final bool caseInsensitive;
@@ -109,8 +109,8 @@ final class BootEnvScrubExecutionEnv extends ForwardingFs
   /// target — the echo of the binding THIS process consumed at boot, not a
   /// caller's override.
   bool _isAmbientEcho(String key, String value) {
-    if (_scruber.matchedKeys({key: value}).isEmpty) return false;
-    final canonical = _scruber.canonicalName(key);
+    if (_scrubber.matchedKeys({key: value}).isEmpty) return false;
+    final canonical = _scrubber.canonicalName(key);
     final ambient = _parentBootEnv[canonical];
     return ambient != null && ambient == value;
   }

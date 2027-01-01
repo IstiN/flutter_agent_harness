@@ -49,11 +49,11 @@ const faProviderBootEnvVars = <String>{
 };
 
 /// Applies the per-process boot scrub to environment maps.
-final class FaBootEnvScruber {
+final class FaBootEnvScrubber {
   /// Creates a scrubber over [vars] (default: the v1 core tier). Set
   /// [caseInsensitive] on Windows so `fa_log_file`-style casing variants
   /// cannot leak through (gh-2891 E1).
-  const FaBootEnvScruber({
+  const FaBootEnvScrubber({
     this.vars = faPerProcessBootEnvVars,
     this.caseInsensitive = false,
   });
@@ -65,8 +65,8 @@ final class FaBootEnvScruber {
   final bool caseInsensitive;
 
   /// A copy of this scrubber with a different [vars] set.
-  FaBootEnvScruber withVars(Set<String> vars) =>
-      FaBootEnvScruber(vars: vars, caseInsensitive: caseInsensitive);
+  FaBootEnvScrubber withVars(Set<String> vars) =>
+      FaBootEnvScrubber(vars: vars, caseInsensitive: caseInsensitive);
 
   /// The keys of [env] this scrubber removes (original spellings).
   Set<String> matchedKeys(Map<String, String> env) {

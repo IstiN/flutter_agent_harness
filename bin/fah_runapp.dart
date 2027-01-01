@@ -625,7 +625,7 @@ Future<void> runApp(List<String> args) async {
   // chain-level seam carrying the parent's own boot values.
   final cliEnv = BootEnvScrubExecutionEnv(
     LocalExecutionEnv(cwd: cwd),
-    parentBootEnv: FaBootEnvScruber(
+    parentBootEnv: FaBootEnvScrubber(
       caseInsensitive: Platform.isWindows,
     ).ambientValues(Platform.environment),
     caseInsensitive: Platform.isWindows,

@@ -669,7 +669,7 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
   /// The per-process boot scrub applied to every child environment
   /// (gh-2891): Windows env keys are case-insensitive, so the scrub must
   /// match casing variants there (E1).
-  static final FaBootEnvScruber _bootEnvScruber = FaBootEnvScruber(
+  static final FaBootEnvScrubber _bootEnvScrubber = FaBootEnvScrubber(
     caseInsensitive: Platform.isWindows,
   );
 
@@ -894,7 +894,7 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
     // NUL-holes it. Key REMOVAL from the ambient copy (never a blank
     // pin), case-insensitively on Windows. The caller's per-call env is
     // merged AFTER the scrub, so an explicit override still wins.
-    final ambient = _bootEnvScruber.scrub(
+    final ambient = _bootEnvScrubber.scrub(
       ambientEnvironmentOverride ?? Platform.environment,
     );
     final base = <String, String>{...ambient, ...?given};
