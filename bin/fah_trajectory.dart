@@ -302,7 +302,7 @@ String? serveFlagStr(List<String> args, String flag) {
 /// already see.
 @internal
 FileMessagingRepository projectMessagingRepository({
-  required LocalExecutionEnv env,
+  required ExecutionEnv env,
   required String sessionRoot,
   required String? homeDir,
 }) => FileMessagingRepository(
