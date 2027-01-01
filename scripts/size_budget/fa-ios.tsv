@@ -42,6 +42,7 @@
 88300	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/fonts/SpaceGrotesk-Regular.ttf
 88216	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/fonts/SpaceGrotesk-SemiBold.ttf
 2327524	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/models/silero_vad.onnx
+8679182	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/models/smart_turn_v3.onnx
 2214593	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/wasm/awk.wasm
 8381846	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/wasm/coreutils.wasm
 1684086	Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/wasm/find.wasm
@@ -72,4 +73,4 @@
 28815088	Payload/Runner.app/Runner
 78627	Payload/Runner.app/_CodeSignature/CodeResources
 172096	SwiftSupport/iphoneos/libswiftCompatibilitySpan.dylib
-149863062	TOTAL
+158542244	TOTAL

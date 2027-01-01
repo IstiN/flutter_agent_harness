@@ -202,7 +202,7 @@ void main() {
         contains(
           'install-pin-gate, flutter-app-exzone, flutter-app-goldens,'
           ' flutter-app-lock-smoke, office-addin-suite,'
-          ' extension-size-gate]',
+          ' extension-size-gate, app-size-projection]',
         ),
         reason:
             'quality-gate must NEED the leg — a leg outside the '
@@ -218,7 +218,8 @@ void main() {
           '"flutter-app-exzone:\$R_EXZONE" "flutter-app-goldens:'
           '\$R_GOLDENS" "flutter-app-lock-smoke:\$R_LOCK_SMOKE" '
           '"office-addin-suite:\$R_OFFICE_ADDIN" '
-          '"extension-size-gate:\$R_EXT_SIZE"; do',
+          '"extension-size-gate:\$R_EXT_SIZE" '
+          '"app-size-projection:\$R_APP_SIZE"; do',
         ),
         reason:
             'the verdict loop must consume the result — an unlisted '
@@ -229,13 +230,13 @@ void main() {
         contains(
           'pty-coverage-gate|pty-visual|flutter-app-lock-smoke'
           '|flutter-app-goldens|installer-portability|office-addin-suite|'
-          'extension-size-gate)',
+          'extension-size-gate|app-size-projection)',
         ),
         reason:
             'platform class (#1368): a red windows release build blocks '
             'the MERGE via the aggregate but never holds the pure-Dart '
             'publish hostage (gh-1596 grew the class with the installer '
-            'sh-portability leg)',
+            'sh-portability leg, gh-2918 the PR-time size projection)',
       );
     });
   });
