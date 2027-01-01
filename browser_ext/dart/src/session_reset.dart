@@ -11,6 +11,15 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 /// The archive path for [sessionId] — a sibling of the live session file.
 String sessionArchivePath(String sessionId) => '/session-$sessionId.jsonl';
 
+/// gh-2796 AC5/IT-5: `session_open` of the ALREADY-LIVE id is a no-op —
+/// opening the current session is not switching, and it is never a
+/// substitute for New session (the incident's "SW switching from that
+/// same id to itself" re-restored the live transcript onto itself). Pure
+/// so the VM tests pin the decision table; the AgentHost maps it to a
+/// visible no-op before any archive/restore work.
+bool sessionOpenIsSameLive(String requestedId, String currentId) =>
+    currentId.isNotEmpty && requestedId == currentId;
+
 /// Copies the live session file to [sessionArchivePath]. Returns the
 /// archive path on success, `null` when there is nothing to archive
 /// (no id, or the live file does not exist yet — a never-materialised

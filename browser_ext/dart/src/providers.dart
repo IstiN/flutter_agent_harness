@@ -308,6 +308,21 @@ void providerDebug(String line) {
 /// Model ids starting with `fake:` select the deterministic CI provider.
 bool isFakeModel(String model) => model.startsWith('fake:');
 
+/// gh-2796 AC4 (IT-4): the real-provider boundary for ordinary user
+/// turns. Null = the turn may run; otherwise the user-facing refusal.
+///
+/// The host's NO-PROVIDER state (the auto `fake:not-configured`
+/// inspection fallback in [AgentHost._currentModel]) refuses: an
+/// unconfigured SW must never answer an ordinary turn with scripted
+/// `fake:` text as though a real assistant responded. An EXPLICITLY
+/// configured `fake:*` provider (declared test/CI configuration) and any
+/// real provider run untouched (E8/REG-3). Pure — VM-tested.
+String? providerTurnRefusal(ProviderConfig? provider) {
+  if (provider != null && provider.model.isNotEmpty) return null;
+  return 'Connect a provider — no AI provider is configured. Open the '
+      'extension settings and sign in (or pick a model) to chat.';
+}
+
 /// Whether [url] points at a CodeMie deployment (the cookie-auth host:
 /// the user's browser jar already carries the session — an API key or a
 /// localhost SSO dance is never needed). Pure so the panel and the SW

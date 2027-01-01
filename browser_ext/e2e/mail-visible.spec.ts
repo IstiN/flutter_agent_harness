@@ -53,7 +53,12 @@ test.describe('inbound mail visibility (#320)', () => {
       const sw = globalThis as unknown as {
         faAgent: { boot(c: unknown): Promise<unknown> };
       };
-      return sw.faAgent.boot({ approvalMode: mode });
+      // gh-2796 AC4: declared CI fake provider (see helpers bootAgent) —
+      // the reply turn under test runs on the scripted provider.
+      return sw.faAgent.boot({
+        approvalMode: mode,
+        provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
+      });
     }, 'unattended');
     await expect
       .poll(() =>
@@ -118,7 +123,11 @@ test.describe('inbound mail visibility (#320)', () => {
       const sw = globalThis as unknown as {
         faAgent: { boot(c: unknown): Promise<unknown> };
       };
-      return sw.faAgent.boot({ approvalMode: mode });
+      // gh-2796 AC4: declared CI fake provider (see helpers bootAgent).
+      return sw.faAgent.boot({
+        approvalMode: mode,
+        provider: { baseUrl: '', apiKey: '', model: 'fake:e2e' },
+      });
     }, 'always-ask');
     await expect
       .poll(() =>

@@ -649,6 +649,17 @@ extension AgentServiceSessions on AgentService {
       return;
     }
     if (config != null) {
+      // gh-2796 AC2: mid-add-flow session opens refuse the model-pin
+      // reconfigure — and since the refusal now THROWS (a rejected
+      // outcome, never a silent success), the restore path must skip
+      // quietly instead of leaking the throw into session open.
+      if (reconfigureRefusedByAddFlow(false)) {
+        debugPrint(
+          '[Fa] session model restore skipped: a provider add flow is in '
+          'progress (depth=$providerAddFlowDepth)',
+        );
+        return;
+      }
       reconfigure(config.withModelId(sessionModel.modelId));
     } else {
       final model = agent.state.model;
