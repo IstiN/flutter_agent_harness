@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T00:43:14.943Z",
+  "ticketKey": "pr-2902",
+  "headSha": "b07091cf8f120511306266b13e6673f0f8db82e3",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:71df82abd2b38eb3",
+      "size": 105941
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:e5339ff5dc167abf",
+      "size": 3208067
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:92ac480860a0930d",
+      "size": 312
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:abec7d654b2db8b8",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:44e57d7ef738652d",
+      "size": 7252
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:bdc23929344497b8",
+      "size": 1441
+    },
+    "request.md": {
+      "hash": "fnv1a64:79ae1ec29ce6b682",
+      "size": 1050
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:50ceed44238e1b65",
+      "size": 615
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:dd3d4b47c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2b2354af94b39068",
+      "size": 1111
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:79ae1ec29ce6b682",
+      "size": 1050
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:dbc9b2cc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: Z.AI always-pin reaches every plain-chat call, not just compaction**\n\nThe new `ThinkingFormat.zai` auto-detect (`_getCompat` → `provider == 'zai' || baseUrl.contains('api.z.ai')`) makes `_applyReasoningParam` pin `thinking: {\"type\": \"enabled\"}` on **every** reasoning Z.AI request — ordinary chat turns included, not only the compaction calls this PR targets (`openai_completions.dart:1437`). Before this change those calls rode the server default (`reasoning_effort` was sent and ignored by Z.AI; unpinned calls sent nothing at all).\n\nThe parity claim — \"enabled equals the server default, so a plain chat turn is unchanged in behavior\" — is asserted in the comment and pinned by tests (`capability_wire_test.dart`: \"a reasoning model with no pin pins thinking enabled explicitly\"), but it rests on Z.AI's server-side default actually being *enabled* for every reasoning model, which the PR does not cite. If any configured reasoning Z.AI model defaults thinking **off** (model-dependent defaults have happened across GLM generations), the explicit pin silently flips those plain chat turns to thinking-on: more latency and output tokens on every request, not just compaction.\n\nTwo cheap options if you want to shrink the blast radius:\n\n- Pin only when an explicit decision exists (`thinkingDisabled`, `effort == 'none'`, `thinkingLevel == 'off'`) and return without the field otherwise — plain chat keeps the server default byte-identically, and the disable path still works.\n- Or confirm the default against the Z.AI docs for the models actually configured in this repo's roles and leave the code as is (then this is just a docs-comment nit).\n\nNot blocking — the compaction behavior is correct either way; this is only about keeping non-compaction Z.AI traffic byte-identical to before."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:36f7ede1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## 💡 SUGGESTION — Z.AI always-pin reaches every plain-chat call (docs confirmed, code stays; docs-comment added)\n\nTook your **second option** — confirmed the parity default against the official Z.AI docs for the models this repo actually configures (`provider_catalog.dart` `zai` spec → coding endpoint `https://api.z.ai/api/coding/paas/v4`, flagship `glm-5.3`; tests use `glm-5.3-flash`) — and the always-pin of `enabled` on plain chat is behavior-preserving on **every documented generation**:\n\n- **GLM-4.5 serial** ([docs.z.ai/guides/llm/glm-4.5](https://docs.z.ai/guides/llm/glm-4.5)): modes \"toggled via the `thinking.type` parameter … and **dynamic thinking is enabled by default**\"; SDK comment: `\"enabled\", # Optional: \"disabled\" or \"enabled\", default is \"enabled\"`.\n- **GLM-5.3** ([docs.z.ai/guides/llm/glm-5.3](https://docs.z.ai/guides/llm/glm-5.3)): `thinking.type` — values `enabled`, **default `enabled`**, \"Supports reasoning only; **disabling reasoning is no longer supported**\". Also supports `reasoning_effort` (`low`/`high`/`max`, default `max`) — so the old \"reasoning_effort is ignored by Z.AI\" premise is only true of the 4.5-era endpoint.\n- **GLM-5.3-Flash/FlashX** ([docs.z.ai/guides/vlm/glm-5.3-flash](https://docs.z.ai/guides/vlm/glm-5.3-flash)): \"`thinking.type` only supports `enabled`; thinking cannot be disabled.\"\n\nSo the feared scenario — a configured reasoning Z.AI model whose server default is thinking **off**, silently flipped on by the pin — does not exist in any generation documented today; on the GLM-5.x generations thinking cannot be off at all, which makes the pin trivially identical to the default. The first option (pin only on an explicit decision) remains viable if Z.AI ever ships a default-off reasoning model, but today it would only remove a no-op field.\n\n**Change in this rework (docs-comment nit, `lib/src/providers/openai_completions.dart`, the `_applyReasoningParam` zai branch ~line 1425):** the comment now cites the docs per generation (default `enabled` everywhere; `reasoning_effort` unsupported only on 4.5-era; GLM-5.3+ accepts `enabled` only) so the parity claim is no longer uncited. No wire change — the payloads stay byte-identical to the reviewed head.\n\n⚠️ **Follow-up discovered while confirming the docs (not part of this lap's scope, needs its own finding):** the same GLM-5.3 page says requests that send `thinking.type: \"disabled\"` **fail** on glm-5.3 (\"please change it to `enabled` and set `reasoning_effort` to `low` … Otherwise, the request will fail\") and glm-5.3-flash docs say \"thinking cannot be disabled\". That means this PR's **compaction disable path** (`thinking: {\"type\": \"disabled\"}` from `StreamCallShape(disableThinking: true)`) will be rejected by the GLM-5.3-era endpoints — the exact models the zai catalog spec pins. Those generations need a per-model clamp like the existing openai (`none`→`low`), anthropic (signed-thinking) and google (2.5-pro floor) ones: on a 5.3+ id, land the relief as `enabled` + `reasoning_effort: low` (the docs' own migration recipe) instead of `disabled`. Happy to implement on the next lap once it's an owned finding.\n\nThe compaction behavior for GLM-4.5-era zai models — the disable path the PR targets — is correct either way, per your note."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-31:0f3e0742",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (gh-2895)\n\n**Summary**: Solid, well-tested implementation of the gh-2895 compaction-perf goal — all four compaction call classes ride `disableThinking`, the forced-below-trigger fold and user-forced nothing-foldable relief preserve the gh-1742 classic belt for observation-forced channels, and the cross-provider clamps (Anthropic signed-thinking history guard, OpenAI `'none'`→`'low'`, Gemini 2.5 Pro 128 floor) are each pinned by wire tests. Verified in this review: `dart analyze` clean on all 13 changed lib files; 212 tests green across `structured_forced_pass`, `call_class_thinking`, `compaction`, `structured_escalation`, `provider_catalog_call_shape`, `capability_wire`, `agent_cli_exit_compaction`, `structured_compaction_observability`, and `google_test` (incl. the deliberate IT-ESC-5 flip and AC5 serialization flip).\n\n**Key Issues**:\n- 💡 1 suggestion (no blockers, no importants): the Z.AI `thinking: enabled` always-pin applies to every plain-chat Z.AI call, with uncited parity to the server default — see inline thread on `openai_completions.dart:1437`.\n\n**Next Steps**:\n1. Confirm the Z.AI thinking-by-default parity (or pin the field only when an explicit disable decision exists) — suggestion-level, does not gate merge.\n2. No other action required; the forced/observation-forced relief split (`userForced` labels `[compacted]` / `[compacted-on-exit]` vs `[auto-compacted]`) and the exit-fold warm-cache hand-over are consistent with the ticket contract."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-31:a8026724",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "<!-- dmtools-autopilot: {\"state\":\"active\",\"actor\":\"IstiN\",\"armedAt\":\"2026-12-31T20:55:34Z\",\"pr\":2902} -->\n🤖 autopilot: this PR is machine-managed (armed by `IstiN` at 2026-12-31T20:55:34Z). Remove the label to take it back."
+    }
+  ]
+}
