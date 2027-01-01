@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T18:11:32.399Z",
+  "ticketKey": "gh-2918",
+  "headSha": "0a6adf8bec112e88e7c64e13369114178861119c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:a03d7378495d5e7d",
+      "size": 104
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:6cb09b0e72af316a",
+      "size": 74798
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:1f41bed3241de979",
+      "size": 1003867
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:8034b62fc12b07ed",
+      "size": 536
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a6cb74a909fe450f",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:54e18eb3640962a6",
+      "size": 197
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ca30e08c07895b88",
+      "size": 19
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:cef2b34c46039cb5",
+      "size": 4372
+    },
+    "request.md": {
+      "hash": "fnv1a64:1fd77c22828604d7",
+      "size": 3672
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f73ca41bb4b4bbcd",
+      "size": 376
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:22b6ceb7c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:d53f6585ed840b3e",
+      "size": 3766
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:1fd77c22828604d7",
+      "size": 3672
+    }
+  },
+  "comments": []
+}
