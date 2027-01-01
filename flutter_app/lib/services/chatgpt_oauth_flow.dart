@@ -31,13 +31,14 @@ typedef CredentialsSessionUnavailable = ({
 /// via the shared surface's `fah/web_auth_session` channel, issue #861):
 /// the flow binds the REAL loopback callback server (the CLI shape), the
 /// session sheet opens the authorize URL, and the final
-/// `http://localhost:<port>/auth/callback` redirect loads the server for
+/// `http://127.0.0.1:<port>/auth/callback` redirect (the canonical Codex
+/// origin, gh-2797) loads the server for
 /// real — Safari-grade context, so passkey prompts raised by the page
 /// (including the "Continue with Google" hop) reach Face ID. When the
 /// session cannot start (`sessionUnavailable`), the flow falls back to
 /// [ChatGptOAuthWebViewPage] (an embedded WebView — passkeys unavailable,
 /// stated up front by the page's notice) which intercepts the
-/// `http://localhost:1455/auth/callback` redirect and hands back the
+/// `http://127.0.0.1:1455/auth/callback` redirect and hands back the
 /// state-validated `code`; the token exchange runs in Dart either way.
 ///
 /// Both hops funnel into the same shared tail: the credentials are saved as a
@@ -266,8 +267,9 @@ typedef ChatGptCodeExchange =
 /// REAL loopback callback server is bound (the CLI redirect shape, AC4),
 /// the `fah/web_auth_session` sheet opens the authorize URL in a
 /// Safari-grade context (passkey prompts — including the Google hop —
-/// reach Face ID), and the final `http://localhost:<port>/auth/callback`
-/// redirect loads the server for real; the sheet is then dismissed via the
+/// reach Face ID), and the final
+/// `http://127.0.0.1:<port>/auth/callback` redirect (gh-2797 canonical
+/// origin) loads the server for real; the sheet is then dismissed via the
 /// channel's `cancel`. No `callbackScheme` interception — the code
 /// arrives through the local server, exactly like the desktop flow.
 ///
@@ -362,7 +364,7 @@ Future<ChatGptOAuthCredentials?> _acquireIosCredentials(
   required Future<String?> Function(BuildContext, Uri, String) pushWebView,
   ChatGptCodeExchange? exchangeFn,
 }) async {
-  final redirectUri = 'http://localhost:$_iosCallbackPort/auth/callback';
+  final redirectUri = chatGptLoopbackCallbackUri(_iosCallbackPort).toString();
   final verifier = generateChatGptPkceVerifier();
   final state = generateChatGptState();
   final code = await pushWebView(

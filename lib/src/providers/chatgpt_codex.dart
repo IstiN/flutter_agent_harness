@@ -265,7 +265,10 @@ final class _ChatGptCodexSession {
         );
     if (!rawBearer && credentials.needsRefresh(DateTime.now())) {
       // Proactive: the access token is at/past expiry minus skew.
-      credentials = await _refreshCredentials(credentials);
+      credentials = await _refreshCredentials(
+        credentials,
+        reason: ChatGptTokenRefreshReason.proactiveExpiry,
+      );
     }
     var refreshedOn401 = false;
     var replayedCookies = false;
@@ -275,7 +278,10 @@ final class _ChatGptCodexSession {
         // Reactive backstop: refresh once, persist, retry.
         refreshedOn401 = true;
         await response.stream.drain();
-        credentials = await _refreshCredentials(credentials);
+        credentials = await _refreshCredentials(
+          credentials,
+          reason: ChatGptTokenRefreshReason.unauthorizedRecovery,
+        );
         response = await _request(credentials);
         continue;
       }
@@ -421,9 +427,15 @@ final class _ChatGptCodexSession {
   }
 
   Future<ChatGptOAuthCredentials> _refreshCredentials(
-    ChatGptOAuthCredentials credentials,
-  ) async {
-    final fresh = await refreshChatGptCredentials(credentials, client: client);
+    ChatGptOAuthCredentials credentials, {
+    ChatGptTokenRefreshReason reason =
+        ChatGptTokenRefreshReason.proactiveExpiry,
+  }) async {
+    final fresh = await refreshChatGptCredentials(
+      credentials,
+      client: client,
+      reason: reason,
+    );
     await onCredentialsRefreshed?.call(fresh.encode());
     return fresh;
   }
