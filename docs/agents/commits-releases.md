@@ -256,12 +256,20 @@
   accumulating under `## Unreleased` until the tag cuts, exactly like the
   old curated window — but per-file now, so housekeeping (moving your OWN
   consumed entry into `changelog/archive/`) is a conflict-free one-file PR.
-- CHANGELOG.md is a GENERATED index: `--write-changelog` writes it, and
-  the CI changelog entries guard (`scripts/check_changelog_entry.py`,
+- CHANGELOG.md is a GENERATED index: `--write-changelog` writes it at
+  RELEASE TIME only. NEVER run `--write-changelog` or stage `CHANGELOG.md`
+  on a PR branch — add `changelog/entries/<issue-or-pr>-<slug>.md` only.
+  The CI changelog entries guard (`scripts/check_changelog_entry.py`,
   ci.yml `static` job) requires every PR to add an entry file (or carry
-  the `no-changelog` label — pure meta/CI/test changes). It also enforces
-  immutability: an edit to CHANGELOG.md must be byte-identical to the
-  regenerated output (hand wording fails), and rewriting/deleting
+  the `no-changelog` label — pure meta/CI/test changes) and HARD-BANS
+  touching `CHANGELOG.md` on ordinary PRs (gh-2894: it aggregates the
+  union of `changelog/entries/*`, so any committed copy goes stale after
+  every sibling merge — fix hint: `git checkout origin/main -- CHANGELOG.md`).
+  Release housekeeping escape hatch: the `changelog-regen` label (or
+  `--allow-changelog-regen`) keeps the byte-equality check (hand wording
+  fails); push/dispatch arms without label context degrade to the same
+  byte-equality check so merged regeneration commits never false-red main.
+  The guard also enforces immutability: rewriting/deleting
   CHANGELOG_ARCHIVE.md or `changelog/archive/**` fails — ADDING archive
   files is the migration/housekeeping path and stays allowed.
 - History: `changelog/archive/<version>.md` holds one file per version

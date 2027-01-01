@@ -811,7 +811,18 @@ Map<String, dynamic> _getDisabledThinkingConfig(Model model) {
   if (_isGemini3FlashModel(model.id) || _isGemma4Model(model.id)) {
     return {'thinkingLevel': 'MINIMAL'};
   }
+  // gh-2895 (E3): Gemini 2.5 Pro rejects `thinkingBudget: 0` with HTTP
+  // 400 ("Thinking cannot be disabled for this model") — floor at the
+  // model's minimum budget; Flash (and other 2.x models) ride 0.
+  if (_isGemini25ProModel(model.id)) {
+    return {'thinkingBudget': 128};
+  }
   return {'thinkingBudget': 0};
+}
+
+/// Ported from pi's `isGemini25ProModel` (gh-2895 E3).
+bool _isGemini25ProModel(String modelId) {
+  return RegExp(r'gemini-2\.5-pro').hasMatch(modelId.toLowerCase());
 }
 
 /// Models via Google APIs that require explicit tool call IDs in function

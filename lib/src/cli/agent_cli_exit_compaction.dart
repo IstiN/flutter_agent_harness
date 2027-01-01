@@ -20,13 +20,21 @@ import 'headless_config.dart';
 /// the session seal, so a cached factory session (dev → rework → review
 /// legs over the SAME session file) resumes with minimal cold-start
 /// tokens instead of riding the full raw history of every previous leg.
+///
+/// gh-2895 (AC4): the pass keeps the request snapshot wired
+/// (`mergedHandOver: true`) — when no separate smol role exists the mode
+/// table selects the WARM-CACHE merged hand-over (1 LLM call over the S0
+/// prefix, ~100% cacheRead) instead of the standalone digest that
+/// re-uploads the same history uncached on the very same model; a
+/// distinct smol role still rides standalone on smol (mode table row 3).
 extension AgentCliExitCompaction on AgentCli {
   /// One bounded compaction pass over the run's raw history, fired BELOW
   /// the mid-run window trigger on purpose: the FLOOR gates it
   /// (`compactOnExitFloorReached` — the net-win line a trivial one-turn
-  /// session stays under), not the trigger. The digest rides the
-  /// cheap/smol summarizer role (no request snapshot → `standalone`
-  /// mode), and the honest record is doubled: the pass appends its own
+  /// session stays under), not the trigger. The fold rides the warm-cache
+  /// merged hand-over when no distinct smol role exists (gh-2895 AC4);
+  /// a distinct smol role keeps the cheap standalone digest. The honest
+  /// record is doubled: the pass appends its own
   /// checkpoint, and the post-hide notice is PERSISTED at the session
   /// leaf naming the run-exit boundary — the next leg's first request
   /// carries it (an in-memory queue would die with the process).
@@ -88,10 +96,15 @@ extension AgentCliExitCompaction on AgentCli {
         // re-check (the floor is the gate — the trigger was never the
         // point). The label keeps the pass distinguishable in the
         // compaction diagnostics from a mid-run auto fold.
+        //
+        // gh-2895 (AC4): the snapshot stays wired — `selectCompactionMode`
+        // picks the warm-cache merged hand-over when no distinct smol
+        // role exists, standalone on smol when it does. The pre-gh-2895
+        // `mergedHandOver: false` threw the S0 prefix away and made the
+        // same main model re-upload the whole history uncached.
         outcome = await runAutoCompact(
           '[compacted-on-exit]',
           force: true,
-          mergedHandOver: false,
         );
       } finally {
         pushBusyPhase('');
