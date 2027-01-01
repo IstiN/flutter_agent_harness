@@ -288,16 +288,35 @@ end
 # while the run still reports success. Read the day's jobs and judge the
 # dispatch; a failed read is loud (lifecycle abort), never "dispatched".
 leg_jobs = nil
-if leg.is_a?(Hash) && leg["run_id"].is_a?(Integer)
-  begin
-    leg_jobs = S.parse_daily_run_jobs(
-      gh!("run", "view", leg["run_id"].to_s, "--repo", repo, "--json", "jobs",
-          "--jq", "[.jobs[] | {name: .name, conclusion: .conclusion}]"),
-      run_id: leg["run_id"]
-    )
-  rescue StandardError => e
-    lifecycle_error = e.message
-    warn "store-appearance-check: #{e.message}"
+if leg.is_a?(Hash)
+  if leg["run_id"].is_a?(Integer)
+    begin
+      leg_jobs = S.parse_daily_run_jobs(
+        gh!("run", "view", leg["run_id"].to_s, "--repo", repo, "--json", "jobs",
+            "--jq", "[.jobs[] | {name: .name, conclusion: .conclusion}]"),
+        run_id: leg["run_id"]
+      )
+    rescue StandardError => e
+      lifecycle_error = e.message
+      warn "store-appearance-check: #{e.message}"
+    end
+  else
+    # review thread (gh-2915): a scheduled run whose `databaseId` came back
+    # missing or non-Integer cannot certify dispatch. On the stub-eligible
+    # shape (completed + success/unknown conclusion) the old fallback kept
+    # the run-level-conclusion guess — the exact fail-open that filed the
+    # false gh-2912/2913/2914 stubs — so it aborts the lifecycle loud like
+    # every other unread dispatch state. Report-only shapes (in-flight /
+    # known non-success) never stub with or without dispatch knowledge:
+    # legacy semantics stay, but the degrade is warned on stderr so it is
+    # observable in the run log, not only the step summary.
+    if %w[in_progress queued pending waiting].include?(leg["status"].to_s) ||
+       (!leg["conclusion"].nil? && leg["conclusion"] != "success")
+      warn "store-appearance-check: daily run has no usable `databaseId` — dispatch state unknown, legacy semantics (report-only: the leg state itself can never stub)"
+    else
+      lifecycle_error = "daily run has no usable `databaseId` — cannot judge whether the legs dispatched (aborting, not guessing from the conclusion)"
+      warn "store-appearance-check: #{lifecycle_error}"
+    end
   end
 end
 leg_dispatched = S.leg_dispatched?(leg_jobs)
@@ -424,7 +443,10 @@ if (path = ENV["GITHUB_STEP_SUMMARY"])
   names = (dry_run ? actions : executed).map { |a| a['action'] }
   leg_bits = leg&.dig('status') ? " • leg: #{leg['status']}#{leg['conclusion'] ? "/#{leg['conclusion']}" : ''}" : ''
   leg_bits << " • legs all skipped by the publication gate (gh-2830) — no submit, stub suppressed" if leg_dispatched == false
-  leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
+  # only where it is TRUE: during a lifecycle abort the cause rides the
+  # `LIFECYCLE ABORTED` bit below — "legacy semantics" would misattribute
+  # (review digest, gh-2915).
+  leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if lifecycle_error.nil? && leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
   bits = +""
   bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}" if lifecycle_error
   bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}" if write_failures.any?

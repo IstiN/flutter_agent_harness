@@ -967,6 +967,14 @@ exit 0
       );
       expect(running.exitCode, 0, reason: 'a running leg owns the horizon');
       expect(
+        running.stderr,
+        contains('databaseId'),
+        reason:
+            'an old-shape run without a usable databaseId degrades loudly '
+            '(stderr warn) — the report-only legacy path stays observable '
+            '(review thread 1)',
+      );
+      expect(
         ghLog().any((l) => l.contains('run list')),
         isTrue,
         reason: 'the leg state is fetched via gh run list (actions:read)',
@@ -1135,6 +1143,53 @@ exit 0
         ghLog().where((l) => l.contains('issue create')),
         isEmpty,
         reason: 'unknown dispatch state plans nothing (fail-closed)',
+      );
+    });
+
+    test('a scheduled run without a usable `databaseId` aborts loud — the '
+        'fail-open to legacy stub semantics is gone (review thread 1)', () async {
+      if (!rubyAvailable) return;
+      // completed/success + NO `databaseId` used to silently skip the jobs
+      // read: `leg_dispatched` stayed nil and `stub_due?` kept the exact
+      // run-level-conclusion guess that filed the false gh-2912/2913/2914
+      // stubs. Predicted pre-fix failure: `issue create` ×3, empty
+      // lifecycle_error (run green-washed by stub_due alone). Post-fix the
+      // missing id is the shape-drift family: loud lifecycle abort, plan
+      // nothing.
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}',
+      );
+      expect(
+        r.exitCode,
+        1,
+        reason: 'an uncertifiable dispatch premise never exits green',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')),
+        isEmpty,
+        reason:
+            'the silent legacy fallback filed exactly these stubs '
+            '(the gh-2912 class) — it must plan nothing instead',
+      );
+      expect(
+        resultOf(r)['leg_dispatched'],
+        isNull,
+        reason: 'no run id — no jobs read, so the dispatch state is unknown',
+      );
+      expect(
+        (resultOf(r)['lifecycle_error'] as String?) ?? '',
+        contains('databaseId'),
+        reason: 'the abort names the missing id, not a generic gh failure',
+      );
+      expect(
+        ghLog().any((l) => l.contains('run view')),
+        isFalse,
+        reason: 'there is no run id to hang a jobs read on',
       );
     });
 

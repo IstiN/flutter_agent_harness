@@ -167,7 +167,7 @@ module StoreAppearance
     # implies a submit happened — the publication gate skips every `Leg:`
     # job on a red/pending CI head and the run stays success (a green-neutral
     # no-op). No dispatch ⇒ no premise: report only; the first real dispatch
-    # after CI greens (or a later train's rolover) owns the stub. nil
+    # after CI greens (or a later train's rollover) owns the stub. nil
     # (jobs unreadable / shape drift / manual dispatch) keeps old semantics.
     return false if leg_dispatched == false
 
