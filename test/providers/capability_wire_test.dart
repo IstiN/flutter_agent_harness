@@ -139,10 +139,14 @@ Future<Map<String, dynamic>> _captureAnthropic(Model model) async {
 
 void main() {
   group('openai-completions wire — pinned thinking level (AC6)', () {
-    test('model.thinkingLevel rides reasoning_effort', () async {
-      final body = await _captureOpenAi(_openAiModel(thinkingLevel: 'high'));
-      expect(body['reasoning_effort'], 'high');
-    });
+    test(
+      'model.thinkingLevel rides the zai thinking switch (gh-2895)',
+      () async {
+        final body = await _captureOpenAi(_openAiModel(thinkingLevel: 'high'));
+        expect(body['thinking'], {'type': 'enabled'});
+        expect(body.containsKey('reasoning_effort'), isFalse);
+      },
+    );
 
     test(
       'openrouter-shaped endpoints get the nested reasoning object',
@@ -170,9 +174,10 @@ void main() {
       );
       expect(body.containsKey('reasoning_effort'), isFalse);
       expect(body.containsKey('reasoning'), isFalse);
+      expect(body.containsKey('thinking'), isFalse);
     });
 
-    test('an explicit options effort wins over the model pin', () async {
+    test('an explicit options effort rides the zai thinking switch', () async {
       final body = await _captureOpenAi(
         _openAiModel(thinkingLevel: 'high'),
         options: const OpenAICompletionsOptions(
@@ -180,7 +185,19 @@ void main() {
           reasoningEffort: 'low',
         ),
       );
-      expect(body['reasoning_effort'], 'low');
+      expect(body['thinking'], {'type': 'enabled'});
+      expect(body.containsKey('reasoning_effort'), isFalse);
+    });
+
+    test('an explicit options effort none disables zai thinking', () async {
+      final body = await _captureOpenAi(
+        _openAiModel(thinkingLevel: 'high'),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          reasoningEffort: 'none',
+        ),
+      );
+      expect(body['thinking'], {'type': 'disabled'});
     });
 
     test('AIIN thinking-off sends explicit reasoning_effort none', () async {
@@ -218,6 +235,183 @@ void main() {
       final body = await _captureOpenAi(_openAiModel());
       expect(body.containsKey('reasoning_effort'), isFalse);
     });
+  });
+
+  group('zai thinking wire — gh-2895 (AC1/UT-1)', () {
+    test('compaction disable request emits thinking disabled', () async {
+      final body = await _captureOpenAi(
+        _openAiModel(thinkingLevel: 'high'),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          thinkingDisabled: true,
+        ),
+      );
+      expect(body['thinking'], {'type': 'disabled'});
+      expect(body.containsKey('reasoning_effort'), isFalse);
+      expect(body.containsKey('reasoning'), isFalse);
+    });
+
+    test('an explicit effort none disables thinking too', () async {
+      final body = await _captureOpenAi(
+        _openAiModel(),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          reasoningEffort: 'none',
+        ),
+      );
+      expect(body['thinking'], {'type': 'disabled'});
+      expect(body.containsKey('reasoning_effort'), isFalse);
+    });
+
+    test(
+      'an enabled level sends thinking enabled, never reasoning_effort',
+      () async {
+        final body = await _captureOpenAi(_openAiModel(thinkingLevel: 'high'));
+        expect(body['thinking'], {'type': 'enabled'});
+        expect(body.containsKey('reasoning_effort'), isFalse);
+        expect(body.containsKey('reasoning'), isFalse);
+      },
+    );
+
+    test(
+      'a reasoning model with no pin pins thinking enabled explicitly',
+      () async {
+        final body = await _captureOpenAi(_openAiModel());
+        expect(body['thinking'], {'type': 'enabled'});
+        expect(body.containsKey('reasoning_effort'), isFalse);
+      },
+    );
+
+    test('a non-reasoning zai model sends no thinking field', () async {
+      final body = await _captureOpenAi(_openAiModel(reasoning: false));
+      expect(body.containsKey('thinking'), isFalse);
+      expect(body.containsKey('reasoning_effort'), isFalse);
+    });
+
+    test('an app-shaped model (openai-completions + api.z.ai baseUrl) '
+        'resolves ThinkingFormat.zai too', () async {
+      final body = await _captureOpenAi(
+        Model(
+          id: 'glm-5.3-flash',
+          api: 'openai-completions',
+          provider: 'openai-completions',
+          baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+          reasoning: true,
+          contextWindow: 200000,
+          maxTokens: 16384,
+        ),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          thinkingDisabled: true,
+        ),
+      );
+      expect(body['thinking'], {'type': 'disabled'});
+    });
+
+    test(
+      'an explicit compat thinkingFormat wins over the zai auto-detect',
+      () async {
+        final body = await _captureOpenAi(
+          _openAiModel(
+            compat: const OpenAICompletionsCompat(
+              thinkingFormat: ThinkingFormat.openrouter,
+            ),
+          ),
+          options: const OpenAICompletionsOptions(
+            apiKey: 'k',
+            thinkingDisabled: true,
+          ),
+        );
+        expect(body['reasoning'], {'effort': 'none'});
+        expect(body.containsKey('thinking'), isFalse);
+      },
+    );
+
+    test('disable clamps to low on an OpenAI reasoning model (E2)', () async {
+      final body = await _captureOpenAi(
+        Model(
+          id: 'gpt-5.2',
+          api: 'openai-completions',
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          reasoning: true,
+          thinkingLevel: 'high',
+          contextWindow: 200000,
+          maxTokens: 16384,
+        ),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          thinkingDisabled: true,
+        ),
+      );
+      expect(body['reasoning_effort'], 'low');
+    });
+
+    test(
+      'disable omits the field on an unpinned OpenAI reasoning model (E2)',
+      () async {
+        final body = await _captureOpenAi(
+          Model(
+            id: 'gpt-5.2',
+            api: 'openai-completions',
+            provider: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            reasoning: true,
+            contextWindow: 200000,
+            maxTokens: 16384,
+          ),
+          options: const OpenAICompletionsOptions(
+            apiKey: 'k',
+            thinkingDisabled: true,
+          ),
+        );
+        expect(body.containsKey('reasoning_effort'), isFalse);
+      },
+    );
+
+    test('AIIN disable request rides reasoning_effort none (AC2)', () async {
+      final body = await _captureOpenAi(
+        Model(
+          id: 'aiin/aiin_flash',
+          api: 'openai-completions',
+          provider: 'aiin',
+          baseUrl: 'https://api.aiin.by/v1',
+          reasoning: true,
+          thinkingLevel: 'medium',
+          contextWindow: 200000,
+          maxTokens: 16384,
+        ),
+        options: const OpenAICompletionsOptions(
+          apiKey: 'k',
+          thinkingDisabled: true,
+        ),
+      );
+      expect(body['reasoning_effort'], 'none');
+    });
+
+    test(
+      'openrouter disable request rides reasoning effort none (AC2)',
+      () async {
+        final body = await _captureOpenAi(
+          Model(
+            id: 'vendor/model',
+            api: 'openai-completions',
+            provider: 'openrouter',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            reasoning: true,
+            thinkingLevel: 'low',
+            contextWindow: 200000,
+            maxTokens: 16384,
+          ),
+          options: const OpenAICompletionsOptions(
+            apiKey: 'k',
+            thinkingDisabled: true,
+          ),
+        );
+        expect(body['reasoning'], {'effort': 'none'});
+        expect(body.containsKey('reasoning_effort'), isFalse);
+      },
+    );
   });
 
   group('openai-completions wire — omitMaxOutputTokens (AC7)', () {
