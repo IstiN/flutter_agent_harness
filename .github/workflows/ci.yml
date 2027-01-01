@@ -742,11 +742,19 @@ jobs:
           python3 scripts/check_root_allowlist.py --self-test
           python3 scripts/check_root_allowlist.py
 
-      # gh-2463: the changelog is per-entry files now — a PR must ADD its
-      # changelog/entries/<issue-or-pr>-<slug>.md (or carry the
-      # `no-changelog` label); CHANGELOG.md edits must be byte-identical
-      # to the regenerated output, and archive history (CHANGELOG_ARCHIVE.md
-      # / changelog/archive/**) must never be rewritten (additions ok).
+      # gh-2463 + gh-2894: the changelog is per-entry files now — a PR must
+      # ADD its changelog/entries/<issue-or-pr>-<slug>.md (or carry the
+      # `no-changelog` label) and must NOT touch CHANGELOG.md at all (hard
+      # ban + `git checkout origin/main -- CHANGELOG.md` fix hint): it
+      # aggregates the union of entries, so a committed copy goes stale
+      # after every sibling merge. The `changelog-regen` label /
+      # `--allow-changelog-regen` flag keeps the release-time byte-equality
+      # path; push/dispatch arms (no PR-label context) degrade to that
+      # byte-equality check so merged regeneration commits never false-red
+      # main. Entries added/edited on the PR are dry-run-compiled through
+      # the generator in a temp dir (dart missing → ::warning::, bans stay
+      # hard). Archive history (CHANGELOG_ARCHIVE.md / changelog/archive/**)
+      # must never be rewritten (additions ok).
       # `--validate` is the documented CI lint (review thread 2): a broken
       # entry (unknown/missing type:, empty/bullet-less body, unterminated
       # frontmatter) must red the PR, not the release train at cut time.

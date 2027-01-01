@@ -202,4 +202,63 @@ void main() {
       reason: 'the skip path must be observable in the job log',
     );
   });
+
+  test(
+    'gh-2894 AC6: retried prewarm attempts bypass the cached artifact-missing verdict',
+    () {
+      final script = runScripts();
+      // gh-274 rode out 429-class rate-limit windows, but the Build
+      // Android APK (debug) red (run 53042051019) exposed the OTHER
+      // failure class: a 404-class `Could not find trove4j-1.0
+      // .20181211.jar` verdict. Gradle CACHES artifact-missing results
+      // per repository for 24h, so every plain `./gradlew help`
+      // re-invocation answers from the poisoned cache in ~1s (attempt 1
+      // took 41s on the network; attempts 2–5 died identically without
+      // touching it) and the whole 30/60/120/240s ride-out ladder is
+      // spent against retries that can never succeed. Retried attempts
+      // must resolve with --refresh-dependencies so the repositories
+      // are re-queried once the upstream window closes (cached GOOD
+      // artifacts are revalidated in place, not re-downloaded).
+      final loopAt = script.indexOf('for prewarm_attempt in 1 2 3 4 5');
+      final flagAt = script.indexOf('--refresh-dependencies');
+      expect(
+        flagAt,
+        greaterThan(loopAt),
+        reason:
+            'the prewarm retries must bust Gradle\'s cached artifact-missing '
+            'verdict with --refresh-dependencies — a plain re-invocation '
+            'dies on the 24h "Could not find <artifact>" cache in ~1s even '
+            'after the Maven Central window has closed, spending the whole '
+            'ride-out budget on attempts that never touch the network '
+            '(gh-2894: run 53042051019, trove4j 404-class window)',
+      );
+      // The bust must ride the RETRY path only: attempt 1 resolves from
+      // the cache at full speed (it is also the first-touch that FILLS
+      // the cache on a fresh runner); blanket --refresh-dependencies
+      // would re-query every classpath artifact on the warm-runner
+      // happy path for no benefit.
+      final firstAttemptPlainAt = script.indexOf(
+        'if [ "\$prewarm_attempt" = 1 ]; then',
+      );
+      final retryFlagAssignAt = script.indexOf(
+        'PREWARM_FLAGS="--refresh-dependencies"',
+      );
+      expect(
+        firstAttemptPlainAt,
+        greaterThan(loopAt),
+        reason:
+            'the prewarm loop must branch on the attempt number so attempt 1 '
+            'stays a plain resolution — the cache-bust flag must not slow '
+            'the warm-runner happy path (gh-2894)',
+      );
+      expect(
+        retryFlagAssignAt,
+        greaterThan(firstAttemptPlainAt),
+        reason:
+            '--refresh-dependencies must be assigned on the retry branch of '
+            'the attempt-1 fork — a flag outside the fork is either a '
+            'no-op or a blanket bust (gh-2894)',
+      );
+    },
+  );
 }
