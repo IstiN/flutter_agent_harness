@@ -2467,6 +2467,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionMintFailed => 'Couldn\'t create a new session.';
 
   @override
+  String get sessionBusyTurn =>
+      'A turn is running — finish or cancel it before switching sessions.';
+
+  @override
   String sessionBootSkippedOversize(String name, String size) {
     return 'Resumed a fresh session — “$name” ($size MB) is over the instant-open budget.';
   }

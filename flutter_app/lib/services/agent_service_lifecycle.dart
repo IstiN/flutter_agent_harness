@@ -5,6 +5,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
@@ -164,11 +166,22 @@ extension AgentServiceLifecycle on AgentService {
 
   /// Marks a provider add/connect flow start (see [reconfigure]'s
   /// `fromProviderAddFlow`).
-  void beginProviderAddFlow() => providerAddFlowDepth++;
+  void beginProviderAddFlow() {
+    providerAddFlowDepth++;
+    // gh-2796 AC9: latch entry/exit is observable with its depth — the
+    // incident's "every apply refused" state must be attributable to the
+    // flow that held the latch.
+    debugPrint(
+      '[Fa] provider add flow latch: enter depth=$providerAddFlowDepth',
+    );
+  }
 
   /// Marks a provider add/connect flow end.
   void endProviderAddFlow() {
     if (providerAddFlowDepth > 0) providerAddFlowDepth--;
+    debugPrint(
+      '[Fa] provider add flow latch: exit depth=$providerAddFlowDepth',
+    );
   }
 
   /// The service teardown behind [AgentService.dispose]: everything
