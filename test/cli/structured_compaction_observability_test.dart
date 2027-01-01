@@ -296,8 +296,12 @@ void main() {
 /// AC6): alive/dead and how many compaction folds it saw — from the
 /// receipt lines alone.
 ({bool alive, int compactions}) classifyWatchedRun(String stderr) {
+  // gh-2895: the exit fold rides the structured engine now — its
+  // receipt names itself `compacted at exit` (gh-2507) and counts as a
+  // fold receipt the same way the mid-run `auto-compacted` line does
+  // (the sibling IT-stderr-receipt assertion below already counts both).
   final compactions = RegExp(
-    r'^● auto-compacted',
+    r'^● (?:auto-compacted|compacted at exit)',
     multiLine: true,
   ).allMatches(stderr).length;
   return (alive: stderr.contains('done:'), compactions: compactions);

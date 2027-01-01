@@ -60,7 +60,11 @@ import '../../exceptions.dart' show CompactionException;
 import 'ledger_projection.dart';
 import 'pass.dart';
 
-export 'pass.dart' show HandOverPassMetrics, StructuredCompactionPass, StructuredCompactorHooks;
+export 'pass.dart'
+    show
+        HandOverPassMetrics,
+        StructuredCompactionPass,
+        StructuredCompactorHooks;
 
 part 'engine_hand_over.dart';
 
@@ -68,6 +72,13 @@ part 'engine_hand_over.dart';
 /// after the refresh and the SIGNED basis change the re-read revealed
 /// (negative = the anchor-loss drop; positive = projection growth).
 typedef RebasedBasis = ({int tokens, int? basisReadTokens});
+
+/// gh-2895 (AC3): the per-run fold inputs — the effective token target
+/// and whether the run was forced below the trigger (drives the
+/// zero-pass user-forced relief in `StructuredCompactor
+/// ._settleLadderVerdict`). Named fields per the crap4dart record gates
+/// (no positional/inline record signatures).
+typedef RunFoldTarget = ({int effectiveTarget, bool forcedBelowTrigger});
 
 typedef IntSetIntTriple = (int, Set<String>, int);
 typedef SetIntBoolTriple = (Set<String>, int, bool);
@@ -168,6 +179,13 @@ final class StructuredCompactor {
   /// (no-op: …)`). Null when the run did work (its passes carry their
   /// own receipts) or failed; cleared at every [run] start.
   String? exitReason;
+
+  /// gh-2895 (E4): the exit reason of a forced run that folded nothing —
+  /// every foldable entry lives inside the protected live tail. The
+  /// factory's `_zeroPassIsRelief` reads it: this explicit nothing-foldable
+  /// verdict is a quiet relief (0 LLM calls), never a classic fallback.
+  static const String nothingFoldableExit =
+      'nothing foldable past protected tail';
 
   /// Bound on judge iterations per run.
   final int maxHidePasses;
@@ -495,7 +513,11 @@ final class StructuredCompactor {
   /// compactor. A zero-pass `true` outcome carries [exitReason] — the
   /// deciding gate (gh-2237) — so the host can close the receipt chain
   /// honestly.
-  Future<bool> run({bool force = false, bool softTriggered = false}) async {
+  Future<bool> run({
+    bool force = false,
+    bool softTriggered = false,
+    bool userForced = false,
+  }) async {
     exitReason = null;
     if (window <= 0) {
       exitReason = 'window disabled (window <= 0)';
@@ -520,6 +542,15 @@ final class StructuredCompactor {
     )) {
       return true;
     }
+    // gh-2895 (AC3): a FORCED run below the trigger (manual `/compact`,
+    // `compactOnHeadlessExit`) still folds — toward the keep-recent level
+    // (plus the fixed system-prompt/tool-schema overhead the basis
+    // prices) instead of exiting with 0 passes, which used to fall
+    // through `_zeroPassIsRelief == false` into the lossy uncached
+    // classic compactor. Unforced runs keep the trigger as the target —
+    // byte-identical behavior. See [_foldTarget] (the CRAP-ratchet
+    // decomposition keeps the basis read BEFORE the LRU re-hide passes).
+    final (:effectiveTarget, :forcedBelowTrigger) = _foldTarget(trigger, force);
     // Tier 2 LRU re-hide (issue #1379): evict least-recently-used
     // expansion artifacts first — the oldest expand call/result pairs
     // re-fold into markers before the judge ever sees the ledger.
@@ -540,8 +571,8 @@ final class StructuredCompactor {
         softTriggered: softTriggered,
       );
     }
-    if (!await _runHidePasses(trigger)) return false;
-    if (!await _runCheckpointPasses(trigger)) {
+    if (!await _runHidePasses(effectiveTarget)) return false;
+    if (!await _runCheckpointPasses(effectiveTarget)) {
       // gh-2803: a false run names why — the summarizer produced nothing
       // while the basis is still over the trigger; the host escalates to
       // the classic compactor with the diagnostic at hand.
@@ -551,6 +582,54 @@ final class StructuredCompactor {
             '${_runTokens()} still over trigger $trigger';
       }
       return false;
+    }
+    return _settleLadderVerdict(trigger, force, userForced, forcedBelowTrigger);
+  }
+
+  /// gh-2895 (AC3): the fold target for this run — the trigger, or for a
+  /// FORCED run below it the keep-recent level plus the fixed request
+  /// overhead, so a user-forced run never exits with 0 passes into the
+  /// classic fall-through. The basis is read HERE, before the LRU
+  /// re-hide passes move any tokens ([run]'s zero-pass relief below keys
+  /// off the same pre-ladder measurement, never a post-fold basis).
+  RunFoldTarget _foldTarget(int trigger, bool force) {
+    final basisBeforeLadders = _runTokens();
+    final forcedBelowTrigger = force && basisBeforeLadders <= trigger;
+    return (
+      effectiveTarget: forcedBelowTrigger
+          ? min(
+              trigger,
+              settings.keepRecentTokens +
+                  estimateRequestOverheadTokens(
+                    state.systemPrompt,
+                    state.tools,
+                  ),
+            )
+          : trigger,
+      forcedBelowTrigger: forcedBelowTrigger,
+    );
+  }
+
+  /// The ladder's terminal verdict: the gh-2895 (E4) zero-pass user-forced
+  /// relief, the fragile-ledger escalation, and the honest exhaustion
+  /// naming. Split out of [run] (CRAP ratchet) — the order of the
+  /// escalation call and the exit-reason writes is unchanged.
+  Future<bool> _settleLadderVerdict(
+    int trigger,
+    bool force,
+    bool userForced,
+    bool forcedBelowTrigger,
+  ) async {
+    if (forcedBelowTrigger && _pass == 0 && userForced) {
+      // gh-2895 (E4): a USER-forced run (`/compact`, the exit fold) that
+      // folded nothing — the transcript already lives inside the
+      // keep-recent tail — is a quiet relief: 0 LLM calls, no classic
+      // fall-through (`_zeroPassIsRelief` reads the reason). An
+      // OBSERVATION-forced run keeps the gh-1742 belt: its force came
+      // from provider-observed usage the estimate cannot see, so a
+      // zero-pass structured verdict still falls through to the classic
+      // engine (userForced stays false there).
+      exitReason = nothingFoldableExit;
     }
     final settled = await _escalateIfFragile(trigger, force: force);
     if (!settled && !_ladderTerminated) {

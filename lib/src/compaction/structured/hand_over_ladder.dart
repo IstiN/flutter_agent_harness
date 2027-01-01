@@ -201,6 +201,10 @@ Future<AssistantMessage> _handOverRoundTrip({
     maxTokens: budget,
     prefixLength: prefixLength,
     copilotInitiator: copilotInitiator,
+    // gh-2895 (AC1): the hand-over is a mechanical summarization task;
+    // the E1 history guard lives inside the anthropic adapter (a replayed
+    // S0 carrying thinking blocks keeps its thinking config there).
+    disableThinking: true,
   );
   final events = cachePolicy.runWith(
     () => stream(
