@@ -50,6 +50,13 @@
 //        collision semantics (parity with the build-macos.yml copies).
 //   AC9  the hosted windows/linux legs KEEP the raw actions/checkout
 //        (no mirror exists there) — full blobless history preserved.
+//   AC10 every rm -rf "$CLONE_TARGET" in the checkout is `|| true`
+//        tolerated — a bare rm aborts the step under set -e mid-retry
+//        (gh-2910 run 53051985509: the arm64 leg died before clone
+//        attempt 3 could run).
+//   AC11 the clone loop re-selects the target per attempt — a live
+//        writer re-populating the primary path falls back to the
+//        .checkout sidecar instead of retrying a doomed path (gh-2910).
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -292,6 +299,76 @@ void main() {
       reason:
           'no mirror exists on the hosted windows/linux runners — they '
           'keep the raw checkout, now scoped OFF the macOS legs',
+    );
+  });
+
+  test('AC10: every rm -rf "\$CLONE_TARGET" in the checkout is tolerated '
+      '(gh-2910)', () {
+    final checkoutScript = executableScriptOf(
+      stepsOf(job)[stepIndexNamed(job, checkoutStepName)],
+    );
+    // gh-2910 (run 53051985509, "Build native binaries (self-hosted,
+    // macos-m5, macos, arm64, tar)"): a live writer re-populated the
+    // workspace between the prune and the clone; the retry loop's bare
+    // `rm -rf "$CLONE_TARGET"` hit the moving directory, exited 1, and
+    // set -e killed the step BEFORE clone attempt 3 could even start.
+    // The step's own gh-1600 invariant is "log-and-prune, never fail
+    // the checkout" — every cleanup rm must be tolerated.
+    final tolerated = RegExp(r'rm -rf "\$CLONE_TARGET" 2>/dev/null \|\| true');
+    final bare = RegExp(r'rm -rf "\$CLONE_TARGET"(?! 2>/dev/null \|\| true)');
+    expect(
+      tolerated.allMatches(checkoutScript).length,
+      greaterThanOrEqualTo(3),
+      reason:
+          'the sidecar-branch cleanup, the pre-loop cleanup and the '
+          'per-attempt cleanup must ALL be tolerated — a bare rm aborts '
+          'the whole step under set -euo pipefail exactly when the '
+          'retry loop exists to survive (gh-2910 run 53051985509, '
+          'attempt 3 never ran)',
+    );
+    expect(
+      bare.allMatches(checkoutScript),
+      isEmpty,
+      reason:
+          'a bare rm -rf "\$CLONE_TARGET" can abort the checkout '
+          'step under set -e mid-retry (gh-2910) — every cleanup rm '
+          'must carry `2>/dev/null || true`',
+    );
+  });
+
+  test('AC11: the clone loop re-selects the target when the primary path '
+      're-populates (gh-2910)', () {
+    final checkoutScript = executableScriptOf(
+      stepsOf(job)[stepIndexNamed(job, checkoutStepName)],
+    );
+    // gh-2910 (run 53051985509): the prune won the race once (the
+    // workspace moved to the stale sidecar, mkdir -p recreated it
+    // empty) and the concurrent writer re-populated the primary path
+    // before the first git clone — all attempts then fail with
+    // "destination path already exists and is not an empty directory"
+    // no matter how often they retry. Before EACH git clone the loop
+    // must re-check the primary path and fall back to the existing
+    // $GITHUB_WORKSPACE.checkout sidecar when it is dirty again — the
+    // move-back loop after the clone already handles a sidecar
+    // CLONE_TARGET (gh-1600 rework).
+    final loopAt = checkoutScript.indexOf(r'clone attempt ${attempt}/');
+    expect(loopAt, isNot(-1), reason: 'the bounded clone loop is present');
+    final body = checkoutScript.substring(loopAt);
+    final fallback = body.indexOf(r'CLONE_TARGET="$GITHUB_WORKSPACE.checkout"');
+    expect(
+      fallback,
+      greaterThanOrEqualTo(0),
+      reason:
+          'the per-attempt dirty-target fallback must re-select the '
+          '.checkout sidecar INSIDE the clone loop (gh-2910)',
+    );
+    final clone = body.indexOf('clone --no-checkout');
+    expect(
+      fallback,
+      lessThan(clone),
+      reason:
+          'the fallback must run BEFORE the git clone of the same '
+          'attempt — a check placed after it is dead code',
     );
   });
 }
