@@ -261,5 +261,34 @@ void main() {
         contains('--label bug --label ci-red --assignee ai-teammate'),
       );
     });
+
+    test('REG-5 (gh-2893 review 🚨): the rows jq carries `c: .conclusion` — '
+        'the cancelled-with-zero-failed-steps infra rule must be reachable '
+        'from the production feed', () {
+      final rowsLine = block
+          .split('\n')
+          .firstWhere((l) => l.contains('{n: .name'))
+          .trim();
+      expect(
+        rowsLine,
+        contains('c: .conclusion'),
+        reason:
+            'classify-failures needs the conclusion to route '
+            '[cancelled] timeout rows as infra-or-queue (AC4)',
+      );
+    });
+
+    test('REG-5 (gh-2893 review 🚨): rows are piped to classify-failures via '
+        'STDIN — the dispatcher must keep reading stdin (drift guard)', () {
+      expect(
+        block,
+        contains(
+          r'''routing=$(printf '%s' "$rows" | bash scripts/ci_red_scopes.sh classify-failures)''',
+        ),
+        reason:
+            'the stdin contract is what UT-4e pins on the script '
+            'side — neither end may drift back to argument-only',
+      );
+    });
   });
 }

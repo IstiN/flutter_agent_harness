@@ -411,6 +411,35 @@ void main() {
     });
   });
 
+  group('UT-T — is-trusted-author is FAIL-CLOSED (gh-2893 review 💡)', () {
+    // CWE-287 hardening: the trust control defaults to "honored" no more.
+    // A payload with BOTH author fields absent is skipped; fixtures pass
+    // trust explicitly via the active-scopes per-entry `trusted` flag.
+    int trust(String login, String assoc) => Process.runSync(
+      'bash',
+      [_scopesSh, 'is-trusted-author', login, assoc],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    ).exitCode;
+
+    test('empty login + empty association is UNTRUSTED (was fail-open)', () {
+      expect(trust('', ''), isNot(0), reason: 'empty/empty must not pass');
+    });
+
+    test('a non-bot login with a missing association is UNTRUSTED', () {
+      expect(trust('istiN', ''), isNot(0));
+      expect(trust('istiN', 'NONE'), isNot(0));
+      expect(trust('', 'NONE'), isNot(0));
+    });
+
+    test('the machine writers + OWNER/MEMBER stay trusted', () {
+      expect(trust('github-actions[bot]', 'NONE'), 0);
+      expect(trust('dmtools-factory-bot[bot]', ''), 0);
+      expect(trust('istiN', 'OWNER'), 0);
+      expect(trust('somehuman', 'MEMBER'), 0);
+    });
+  });
+
   group('UT-G — gate replace-aware fold + author trust (T1)', () {
     test('UT-G1 (AC3 reader half): trusted replace marker narrows the '
         'accumulated union', () {
@@ -509,6 +538,30 @@ void main() {
       final g = Gate.run(stub);
       expect(g.exitCode, 0, reason: g.output);
       expect(g.blocked('macos'), isTrue, reason: g.output);
+    });
+
+    test('UT-G6 (gh-2893 review ⚠️): a trusted OWNER-authored issue BODY '
+        'marker blocks — the gate fetches author_association per issue, '
+        'it does not pass an empty one', () {
+      // Before the fix the gate called `is-trusted-author "$login" ''`:
+      // a non-bot OWNER login with an empty association is untrusted,
+      // so the body marker in this fixture was silently dropped and
+      // blocked_macos came out false (predicting exactly that RED).
+      // The reconciler honors the same marker — the trust surfaces
+      // must agree (docs/ci.md: "body + comment ... AUTHOR-GATED").
+      final stub = _install('gate-owner-body-marker')
+        ..seedIssues([
+          Issue(
+            108,
+            authorLogin: 'owndrv',
+            body: '${_marker(['macos'])}\nowner-written blocker body',
+          ),
+        ])
+        ..seedIssueAuthor(108, 'owndrv', 'OWNER');
+      final g = Gate.run(stub);
+      expect(g.exitCode, 0, reason: g.output);
+      expect(g.blocked('macos'), isTrue, reason: g.output);
+      expect(g['blocked_scopes'], 'macos', reason: g.output);
     });
   });
 
@@ -651,6 +704,28 @@ void main() {
     test('UT-4d: empty red set classifies none', () {
       final parsed = jsonDecode(classify(<Job>[])) as Map<String, dynamic>;
       expect(parsed['class'], 'none', reason: classify(<Job>[]));
+    });
+    test('UT-4e (gh-2893 review 🚨): the dispatcher reads rows from STDIN — '
+        'the ci.yml ci-red-report production invocation shape', () {
+      // ci.yml feeds `printf '%s' "$rows" | bash ci_red_scopes.sh
+      // classify-failures`; before the fix the dispatcher read the
+      // positional $2 only, stdin was discarded, and every production
+      // train routed "none" (predicting class 'none' != infra-or-queue
+      // here). Process.runSync has no stdin pipe — pipe through a shell
+      // exactly the way the workflow does.
+      final rows = _failRowsJson([
+        Job('macOS app set (pre-stage wait)', conclusion: 'failure'),
+      ]);
+      final r = Process.runSync(
+        'bash',
+        ['-c', "printf '%s' '$rows' | bash $_scopesSh classify-failures"],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      expect(r.exitCode, 0, reason: r.stderr);
+      final parsed = jsonDecode(r.stdout) as Map<String, dynamic>;
+      expect(parsed['class'], 'infra-or-queue', reason: r.stdout);
+      expect(parsed['assign_dev'], false, reason: r.stdout);
     });
   });
 

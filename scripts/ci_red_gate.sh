@@ -94,19 +94,20 @@ if ! printf '%s' "$issues_json" | jq -e 'type == "array"' >/dev/null 2>&1; then
   fail_open "issue listing returned non-array payload: $issues_json"
 fi
 
-# issue_scopes NUMBER BODY AUTHOR_LOGIN — gh-2893: the replace-aware,
-# author-gated successor of the gh-2872 union fold. Builds the
-# chronological marker-entry list (body first, then comments in API
+# issue_scopes NUMBER BODY AUTHOR_LOGIN AUTHOR_ASSOC — gh-2893: the
+# replace-aware, author-gated successor of the gh-2872 union fold. Builds
+# the chronological marker-entry list (body first, then comments in API
 # order), folds it with `ci_red_scopes.sh active-scopes` (union default,
 # `mode:"replace"` snapshot, untrusted authors skipped ENTIRELY — AC5),
 # then unions the LEGACY body fallback ONLY when no trusted replace marker
 # exists (a reconcile narrowing supersedes the stale report body). Prints
 # the sorted unique newline scope list; sets _HAS_REPLACE (true/false).
 issue_scopes() {
-  local n="$1" body="$2" login="$3" entries='[]' payload comment_rows \
-    c_login c_assoc c_at found='' active has_replace legacy_jobs names scopes
+  local n="$1" body="$2" login="$3" assoc="$4" entries='[]' payload \
+    comment_rows c_login c_assoc c_at found='' active has_replace \
+    legacy_jobs names scopes
   _HAS_REPLACE=false
-  if bash "$scopes_sh" is-trusted-author "$login" ''; then
+  if bash "$scopes_sh" is-trusted-author "$login" "$assoc"; then
     while IFS= read -r payload; do
       [ -n "$payload" ] || continue
       entries="$(printf '%s' "$entries" | jq -cn --argjson e "$entries" \
@@ -184,7 +185,20 @@ while [ "$i" -lt "$count" ]; do
   body="$(printf '%s' "$issues_json" | jq -r --argjson i "$i" '.[$i].body // ""')"
   author_login="$(printf '%s' "$issues_json" |
     jq -r --argjson i "$i" '.[$i].author.login // ""')"
-  iss_scopes="$(issue_scopes "$n" "$body" "$author_login")"
+  # gh-2893 review ⚠️: body-marker trust needs the author ASSOCIATION too
+  # (`gh issue list --json` carries no authorAssociation) — fetch it per
+  # issue exactly like the reconciler does, so an OWNER/MEMBER-authored
+  # issue body blocks like its comments do (the trust surfaces agree).
+  # A fetch failure degrades to login-only trust (under-blocking is
+  # fail-open-safe) — never reddens the gate.
+  issue_assoc=''
+  if issue_meta="$(gh api "repos/$repo/issues/$n" 2>&1)"; then
+    issue_assoc="$(printf '%s' "$issue_meta" |
+      jq -r 'if type == "object" then (.author_association // "") else "" end' 2>/dev/null)"
+  else
+    warn "issue #$n association fetch failed — body markers fall back to bot-login-only trust: $issue_meta"
+  fi
+  iss_scopes="$(issue_scopes "$n" "$body" "$author_login" "$issue_assoc")"
   if [ -n "$iss_scopes" ]; then
     blocked="$(printf '%s\n%s' "$blocked" "$iss_scopes" | grep -v '^$' | sort -u)"
     csv="$(printf '%s' "$iss_scopes" | paste -sd, -)"

@@ -7034,8 +7034,13 @@ jobs:
           # scope ⇒ no marker (fail-open; the gate's legacy fallback still
           # reads this text). Skipped legs are never collected here — an
           # intentionally blocked train files nothing (AC5).
+          # gh-2893 review 🚨: rows carry `c: .conclusion` too — the
+          # cancelled-with-ZERO-failed-steps infra rule in
+          # classify-failures is only reachable when the production feed
+          # includes the conclusion (UT-4b exercises it with hand-built
+          # rows; this line is the real one).
           rows=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {n: .name, l: ((.labels // []) | join(",")), s: ([.steps[]? | select(.conclusion == "failure")] | length)}]')
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {n: .name, l: ((.labels // []) | join(",")), s: ([.steps[]? | select(.conclusion == "failure")] | length), c: .conclusion}]')
           scopes=$(printf '%s' "$rows" | bash scripts/ci_red_scopes.sh rows-to-scopes)
           marker=''
           if [ "$scopes" != '[]' ]; then

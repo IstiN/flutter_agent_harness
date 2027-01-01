@@ -44,9 +44,10 @@ warn() { echo "::warning::gh-2872 ci-red scopes: $1" >&2; }
 # factory runs as dmtools-factory-bot[bot]), or a repository OWNER/MEMBER.
 # Everything else (NONE / CONTRIBUTOR commenters) is untrusted — their
 # markers can neither add nor clear a block. Exit 0 = trusted, 1 = not.
-# gh always populates login AND association; empty/empty happens only in
-# synthetic fixtures (or an old hand-rolled body) — fail-OPEN to the
-# gh-2872 honor behavior rather than silently dropping a real blocker.
+# FAIL-CLOSED (gh-2893 review): a source with BOTH author fields absent is
+# untrusted — the trust control never defaults to "honored" (a real gh
+# comment always carries login AND association; synthetic fixtures pass
+# trust explicitly via the active-scopes per-entry `trusted` flag).
 is_trusted_author() {
   local login="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
   local assoc="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
@@ -56,9 +57,6 @@ is_trusted_author() {
   case "$assoc" in
     owner | member) return 0 ;;
   esac
-  if [ -z "$login" ] && [ -z "$assoc" ]; then
-    return 0
-  fi
   return 1
 }
 
@@ -401,7 +399,12 @@ case "${1:-}" in
   active-scopes)
     if [ -n "${2:-}" ]; then printf '%s' "$2" | active_scopes; else active_scopes; fi
     ;;
-  classify-failures) classify_failures "${2:-}" ;;
+  classify-failures)
+    # gh-2893 review 🚨: the ci.yml ci-red-report feeds the rows via STDIN
+    # (`printf '%s' "$rows" | ... classify-failures`) — accept both the
+    # argument and the stdin shapes, mirroring active-scopes above.
+    if [ -n "${2:-}" ]; then classify_failures "$2"; else classify_failures "$(cat)"; fi
+    ;;
   green-scopes) green_scopes "${2:-}" ;;
   is-trusted-author) is_trusted_author "${2:-}" "${3:-}" ;;
   *)
