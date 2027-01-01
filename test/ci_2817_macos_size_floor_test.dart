@@ -2,65 +2,69 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// gh-2896 — the v1.0.932 release train (build-macos run 52933052403)
-// failed the "Size manifest + budget gate (mac zip)" step: the gh-2875
-// dependency refresh (0d52f418, PR #2877: cupertino_http ^2.0.2 ->
-// ^3.3.0 — the release-blocking iOS TestFlight SIGABRT fix,
-// dart-lang/http#1894 — plus sqlite3 ^3.5.1 -> ^3.9.5 and the Tier-1
-// batch across every manifest; gh-2878 fork sync aaf57c37 on top)
-// shipped native-assets frameworks past the committed v1.0.917 floors
-// (gh-2846 reseed, run 52239103490) — the gate's exact breaches:
+// gh-2910 — the v1.0.937 release train (CI run 53051985509, dispatched
+// build-macos producer run 5305802930) failed the "Size manifest +
+// budget gate (mac zip)" step on BOTH arches: the gh-2897 voice
+// smart-turn endpointing feature (changelog/entries/
+// 2897-voice-reliability.md) shipped the Smart Turn v3.2 ONNX scorer
+// asset flutter_app/assets/models/smart_turn_v3.onnx (8679182 bytes,
+// bundled via flutter_app/pubspec.yaml) in tag commit 8e10c32 — the
+// gate's exact breaches:
 //
-//   GREW + 5.0%  Fa.app/Contents/Frameworks/App.framework/Versions/A/App
-//                30776256 -> 32316000        (x64, a hair over the line)
-//   GREW +36.3%  Fa.app/Contents/Frameworks/cupertino_http.framework/
-//                Versions/A/cupertino_http  104208 -> 142064   (x64)
-//   GREW + 7.1%  Fa.app/Contents/Frameworks/sqlite3.framework/Versions/
-//                A/sqlite3                 1671040 -> 1789568  (arm64)
+//   TOTAL-1P +  7.5%  116293892 -> 125055694  (arm64, first-party)
+//   TOTAL-1P +  7.1%  123267041 -> 132014685  (x64, first-party)
+//   NEW               .../assets/models/smart_turn_v3.onnx
+//                     8679182 bytes (> 5% of the baseline first-party
+//                     TOTAL, both arches)
 //
-// Everything else stayed under budget (arm64 App +4.88%, cupertino_http
-// arm64 +3.51%, objective_c +1.35% both arches, sqlite3 x64 +2.16%;
-// one NEW row liquid_glass_render.frag 224352 = 0.2% of TOTAL, under
-// the 5% share). Intentional shipped weight — the cupertino_http 3.x
-// bump is the release-blocking SIGABRT fix, not revertible — so the
-// gate's own documented remediation applies (the gh-2088 / gh-1820 /
-// gh-1954 / gh-2030 / gh-2337 / gh-2846 reseed precedent): commit the
-// reseeded floor from the failing run's artifact manifest.
+// The NEW 8.68 MB model row alone is ~7.5% of the v1.0.932 floor's
+// first-party TOTAL, so the NEW-line share check and the TOTAL-1P
+// budget trip together; every other row delta is far inside the +5%
+// per-line budget (arm64 App +0.26%; x64 App +0.20%, OrderedSet
+// +0.02%, flutter_inappwebview_macos +0.02%, Fa +0.01%). Intentional
+// shipped weight — the smart-turn scorer is the gh-2897 feature asset,
+// not revertible — so the gate's own documented remediation applies
+// (the gh-2088 / gh-1820 / gh-1954 / gh-2030 / gh-2337 / gh-2846 /
+// gh-2896 reseed precedent): commit the reseeded floor from the
+// failing run's gate-printed manifest.
 //
 // The zips again were NOT uploaded (the size-baselines-macos artifact
 // carries the stale committed floors; the app zips are never attached
 // on a red gate), so the authoritative evidence is the manifest table
-// the gate itself printed into the run 52933052403 logs, byte-copied
+// the gate itself printed into the run 5305802930 logs, byte-copied
 // into the embedded manifests below (the exact `--reseed` output
 // shape):
-//   - arm64: 62 rows + TOTAL 116293892
-//   - x64:   61 rows + TOTAL 123267041
+//   - arm64: 63 rows + TOTAL 125055694
+//   - x64:   62 rows + TOTAL 132014685
 //
 // This test pins both floors, two ways each (the gh-2337 structure):
 //   1. the REAL gate (`scripts/size_manifest.py check`) run against the
 //      REAL committed baseline and a fixture of the run's artifact shape
 //      must go GREEN — before the reseed it exits 1 with the very
-//      `GREW +36.3% 104208 -> 142064` / `GREW +5.0% 30776256 ->
-//      32316000` / `GREW +7.1% 1671040 -> 1789568` regressions that red
-//      the leg (the pre-recorded RED prediction);
+//      `TOTAL-1P +7.5% 116293892 -> 125055694` + `NEW
+//      smart_turn_v3.onnx 8679182` (arm64) / `TOTAL-1P +7.1%
+//      123267041 -> 132014685` + the same NEW row (x64) regressions
+//      that red the leg (the pre-recorded RED prediction, reproduced
+//      against the v1.0.932 floors before this reseed);
 //   2. a `--reseed` round-trip from the same fixture rewrites the
 //      baseline BYTE-IDENTICAL to the committed file — the committed
 //      floor stays the exact `--reseed` output shape for the shipped
 //      artifact (no hand-massaged rows, no sort/format drift).
 //
-// gh-2896 reseed (the pin travels with the floor, the gh-2846
-// precedent): the cupertino_http 3.3.0 / sqlite3 3.9.5 / App AOT rows
-// above moved; the voice-onx rows are byte-identical to the v1.0.917
-// shape (libonnxruntime.1.21.0.dylib arm64 31679008 / x64 35866048,
-// silero_vad.onnx 2327524 — acked by MacosFaVoiceOnxRatchetTest in
-// scripts/test_size_manifest.py, still green); the jsr 0.4.213 three.js
-// rows are unchanged (1029324 / 990622 / 612752); the #1096 diet
-// evictions hold (no wasm_run_flutter.framework / assets/wasm rows).
+// gh-2910 reseed (the pin travels with the floor, the gh-2846 /
+// gh-2896 precedent): the smart_turn_v3.onx row is new and the App /
+// MacOS Fa AOT rows inched up; the voice-onx rows are byte-identical
+// to the v1.0.932 shape (libonnxruntime.1.21.0.dylib arm64 31679008 /
+// x64 35866048, silero_vad.onnx 2327524 — acked by
+// MacosFaVoiceOnxRatchetTest in scripts/test_size_manifest.py, still
+// green); the jsr 0.4.213 three.js rows are unchanged (1029324 /
+// 990622 / 612752); the #1096 diet evictions hold (no
+// wasm_run_flutter.framework / assets/wasm rows).
 //
-// Supersedes the v1.0.917 shape pin of gh-2846: that test pinned the
-// v1.0.917 (voice-onx) shape byte-exactly and reds once the floor
-// moves to this shape (the pin travels with the floor, per-ticket
-// named).
+// Supersedes the v1.0.932 shape pin of gh-2896: that test pinned the
+// v1.0.932 (cupertino-http-3) shape byte-exactly and reds once the
+// floor moves to this shape (the pin travels with the floor,
+// per-ticket named).
 library;
 
 import 'dart:convert';
@@ -75,47 +79,47 @@ const arm64Baseline = 'scripts/size_budget/fa-macos-arm64.tsv';
 /// x86_64 matrix leg).
 const x64Baseline = 'scripts/size_budget/fa-macos-x64.tsv';
 
-/// v1.0.932 arm64 zip TOTAL (run 52933052403 gate output, uncompressed
+/// v1.0.937 arm64 zip TOTAL (run 5305802930 gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor;
-/// the gh-2896 reseed of the v1.0.917 floor 115035663).
-const arm64ArtifactTotalBytes = 116293892;
+/// the gh-2910 reseed of the v1.0.932 floor 116293892).
+const arm64ArtifactTotalBytes = 125055694;
 
-/// v1.0.932 x86_64 zip TOTAL (same run, "Build macOS x86_64" gate; the
-/// gh-2896 reseed of the v1.0.917 floor 121980767).
-const x64ArtifactTotalBytes = 123267041;
+/// v1.0.937 x86_64 zip TOTAL (same run, "Build macOS x86_64" gate; the
+/// gh-2910 reseed of the v1.0.932 floor 123267041).
+const x64ArtifactTotalBytes = 132014685;
 
-/// The rows that breached the +5% per-line budget and red run
-/// 52933052403, per baseline_arch — the gate's exact GREW lines
-/// (old -> new bytes), the pre-recorded RED prediction.
-const gh2896Breaches = <String, List<List<Object>>>{
+/// The row that breached the gate and red run 5305802930, per
+/// baseline_arch — the gate's exact printed breach line, the
+/// pre-recorded RED prediction: the NEW smart_turn_v3.onx row (old 0 =
+/// it did not exist in the pre-reseed v1.0.932 floor) whose 8679182
+/// bytes alone are > 5% of the baseline first-party TOTAL, dragging
+/// TOTAL-1P past the +5% budget on both arches (arm64 +7.5%
+/// 116293892 -> 125055694, x64 +7.1% 123267041 -> 132014685).
+const gh2910Breaches = <String, List<List<Object>>>{
   'arm64': [
     [
-      'Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3',
-      1671040,
-      1789568,
+      'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/'
+          'flutter_assets/assets/models/smart_turn_v3.onnx',
+      0,
+      8679182,
     ],
   ],
   'x64': [
     [
-      'Fa.app/Contents/Frameworks/App.framework/Versions/A/App',
-      30776256,
-      32316000,
-    ],
-    [
-      'Fa.app/Contents/Frameworks/cupertino_http.framework/Versions/A/'
-          'cupertino_http',
-      104208,
-      142064,
+      'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/'
+          'flutter_assets/assets/models/smart_turn_v3.onnx',
+      0,
+      8679182,
     ],
   ],
 };
 
 /// The gate-printed manifest of the failing run's arm64 artifact
-/// (run 52933052403, job "Build macOS arm64", the gh-2896
-/// cupertino-http-3 shape): every row ≥ 64 KiB, path-sorted — the exact
+/// (run 5305802930, job "Build macOS arm64", the gh-2897
+/// smart-turn-onx shape): every row ≥ 64 KiB, path-sorted — the exact
 /// `size_manifest.py --reseed` output shape.
 const arm64ArtifactManifest = [
-  [31373184, 'Fa.app/Contents/Frameworks/App.framework/Versions/A/App'],
+  [31455264, 'Fa.app/Contents/Frameworks/App.framework/Versions/A/App'],
   [
     119929,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NOTICES.Z',
@@ -283,6 +287,10 @@ const arm64ArtifactManifest = [
   [
     2327524,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx',
+  ],
+  [
+    8679182,
+    'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx',
   ],
   [
     82244,
@@ -348,14 +356,14 @@ const arm64ArtifactManifest = [
   [1789568, 'Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3'],
   [18686976, 'Fa.app/Contents/MacOS/Fa'],
   [188792, 'Fa.app/Contents/Resources/Assets.car'],
-  [116293892, 'TOTAL'],
+  [125055694, 'TOTAL'],
 ];
 
 /// The gate-printed manifest of the failing run's x86_64 artifact
-/// (run 52933052403, job "Build macOS x86_64", the gh-2896
-/// cupertino-http-3 shape).
+/// (run 5305802930, job "Build macOS x86_64", the gh-2897
+/// smart-turn-onx shape).
 const x64ArtifactManifest = [
-  [32316000, 'Fa.app/Contents/Frameworks/App.framework/Versions/A/App'],
+  [32382048, 'Fa.app/Contents/Frameworks/App.framework/Versions/A/App'],
   [
     119929,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NOTICES.Z',
@@ -525,6 +533,10 @@ const x64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx',
   ],
   [
+    8679182,
+    'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx',
+  ],
+  [
     82244,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html',
   ],
@@ -561,7 +573,7 @@ const x64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/icudtl.dat',
   ],
   [
-    99488,
+    99504,
     'Fa.app/Contents/Frameworks/OrderedSet.framework/Versions/A/OrderedSet',
   ],
   [
@@ -569,7 +581,7 @@ const x64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/cupertino_http.framework/Versions/A/cupertino_http',
   ],
   [
-    2311680,
+    2312176,
     'Fa.app/Contents/Frameworks/flutter_inappwebview_macos.framework/Versions/A/flutter_inappwebview_macos',
   ],
   [35866048, 'Fa.app/Contents/Frameworks/libonnxruntime.1.21.0.dylib'],
@@ -582,9 +594,9 @@ const x64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/quickjs_bridge.framework/Versions/A/quickjs_bridge',
   ],
   [1734448, 'Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3'],
-  [19829872, 'Fa.app/Contents/MacOS/Fa'],
+  [19831216, 'Fa.app/Contents/MacOS/Fa'],
   [188792, 'Fa.app/Contents/Resources/Assets.car'],
-  [123267041, 'TOTAL'],
+  [132014685, 'TOTAL'],
 ];
 
 /// Builds a directory standing in for the run's artifact: one real
@@ -663,7 +675,7 @@ Map<String, int> readBaseline(String path) {
 }
 
 void main() {
-  test('both mac arch baselines exist and carry a TOTAL row (gh-2896)', () {
+  test('both mac arch baselines exist and carry a TOTAL row (gh-2910)', () {
     for (final path in [arm64Baseline, x64Baseline]) {
       final file = File(path);
       expect(
@@ -682,43 +694,44 @@ void main() {
     }
   });
 
-  test('floors carry the gh-2875 refresh rows at their shipped sizes '
-      '(gh-2896)', () {
+  test('floors carry the gh-2897 smart-turn row at its shipped size '
+      '(gh-2910)', () {
     for (final spec in [
       (arch: 'arm64', path: arm64Baseline, rows: arm64ArtifactManifest),
       (arch: 'x64', path: x64Baseline, rows: x64ArtifactManifest),
     ]) {
       final floor = readBaseline(spec.path);
-      for (final breach in gh2896Breaches[spec.arch]!) {
+      for (final breach in gh2910Breaches[spec.arch]!) {
         final name = breach[0] as String;
         expect(
           floor[name],
           breach[2],
           reason:
-              '$name moved ${breach[1]} -> ${breach[2]} in the gh-2875 '
-              'dependency refresh (cupertino_http ^3.3.0 native-assets '
-              'framework / sqlite3 ^3.9.5 / App AOT growth, the breach '
-              'that red run 52933052403) — the committed floor in '
-              '${spec.path} must carry the shipped size or the gate '
-              're-reds the leg on the next publish',
+              '$name shipped at ${breach[2]} bytes in the gh-2897 '
+              'voice smart-turn feature (bundled via '
+              'flutter_app/pubspec.yaml — the NEW-line breach that red '
+              'run 5305802930 on both arches, dragging TOTAL-1P past '
+              'the +5% budget) — the committed floor in ${spec.path} '
+              'must carry the shipped size or the gate re-reds the '
+              'leg on the next publish',
         );
       }
     }
   });
 
-  test('arm64 floor is the v1.0.932 shape (62 rows + TOTAL 116293892, '
-      'gh-2817 + gh-2846 + gh-2896)', () {
+  test('arm64 floor is the v1.0.937 shape (63 rows + TOTAL 125055694, '
+      'gh-2817 + gh-2846 + gh-2896 + gh-2910)', () {
     final rows = readBaseline(arm64Baseline);
     expect(
       rows['TOTAL'],
       arm64ArtifactTotalBytes,
       reason:
-          "the committed arm64 floor must be the reseeded v1.0.932 shape "
-          '(run 52933052403 "Build macOS arm64" gate-printed manifest) — '
-          'the gh-2875 dependency-refresh growth is intentional, the '
+          "the committed arm64 floor must be the reseeded v1.0.937 shape "
+          '(run 5305802930 "Build macOS arm64" gate-printed manifest) — '
+          'the gh-2897 smart-turn asset is intentional, the '
           "gate's own reseed case",
     );
-    expect(rows.length, 63, reason: '62 tracked rows + TOTAL');
+    expect(rows.length, 64, reason: '63 tracked rows + TOTAL');
     expect(
       rows.keys.where((k) => k.contains('js_widget_runtime/assets/three')),
       hasLength(3),
@@ -726,20 +739,20 @@ void main() {
     );
   });
 
-  test('x64 floor is the v1.0.932 shape (61 rows + TOTAL 123267041, '
-      'gh-2817 + gh-2846 + gh-2896)', () {
+  test('x64 floor is the v1.0.937 shape (62 rows + TOTAL 132014685, '
+      'gh-2817 + gh-2846 + gh-2896 + gh-2910)', () {
     final rows = readBaseline(x64Baseline);
     expect(
       rows['TOTAL'],
       x64ArtifactTotalBytes,
       reason:
-          'the committed x64 floor must be the reseeded v1.0.932 shape '
-          '(run 52933052403 "Build macOS x86_64" gate-printed manifest)',
+          'the committed x64 floor must be the reseeded v1.0.937 shape '
+          '(run 5305802930 "Build macOS x86_64" gate-printed manifest)',
     );
-    expect(rows.length, 62, reason: '61 tracked rows + TOTAL');
+    expect(rows.length, 63, reason: '62 tracked rows + TOTAL');
   });
 
-  test('arm64 floor gates the v1.0.932 artifact shape green (gh-2896)', () {
+  test('arm64 floor gates the v1.0.937 artifact shape green (gh-2910)', () {
     final artifact = buildArtifactFixture(
       arm64ArtifactTotalBytes,
       arm64ArtifactManifest,
@@ -749,9 +762,10 @@ void main() {
       result.exitCode,
       0,
       reason:
-          'the committed arm64 floor must accept the shipped v1.0.932 '
-          'shape — the pre-reseed floor (v1.0.917) red run 52933052403 '
-          '`GREW +7.1% sqlite3 1671040 -> 1789568` (intentional gh-2875 '
+          'the committed arm64 floor must accept the shipped v1.0.937 '
+          'shape — the pre-reseed floor (v1.0.932) red run 5305802930 '
+          '`TOTAL-1P +7.5% 116293892 -> 125055694` + `NEW '
+          'smart_turn_v3.onnx 8679182` (intentional gh-2897 '
           "growth, the gate's own reseed case). Gate "
           'output:\n${result.stdout}\n${result.stderr}',
     );
@@ -759,13 +773,13 @@ void main() {
   });
 
   test('committed arm64 floor is the byte-exact --reseed output for that '
-      'shape (gh-2896)', () {
+      'shape (gh-2910)', () {
     final artifact = buildArtifactFixture(
       arm64ArtifactTotalBytes,
       arm64ArtifactManifest,
     );
     final reseedDir = Directory.systemTemp.createTempSync(
-      'gh2896_reseed_arm64',
+      'gh2910_reseed_arm64',
     );
     addTearDown(() => reseedDir.deleteSync(recursive: true));
     final reseeded = '${reseedDir.path}/reseed.tsv';
@@ -783,13 +797,13 @@ void main() {
       File(arm64Baseline).readAsBytesSync(),
       reason:
           'the committed $arm64Baseline must be the byte-exact '
-          '`--reseed` output for the shipped v1.0.932 shape (62 rows '
+          '`--reseed` output for the shipped v1.0.937 shape (63 rows '
           '≥ 64 KiB + TOTAL, path-sorted) — any hand-edit drift '
           'desyncs the floor from what the gate would have seeded',
     );
   });
 
-  test('x64 floor gates the v1.0.932 artifact shape green (gh-2896)', () {
+  test('x64 floor gates the v1.0.937 artifact shape green (gh-2910)', () {
     final artifact = buildArtifactFixture(
       x64ArtifactTotalBytes,
       x64ArtifactManifest,
@@ -799,22 +813,22 @@ void main() {
       result.exitCode,
       0,
       reason:
-          'the committed x64 floor must accept the shipped v1.0.932 '
-          'shape — run 52933052403 x86_64 (the pre-reseed v1.0.917 '
-          'floor red it with `GREW +36.3% cupertino_http 104208 -> '
-          '142064` + `GREW +5.0% App 30776256 -> 32316000`). Gate '
+          'the committed x64 floor must accept the shipped v1.0.937 '
+          'shape — the pre-reseed floor (v1.0.932) red run 5305802930 '
+          'x86_64 with `TOTAL-1P +7.1% 123267041 -> 132014685` + `NEW '
+          'smart_turn_v3.onx 8679182`). Gate '
           'output:\n${result.stdout}\n${result.stderr}',
     );
     expect(result.stdout, contains('size budget OK'));
   });
 
   test('committed x64 floor is the byte-exact --reseed output for that '
-      'shape (gh-2896)', () {
+      'shape (gh-2910)', () {
     final artifact = buildArtifactFixture(
       x64ArtifactTotalBytes,
       x64ArtifactManifest,
     );
-    final reseedDir = Directory.systemTemp.createTempSync('gh2896_reseed_x64');
+    final reseedDir = Directory.systemTemp.createTempSync('gh2910_reseed_x64');
     addTearDown(() => reseedDir.deleteSync(recursive: true));
     final reseeded = '${reseedDir.path}/reseed.tsv';
     File(reseeded).writeAsStringSync('0\tseed\n0\tTOTAL\n');
@@ -829,7 +843,7 @@ void main() {
       File(x64Baseline).readAsBytesSync(),
       reason:
           'the committed $x64Baseline must be the byte-exact '
-          '`--reseed` output shape (61 rows ≥ 64 KiB + TOTAL, '
+          '`--reseed` output shape (62 rows ≥ 64 KiB + TOTAL, '
           'path-sorted)',
     );
   });
