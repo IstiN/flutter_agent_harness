@@ -452,6 +452,10 @@ Future<String> _defaultChatGptMint(String refreshToken) async =>
         refreshToken: refreshToken,
         idToken: '',
       ),
+      // Minting the entry's first access token from a held refresh token
+      // is a proactive refresh in the upstream refresh_reason contract
+      // (gh-2797): no valid access token exists yet to be "recovered".
+      reason: ChatGptTokenRefreshReason.proactiveExpiry,
     ).then((credentials) => credentials.encode());
 
 /// The stream factory for a `refreshTokenEnv` entry: mints the initial
