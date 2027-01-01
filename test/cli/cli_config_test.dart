@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/cli/headless_config.dart';
 import 'package:flutter_agent_harness/src/cli/waiting_heartbeat.dart';
 import 'package:flutter_agent_harness/io.dart';
 import 'package:test/test.dart';
@@ -2215,6 +2216,83 @@ memory:
         logFileFromEnv({'FA_LOG_FILE': '/tmp/trace.log'}),
         '/tmp/trace.log',
       );
+    });
+  });
+
+  group('FA_COMPACT_ON_EXIT env twin (gh-2892 AC1/E1)', () {
+    test('parses the on/off spellings; absent/blank carries no intent', () {
+      expect(compactOnExitFromEnv({}), isNull);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': ''}), isNull);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': ' '}), isNull);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': '1'}), isTrue);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': 'TRUE'}), isTrue);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': 'On'}), isTrue);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': '0'}), isFalse);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': 'false'}), isFalse);
+      expect(compactOnExitFromEnv({'FA_COMPACT_ON_EXIT': 'OFF'}), isFalse);
+    });
+
+    test('a malformed value fails fast naming the variable (E1)', () {
+      expect(
+        () => compactOnExitFromEnv(const {'FA_COMPACT_ON_EXIT': 'maybe'}),
+        throwsA(
+          isA<ConfigException>().having(
+            (error) => error.message,
+            'message',
+            allOf(contains('FA_COMPACT_ON_EXIT'), contains('maybe')),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('headless compactOnExit yaml section (gh-2507/gh-2892)', () {
+    test('the CLI-written config shape round-trips the new exit knobs', () {
+      const config = HeadlessConfig(
+        compactOnExit: false,
+        compactOnExitMinWindowRatio: 0.3,
+        compactOnExitTimeoutSeconds: 90,
+      );
+      final yaml = config.toYaml();
+      final parsed = CliConfig.fromYaml(loadYaml(yaml) as YamlMap);
+      expect(parsed.headless.compactOnExit, isFalse);
+      expect(parsed.headless.compactOnExitMinWindowRatio, 0.3);
+      expect(parsed.headless.compactOnExitTimeoutSeconds, 90);
+    });
+
+    test('out-of-range ratio / timeout values fail the config load (AC5)', () {
+      String headlessYaml(String knob) => 'headless:\n  $knob\n';
+      expect(
+        () => CliConfig.fromYaml(
+          loadYaml(headlessYaml('compactOnExitMinWindowRatio: 1.5')) as YamlMap,
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => CliConfig.fromYaml(
+          loadYaml(headlessYaml('compactOnExitMinWindowRatio: -0.2'))
+              as YamlMap,
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => CliConfig.fromYaml(
+          loadYaml(headlessYaml('compactOnExitTimeoutSeconds: -5')) as YamlMap,
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => CliConfig.fromYaml(
+          loadYaml(headlessYaml('compactOnExitTimeoutSeconds: 0')) as YamlMap,
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      // A legacy section without the new keys stays at the defaults.
+      final legacy = CliConfig.fromYaml(
+        loadYaml(headlessYaml('compactOnExit: true')) as YamlMap,
+      );
+      expect(legacy.headless.compactOnExitMinWindowRatio, 0.20);
+      expect(legacy.headless.compactOnExitTimeoutSeconds, 45);
     });
   });
 

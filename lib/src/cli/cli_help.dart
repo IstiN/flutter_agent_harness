@@ -163,6 +163,26 @@ OPTIONS
                                captures stdout; truncated on start; the
                                FA_LOG_FILE env var is the default when
                                the flag is absent
+  --compact-on-exit            Force the end-of-run compaction pass on
+                               even for unnamed one-shot print runs
+                               (gh-2892); wins over FA_COMPACT_ON_EXIT
+                               and headless.compactOnExit
+  --no-compact-on-exit         Skip the end-of-run compaction pass for
+                               this run (gh-2892): stateless callers
+                               (pr_review legs, filters, one-off
+                               scripts) exit right after the reply
+                               instead of paying a 2-3m summarization
+                               stall; wins over FA_COMPACT_ON_EXIT and
+                               headless.compactOnExit. Resumable
+                               `--session` runs keep compacting unless
+                               below the window-ratio floor
+                               (headless.compactOnExitMinWindowRatio,
+                               default 0.20) or far from any learned
+                               message cap; the pass itself is bounded
+                               by headless.compactOnExitTimeoutSeconds
+                               (default 45s). FA_COMPACT_ON_EXIT
+                               (0/false/off | 1/true/on) is the env
+                               default when the flag is absent
   --help, -h                   Show this help
   --version                    Print the version
 
