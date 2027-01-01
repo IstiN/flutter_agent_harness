@@ -733,6 +733,51 @@ def selftest() -> int:
         expect("git deltas parsed (M + A)", sorted(
             (d.status, d.size) for d in deltas),
             sorted([("M", 128), ("A", 96)]))
+        # Tooling-error tier (gh-2918 rework pin): the usage contract
+        # reserves exit 1 for budget breaches — a misconfigured
+        # invocation (missing root/pubspec/delta file, malformed delta
+        # row, unknown floor family) must exit 2 with a one-line
+        # size_project_pr: message, never a raw traceback on exit 1.
+        for label, baseline, delta, root in (
+            (
+                "missing repo root (the documented reseed-from-elsewhere repro)",
+                str(floor),
+                str(_write_tmp_td(td, "tier_root.tsv",
+                                  "A\t100\tflutter_app/assets/models/"
+                                  "smart.onx\n")),
+                str(td / "no-such-root"),
+            ),
+            (
+                "missing delta file",
+                str(floor), str(td / "tier_missing.tsv"), str(td),
+            ),
+            (
+                "malformed delta size (int() ValueError)",
+                str(floor),
+                str(_write_tmp_td(td, "tier_bad.tsv",
+                                  "A\tnot-a-size\tlib/src/x.dart\n")),
+                str(td),
+            ),
+            (
+                "unknown floor family (domain abort)",
+                str(_write_tmp_td(td, "fa-extension.tsv",
+                                  "1000\tTOTAL\n")),
+                str(_write_tmp_td(td, "tier_family.tsv",
+                                  "A\t100\tlib/src/x.dart\n")),
+                str(td),
+            ),
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "check",
+                 "--baseline", baseline, "--delta-file", delta,
+                 "--root", root],
+                capture_output=True, text=True,
+            )
+            expect(f"{label}: exit", proc.returncode, 2)
+            expect(f"{label}: one-line size_project_pr: message, no traceback",
+                   ("size_project_pr:" in proc.stderr,
+                    "Traceback" in proc.stderr),
+                   (True, False))
     finally:
         shutil.rmtree(td, ignore_errors=True)
 
@@ -787,13 +832,32 @@ def main() -> int:
     sub.add_parser("selftest", help="synthetic end-to-end assertions")
 
     args = ap.parse_args()
-    if args.cmd == "check":
-        return cmd_check(args)
-    if args.cmd == "project":
-        return cmd_project(args)
-    if args.cmd == "reseed":
-        return cmd_reseed(args)
-    return selftest()
+    try:
+        if args.cmd == "check":
+            return cmd_check(args)
+        if args.cmd == "project":
+            return cmd_project(args)
+        if args.cmd == "reseed":
+            return cmd_reseed(args)
+        return selftest()
+    except SystemExit as exc:
+        # Deliberate domain aborts (unknown floor family, reseed over a
+        # missing floor, malformed delta row) are TOOLING errors — tier
+        # 2 per the usage contract: one clean size_project_pr: line on
+        # stderr, exit 2. A bare `raise SystemExit(msg)` would exit 1,
+        # which tier 1 reserves for real budget breaches.
+        msg = exc.code
+        if msg is None or isinstance(msg, int):
+            raise  # argparse usage errors already carry their own code
+        print(msg, file=sys.stderr)
+        return 2
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # Unhandled tooling paths (missing root/pubspec/delta file, bad
+        # git access, non-integer delta size) must not escape as a raw
+        # traceback on exit 1 — a misconfigured invocation is tier 2,
+        # never indistinguishable from a budget breach.
+        print(f"size_project_pr: tooling error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
