@@ -57,9 +57,11 @@ runs:
     # under its own longer bounded retry (5 attempts, 30/60/120/240s ≈
     # 8 min of ride-out) — after it, the build loop below never touches
     # the classpath downloads at all. Companion guard:
-    # test/ci_android_gradle_prewarm_guard_test.dart (AC1–AC5 pin the
-    # prewarm, its bootstrap order, its backoff ladder, and its loud
-    # budget exhaustion).
+    # test/ci_android_gradle_prewarm_guard_test.dart (AC1–AC6 pin the
+    # prewarm, its bootstrap order, its backoff ladder, its loud budget
+    # exhaustion, and the retry cache-bust: a 404-class artifact-missing
+    # verdict is cached by Gradle for 24h (gh-2894), so retried attempts
+    # resolve with --refresh-dependencies to re-query the repositories).
     - name: Gradle classpath prewarm (bounded retry, gh-274)
       working-directory: ${{ inputs.working-directory }}
       shell: bash
@@ -93,13 +95,30 @@ runs:
           if [ "$prewarm_attempt" = 3 ]; then sleep 60; fi
           if [ "$prewarm_attempt" = 4 ]; then sleep 120; fi
           if [ "$prewarm_attempt" = 5 ]; then sleep 240; fi
-          echo "::notice::gradle classpath prewarm attempt $prewarm_attempt/5 — ./gradlew help"
-          if ./gradlew help 2>&1 | tee "$PREWARM_LOG"; then
+          # gh-2894 (Build Android APK (debug), run 53042051019): the
+          # window is not always 429-class. A 404-class artifact-missing
+          # verdict ("Could not find trove4j-1.0.20181211.jar") is CACHED
+          # by Gradle for 24h per repository — a plain re-invocation
+          # answers from the poisoned cache in ~1s (attempt 1 spent 41s
+          # on the network; attempts 2–5 died identically without
+          # touching it), so the ride-out ladder burns against attempts
+          # that can never succeed even after the upstream window closed.
+          # Attempt 1 stays plain (fast warm-runner path + the first
+          # touch that FILLS the cache); retried attempts pass
+          # --refresh-dependencies to re-query the repositories — cached
+          # GOOD artifacts are revalidated in place, not re-downloaded.
+          if [ "$prewarm_attempt" = 1 ]; then
+            PREWARM_FLAGS=""
+          else
+            PREWARM_FLAGS="--refresh-dependencies"
+          fi
+          echo "::notice::gradle classpath prewarm attempt $prewarm_attempt/5 — ./gradlew help $PREWARM_FLAGS"
+          if ./gradlew help $PREWARM_FLAGS 2>&1 | tee "$PREWARM_LOG"; then
             echo "✅ Gradle classpath warm (attempt $prewarm_attempt)"
             rm -f "$PREWARM_LOG"
             exit 0
           fi
-          echo "::warning::gradle classpath prewarm failed (attempt $prewarm_attempt/5, log above) — a Maven Central 429-class rate-limit window is the expected cause (gh-274)"
+          echo "::warning::gradle classpath prewarm failed (attempt $prewarm_attempt/5, log above) — a Maven Central 429/404-class outage window is the expected cause (gh-274; the 404 verdict is cached — retried attempts resolve with --refresh-dependencies, gh-2894)"
         done
         echo "::error::classpath prewarm failed after 5 attempts — the ride-out budget is spent; full log above. The settings-plugin classpath (org.jetbrains.kotlin.android.gradle.plugin per settings.gradle.kts, gh-274) never resolved; the build below would die on the same first-touch download"
         rm -f "$PREWARM_LOG"
