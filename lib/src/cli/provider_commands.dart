@@ -207,6 +207,18 @@ extension AgentCliProviderCommands on AgentCli {
             runCodeMieSsoCliFlow(codeMieUrl: url, onStatus: onStatus);
     final creds = await authenticate(defaultCodeMieBaseUrl, io.writeln);
     if (creds == null) return null;
+    // gh-2795: the browser flow may now return a JWT credential. The edit
+    // wizard's key slot stores a COOKIE value; a JWT result has no cookie
+    // representation — the Bearer form must ride the saved JWT entry
+    // instead, so a JWT mint aborts the cookie-shaped apply explicitly
+    // instead of storing a mis-shaped key.
+    if (creds is! CodeMieCookieCredentials) {
+      io.writeln(
+        'CodeMie browser login returned a ${creds.authType.name} '
+        'credential — cookie-shaped edit requires the SSO cookie form',
+      );
+      return null;
+    }
     final cookie = creds.authToken;
     if (cookie.isEmpty) {
       io.writeln('CodeMie SSO carried no cookies — aborted');

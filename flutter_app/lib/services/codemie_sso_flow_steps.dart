@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import 'package:fa/services/agent_service.dart';
@@ -16,7 +17,7 @@ import 'package:fa/ui/screens/codemie_sso_pickers.dart';
 import 'package:fa_ui/fa_ui.dart';
 
 typedef CredentialsSessionUnavailable = ({
-  CodeMieSsoCredentials? credentials,
+  CodeMieBrowserCredentials? credentials,
   bool sessionUnavailable,
 });
 
@@ -212,6 +213,31 @@ Future<List<String>> fetchCodeMieModelsLenient(
   }
 }
 
+/// The JWT Bearer twin of [fetchCodeMieProjectsLenient] (gh-2795): a
+/// JWT-only browser login fetches its project list Bearer-authenticated.
+Future<List<String>> fetchCodeMieProjectsWithJwtLenient(
+  String apiBase,
+  String jwtToken,
+) async {
+  try {
+    return await fetchCodeMieProjectsWithJwt(apiBase, jwtToken);
+  } on Object {
+    return const [];
+  }
+}
+
+/// The JWT Bearer twin of [fetchCodeMieModelsLenient] (gh-2795).
+Future<List<String>> fetchCodeMieModelsWithJwtLenient(
+  String apiBase,
+  String jwtToken,
+) async {
+  try {
+    return await fetchCodeMieModelsWithJwt(apiBase, jwtToken);
+  } on Object {
+    return const [];
+  }
+}
+
 /// Saves the org as a [CustomProvider] (or updates the existing one) and
 /// reconfigures [service], then persists the last connection.
 ///
@@ -222,9 +248,12 @@ Future<List<String>> fetchCodeMieModelsLenient(
 /// takes [name] (the caller's explicit resolution wins over the
 /// pre-resolved entry), the add branch mints an entry under it.
 ///
-/// The credential-assembly contract: [key] is the session cookie string for
-/// the SSO surfaces and the EMPTY string for the extension branch (cookie
-/// jar auth, a bearer key never exists there).
+/// The credential-assembly contract (gh-2795): [key] is either the session
+/// cookie string (cookie SSO surfaces, cookie-only web) or the RAW Bearer
+/// JWT (JWT sign-ins — consumed as `Authorization: Bearer` through the
+/// key, classified by [isCodeMieJwtToken] in `toModel()`/`streamFunctionFor`).
+/// The extension branch passes the EMPTY string (cookie-jar auth rides the
+/// service worker's fetch; a bearer key never exists there).
 Future<void> saveCodemieConnection({
   required ProviderRegistry registry,
   required AgentService? service,
@@ -290,7 +319,7 @@ void showCodeMieBrowserHint(BuildContext context) {
 ///
 /// Returns `null` if the browser could not be opened or the callback timed
 /// out / was cancelled.
-Future<CodeMieSsoCredentials?> desktopCodeMieSso(
+Future<CodeMieBrowserCredentials?> desktopCodeMieSso(
   BuildContext context,
   String orgUrl,
 ) {
@@ -329,8 +358,9 @@ Future<CodeMieSsoCredentials?> desktopCodeMieSso(
 /// in-app WebView). `null` credentials with `sessionUnavailable == false`
 /// means the user cancelled or the callback carried no usable token.
 Future<CredentialsSessionUnavailable> systemAuthSessionCodeMieSso(
-  String orgUrl,
-) async {
+  String orgUrl, {
+  http.Client? probeClient,
+}) async {
   final server = CodeMieSsoCallbackServer();
   final int port;
   try {
@@ -369,7 +399,11 @@ Future<CredentialsSessionUnavailable> systemAuthSessionCodeMieSso(
   }
   try {
     return (
-      credentials: decodeCodeMieSsoCredentials(usableToken, orgUrl),
+      credentials: await decodeCodeMieSsoCredentials(
+        usableToken,
+        orgUrl,
+        probeClient: probeClient,
+      ),
       sessionUnavailable: false,
     );
   } on Object {
@@ -377,15 +411,31 @@ Future<CredentialsSessionUnavailable> systemAuthSessionCodeMieSso(
   }
 }
 
-/// Decodes the callback token into session credentials — the golden
-/// credential assembly: the full cookie jar, the resolved API base, and the
-/// JWT-derived expiry. Throws on a malformed token.
-CodeMieSsoCredentials decodeCodeMieSsoCredentials(String token, String orgUrl) {
-  final cookies = decodeCodeMieSsoToken(token);
-  return CodeMieSsoCredentials(
-    cookies: cookies,
+/// Decodes the callback token into typed session credentials (gh-2795):
+/// the shared callback parser accepts the cookie jar and/or an
+/// `authorization` JWT (optional `Bearer ` prefix stripped). Resolution
+/// follows the ONE upstream contract for every host (gh-2795 review —
+/// AC3 is not CLI-scoped): a JWT-only callback is request-free; a
+/// cookie-only callback is request-free; when BOTH forms arrive the
+/// cookies are offered only after the bounded `/v1/user` acceptance
+/// check with redirects disabled — a rejection selects the live JWT, a
+/// network failure keeps the cookie offer. Throws on a malformed token
+/// or a callback carrying neither form.
+///
+/// [probeClient] injects the acceptance-check transport (tests pass a
+/// fake `http.Client` to stay deterministic); production passes null —
+/// the resolver builds and owns a throwaway client.
+Future<CodeMieBrowserCredentials> decodeCodeMieSsoCredentials(
+  String token,
+  String orgUrl, {
+  http.Client? probeClient,
+}) async {
+  final callback = decodeCodeMieBrowserCallback(token);
+  return resolveCodeMieBrowserCredentials(
+    cookies: callback.cookies,
+    authorization: callback.authorization,
     apiUrl: codeMieApiBase(orgUrl),
-    expiresAt: deriveCodeMieExpiresAt(cookies),
+    client: probeClient,
   );
 }
 

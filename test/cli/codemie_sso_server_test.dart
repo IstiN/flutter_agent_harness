@@ -8,11 +8,27 @@ import 'dart:io';
 import 'package:flutter_agent_harness/src/cli/codemie_sso_server.dart';
 import 'package:flutter_agent_harness/src/cli/openrouter_oauth_server.dart'
     show authorizationUrlPrefix;
+import 'package:flutter_agent_harness/src/providers/codemie_sso.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:test/test.dart';
 
 /// Builds a base64-encoded callback `token` carrying [cookies].
 String _tokenCookie(Map<String, String> cookies) =>
     base64.encode(utf8.encode(jsonEncode({'cookies': cookies})));
+
+/// Builds a base64-encoded callback token whose JSON body is [body].
+String _tokenJson(Object body) => base64.encode(utf8.encode(jsonEncode(body)));
+
+/// A base64 callback token carrying only an authorization JWT (gh-2795 AC1).
+String _tokenAuthorization(String jwt) => _tokenJson({'authorization': jwt});
+
+/// A base64 callback token carrying BOTH forms (gh-2795 AC3): the cookie
+/// jar plus a Bearer-prefixed JWT.
+String _tokenBoth(String jwt) => _tokenJson({
+  'cookies': {'_oauth2_proxy': 'proxy-val'},
+  'authorization': 'Bearer $jwt',
+});
 
 /// A JWT-shaped string whose payload encodes [exp] (seconds epoch).
 String _jwt({required int exp}) {
@@ -96,6 +112,35 @@ void main() {
     });
   });
 
+  group('callback parameter aliases (gh-2795 UT-1)', () {
+    for (final alias in const ['token', 'auth', 'data']) {
+      test('completes with the ?$alias= callback parameter', () async {
+        final server = CodeMieSsoCallbackServer();
+        final port = await server.start(timeout: const Duration(seconds: 5));
+        final token = _tokenCookie(const {'session': 'abc'});
+
+        final response = await _httpGet(
+          Uri.parse('http://127.0.0.1:$port/?$alias=$token'),
+        );
+        final callback = await server.waitForToken();
+
+        expect(response.statusCode, 200, reason: alias);
+        expect(callback, token, reason: alias);
+        await server.close();
+      });
+    }
+
+    test('answers 400 when an alias parameter is present but empty', () async {
+      final server = CodeMieSsoCallbackServer();
+      final port = await server.start(timeout: const Duration(seconds: 5));
+      final response = await _httpGet(
+        Uri.parse('http://127.0.0.1:$port/?data='),
+      );
+      expect(response.statusCode, 400);
+      await server.close();
+    });
+  });
+
   group('runCodeMieSsoCliFlow', () {
     test('returns credentials on a valid callback', () async {
       final statuses = <String>[];
@@ -117,7 +162,10 @@ void main() {
 
       final result = await flowFuture;
       expect(result, isNotNull);
-      expect(result!.authToken, contains('codemie_access_token=$jwt'));
+      expect(
+        (result! as CodeMieCookieCredentials).authToken,
+        contains('codemie_access_token=$jwt'),
+      );
       expect(result.apiUrl, contains('code-assistant-api'));
       expect(statuses, contains(contains('listening for the CodeMie SSO')));
       expect(statuses, contains('CodeMie authorized'));
@@ -188,36 +236,39 @@ void main() {
       );
     });
 
-    test('skips the launch when the policy says so (gh-1450 AC2/AC3)', () async {
-      final statuses = <String>[];
-      final driver = _CodeMieFlowDriver();
-      final jwt = _jwt(
-        exp: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
-      );
-      final token = _tokenCookie({'codemie_access_token': jwt});
-      var launches = 0;
+    test(
+      'skips the launch when the policy says so (gh-1450 AC2/AC3)',
+      () async {
+        final statuses = <String>[];
+        final driver = _CodeMieFlowDriver();
+        final jwt = _jwt(
+          exp: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+        );
+        final token = _tokenCookie({'codemie_access_token': jwt});
+        var launches = 0;
 
-      final flowFuture = runCodeMieSsoCliFlow(
-        codeMieUrl: 'https://codemie.example.com',
-        onStatus: (s) => driver.record(statuses, s),
-        openBrowserFn: (_) async {
-          launches++;
-          return true;
-        },
-        shouldOpenBrowserFn: () => false,
-      );
+        final flowFuture = runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: (s) => driver.record(statuses, s),
+          openBrowserFn: (_) async {
+            launches++;
+            return true;
+          },
+          shouldOpenBrowserFn: () => false,
+        );
 
-      await driver.hitCallback(token);
-      await flowFuture;
+        await driver.hitCallback(token);
+        await flowFuture;
 
-      // The launch function is never called; the URL still prints.
-      expect(launches, 0);
-      expect(statuses, contains(contains('browser launch skipped')));
-      _expectExactlyOneAuthorizationUrlLine(
-        statuses,
-        'https://codemie.example.com',
-      );
-    });
+        // The launch function is never called; the URL still prints.
+        expect(launches, 0);
+        expect(statuses, contains(contains('browser launch skipped')));
+        _expectExactlyOneAuthorizationUrlLine(
+          statuses,
+          'https://codemie.example.com',
+        );
+      },
+    );
 
     test('a throwing launcher degrades to the failure branch with the URL '
         '(gh-1450 E3)', () async {
@@ -248,24 +299,26 @@ void main() {
       );
     });
 
-    test('the timeout status carries the authorization URL (gh-1450 AC4)',
-        () async {
-      final statuses = <String>[];
+    test(
+      'the timeout status carries the authorization URL (gh-1450 AC4)',
+      () async {
+        final statuses = <String>[];
 
-      final result = await runCodeMieSsoCliFlow(
-        codeMieUrl: 'https://codemie.example.com',
-        onStatus: statuses.add,
-        openBrowserFn: (_) async => true,
-        shouldOpenBrowserFn: () => true,
-        timeout: const Duration(milliseconds: 60),
-      );
+        final result = await runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: statuses.add,
+          openBrowserFn: (_) async => true,
+          shouldOpenBrowserFn: () => true,
+          timeout: const Duration(milliseconds: 60),
+        );
 
-      expect(result, isNull);
-      expect(statuses, contains(contains('no SSO callback received')));
-      // The LAST status is the last-chance rescue line.
-      expect(statuses.last, contains('authorization URL:'));
-      expect(statuses.last, contains('https://codemie.example.com'));
-    });
+        expect(result, isNull);
+        expect(statuses, contains(contains('no SSO callback received')));
+        // The LAST status is the last-chance rescue line.
+        expect(statuses.last, contains('authorization URL:'));
+        expect(statuses.last, contains('https://codemie.example.com'));
+      },
+    );
 
     test('no token/cookie value ever appears in the printed lines '
         '(gh-1450 AC5)', () async {
@@ -310,7 +363,10 @@ void main() {
         final result = await flowFuture;
 
         expect(result, isNotNull);
-        expect(result!.authToken, contains('_oauth2_proxy=proxy-val'));
+        expect(
+          (result! as CodeMieCookieCredentials).authToken,
+          contains('_oauth2_proxy=proxy-val'),
+        );
       },
     );
 
@@ -332,6 +388,112 @@ void main() {
       expect(result, isNull);
       expect(statuses, anyElement(contains('CodeMie SSO failed')));
     });
+  });
+  group('gh-2795 browser credential contract (flow level)', () {
+    test(
+      'a JWT-only callback returns JWT credentials, prefix stripped (AC1)',
+      () async {
+        final statuses = <String>[];
+        final driver = _CodeMieFlowDriver();
+        final jwt = _jwt(
+          exp: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+        );
+        final token = _tokenAuthorization(jwt);
+
+        final flowFuture = runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: (s) => driver.record(statuses, s),
+          openBrowserFn: (_) async => false,
+          shouldOpenBrowserFn: () => true,
+        );
+        await driver.hitCallback(token);
+        final result = await flowFuture;
+
+        expect(result, isA<CodeMieJwtCredentials>());
+        expect((result! as CodeMieJwtCredentials).jwtToken, jwt);
+        expect(result.apiUrl, contains('code-assistant-api'));
+        expect(statuses, contains('CodeMie authorized'));
+      },
+    );
+
+    test(
+      'both forms: cookies rejected by /v1/user fall back to the JWT (AC3)',
+      () async {
+        final driver = _CodeMieFlowDriver();
+        final jwt = _jwt(
+          exp: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+        );
+        final token = _tokenBoth(jwt);
+        final probeClient = http_testing.MockClient(
+          (request) async => http.Response(
+            '',
+            302,
+            headers: {'location': 'https://sso.example.com/oauth2/start'},
+          ),
+        );
+
+        final flowFuture = runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: (s) => driver.record(<String>[], s),
+          openBrowserFn: (_) async => false,
+          shouldOpenBrowserFn: () => true,
+          client: probeClient,
+        );
+        await driver.hitCallback(token);
+        final result = await flowFuture;
+
+        expect(result, isA<CodeMieJwtCredentials>());
+      },
+    );
+
+    test(
+      'both forms: a network failure during the check keeps the cookies (AC3 no false rejection)',
+      () async {
+        final driver = _CodeMieFlowDriver();
+        final jwt = _jwt(
+          exp: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+        );
+        final token = _tokenBoth(jwt);
+        final probeClient = http_testing.MockClient(
+          (request) async => throw http.ClientException('offline'),
+        );
+
+        final flowFuture = runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: (s) => driver.record(<String>[], s),
+          openBrowserFn: (_) async => false,
+          shouldOpenBrowserFn: () => true,
+          client: probeClient,
+        );
+        await driver.hitCallback(token);
+        final result = await flowFuture;
+
+        expect(result, isA<CodeMieCookieCredentials>());
+      },
+    );
+
+    test(
+      'an opaque cookie-only callback carries unknown expiry (AC4)',
+      () async {
+        final statuses = <String>[];
+        final driver = _CodeMieFlowDriver();
+        final token = _tokenCookie(const {'_oauth2_proxy': 'proxy-val'});
+
+        final flowFuture = runCodeMieSsoCliFlow(
+          codeMieUrl: 'https://codemie.example.com',
+          onStatus: (s) => driver.record(statuses, s),
+          openBrowserFn: (_) async => false,
+          shouldOpenBrowserFn: () => true,
+        );
+        await driver.hitCallback(token);
+        final result = await flowFuture;
+
+        expect(result, isA<CodeMieCookieCredentials>());
+        expect((result! as CodeMieCookieCredentials).expiresAt, isNull);
+        expect(result.isExpired, isFalse);
+        expect(statuses, contains('CodeMie authorized'));
+      },
+    );
   });
 }
 
