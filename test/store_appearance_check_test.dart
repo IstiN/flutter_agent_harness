@@ -455,6 +455,9 @@ void main() {
 
     /// A stub `gh` that records every invocation and answers the issue/run
     /// reads from canned files (same style as release_hygiene_test.dart).
+    /// [ciRedIssues] is what `gh issue list --label ci-red` serves — the
+    /// gh-2872 blocked-scope probe (scripts/ci_red_gate.sh) reads exactly
+    /// that; `[]` = no open ci-red blocker (fail-open default).
     void makeGhStub({
       List<Map<String, Object>> openStubs = const [],
       List<int> publishStubs = const [],
@@ -465,6 +468,7 @@ void main() {
           '{"name":"Leg: TestFlight","conclusion":"success"},'
           '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
       bool failIssueList = false,
+      List<Map<String, Object>> ciRedIssues = const [],
     }) {
       final root = Directory.systemTemp.createTempSync('gh-stub-');
       stubDir = root.path;
@@ -475,6 +479,9 @@ void main() {
       );
       File('$stubDir/summarized.txt').writeAsStringSync(summarizedBodies);
       File('$stubDir/daily_run.json').writeAsStringSync(dailyRunJson);
+      File('$stubDir/ci_red_issues.json').writeAsStringSync(
+        jsonEncode(ciRedIssues),
+      );
       // Default = a DISPATCHED day (some `Leg:` job ran) — every pre-existing
       // scenario keeps its semantics; gh-2912 tests pass the skipped shape.
       File('$stubDir/daily_jobs.json').writeAsStringSync(dailyJobsJson);
@@ -487,8 +494,15 @@ if [ -n "\$GH_FAIL_VERB" ] && [ "\$1 \$2" = "\$GH_FAIL_VERB" ]; then exit 1; fi
 case "\$1 \$2" in
   "issue list"*)
     if [ "\$FAIL_ISSUE_LIST" = "1" ]; then exit 1; fi
+    if [[ "\$*" == *"--label ci-red"* ]]; then
+      cat "\$GH_STUB_DIR/ci_red_issues.json"; exit 0
+    fi
     if [[ "\$*" == *"--label store-appearance-check"* ]]; then cat "\$GH_STUB_DIR/open_stubs.json"
     else cat "\$GH_STUB_DIR/publish_stubs.json"; fi
+    exit 0 ;;
+  "api "*)
+    # gh-2872 probe reads: per-issue association + comment markers.
+    if [[ "\$*" == *"/comments"* ]]; then echo "[]"; else echo '{"author_association":"CONTRIBUTOR"}'; fi
     exit 0 ;;
   "issue view"*) cat "\$GH_STUB_DIR/summarized.txt"; exit 0 ;;
   "run list"*) cat "\$GH_STUB_DIR/daily_run.json"; exit 0 ;;
@@ -525,6 +539,7 @@ exit 0
           '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
       bool failIssueList = false,
       String? ghFailVerb,
+      List<Map<String, Object>> ciRedIssues = const [],
     }) async {
       await startServer(asc: asc, play: play, pubdev: pubdev);
       makeFixtureRepo(fixtureVersion);
@@ -535,6 +550,7 @@ exit 0
         dailyRunJson: dailyRunJson,
         dailyJobsJson: dailyJobsJson,
         failIssueList: failIssueList,
+        ciRedIssues: ciRedIssues,
       );
       final summaryFile = File('$fixtureRepo/step-summary.md');
       final port = servers.last.port;
@@ -711,6 +727,91 @@ exit 0
           File('$stubDir/last-body.md').readAsStringSync(),
           contains('https://ci/runs/it'),
           reason: 'the stub carries the check run as evidence',
+        );
+      },
+    );
+
+    test(
+      'publication fail-closed (open ci-red publish blocker) → report only: no stubs, exit 0 (gh-2914)',
+      () async {
+        if (!rubyAvailable) return;
+        // The live gh-2914 shape: open ci-red #2910 carries a trusted
+        // github-actions[bot] marker whose scopes cover the publication
+        // path — the tag trains legitimately skip their submits, so an
+        // absence stub's premise ("a green submit's version should be
+        // live") is false and the blocker issue owns the signal.
+        final r = await runCheck(
+          asc: 'absent',
+          play: 'absent',
+          pubdev: 'absent',
+          ciRedIssues: [
+            {
+              'number': 2910,
+              'body': '**Failed/cancelled jobs:** Advance vpinned marker [failure]\n'
+                  '<!-- fa-ci-red-scopes '
+                  '{"scopes":["macos","provenance","publish"],"run":53051985509,'
+                  '"jobs":["Advance vpinned marker"]} -->',
+              'author': {'login': 'github-actions[bot]'},
+            },
+          ],
+        );
+        expect(
+          r.exitCode,
+          0,
+          reason:
+              'a designed pause (gh-2872 fail-closed) is not a defect — '
+              '${r.stderr}',
+        );
+        final result = resultOf(r);
+        expect(
+          result['publish_blocked'],
+          true,
+          reason: 'the run result must record WHY nothing was stubbed',
+        );
+        expect(
+          result['publish_blockers'],
+          contains('2910'),
+          reason: 'the blocker evidence names the owning issue',
+        );
+        for (final store in ['testflight', 'play', 'pubdev']) {
+          expect((result['verdicts'] as Map)[store]['verdict'], 'absent');
+        }
+        final log = ghLog();
+        expect(
+          log.where((l) => l.contains('issue create')),
+          isEmpty,
+          reason: 'the blocker owns the signal — no absence stubs while '
+              'publication is fail-closed',
+        );
+        expect(
+          log.where((l) => l.contains('issue comment')),
+          isEmpty,
+          reason: 'nothing to update in place either — report-only',
+        );
+        expect(
+          File('$fixtureRepo/step-summary.md').readAsStringSync(),
+          contains('fail-closed'),
+          reason: 'the run summary surfaces the pause with its blocker',
+        );
+      },
+    );
+
+    test(
+      'control: the same absences with NO open ci-red blocker still stub (gh-2914 counterfactual)',
+      () async {
+        if (!rubyAvailable) return;
+        final r = await runCheck(
+          asc: 'absent',
+          play: 'absent',
+          pubdev: 'absent',
+        );
+        expect(r.exitCode, 1, reason: 'absence without a blocker stays loud');
+        final result = resultOf(r);
+        expect(result['publish_blocked'], false);
+        expect(
+          ghLog().where((l) => l.contains('issue create')).length,
+          3,
+          reason: 'the suppression must never fire without an actual blocker',
         );
       },
     );
