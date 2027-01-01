@@ -207,6 +207,49 @@ if $PROGRAM_NAME == __FILE__
   raise!("in flight still wins over any conclusion") if S.stub_due?(**base, leg_conclusion: "success", leg_status: "in_progress")
   ok("leg ended non-success (no green submit) → report only, the leg stub owns the signal")
 
+  # ── gh-2913: a green NO-OP day (leg jobs skipped) never stubs absences ────
+  # The plan gate (gh-2830 red/pending/unknown head, #159 quiet main) skips
+  # every daily-publish leg job while the RUN still concludes success — so
+  # the run-level conclusion alone files false-premise absence stubs on such
+  # days. Each store's gate rides its OWN leg job's conclusion.
+  day_jobs = [
+    { "name" => "plan", "conclusion" => "success" },
+    { "name" => "Leg: TestFlight", "conclusion" => "success" },
+    { "name" => "Leg: Play (Android external beta)", "conclusion" => "skipped" },
+    { "name" => "Leg: pub.dev", "conclusion" => "success" },
+  ]
+  conc = S.leg_job_conclusions(jobs: day_jobs)
+  raise!("the play leg job matches by its name prefix") unless conc["play"] == "skipped"
+  raise!("the sibling legs keep their own conclusions") unless conc["testflight"] == "success" && conc["pubdev"] == "success"
+  raise!("a run with no leg jobs falls back to nil per store") unless S.leg_job_conclusions(jobs: []).values.all?(&:nil?)
+  failed_play = day_jobs.map do |j|
+    j["name"] == "Leg: Play (Android external beta)" ? j.merge("conclusion" => "failure") : j
+  end
+  raise!("a FAILED leg-job conclusion is carried verbatim") unless S.leg_job_conclusions(jobs: failed_play)["play"] == "failure"
+  raise!("a cancelled leg-job conclusion is carried verbatim") unless S.leg_job_conclusions(jobs: day_jobs.map { |j| j.merge("conclusion" => "cancelled") })["play"] == "cancelled"
+  ok("leg-job conclusions parse loudly; any non-success own conclusion is the fail-closed no-premise signal (review, gh-2913)")
+
+  no_op_day = S.plan_lifecycle(
+    expected: { "app" => "1.0.485", "pubdev" => "1.0.485" },
+    verdicts: {
+      "testflight" => { "verdict" => "absent", "matched" => nil, "observed" => ["1.0.484"] },
+      "play" => { "verdict" => "absent", "matched" => nil, "observed" => ["1.0.484"] },
+      "pubdev" => { "verdict" => "absent", "matched" => nil, "observed" => ["1.0.484"] },
+    },
+    stub_due: { "testflight" => true, "play" => false, "pubdev" => true },
+    open_stubs: [], publish_stub_numbers: [], summarized: [],
+    run_url: "https://ci/runs/gh2913", now: "2026-09-29T08:00:00Z"
+  ).select { |x| x["action"] == "create_stub" }
+  raise!("a skipped leg job owns no absence premise — only the legs that ran stub") unless
+    no_op_day.map { |x| x["store"] } == %w[testflight pubdev]
+  raise!("the legacy all-stores bool still gates every store") unless
+    S.plan_lifecycle(
+      expected: { "app" => "1.0.485", "pubdev" => "1.0.485" },
+      verdicts: { "testflight" => { "verdict" => "absent", "matched" => nil, "observed" => ["1.0.484"] } },
+      stub_due: true, open_stubs: [], publish_stub_numbers: [], summarized: [],
+      run_url: "https://ci/runs/gh2913b", now: "2026-09-29T08:00:00Z"
+    ).size == 1
+  ok("gh-2913: per-store stub gate (skipped leg → report only), bool back-compat")
   # gh-2912 (the gh-2830 interplay): even completed/success no longer implies
   # a submit — the publication gate skips every `Leg:` job on a red/pending
   # CI head and the run stays success (run 53093669625: "publication stays
