@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T05:33:10.055Z",
+  "ticketKey": "gh-2891",
+  "headSha": "c8efca65201e5719190e3bf0a48d0020ce99dafd",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:717ee57f3532007d",
+      "size": 1416
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:2071a3b82b2c7b5f",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:6ac89e2534cb1463",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:dcc327dae51d860c",
+      "size": 9432
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:13462a591835fa40",
+      "size": 4481
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:d13c8735c2893347",
+      "size": 4015
+    },
+    "request.md": {
+      "hash": "fnv1a64:b05876376743f09e",
+      "size": 16780
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:21ebdde06183df25",
+      "size": 898
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c4e813dcc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8882f4b49d5e6d76",
+      "size": 16957
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:b05876376743f09e",
+      "size": 16780
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LDTI6",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/flutter_agent_harness.dart:206",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Missing changelog entry — the `Changelog entries guard` CI job will fail this PR**\n\nRepo convention (gh-2463, enforced by CI): every PR documents its user-facing change in its OWN\n`changelog/entries/<issue-or-pr>-<slug>.md`; `CHANGELOG.md` itself must not be touched (gh-2894 hard\nban — correctly respected here). Verified locally against this exact diff:\n\n```\n$ python3 scripts/check_changelog_entry.py --base origin/main --head HEAD --pr-context true --labels \"\"\n::error::no changelog/entries/<issue-or-pr>-<slug>.md file ADDED — every PR documents its\nuser-facing change in its OWN entry file (frontmatter type/scope/issue + 1-3 bullet lines);\npure meta/CI/test changes take the 'no-changelog' label\n(exit 1 — wired at .github/workflows/ci.yml \"Changelog entries guard (gh-2463)\")\n```\n\nThe PR carries labels `[ai_validating, golden-regen, ai_reviewing]` — **no `no-changelog` waiver** — and\nthe waiver wouldn't apply anyway: this is a user-facing product change (new public API\n`FaBootEnvScruber`/`faPerProcessBootEnvVars`/`BootEnvScrubExecutionEnv` exported from\n`lib/flutter_agent_harness.dart:206-207`, plus a behavior fix every nested-`fa` caller benefits from).\n\n**Fix**: add `changelog/entries/2891-boot-env-scrub.md` (YAML frontmatter `type: fix` / `scope: env` /\n`issue: 2891` + 1–3 user-facing bullets, format per `docs/agents/commits-releases.md` §Changelog entries).\nValidate locally with `python3 scripts/check_changelog_entry.py --base origin/main --head HEAD --pr-context true --labels \"\" && dart scripts/gen_changelog.dart --validate`."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDTJv",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:3647",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: CI ride-along changes are undocumented in the PR description**\n\nThis PR carries an unrelated CI-infra change: the Gradle classpath prewarm ladder grows a 6th rung\n(`sleep 480`, `.github/actions/android-gradle-build-retry/action.yml`) and the `build-android` job\nceiling grows 20 → 40 minutes (`.github/workflows/ci.yml:3647`), both citing the Maven Central 429\nwindow of run 53074328222 and guarded by an updated static guard test (\"gh-2905 AC7\" in\n`test/ci_android_gradle_prewarm_guard_test.dart`). The changes themselves look sound — bounded,\ncommented, guard-tested — but the ticket (gh-2891) is the `FA_LOG_FILE` scrub, and the PR description\n(which meticulously documents every other file, including the `fa_llm_mock` charset ride-along) never\nmentions them.\n\nPlease add a short paragraph to the PR description (\"CI: extends the gradle classpath prewarm ladder\n… raises the build-android ceiling …, motivated by run 53074328222\") so the diff matches the described\nscope — or split it into its own change if the owner prefers. No code change required."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDTKt",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/env/boot_env_scrubber.dart:52",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: public API name `FaBootEnvScruber` is misspelled vs the ticket's `FaBootEnvScrubber`**\n\nThe ticket's architecture section names the component **`FaBootEnvScrubber`** (ticket.md:18,\n\"pure library in `lib/src/env/boot_env_scrubber.dart`\"), but the class lands as\n`FaBootEnvScruber` (`lib/src/env/boot_env_scrubber.dart:52` — one `b`) and is exported from the\npackage root (`lib/flutter_agent_harness.dart:206`), so the typo becomes permanent public API of\n`flutter_agent_harness`. File paths and doc comments consistently use the \"scrub(b)er\" spelling\n(`boot_env_scrubber.dart`, \"the scrub policy\"), which makes the single-`b` class name stick out.\n\nA rename is free now (new symbol, this PR's own tests are the only callers) and a breaking rename\nafter merge. Suggested: `FaBootEnvScrubber` (class + `_scruber` fields), matching the ticket and the\nfile name."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:e4598adf",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Missing changelog entry — the `Changelog entries guard` CI job will fail this PR**\n\nRepo convention (gh-2463, enforced by CI): every PR documents its user-facing change in its OWN\n`changelog/entries/<issue-or-pr>-<slug>.md`; `CHANGELOG.md` itself must not be touched (gh-2894 hard\nban — correctly respected here). Verified locally against this exact diff:\n\n```\n$ python3 scripts/check_changelog_entry.py --base origin/main --head HEAD --pr-context true --labels \"\"\n::error::no changelog/entries/<issue-or-pr>-<slug>.md file ADDED — every PR documents its\nuser-facing change in its OWN entry file (frontmatter type/scope/issue + 1-3 bullet lines);\npure meta/CI/test changes take the 'no-changelog' label\n(exit 1 — wired at .github/workflows/ci.yml \"Changelog entries guard (gh-2463)\")\n```\n\nThe PR carries labels `[ai_validating, golden-regen, ai_reviewing]` — **no `no-changelog` waiver** — and\nthe waiver wouldn't apply anyway: this is a user-facing product change (new public API\n`FaBootEnvScruber`/`faPerProcessBootEnvVars`/`BootEnvScrubExecutionEnv` exported from\n`lib/flutter_agent_harness.dart:206-207`, plus a behavior fix every nested-`fa` caller benefits from).\n\n**Fix**: add `changelog/entries/2891-boot-env-scrub.md` (YAML frontmatter `type: fix` / `scope: env` /\n`issue: 2891` + 1–3 user-facing bullets, format per `docs/agents/commits-releases.md` §Changelog entries).\nValidate locally with `python3 scripts/check_changelog_entry.py --base origin/main --head HEAD --pr-context true --labels \"\" && dart scripts/gen_changelog.dart --validate`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:9e12e7a1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: CI ride-along changes are undocumented in the PR description**\n\nThis PR carries an unrelated CI-infra change: the Gradle classpath prewarm ladder grows a 6th rung\n(`sleep 480`, `.github/actions/android-gradle-build-retry/action.yml`) and the `build-android` job\nceiling grows 20 → 40 minutes (`.github/workflows/ci.yml:3647`), both citing the Maven Central 429\nwindow of run 53074328222 and guarded by an updated static guard test (\"gh-2905 AC7\" in\n`test/ci_android_gradle_prewarm_guard_test.dart`). The changes themselves look sound — bounded,\ncommented, guard-tested — but the ticket (gh-2891) is the `FA_LOG_FILE` scrub, and the PR description\n(which meticulously documents every other file, including the `fa_llm_mock` charset ride-along) never\nmentions them.\n\nPlease add a short paragraph to the PR description (\"CI: extends the gradle classpath prewarm ladder\n… raises the build-android ceiling …, motivated by run 53074328222\") so the diff matches the described\nscope — or split it into its own change if the owner prefers. No code change required."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:3ba4ad72",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: public API name `FaBootEnvScruber` is misspelled vs the ticket's `FaBootEnvScrubber`**\n\nThe ticket's architecture section names the component **`FaBootEnvScrubber`** (ticket.md:18,\n\"pure library in `lib/src/env/boot_env_scrubber.dart`\"), but the class lands as\n`FaBootEnvScruber` (`lib/src/env/boot_env_scrubber.dart:52` — one `b`) and is exported from the\npackage root (`lib/flutter_agent_harness.dart:206`), so the typo becomes permanent public API of\n`flutter_agent_harness`. File paths and doc comments consistently use the \"scrub(b)er\" spelling\n(`boot_env_scrubber.dart`, \"the scrub policy\"), which makes the single-`b` class name stick out.\n\nA rename is free now (new symbol, this PR's own tests are the only callers) and a breaking rename\nafter merge. Suggested: `FaBootEnvScrubber` (class + `_scruber` fields), matching the ticket and the\nfile name."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:79233af8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The `FA_LOG_FILE` boot-env scrub is well built (single spawn choke point, layered\ndecorator, 28 unit/guard + 5 IT tests green, analyzer/format clean, ticket ACs UT-1..4/IT-1/2/E2E-1/2\nall mapped) — but the PR misses the repo's hard changelog-entry gate, which reds the `Changelog\nentries guard` CI job (no `no-changelog` label on the PR, and a user-facing API change deserves an\nentry anyway).\n\n**Key Issues**:\n- 🚨 Missing `changelog/entries/2891-*.md` → `scripts/check_changelog_entry.py` exits 1 on this diff (verified; labels `[ai_validating, golden-regen, ai_reviewing]`, no waiver)\n- 💡 CI ride-along (gradle prewarm 6th rung + `build-android` timeout 40) absent from the PR description\n- 💡 Public API misspelled `FaBootEnvScruber` vs ticket's `FaBootEnvScrubber` (exported package-root symbol)\n- Digest: 🪶 `lib/src/env/boot_env_scrubber.dart:96` — `matchedKeys(env).intersection(env.keys.toSet())` in `ambientValues` is redundant (already ⊆ keys); 🪶 `lib/src/env/io_execution_env.dart:245-249,978-979` — format-only hunks ride along; note — ticket.md:7 lists `FAH_JOB_LOG_DIR` (session-owned) in the goal sentence but v1 core (ticket.md:60, matched by the PR) scrubs only `FA_LOG_FILE`; the exclusion is documented in `test/env/boot_env_scrubber_test.dart:7`.\n\n**Next Steps**:\n1. Add `changelog/entries/2891-boot-env-scrub.md` (frontmatter + 1–3 bullets) — clears the red gate\n2. Document (or split) the CI gradle-prewarm ride-along in the PR description\n3. Rename `FaBootEnvScruber` → `FaBootEnvScrubber` before the API freezes"
+    }
+  ]
+}
