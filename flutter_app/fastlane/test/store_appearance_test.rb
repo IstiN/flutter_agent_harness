@@ -222,7 +222,12 @@ if $PROGRAM_NAME == __FILE__
   raise!("the play leg job matches by its name prefix") unless conc["play"] == "skipped"
   raise!("the sibling legs keep their own conclusions") unless conc["testflight"] == "success" && conc["pubdev"] == "success"
   raise!("a run with no leg jobs falls back to nil per store") unless S.leg_job_conclusions(jobs: []).values.all?(&:nil?)
-  ok("leg-job conclusions parse loudly; a skipped leg job is the no-op signal")
+  failed_play = day_jobs.map do |j|
+    j["name"] == "Leg: Play (Android external beta)" ? j.merge("conclusion" => "failure") : j
+  end
+  raise!("a FAILED leg-job conclusion is carried verbatim") unless S.leg_job_conclusions(jobs: failed_play)["play"] == "failure"
+  raise!("a cancelled leg-job conclusion is carried verbatim") unless S.leg_job_conclusions(jobs: day_jobs.map { |j| j.merge("conclusion" => "cancelled") })["play"] == "cancelled"
+  ok("leg-job conclusions parse loudly; any non-success own conclusion is the fail-closed no-premise signal (review, gh-2913)")
 
   no_op_day = S.plan_lifecycle(
     expected: { "app" => "1.0.485", "pubdev" => "1.0.485" },

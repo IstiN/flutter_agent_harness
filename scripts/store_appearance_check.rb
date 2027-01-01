@@ -374,16 +374,24 @@ end
 # (e.g. only the Play leg green-skips while its secrets are absent), and
 # the skipped store's own premise ("a green submit's version should be
 # live") is still false. When the day's job list is readable, each store
-# rides its OWN `Leg:` job's conclusion; when it is not (manual dispatch,
-# old gh shape — `leg_dispatched` nil) every store falls back to the
-# coarse verdict.
+# rides its OWN `Leg:` job's conclusion, FAIL-CLOSED (review, gh-2913):
+# any known non-success conclusion (`skipped`, `failure`, `cancelled`,
+# `timed_out`) means the leg never went green, so the store owns no
+# absence premise and its signal belongs to the leg's own [daily-publish]
+# stub (gh-1041 thread 7). When the job list is not readable (manual
+# dispatch, old gh shape — `leg_dispatched` nil) every store falls back
+# to the coarse verdict.
 stub_due_coarse = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
                               leg_status: leg&.dig("status"),
                               leg_conclusion: leg&.dig("conclusion"),
                               leg_dispatched: leg_dispatched)
 stub_due = S::STORES.keys.to_h do |store|
   own = leg_dispatched == true ? S.leg_job_conclusions(jobs: leg_jobs)[store] : nil
-  [store, stub_due_coarse && (own.nil? || own != "skipped")]
+  # review (gh-2913): fail-closed — only a SUCCESS own conclusion keeps the
+  # absence premise; skipped/failure/cancelled/timed_out all mean the leg
+  # never submitted, and `nil` (unreadable job list) falls back to the
+  # coarse verdict, as documented above.
+  [store, stub_due_coarse && (own.nil? || own == "success")]
 end
 
 dry_run = %w[1 true yes].include?(env("STORE_APPEARANCE_DRY_RUN", "").to_s.downcase) || repo.to_s.empty?
