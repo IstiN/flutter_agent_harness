@@ -17,6 +17,49 @@ const chatGptOAuthClientId = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const chatGptOAuthScope =
     'openid profile email offline_access api.connectors.read api.connectors.invoke';
 
+/// The loopback host of the canonical Codex OAuth callback origin —
+/// IPv4 loopback spelled `127.0.0.1`, never a `localhost` alias. Upstream
+/// codex moved its redirect to this exact spelling (4b97832) and pins the
+/// authorize request AND the token exchange to one byte-identical URI.
+const chatGptLoopbackCallbackHost = '127.0.0.1';
+
+/// The canonical Codex loopback callback redirect URI for [port]:
+/// `http://127.0.0.1:<port>/auth/callback`. The ONE builder behind every
+/// fa surface that exposes ChatGPT login (loopback server, headless CLI
+/// flow, app WebView hop) — authorize and exchange must never travel
+/// different origins (gh-2797 AC1/AC2).
+Uri chatGptLoopbackCallbackUri(int port) => Uri(
+  scheme: 'http',
+  host: chatGptLoopbackCallbackHost,
+  port: port,
+  path: '/auth/callback',
+);
+
+/// Why a ChatGPT token refresh is running — the upstream `refresh_reason`
+/// diagnostic field every refresh request carries (gh-2797 AC4). Caller
+/// metadata ONLY: it is never proof of token validity, and the server's
+/// rejection stays authoritative.
+enum ChatGptTokenRefreshReason {
+  /// The access token is at/near its JWT expiry (or absent when a
+  /// refresh-token holder mints its first access token).
+  proactiveExpiry('proactive_expiry'),
+
+  /// A scheduled background refresh slot. fa has no scheduler today; the
+  /// member keeps the enum aligned with the upstream wire contract.
+  scheduled('scheduled'),
+
+  /// Reactive recovery after the Codex backend answered 401.
+  unauthorizedRecovery('unauthorized_recovery'),
+
+  /// Forced refresh — account switch/reauthorize.
+  forced('forced');
+
+  const ChatGptTokenRefreshReason(this.wireName);
+
+  /// The value the refresh request sends as `refresh_reason`.
+  final String wireName;
+}
+
 /// The env/store NAME holding the encoded ChatGPT OAuth blob (issue #1704):
 /// the `chatgpt` catalog spec's key name, the queue's default Keychain slot
 /// for a `chatgpt-codex` entry that names no `apiKeyEnv`, and the legacy
@@ -228,12 +271,17 @@ Future<ChatGptOAuthCredentials> exchangeChatGptAuthorizationCode({
 Future<ChatGptOAuthCredentials> refreshChatGptCredentials(
   ChatGptOAuthCredentials credentials, {
   http.Client? client,
+  ChatGptTokenRefreshReason reason = ChatGptTokenRefreshReason.proactiveExpiry,
 }) async {
   final refreshed = await _tokenRequest(
     {
       'grant_type': 'refresh_token',
       'refresh_token': credentials.refreshToken,
       'client_id': chatGptOAuthClientId,
+      // gh-2797 AC4: the current upstream refresh contract carries a
+      // refresh_reason on EVERY refresh (caller metadata, never validity
+      // proof); the authorization-code exchange sends none.
+      'refresh_reason': reason.wireName,
     },
     client: client,
     jsonBody: true,
