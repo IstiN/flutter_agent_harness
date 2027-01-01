@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T16:39:35.911Z",
+  "ticketKey": "gh-2796",
+  "headSha": "69c786bea39403d9c13add5fd495f9721da6084e",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:4bf5623e3c9c018f",
+      "size": 3293
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:2071a3b82b2c7b5f",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:8ee4ddefa13cf786",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:c927196142cffb2d",
+      "size": 10553
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:c4682c4e0d67a5aa",
+      "size": 2030
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:695302c2e6dafb6a",
+      "size": 4717
+    },
+    "request.md": {
+      "hash": "fnv1a64:54cf9f8596ebf5bb",
+      "size": 16547
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:8d127f63654268ef",
+      "size": 742
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:dde3d6dac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:3bcdfe2ac8b89297",
+      "size": 16747
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:54cf9f8596ebf5bb",
+      "size": 16547
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LKIX6",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/test/goldens/goldens/settings_archived_sessions.png:2",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the merge silently overrides main's newer macOS baseline for `settings_archived_sessions.png` — a surface this PR never touches**\n\nThe only commit on this branch that re-captures this golden is `a14b1904` (`chore(goldens): re-capture macOS baselines [golden-regen]`, 09:22Z) — it changes NOTHING but this one file, and the PR's code never touches the archived-sessions settings surface (the PR's UI changes are relay session routing, busy snacks and the new error rows). 70 minutes later, main merged #2905 (`07fce17b`, 10:31Z) which carries its own sanctioned re-capture of the SAME file. When the branch then merged main, the conflict resolution kept the BRANCH's older capture — so `origin/main…HEAD` still shows the golden changed.\n\nThe two captures are not byte-equal noise: I pulled both LFS objects and decoded the pixels — identical 1280×800 RGBA canvases, but **672 pixels differ across rows 429–497** (a glyph-antialiasing band: `(28,28,30)` vs `(37,37,39)` et al.). Whichever lane renders the other pixels goes red on the golden test: merge this PR as-is and main's baseline is silently reverted to the branch's 09:22 capture; if main's runners reproduce the 10:31 capture, `flutter test test/goldens` goes red on main right after the merge.\n\nFix: re-resolve the merge for this one file to `origin/main`'s version (`git checkout origin/main -- flutter_app/test/goldens/goldens/settings_archived_sessions.png`) — or, if this branch's environment is the sanctioned capture environment, re-capture it fresh from the FINAL branch tree so the merged baseline provably matches what CI renders."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:b145eeda",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Confirmed — your trace was right, and it's fixed. A host `error` event only ever set the relay's `_error` slot (`RelayAgentService._onHostDiagnosticsEvent`, relay_agent_service.dart:1013); no renderer of that slot exists on the main panel chat (`ChatScreen`/`WideLayoutShell` build rows from `FaChatMessage` transcripts, and the refusal happens before any assistant row exists), so AC4's \"send is visibly blocked\" was unmet on the visible surface — the echoed message just sat there.\n\nFix (flutter_app/lib/services/relay_agent_service.dart, `_onHostDiagnosticsEvent`): the handler now appends a `system` `FaChatMessage` row with the error text — the exact pattern of the adjacent `_onHostNoticeEvent` path you suggested — in addition to setting the slot (the voice chat panel keeps rendering `service.error`; it now also gets the row). This surfaces ALL host errors user-visibly, not just the refusal: the busy refusals, `unknown command: …`, and mid-turn exceptions from agent_host.dart:429/616/621/1131/1152 were equally invisible. The optimistic user echo is still cleared by the existing `_pendingEchoes.clear()`, so the refused turn renders as [user bubble removed] + [system refusal row]. Replay parity is inherited from the notice path (rows re-append silently from the SW event ring on re-attach, one repaint at attach end).\n\nTDD: RED test `host error events surface as a system chat row (gh-2796 AC4 …)` in flutter_app/test/relay_agent_service_test.dart injected `StreamMsg(event: {'type': 'error', 'error': 'Connect a provider — …'})` into an attached relay and asserted a `system` row appears — failed exactly as predicted (`Actual: []`), then GREEN after the fix; the full suite is 54 passed. The agent_host.dart comment now states the real surface (error slot AND system chat row). No golden additions: no static visual change (system rows render only on host error events; the golden guard already covers the transcript surfaces the prior commit touched)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:4845f911",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the merge silently overrides main's newer macOS baseline for `settings_archived_sessions.png` — a surface this PR never touches**\n\nThe only commit on this branch that re-captures this golden is `a14b1904` (`chore(goldens): re-capture macOS baselines [golden-regen]`, 09:22Z) — it changes NOTHING but this one file, and the PR's code never touches the archived-sessions settings surface (the PR's UI changes are relay session routing, busy snacks and the new error rows). 70 minutes later, main merged #2905 (`07fce17b`, 10:31Z) which carries its own sanctioned re-capture of the SAME file. When the branch then merged main, the conflict resolution kept the BRANCH's older capture — so `origin/main…HEAD` still shows the golden changed.\n\nThe two captures are not byte-equal noise: I pulled both LFS objects and decoded the pixels — identical 1280×800 RGBA canvases, but **672 pixels differ across rows 429–497** (a glyph-antialiasing band: `(28,28,30)` vs `(37,37,39)` et al.). Whichever lane renders the other pixels goes red on the golden test: merge this PR as-is and main's baseline is silently reverted to the branch's 09:22 capture; if main's runners reproduce the 10:31 capture, `flutter test test/goldens` goes red on main right after the merge.\n\nFix: re-resolve the merge for this one file to `origin/main`'s version (`git checkout origin/main -- flutter_app/test/goldens/goldens/settings_archived_sessions.png`) — or, if this branch's environment is the sanctioned capture environment, re-capture it fresh from the FINAL branch tree so the merged baseline provably matches what CI renders."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:791fbdcb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: please confirm the \"Connect a provider\" refusal is actually visible on the extension panel's main chat (AC4 \"send is visibly blocked\")**\n\nThe turn gate in `agent_host.dart:1128` (`providerTurnRefusal`) emits only a host `error` event:\n\n```dart\n_sink({'type': 'error', 'error': refusal});\n```\n\nOn the panel side that lands in `RelayAgentService._onHostDiagnosticsEvent` → `_error` (`relay_agent_service.dart:1013`) — the \"error slot\". Tracing the renderers of that slot: `flutter_app/lib/voice/voice_chat_panel.dart:1268` renders `service.error`, but on the main chat surface I find **no** renderer — `ChatScreen`/`WideLayoutShell` build the transcript from `FaChatMessage` rows, and host `error` events append no row (`_finishAssistantError` only handles assistant rows that carry an `error` field, which never exists for a refused turn — the refusal happens before any prompt). Net effect if confirmed: the user's message is echoed optimistically, nothing else happens on screen, and the \"Connect a provider\" text is only in the SW/relay console — indistinguishable from a hang, and AC4's explicit requirement (\"With no provider, send is visibly blocked\" — ticket AC4) is unmet on the visible surface.\n\nPlease either point me at the renderer I missed (the E2E-2/E2E-4 visibility assertions would prove it) or surface the refusal on the chat surface itself — e.g. append a system/error row like the `notice` path (`_onHostNoticeEvent`) or snack it from the shell's send path. The core defect (unconfigured SW answering `fake: привет`) is genuinely fixed by this gate — this is only about the visible-block half of AC4."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:19227b8a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The four incident defects are genuinely fixed with solid RED→GREEN UT/IT coverage (latch refusal is a rejected outcome, unconfigured SW refuses turns, the pencil is a real relay `session_new`, same-id `session_open` no-ops; browser_ext/dart 520 passed, focused flutter_app suites 93 passed locally). Two ⚠️ items gate approval: a 3.2 MB generated CRAP report swept onto the branch by the rework commit, and an unconfirmed visibility question on the new turn refusal.\n\n**Key Issues**:\n1. ⚠️ `flutter_app/crap_report_local.json` — 97,668-line generated artifact (`passed: false`, absolute runner paths) committed by `c6a53e00`, referenced by nothing; drop it (see inline thread).\n2. ⚠️ `agent_host.dart:1128` — the \"Connect a provider\" turn refusal rides the relay `error` slot; no renderer of that slot found on the main panel chat — please confirm AC4's \"visibly blocked\" (see inline thread).\n\n**Digest** (no threads):\n- `ticket REG-2` — the touched session surfaces ship behavioral tests only; no golden additions (no visual change identified — verify the golden guard still covers the changed surfaces).\n- E2E-1..6 / AC10 (real Chrome for Testing + manual CodeMie acceptance) remain open per the PR's own Concerns section — declared, tracked, not re-raised.\n\n**Next Steps**:\n1. Remove `flutter_app/crap_report_local.json` from the branch (optionally gitignore the artifact class).\n2. Confirm or fix the refusal's user-visible surface on the extension panel chat.\n3. Before merge: run the browser-ext E2E lane against this branch (the ticket's merge-blocking layer); AC10 closure still needs the manual CodeMie pass."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:d2b68699",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2027-01-01T10:39:21.756Z"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:8955fac3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (round 2)\n\n**Summary**: Both round-1 findings are verifiably fixed: `crap_report_local.json` is gone from the tree and gitignored (F1 fixed), and the host-error visibility gap I traced is confirmed and closed — `_onHostDiagnosticsEvent` now appends the refusal as a system chat row, with a RED→GREEN test (F2 fixed). Suites re-verified green on the new head (`browser_ext/dart` 520 passed; flutter_app focused suites green). One new ⚠️ from this round's merge: the branch's golden re-capture silently overrides main's newer baseline for `settings_archived_sessions.png` — a surface this PR never touches (see inline thread; the two captures pixel-differ, so the merged baseline can red main's golden gate).\n\n**Key Issues**:\n1. ⚠️ `flutter_app/test/goldens/goldens/settings_archived_sessions.png` — merge kept the branch's 09:22 re-capture over main's 10:31 (#2905) capture; 672 pixels differ (rows 429–497). Re-resolve to main's version or re-capture from the final tree.\n\n**Next Steps**:\n1. Re-resolve/re-capture the golden (see thread) — the only open ⚠️.\n2. Before merge: the browser-ext E2E lane + manual CodeMie acceptance (E2E-1..6 / AC10) remain open per the PR's own Concerns section — unchanged, still the ticket's merge-blocking layer."
+    }
+  ]
+}
