@@ -186,6 +186,15 @@ newer failure). Partial recovery narrows the issue via a trusted
 green in <run url>` receipt and CLOSES the issue. Issues labeled
 `pinned` or `needs-human` are human-held and never auto-closed; the
 legacy body fallback only ever auto-closes bot-authored issues.
+Deliberate strictness (gh-2893 review): a SKIPPED
+release-attach leg (`Create macOS/Windows GitHub Release` — a
+`create_release=false` dispatch or a publish-gate hold) also disqualifies
+its scope for that run, because name-match classifies it into
+`macos`/`windows` and `skipped` never proves green. That is stricter
+than the ticket's proof table (which names the BUILD jobs as canonical
+proof): safe direction — a missed auto-close, never a wrong one — so
+such a run merely delays auto-close to the next full release train that
+actually runs the release legs.
 Reconciliation is BEST-EFFORT: any GitHub API failure warns and exits 0
 — it must never turn a green build run red.
 
