@@ -2114,3 +2114,45 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: bash scripts/release_draft_guard.sh "$RELEASE_TAG"
+  # ─────────────────────────────────────────────────────────────────────
+  # gh-2893 — green-recovery reconciler: a SUCCESSFUL build-macos run is
+  # the `macos` scope's canonical green proof (Build macOS arm64/x86_64 +
+  # CLI executed success). scripts/ci_red_reconcile.sh subtracts the
+  # proven scopes from every OPEN ci-red issue: partial recovery narrows
+  # via a trusted `mode:"replace"` marker, full recovery auto-closes the
+  # issue. Skipped ≠ green: when the circuit breaker blocked this train
+  # the build jobs skip → this job skips with them → nothing is cleared.
+  # Best-effort: the script never exits non-zero and the job carries
+  # continue-on-error — reconciliation must never redden a green train.
+  # ─────────────────────────────────────────────────────────────────────
+  ci-green-reconcile:
+    name: ci-green reconcile → auto-clear ci-red (gh-2893)
+    # gh-2893: the `macos` scope's canonical green proof is the BUILD jobs
+    # (Build macOS arm64/x86_64 + CLI success — the ticket's proof table);
+    # release-macos (asset attach) stays OFF the critical path so the #351
+    # child worst-case arithmetic (345m, daily-publish cli leg) is
+    # untouched — a still-running release-macos is a NEUTRAL row for
+    # green-scopes (pending proves nothing, blocks nothing).
+    needs: [ci-red-gate, version, publish-gate, build-macos, build-macos-cli]
+    if: >-
+      success() &&
+      needs.ci-red-gate.outputs.blocked_macos != 'true'
+    continue-on-error: true # best-effort: never redden a green train (E3)
+    permissions:
+      issues: write # auto-narrow + auto-close ci-red issues
+      contents: read # shallow checkout for scripts/ci_red_reconcile.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - name: Auto-clear / auto-close ci-red issues proven green by this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          bash scripts/ci_red_reconcile.sh

@@ -87,81 +87,90 @@ fail_open() { # $1 = why — the AC6/E6 arm: warn, run the builds, stay green
 [ -n "$repo" ] || fail_open "no GITHUB_REPOSITORY/GH_REPO set"
 
 if ! issues_json="$(gh issue list --repo "$repo" --state open --label ci-red \
-  --limit 100 --json number,body 2>&1)"; then
+  --limit 100 --json number,body,author 2>&1)"; then
   fail_open "open ci-red issue listing failed: $issues_json"
 fi
 if ! printf '%s' "$issues_json" | jq -e 'type == "array"' >/dev/null 2>&1; then
   fail_open "issue listing returned non-array payload: $issues_json"
 fi
 
-# payload_scopes MARKER_PAYLOAD → newline list of whitelisted scopes from
-# one `<!-- fa-ci-red-scopes {...} -->` payload; malformed payloads warn and
-# yield nothing (P-3 — the other markers on the issue still apply).
-payload_scopes() {
-  local payload="$1" sarr scopes
-  if ! sarr="$(printf '%s' "$payload" | jq -e -c '.scopes // empty' 2>/dev/null)" \
-    || [ -z "$sarr" ]; then
-    warn "malformed scope marker payload — ignored: $payload"
-    return 0
-  fi
-  scopes="$(bash "$scopes_sh" filter-scopes "$sarr")"
-  printf '%s' "$scopes" | jq -r '.[]' 2>/dev/null
-}
-
-# issue_scopes NUMBER BODY → newline list of whitelisted scopes for ONE open
-# issue: every valid marker in body + comments, or the legacy fallback when
-# the issue carries no marker anywhere.
+# issue_scopes NUMBER BODY AUTHOR_LOGIN AUTHOR_ASSOC — gh-2893: the
+# replace-aware, author-gated successor of the gh-2872 union fold. Builds
+# the chronological marker-entry list (body first, then comments in API
+# order), folds it with `ci_red_scopes.sh active-scopes` (union default,
+# `mode:"replace"` snapshot, untrusted authors skipped ENTIRELY — AC5),
+# then unions the LEGACY body fallback ONLY when no trusted replace marker
+# exists (a reconcile narrowing supersedes the stale report body). Prints
+# the sorted unique newline scope list; sets _HAS_REPLACE (true/false).
 issue_scopes() {
-  local n="$1" body="$2" found='' payload comment_bodies c scopes
-  while IFS= read -r payload; do
-    [ -n "$payload" ] || continue
-    scopes="$(payload_scopes "$payload")" || continue
-    [ -n "$scopes" ] || continue
-    found="$found$scopes"$'\n'
-  done <<EOF_MARKERS
+  local n="$1" body="$2" login="$3" assoc="$4" entries='[]' payload \
+    comment_rows c_login c_assoc c_at found='' active has_replace \
+    legacy_jobs names scopes
+  _HAS_REPLACE=false
+  if bash "$scopes_sh" is-trusted-author "$login" "$assoc"; then
+    while IFS= read -r payload; do
+      [ -n "$payload" ] || continue
+      entries="$(printf '%s' "$entries" | jq -cn --argjson e "$entries" \
+        --arg p "$payload" --arg at '' \
+        '$e + [{p: $p, at: $at, trusted: true}]')"
+    done <<EOF_MARKERS
 $(printf '%s' "$body" | sed -n 's/.*<!-- fa-ci-red-scopes \(.*\) -->.*/\1/p')
 EOF_MARKERS
+  fi
   # Marker hunt continues in the comments ALWAYS (not only when the body
   # was marker-less): the writer's dedupe contract comments every further
   # red train onto the FIRST open ci-red issue — whose body already
   # carries a marker — so a second platform's blocker can only ever
-  # arrive as a comment (P-1/P-2, AC1/E2: union body + comment markers).
-  if ! comment_bodies="$(gh api --paginate "repos/$repo/issues/$n/comments" \
-    2>&1 | jq -r '.[].body // ""' 2>/dev/null)"; then
+  # arrive as a comment (P-1/P-2, AC1/E2). gh-2893: each comment carries
+  # its author (login + association) — untrusted commenters' markers are
+  # skipped entirely (AC5), and every processed comment feeds the fold
+  # chronologically (replace narrows, later unions re-widen).
+  if ! comment_rows="$(gh api --paginate "repos/$repo/issues/$n/comments" \
+    2>&1 | jq -c '.[] | {p: (.body // ""), at: (.created_at // ""), login: (.user.login // ""), assoc: (.author_association // "")}' 2>/dev/null)"; then
     # Any read error is an infrastructure failure: bubble to fail-open.
     fail_open "comment listing for #$n failed"
   fi
-  while IFS= read -r c; do
-    [ -n "$c" ] || continue
+  while IFS= read -r comment_row; do
+    [ -n "$comment_row" ] || continue
+    c_login="$(printf '%s' "$comment_row" | jq -r '.login // ""')"
+    c_assoc="$(printf '%s' "$comment_row" | jq -r '.assoc // ""')"
+    c_at="$(printf '%s' "$comment_row" | jq -r '.at // ""')"
+    if ! bash "$scopes_sh" is-trusted-author "$c_login" "$c_assoc"; then
+      continue
+    fi
     while IFS= read -r payload; do
       [ -n "$payload" ] || continue
-      scopes="$(payload_scopes "$payload")" || continue
-      [ -n "$scopes" ] || continue
-      found="$found$scopes"$'\n'
+      entries="$(printf '%s' "$entries" | jq -cn --argjson e "$entries" \
+        --arg p "$payload" --arg at "$c_at" \
+        '$e + [{p: $p, at: $at, trusted: true}]')"
     done <<EOF_C2
-$(printf '%s' "$c" | sed -n 's/.*<!-- fa-ci-red-scopes \(.*\) -->.*/\1/p')
+$(printf '%s' "$comment_row" | jq -r '.p // ""' |
+  sed -n 's/.*<!-- fa-ci-red-scopes \(.*\) -->.*/\1/p')
 EOF_C2
   done <<EOF_COMMENTS
-$comment_bodies
+$comment_rows
 EOF_COMMENTS
-  # Legacy fallback (gh-2872 §1, AC2) — ALWAYS unioned with the markers:
-  # marker-less legacy issues (#2866) classify the ci-red-report
-  # failed-jobs line with the SAME table the writer uses, and an old body
-  # plus newer marker comments both describe the still-open blocker.
+  active="$(bash "$scopes_sh" active-scopes <<<"$entries")"
+  found="$(printf '%s' "$active" | jq -r '.scopes[]?' 2>/dev/null)"
+  has_replace="$(printf '%s' "$active" | jq -r '.has_replace // false')"
+  [ "$has_replace" = "true" ] && _HAS_REPLACE=true
+  # Legacy fallback (gh-2872 §1, AC2) — unioned with the markers UNLESS a
+  # trusted replace marker superseded the issue state (gh-2893: the
+  # reconciler's narrowing snapshot is the freshest trusted truth; the
+  # historical report body text must not resurrect cleared scopes).
   # Unknown names contribute nothing (fail-open).
-  {
-    local jobs_line names
-    jobs_line="$(printf '%s' "$body" |
+  if [ "$_HAS_REPLACE" != "true" ]; then
+    legacy_jobs="$(printf '%s' "$body" |
       sed -n 's/^\*\*Failed\/cancelled jobs:\*\* //p' | head -1)"
-    if [ -n "$jobs_line" ]; then
-      names="$(printf '%s' "$jobs_line" |
+    if [ -n "$legacy_jobs" ]; then
+      names="$(printf '%s' "$legacy_jobs" |
         sed 's/ \[failure\]//g; s/ \[cancelled\]//g; s/, /\n/g; s/^ *//; s/ *$//')"
       scopes="$(printf '%s\n' "$names" |
         bash "$scopes_sh" names-to-scopes 2>/dev/null || printf '[]')"
       [ "$scopes" != "[]" ] &&
         found="$found$(printf '%s' "$scopes" | jq -r '.[]' 2>/dev/null)"$'\n'
     fi
-  }
+  fi
   printf '%s' "$found" | grep -v '^$' | sort -u
 }
 
@@ -174,7 +183,22 @@ i=0
 while [ "$i" -lt "$count" ]; do
   n="$(printf '%s' "$issues_json" | jq -r ".[$i].number")"
   body="$(printf '%s' "$issues_json" | jq -r --argjson i "$i" '.[$i].body // ""')"
-  iss_scopes="$(issue_scopes "$n" "$body")"
+  author_login="$(printf '%s' "$issues_json" |
+    jq -r --argjson i "$i" '.[$i].author.login // ""')"
+  # gh-2893 review ⚠️: body-marker trust needs the author ASSOCIATION too
+  # (`gh issue list --json` carries no authorAssociation) — fetch it per
+  # issue exactly like the reconciler does, so an OWNER/MEMBER-authored
+  # issue body blocks like its comments do (the trust surfaces agree).
+  # A fetch failure degrades to login-only trust (under-blocking is
+  # fail-open-safe) — never reddens the gate.
+  issue_assoc=''
+  if issue_meta="$(gh api "repos/$repo/issues/$n" 2>&1)"; then
+    issue_assoc="$(printf '%s' "$issue_meta" |
+      jq -r 'if type == "object" then (.author_association // "") else "" end' 2>/dev/null)"
+  else
+    warn "issue #$n association fetch failed — body markers fall back to bot-login-only trust: $issue_meta"
+  fi
+  iss_scopes="$(issue_scopes "$n" "$body" "$author_login" "$issue_assoc")"
   if [ -n "$iss_scopes" ]; then
     blocked="$(printf '%s\n%s' "$blocked" "$iss_scopes" | grep -v '^$' | sort -u)"
     csv="$(printf '%s' "$iss_scopes" | paste -sd, -)"
