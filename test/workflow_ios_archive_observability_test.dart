@@ -81,8 +81,11 @@ void main() {
       final buildIdx = steps.indexWhere(
         (s) => (s['name']?.toString() ?? '') == 'Build iOS IPA',
       );
-      expect(installIdx, greaterThan(-1),
-          reason: 'build-ios must install xcbeautify (gh-1692)');
+      expect(
+        installIdx,
+        greaterThan(-1),
+        reason: 'build-ios must install xcbeautify (gh-1692)',
+      );
       expect(buildIdx, greaterThan(-1));
       expect(
         installIdx,
@@ -100,9 +103,7 @@ void main() {
         (s) =>
             (s['uses']?.toString() ?? '').contains('upload-artifact') &&
             (s['if']?.toString() ?? '') == 'failure()' &&
-            (s['with'] as YamlMap?)?['path']
-                    ?.toString()
-                    .contains('Logs/gym') ==
+            (s['with'] as YamlMap?)?['path']?.toString().contains('Logs/gym') ==
                 true,
       );
       expect(
@@ -122,8 +123,9 @@ void main() {
       test('$job checkout clone retries a bounded number of times', () {
         final steps = stepsOf(mobile, job);
         final checkout = steps.firstWhere(
-          (s) => (s['name']?.toString() ?? '')
-              .startsWith('Checkout repository from local mirror'),
+          (s) => (s['name']?.toString() ?? '').startsWith(
+            'Checkout repository from local mirror',
+          ),
         );
         final script = checkout['run'].toString();
         expect(
@@ -137,10 +139,12 @@ void main() {
         );
         expect(
           script,
-          contains('git clone --reference'),
+          contains('clone --reference'),
           reason:
               'the local-mirror clone shape is kept (gh-1600); the retry '
-              'wraps it, it does not replace it (gh-1692)',
+              'wraps it, it does not replace it (gh-1692) — bare or '
+              'gh-1644-stall-guarded (gh-2910 rework), it must seed from '
+              'the local mirror',
         );
         expect(
           script,
@@ -169,7 +173,7 @@ void main() {
         // A failed attempt leaves a partial clone dir behind — the next
         // attempt must clean it or git refuses the non-empty target.
         final forIdx = script.indexOf('for attempt in');
-        final cloneIdx = script.indexOf('git clone --reference', forIdx);
+        final cloneIdx = script.indexOf('clone --reference', forIdx);
         final retryRm = RegExp(r'rm -rf "\$CLONE_TARGET"').allMatches(script);
         expect(
           retryRm.isNotEmpty,
