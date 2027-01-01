@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T05:42:20.213Z",
+  "ticketKey": "pr-2909",
+  "headSha": "7ecae011112cce16431ce85147817e13d5024cb7",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:c141dbc5148540ae",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:d357f5a789f06f58",
+      "size": 17637
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:f363c8c6c561a76b",
+      "size": 8598
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3151a584ee4c9bcb",
+      "size": 2925
+    },
+    "request.md": {
+      "hash": "fnv1a64:ce4f14b242581247",
+      "size": 2527
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:806f2c54f5fe27a3",
+      "size": 1066
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:253a109fc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:97a2843f8b528148",
+      "size": 2600
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ce4f14b242581247",
+      "size": 2527
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LDPkU",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:7055",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `classify-failures` never sees the rows in production — stdin vs argument contract mismatch (AC4 dead-on-arrival)**\n\n`ci.yml:7055` feeds the rows via **stdin**:\n\n```bash\nrouting=$(printf '%s' \"$rows\" | bash scripts/ci_red_scopes.sh classify-failures)\n```\n\nbut the dispatcher (`scripts/ci_red_scopes.sh:404`) reads rows from the **positional argument `$2` only**:\n\n```bash\nclassify-failures) classify_failures \"${2:-}\" ;;\n```\n\nstdin is discarded, `rows` defaults to `'[]'`, and the function always returns `\"class\": \"none\"`. Reproduced against this tree:\n\n```\n$ printf '%s' '[{\"n\":\"macOS app set (pre-stage wait)\",\"l\":\"\",\"s\":1}]' \\\n    | bash scripts/ci_red_scopes.sh classify-failures\n{ \"class\": \"none\", \"assign_dev\": false, ... }        # production path — WRONG\n\n$ bash scripts/ci_red_scopes.sh classify-failures '[{\"n\":\"macOS app set (pre-stage wait)\",\"l\":\"\",\"s\":1}]'\n{ \"class\": \"infra-or-queue\", \"assign_dev\": false, ... }   # argument path — what UT-4a tests\n```\n\nConsequences on every real red train: `routing_class` is `\"none\"`, the `infra-or-queue` branch never fires, the issue body's routing line says `Routing: none`, and the `else` branch always runs — `--assignee ai-teammate` on create **and** update. The exact ai-teammate-on-infra burn this ticket exists to stop (the #2886 incident) is fully preserved, while all 37 tests stay green because `UT-4a–d` invoke the script with rows as an argument. Note `active-scopes` (line 401) handles both arg and stdin — `classify-failures` must too:\n\n```bash\nclassify-failures)\n  if [ -n \"${2:-}\" ]; then classify_failures \"$2\"; else classify_failures \"$(cat)\"; fi ;;\n```\n\nand add a REG pin asserting the ci.yml invocation shape (stdin pipe) so the contract can't drift again."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDPlS",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:7038",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: rows JSON omits the `c` (conclusion) field — the cancelled-with-zero-failed-steps infra rule can never fire (AC4's `[cancelled]` timeout shape unmet)**\n\n`classify-failures` routes a row to `infra-or-queue` when it concluded `cancelled` with zero failed steps (`scripts/ci_red_scopes.sh:160`: `[ \"$c\" = 'cancelled' ] && [ \"$s\" -eq 0 ]`). But the rows this workflow builds at line 7038 carry only `{n, l, s}` — no `c`:\n\n```bash\n--jq '[.jobs[] | select(.conclusion == \"failure\" or .conclusion == \"cancelled\") | {n: .name, l: (...), s: ([.steps[]? | select(.conclusion == \"failure\")] | length)}]'\n```\n\nso `.c // \"\"` is always `\"\"` and the cancelled rule is unreachable from the production feed. Any `[cancelled]` timeout job whose name doesn't match one of the three hardcoded name patterns (`pre-stage wait` / `app set on the release` / `provision signing`) — e.g. `test-core` or a test shard cancelled at `timeout-minutes` with no failed step — routes `code-defect` and `ai-teammate` gets assigned. Ticket AC4 explicitly lists \"`[cancelled]` timeout jobs\" as an infra shape, and UT-4b exercises exactly this rule — but only with hand-built rows that include `\"c\":\"cancelled\"`.\n\nFix: add `c: .conclusion` to the rows jq on this line. (Combined with the stdin/argument mismatch on line 7055, both half-shapes of AC4 are currently unreachable in production.)"
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDPmY",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/ci_red_gate.sh:109",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the gate never consults `author_association` for ISSUE BODY markers — OWNER/MEMBER-authored body markers are dropped (gh-2872 regression; docs claim otherwise)**\n\nThis line passes the issue author's login with an **empty association**: `is-trusted-author \"$login\" ''`. For a non-bot login (e.g. the repo owner `IstiN`) the empty `assoc` never matches `owner|member`, and login+assoc are not both empty, so `is_trusted_author` returns 1 — **body markers from OWNER/MEMBER-authored issues are silently ignored by the gate**. Under gh-2872 any body marker was honored (blocking is the safe direction), so this is a behavioral regression for human-held marker issues: an owner writing `<!-- fa-ci-red-scopes {\"scopes\":[\"macos\"]} -->` into a `ci-red` issue no longer blocks `macos` at the gate, while the new reconciler DOES honor that same body marker (it fetches `author_association` via the per-issue API call) and may auto-close it. Asymmetric trust surfaces on the same marker.\n\nThe docs shipped in this PR claim the gate honors them: `docs/ci.md` (\"folds the markers from every body + comment REPLACE-AWARE and AUTHOR-GATED (gh-2893: only `github-actions[bot]` / `dmtools-factory-bot[bot]` / OWNER / MEMBER markers are honored…)\") — true only for comments. `UT-G4`'s title says \"trusted OWNER-author markers are honored\" and passes, but only via its seeded OWNER **comment**; the OWNER body marker in the same fixture is dropped — the test can't distinguish, which is why this mismatch survived.\n\nFix: either fetch `author_association` per issue in `ci_red_gate.sh` (as the reconciler already does) and pass it here, or scope the docs/UT-G4 to \"comment markers\". Under-blocking is fail-open-safe, so this is ⚠️ not 🚨 — but the doc contract and the code currently disagree on the same PR."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDPnW",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/ci_red_scopes.sh:59",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `is_trusted_author` fails OPEN on empty login + empty association**\n\nLines 59–61: when both extracted author fields are empty, the function returns 0 (trusted). The comment justifies it as a fixture/back-compat fail-open, but as written the trust decision of the CWE-287 control defaults to \"honored\" whenever author extraction comes up empty — e.g. a partially-degraded comment payload where `user.login` and `author_association` are both missing would have its `mode:\"replace\"` marker honored. A real GitHub comment always carries both fields, so this isn't attacker-reachable today — hence a suggestion, not a blocker.\n\nHardening: fail **closed** for comments (payload present, author fields absent → skip), and let the fixture callers pass trust explicitly (the `active-scopes` fold already takes a per-entry `trusted` flag, so fixtures don't need the empty/empty shortcut). The ticket's §Security wording — \"Untrusted user comments are ignored completely\" — reads as fail-closed intent."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LDPn-",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/build-macos.yml:2119",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: skipped release legs disqualify `macos`/`windows` green proof — stricter than the ticket's proof table**\n\n`classify_row` name-matches `Create macOS GitHub Release` (`release-macos`) and `Create Windows GitHub Release` (`release`) into the `macos`/`windows` scopes, so `green-scopes` treats them as scope rows: whenever such a leg **concluded `skipped`** — a `build-macos.yml` dispatch with `create_release=false`, or a `publish-gate` hold — the scope is disqualified from green recovery even though the ticket's proof table names only the build jobs as canonical proof (\"`build-macos.yml` (`Build macOS arm64` + `x86_64` + `CLI` `success`)\").\n\nThe direction is safe (missed auto-close, never a wrong auto-close — and the PR's \"pending rows are neutral\" note covers only still-running legs), so this is a suggestion: either exempt `release-macos`/`release` from the macos/windows green fold (matching the ticket table exactly), or document in `docs/ci.md` that a skipped release leg delays auto-close to the next full release train. Worth deciding deliberately rather than by name-match accident."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:1c926731",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `classify-failures` never sees the rows in production — stdin vs argument contract mismatch (AC4 dead-on-arrival)**\n\n`ci.yml:7055` feeds the rows via **stdin**:\n\n```bash\nrouting=$(printf '%s' \"$rows\" | bash scripts/ci_red_scopes.sh classify-failures)\n```\n\nbut the dispatcher (`scripts/ci_red_scopes.sh:404`) reads rows from the **positional argument `$2` only**:\n\n```bash\nclassify-failures) classify_failures \"${2:-}\" ;;\n```\n\nstdin is discarded, `rows` defaults to `'[]'`, and the function always returns `\"class\": \"none\"`. Reproduced against this tree:\n\n```\n$ printf '%s' '[{\"n\":\"macOS app set (pre-stage wait)\",\"l\":\"\",\"s\":1}]' \\\n    | bash scripts/ci_red_scopes.sh classify-failures\n{ \"class\": \"none\", \"assign_dev\": false, ... }        # production path — WRONG\n\n$ bash scripts/ci_red_scopes.sh classify-failures '[{\"n\":\"macOS app set (pre-stage wait)\",\"l\":\"\",\"s\":1}]'\n{ \"class\": \"infra-or-queue\", \"assign_dev\": false, ... }   # argument path — what UT-4a tests\n```\n\nConsequences on every real red train: `routing_class` is `\"none\"`, the `infra-or-queue` branch never fires, the issue body's routing line says `Routing: none`, and the `else` branch always runs — `--assignee ai-teammate` on create **and** update. The exact ai-teammate-on-infra burn this ticket exists to stop (the #2886 incident) is fully preserved, while all 37 tests stay green because `UT-4a–d` invoke the script with rows as an argument. Note `active-scopes` (line 401) handles both arg and stdin — `classify-failures` must too:\n\n```bash\nclassify-failures)\n  if [ -n \"${2:-}\" ]; then classify_failures \"$2\"; else classify_failures \"$(cat)\"; fi ;;\n```\n\nand add a REG pin asserting the ci.yml invocation shape (stdin pipe) so the contract can't drift again."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:c3fb46d4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: rows JSON omits the `c` (conclusion) field — the cancelled-with-zero-failed-steps infra rule can never fire (AC4's `[cancelled]` timeout shape unmet)**\n\n`classify-failures` routes a row to `infra-or-queue` when it concluded `cancelled` with zero failed steps (`scripts/ci_red_scopes.sh:160`: `[ \"$c\" = 'cancelled' ] && [ \"$s\" -eq 0 ]`). But the rows this workflow builds at line 7038 carry only `{n, l, s}` — no `c`:\n\n```bash\n--jq '[.jobs[] | select(.conclusion == \"failure\" or .conclusion == \"cancelled\") | {n: .name, l: (...), s: ([.steps[]? | select(.conclusion == \"failure\")] | length)}]'\n```\n\nso `.c // \"\"` is always `\"\"` and the cancelled rule is unreachable from the production feed. Any `[cancelled]` timeout job whose name doesn't match one of the three hardcoded name patterns (`pre-stage wait` / `app set on the release` / `provision signing`) — e.g. `test-core` or a test shard cancelled at `timeout-minutes` with no failed step — routes `code-defect` and `ai-teammate` gets assigned. Ticket AC4 explicitly lists \"`[cancelled]` timeout jobs\" as an infra shape, and UT-4b exercises exactly this rule — but only with hand-built rows that include `\"c\":\"cancelled\"`.\n\nFix: add `c: .conclusion` to the rows jq on this line. (Combined with the stdin/argument mismatch on line 7055, both half-shapes of AC4 are currently unreachable in production.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:27129ea5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the gate never consults `author_association` for ISSUE BODY markers — OWNER/MEMBER-authored body markers are dropped (gh-2872 regression; docs claim otherwise)**\n\nThis line passes the issue author's login with an **empty association**: `is-trusted-author \"$login\" ''`. For a non-bot login (e.g. the repo owner `IstiN`) the empty `assoc` never matches `owner|member`, and login+assoc are not both empty, so `is_trusted_author` returns 1 — **body markers from OWNER/MEMBER-authored issues are silently ignored by the gate**. Under gh-2872 any body marker was honored (blocking is the safe direction), so this is a behavioral regression for human-held marker issues: an owner writing `<!-- fa-ci-red-scopes {\"scopes\":[\"macos\"]} -->` into a `ci-red` issue no longer blocks `macos` at the gate, while the new reconciler DOES honor that same body marker (it fetches `author_association` via the per-issue API call) and may auto-close it. Asymmetric trust surfaces on the same marker.\n\nThe docs shipped in this PR claim the gate honors them: `docs/ci.md` (\"folds the markers from every body + comment REPLACE-AWARE and AUTHOR-GATED (gh-2893: only `github-actions[bot]` / `dmtools-factory-bot[bot]` / OWNER / MEMBER markers are honored…)\") — true only for comments. `UT-G4`'s title says \"trusted OWNER-author markers are honored\" and passes, but only via its seeded OWNER **comment**; the OWNER body marker in the same fixture is dropped — the test can't distinguish, which is why this mismatch survived.\n\nFix: either fetch `author_association` per issue in `ci_red_gate.sh` (as the reconciler already does) and pass it here, or scope the docs/UT-G4 to \"comment markers\". Under-blocking is fail-open-safe, so this is ⚠️ not 🚨 — but the doc contract and the code currently disagree on the same PR."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:75210640",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `is_trusted_author` fails OPEN on empty login + empty association**\n\nLines 59–61: when both extracted author fields are empty, the function returns 0 (trusted). The comment justifies it as a fixture/back-compat fail-open, but as written the trust decision of the CWE-287 control defaults to \"honored\" whenever author extraction comes up empty — e.g. a partially-degraded comment payload where `user.login` and `author_association` are both missing would have its `mode:\"replace\"` marker honored. A real GitHub comment always carries both fields, so this isn't attacker-reachable today — hence a suggestion, not a blocker.\n\nHardening: fail **closed** for comments (payload present, author fields absent → skip), and let the fixture callers pass trust explicitly (the `active-scopes` fold already takes a per-entry `trusted` flag, so fixtures don't need the empty/empty shortcut). The ticket's §Security wording — \"Untrusted user comments are ignored completely\" — reads as fail-closed intent."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:d095c7d6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: skipped release legs disqualify `macos`/`windows` green proof — stricter than the ticket's proof table**\n\n`classify_row` name-matches `Create macOS GitHub Release` (`release-macos`) and `Create Windows GitHub Release` (`release`) into the `macos`/`windows` scopes, so `green-scopes` treats them as scope rows: whenever such a leg **concluded `skipped`** — a `build-macos.yml` dispatch with `create_release=false`, or a `publish-gate` hold — the scope is disqualified from green recovery even though the ticket's proof table names only the build jobs as canonical proof (\"`build-macos.yml` (`Build macOS arm64` + `x86_64` + `CLI` `success`)\").\n\nThe direction is safe (missed auto-close, never a wrong auto-close — and the PR's \"pending rows are neutral\" note covers only still-running legs), so this is a suggestion: either exempt `release-macos`/`release` from the macos/windows green fold (matching the ticket table exactly), or document in `docs/ci.md` that a skipped release leg delays auto-close to the next full release train. Worth deciding deliberately rather than by name-match accident."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:eac1d9ff",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The green-recovery reconciler and replace-aware gate fold are solid and well-tested (37/37 hermetic tests green locally), but the new AC4 classifier is dead-on-arrival in production: `ci.yml` feeds `classify-failures` its rows via stdin while the dispatcher reads them from `$2`, so every real red train routes `none` and still assigns `ai-teammate` — the exact #2886 burn this ticket exists to stop; the rows jq also omits the `c` conclusion field the cancelled-timeout rule needs. One ⚠️: the gate drops OWNER/MEMBER-authored **body** markers while `docs/ci.md` and `UT-G4` claim they're honored.\n\n**Key Issues**:\n1. 🚨 `ci.yml:7055` → `ci_red_scopes.sh:404` — stdin/argument contract mismatch; `routing_class` is permanently `none` in production (AC4 unmet).\n2. 🚨 `ci.yml:7038` — rows lack `c: .conclusion`; the `[cancelled]`-with-zero-failed-steps infra rule is unreachable (AC4's timeout shape unmet).\n3. ⚠️ `ci_red_gate.sh:109` — body-marker trust is bot-login-only (association never fetched), contradicting `docs/ci.md`; OWNER body markers block nothing but are honored by the reconciler.\n\n**Digest** (ranked, non-thread):\n- `scripts/ci_red_reconcile.sh` — an issue narrowed to `[]` whose close call once failed is skipped forever afterward (`open_scopes` empty → `continue`); the close retry never happens.\n- `scripts/ci_red_scopes.sh:59` — `is_trusted_author` fails open on empty/empty author fields (threaded as 💡; harden to fail-closed).\n- `build-macos.yml:2119`/`build-windows.yml` — skipped release legs disqualify scope green proof, stricter than the ticket's proof table (threaded as 💡).\n- `test/ci_workflow_invariants_test.dart` — the no-eval scan assumes `ci-green-reconcile:` is the terminal job in `ci.yml`; brittle if a job is ever appended after it.\n- Gate `--limit 100` vs reconciler `--limit 200` issue caps — harmless today, but pick one bound for the shared contract.\n\n**Next Steps**:\n1. Make the `classify-failures` dispatcher accept stdin (mirror `active-scopes`) or pass rows as `$2` in `ci.yml`; add a REG pin on the invocation shape.\n2. Add `c: .conclusion` to the rows jq at `ci.yml:7038`.\n3. Fetch `author_association` for issues in `ci_red_gate.sh` (as the reconciler does) or fix `docs/ci.md` + `UT-G4` to match bot-only body trust.\n4. Decide the skipped-release-leg semantics for green proof (exempt vs document)."
+    }
+  ]
+}
