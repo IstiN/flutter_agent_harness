@@ -73,6 +73,13 @@ part 'engine_hand_over.dart';
 /// (negative = the anchor-loss drop; positive = projection growth).
 typedef RebasedBasis = ({int tokens, int? basisReadTokens});
 
+/// gh-2895 (AC3): the per-run fold inputs — the effective token target
+/// and whether the run was forced below the trigger (drives the
+/// zero-pass user-forced relief in `StructuredCompactor
+/// ._settleLadderVerdict`). Named fields per the crap4dart record gates
+/// (no positional/inline record signatures).
+typedef RunFoldTarget = ({int effectiveTarget, bool forcedBelowTrigger});
+
 typedef IntSetIntTriple = (int, Set<String>, int);
 typedef SetIntBoolTriple = (Set<String>, int, bool);
 typedef KilledDecided = ({bool killed, bool decided});
@@ -543,7 +550,7 @@ final class StructuredCompactor {
     // classic compactor. Unforced runs keep the trigger as the target —
     // byte-identical behavior. See [_foldTarget] (the CRAP-ratchet
     // decomposition keeps the basis read BEFORE the LRU re-hide passes).
-    final (effectiveTarget, forcedBelowTrigger) = _foldTarget(trigger, force);
+    final (:effectiveTarget, :forcedBelowTrigger) = _foldTarget(trigger, force);
     // Tier 2 LRU re-hide (issue #1379): evict least-recently-used
     // expansion artifacts first — the oldest expand call/result pairs
     // re-fold into markers before the judge ever sees the ledger.
@@ -585,11 +592,11 @@ final class StructuredCompactor {
   /// classic fall-through. The basis is read HERE, before the LRU
   /// re-hide passes move any tokens ([run]'s zero-pass relief below keys
   /// off the same pre-ladder measurement, never a post-fold basis).
-  (int, bool) _foldTarget(int trigger, bool force) {
+  RunFoldTarget _foldTarget(int trigger, bool force) {
     final basisBeforeLadders = _runTokens();
     final forcedBelowTrigger = force && basisBeforeLadders <= trigger;
     return (
-      forcedBelowTrigger
+      effectiveTarget: forcedBelowTrigger
           ? min(
               trigger,
               settings.keepRecentTokens +
@@ -599,7 +606,7 @@ final class StructuredCompactor {
                   ),
             )
           : trigger,
-      forcedBelowTrigger,
+      forcedBelowTrigger: forcedBelowTrigger,
     );
   }
 
