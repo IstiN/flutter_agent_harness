@@ -63,6 +63,9 @@ Future<bool> runCodemieSsoFlow({
   authenticate,
   Future<List<String>> Function(String apiBase, String cookie)? fetchProjects,
   Future<List<String>> Function(String baseUrl, String cookie)? fetchModels,
+  // gh-2795 AC3: injected transport for the both-forms `/v1/user`
+  // acceptance probe (tests pass a fake http.Client; production null).
+  http.Client? probeClient,
 }) async {
   // Issue #586: the caller's context belongs to the transcript's owning
   // surface (the chat sheet) — an incoming LLM message rebuilds the list

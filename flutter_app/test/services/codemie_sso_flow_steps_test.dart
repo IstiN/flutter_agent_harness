@@ -374,7 +374,7 @@ void main() {
       final jwt = jwtWithExp(9999999999);
       final probe = http_testing.MockClient(
         (request) async =>
-            http.Response('Found — <html>please sign in</html>', 302),
+            http.Response('Found - <html>please sign in</html>', 302),
       );
       final credentials = await decodeCodeMieSsoCredentials(
         tokenFor({
