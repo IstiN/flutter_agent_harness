@@ -271,4 +271,66 @@ void main() {
           'when even parking the stub fails (gh-1600 rework)',
     );
   });
+
+  test('AC9: every rm -rf "\$CLONE_TARGET" in the checkout is tolerated '
+      '(gh-2910)', () {
+    final checkoutScript = executableScriptOf(
+      stepsOf(job)[stepIndexNamed(job, checkoutStepName)],
+    );
+    // gh-2910 parity (ci.yml binaries AC10, run 53051985509): a live
+    // writer re-populating the workspace made the retry loop's bare
+    // cleanup `rm -rf "$CLONE_TARGET"` exit 1 and set -e killed the
+    // step before the next clone attempt. Every cleanup rm in this
+    // copy must be tolerated the same way.
+    final tolerated = RegExp(r'rm -rf "\$CLONE_TARGET" 2>/dev/null \|\| true');
+    final bare = RegExp(r'rm -rf "\$CLONE_TARGET"(?! 2>/dev/null \|\| true)');
+    expect(
+      tolerated.allMatches(checkoutScript).length,
+      greaterThanOrEqualTo(3),
+      reason:
+          'the sidecar-branch cleanup, the pre-loop cleanup and the '
+          'per-attempt cleanup must ALL be tolerated — a bare rm aborts '
+          'the whole step under set -euo pipefail exactly when the '
+          'retry loop exists to survive (gh-2910)',
+    );
+    expect(
+      bare.allMatches(checkoutScript),
+      isEmpty,
+      reason:
+          'a bare rm -rf "\$CLONE_TARGET" can abort the checkout '
+          'step under set -e mid-retry (gh-2910) — every cleanup rm '
+          'must carry `2>/dev/null || true`',
+    );
+  });
+
+  test('AC10: the clone loop re-selects the target when the primary path '
+      're-populates (gh-2910)', () {
+    final checkoutScript = executableScriptOf(
+      stepsOf(job)[stepIndexNamed(job, checkoutStepName)],
+    );
+    // gh-2910 parity (ci.yml binaries AC11): before EACH git clone the
+    // loop must re-check the primary workspace path and fall back to
+    // the $GITHUB_WORKSPACE.checkout sidecar when a concurrent writer
+    // re-populated it — retrying a non-empty clone target fails
+    // identically every time.
+    final loopAt = checkoutScript.indexOf(r'clone attempt ${attempt}/');
+    expect(loopAt, isNot(-1), reason: 'the bounded clone loop is present');
+    final body = checkoutScript.substring(loopAt);
+    final fallback = body.indexOf(r'CLONE_TARGET="$GITHUB_WORKSPACE.checkout"');
+    expect(
+      fallback,
+      greaterThanOrEqualTo(0),
+      reason:
+          'the per-attempt dirty-target fallback must re-select the '
+          '.checkout sidecar INSIDE the clone loop (gh-2910)',
+    );
+    final clone = body.indexOf('clone --no-checkout');
+    expect(
+      fallback,
+      lessThan(clone),
+      reason:
+          'the fallback must run BEFORE the git clone of the same '
+          'attempt — a check placed after it is dead code',
+    );
+  });
 }
