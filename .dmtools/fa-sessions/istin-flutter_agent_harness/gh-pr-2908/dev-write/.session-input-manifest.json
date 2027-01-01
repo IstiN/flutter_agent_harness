@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T08:31:13.163Z",
+  "ticketKey": "pr-2908",
+  "headSha": "a32ba7792d815541cd1751e868abfd7e82833335",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:2ee3205e5e94749b",
+      "size": 120561
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:470c3fdc733ae1ec",
+      "size": 3194792
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:bc6708ba60a0930d",
+      "size": 312
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:e9b83c262d73fae6",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:42af3099dcc184b5",
+      "size": 395
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:69fd9936c808446b",
+      "size": 373
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:4a95e0def5c5516e",
+      "size": 585
+    },
+    "request.md": {
+      "hash": "fnv1a64:75763f756f5c8349",
+      "size": 188
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f73ca41bb4b4bbcd",
+      "size": 376
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:08ca364fc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:9aca65e42830c95f",
+      "size": 241
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:75763f756f5c8349",
+      "size": 188
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2027-01-01T01:28:35.828Z"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:75b88b8a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2027-01-01T01:28:35.828Z"
+    }
+  ]
+}
