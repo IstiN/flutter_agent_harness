@@ -742,10 +742,26 @@ Map<String, dynamic> _buildParams(
   // request thinking — a declared level rides along unsent, so the wire
   // payload stays byte-identical to before (AC: no level anywhere → no
   // change at all).
+  // gh-2895 (E1): an explicit disable request (the compaction shape sets
+  // options.thinkingEnabled: false) is honored only over history WITHOUT
+  // thinking blocks — Anthropic rejects `thinking: {type: disabled}` when
+  // assistant messages carry signed thinking, and flipping the thinking
+  // config would invalidate the S0 cache-prefix hash anyway. Over such
+  // history the disable degrades to the options-silent shape: the pinned
+  // model level rides (the hand-over replay keeps S0's thinking config).
+  final historyHasThinking = context.messages.any(
+    (message) =>
+        message is AssistantMessage &&
+        message.content.any((block) => block is ThinkingContent),
+  );
+  final disableIgnored =
+      options?.thinkingEnabled == false && historyHasThinking;
   final thinkingOn =
       model.reasoning &&
-      options?.thinkingEnabled != false &&
-      (options?.thinkingEnabled == true || model.thinkingLevel != null);
+      (disableIgnored || options?.thinkingEnabled != false) &&
+      (disableIgnored ||
+          options?.thinkingEnabled == true ||
+          model.thinkingLevel != null);
   final effectiveLevel = options?.thinkingEnabled == true
       ? (options!.thinkingLevel ?? model.thinkingLevel ?? 'minimal')
       : model.thinkingLevel;
@@ -776,6 +792,7 @@ Map<String, dynamic> _buildParams(
     options,
     adjusted.thinkingBudget,
     thinkingOn: thinkingOn,
+    disableIgnored: disableIgnored,
   );
   _addToolChoiceParam(params, options);
   // GOAL #2394: the breakpoint on the history prefix (S0's last message)
@@ -852,8 +869,12 @@ void _addThinkingParam(
   AnthropicOptions? options,
   int ladderBudget, {
   required bool thinkingOn,
+  required bool disableIgnored,
 }) {
-  final enabled = options?.thinkingEnabled ?? (thinkingOn ? true : null);
+  // E1: an ignored disable (thinking history present) degrades to the
+  // options-silent reading — the explicit `false` must not reach the wire.
+  final explicitEnabled = disableIgnored ? null : options?.thinkingEnabled;
+  final enabled = explicitEnabled ?? (thinkingOn ? true : null);
   if (model.reasoning && enabled != null) {
     if (enabled) {
       final budget = options?.thinkingBudgetTokens ?? ladderBudget;

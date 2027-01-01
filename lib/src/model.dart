@@ -45,6 +45,11 @@ enum ThinkingFormat {
 
   /// OpenRouter-style nested `reasoning: { effort: ... }`.
   openrouter,
+
+  /// Z.AI-style top-level `thinking: { type: ... }` (gh-2895). Z.AI's
+  /// `/chat/completions` endpoint thinks by default and ignores OpenAI's
+  /// `reasoning_effort`; only `{"type": "enabled" | "disabled"}` controls it.
+  zai,
 }
 
 /// Compatibility flags for OpenAI-compatible chat-completions endpoints.
