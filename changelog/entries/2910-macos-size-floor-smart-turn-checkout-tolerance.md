@@ -19,16 +19,26 @@ issue: 2910
   set never landed and the sign/vpinned gates correctly refused a
   partial release. Applied the ratchet's documented intentional-growth
   escape hatch — a real `size_manifest.py check <fixture> --reseed`
-  against the failing run's gate-printed manifests — rewriting
+  against the failing run's gate-printed manifests, rewriting
   `scripts/size_budget/fa-macos-arm64.tsv` (63 rows + TOTAL 125055694)
   and `fa-macos-x64.tsv` (62 rows + TOTAL 132014685); every other row
   delta stayed far inside the +5% per-line budget (arm64 App +0.26%;
   x64 App +0.20%, OrderedSet +0.02%, flutter_inappwebview_macos
   +0.02%, Fa +0.01%), the #1096 size diet stays pinned (no
   wasm/interpreter rows) and the +5% ratchet stays fully armed.
+  CONVERGED WITH gh-2918 (#2919), which landed the same ci-red's
+  second fix on main while this PR was in review: the floors now carry
+  gh-2918's reseed shape — the v1.0.932 manifest + exactly the
+  smart_turn_v3.onnx row, projected by `scripts/size_project_pr.py`
+  (TOTAL 124973074 / 131946223; build drift like the App row's
+  +82,620 B stays OUT of the floor and rides gh-2918's delta
+  projection instead of silently creeping in). The merge conflict on
+  the three floor files resolved in favor of main's stronger AC4
+  invariant; this PR's floor values above are the historical record of
+  the failing run's table.
   `test/ci_2817_macos_size_floor_test.dart` travels with the floor
   (gh-2846/gh-2896 precedent): the byte-exact pin and the gate-green
-  fixtures now assert the v1.0.937 shape, with the gh-2910 breaches as
+  fixtures now assert the gh-2918 shape, with the gh-2910 breaches as
   the pre-recorded RED prediction.
 - fix(ci): harden the self-hosted macOS mirror checkouts against a
   live writer in the workspace — run 53051985509's "Build native

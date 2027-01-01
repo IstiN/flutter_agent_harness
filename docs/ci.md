@@ -246,6 +246,20 @@ gate. Release-after-approval stays a manual ASC click
 `workflow_dispatch` input `legs` selects a single leg (`all` by default) —
 the safe way to smoke one channel.
 
+## PR-time size-budget projection (gh-2918)
+
+The release size ratchet (`scripts/size_manifest.py check` vs the committed
+`scripts/size_budget/*.tsv` floors) runs on the real artifacts in
+`build-macos.yml` (mac zip), `build-mobile.yml` (IPA) and the
+`fa-extension.zip` legs. The pre-merge net is ci.yml's
+`app-size-projection` leg (path-triggered, quality-gate platform class):
+`scripts/size_project_pr.py` projects each macOS/iOS floor from the PR's
+changed declared assets and gates the projection with the real gate —
+pure math, no build. Full semantics + the reseed protocol:
+`docs/agents/quality-gates.md` § "Release size budgets and the PR-time
+projection". The macOS compile proof stays the `build-macos` (debug) leg
+(path-triggered on `app||shared`, blocking via quality-gate).
+
 ## Golden baseline self-healing on PRs
 
 The `golden-regen` label arms the authoritative macOS golden check. The

@@ -108,6 +108,19 @@ concurrency:
 #               on pull_request + SM validation dispatches; red blocks the
 #               merge via the quality-gate platform class; the release leg
 #               (build-macos.yml build-extension) keeps gating tags.
+#   app-size-projection → gh-2918: the macOS/iOS size-budget floors
+#               (fa-macos-arm64/x64, fa-ios) projected from the PR's file
+#               deltas at review time — pure math, no build; the same
+#               +5% per-line / NEW-line-share / TOTAL-1P semantics the
+#               tag-train size_manifest.py check gate enforces. The
+#               v1.0.937 repeat (PR #2898 merged green, the tag train
+#               red on both arches at the mac-zip gate) is the class this
+#               kills. PATH-TRIGGERED on pull_request + SM validation
+#               dispatches; red blocks the merge via the quality-gate
+#               platform class; the release legs (build-macos.yml mac
+#               zip, build-mobile.yml IPA) keep gating the real
+#               artifacts, and the build-macos (debug) leg stays the
+#               macOS compile proof.
 #   test-faui → packages/fa_ui tests sharded ×3 by manifest   (app/core/shared;
 #               issue #283 — same template as test-core: manifest assert,
 #               per-shard coverage merged to ONE report, junit durations
@@ -442,6 +455,14 @@ jobs:
       # packaging scripts, the committed size baseline itself). Gated on
       # pull_request + SM validation dispatches like exzone/locksmoke.
       extsize: ${{ steps.paths.outputs.extsize }}
+      # gh-2918: the macOS/iOS size-budget floor projection — any diff
+      # that can move the committed fa-macos-*/fa-ios floors (declared
+      # app/package assets, app+SDK sources, pubspecs, the size gate
+      # tools, the committed floors themselves, or the workflows that
+      # produce/gate the real artifacts). Gated on pull_request + SM
+      # validation dispatches like extsize; red blocks the merge via the
+      # quality-gate platform class.
+      appsize: ${{ steps.paths.outputs.appsize }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -495,6 +516,7 @@ jobs:
               echo "installer=true" >> "$GITHUB_OUTPUT"
               echo "office_addin=true" >> "$GITHUB_OUTPUT"
               echo "extsize=true" >> "$GITHUB_OUTPUT"
+              echo "appsize=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -562,6 +584,20 @@ jobs:
           if git diff --name-only "$BASE_REF" "$HEAD_REF" |
               grep -qE '(^browser_ext/|^flutter_app/|^lib/|^packages/|^vendor/|^pubspec\.yaml$|^pubspec_overrides\.yaml$|^pubspec\.lock$|^scripts/(build_browser_ext|fetch_vendor_assets|stage_extension_panel|ext_package_guard|prune_flutter_assets)\.|^scripts/size_manifest\.py$|^scripts/size_budget/fa-extension\.tsv$|^\.github/workflows/(ci|build-macos|pages)\.yml$)'; then
             echo "extsize=true" >> "$GITHUB_OUTPUT"
+          fi
+          # gh-2918: the macOS/iOS size-budget floor projection — the
+          # ticket's path set, everything that can move the committed
+          # fa-macos-*/fa-ios floors or change the enforcement: declared
+          # app/package asset weight (^flutter_app/, ^packages/, ^assets/
+          # carry it), app+SDK sources and the dependency graphs (^lib/,
+          # ^pubspec*), the committed floors (^scripts/size_budget/), the
+          # gate tools, and the workflows that build/gate the real
+          # artifacts. Gated on the SAME two events as extsize
+          # (pull_request + validation dispatch); the classifier failure
+          # arm above runs it fail-safe.
+          if git diff --name-only "$BASE_REF" "$HEAD_REF" |
+              grep -qE '(^flutter_app/|^packages/|^lib/|^pubspec|^assets/|^scripts/size_budget/|^scripts/size_manifest\.py$|^scripts/size_project_pr\.py$|^\.github/workflows/(ci|build-macos|build-mobile)\.yml$)'; then
+            echo "appsize=true" >> "$GITHUB_OUTPUT"
           fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             # Dispatch done — the stages classifier below reads a
@@ -1003,6 +1039,13 @@ jobs:
       # paths that merely contain hex alone.
       - name: Size manifest gate self-test (#1431)
         run: python3 scripts/test_size_manifest.py
+
+      # gh-2918: the PR-time floor projection's own red exits are
+      # fixture-tested the same way — synthetic repo, mapping units
+      # (pubspec assets/fonts, package assets, directory entries),
+      # LFS-pointer sizes, git-delta plumbing, reseed round-trip.
+      - name: PR size-projection gate self-test (gh-2918)
+        run: python3 scripts/size_project_pr.py selftest
 
       # Full analyze needs the example app's package config (Flutter imports);
       # a docs-only PR skips the flutter setup entirely and analyzes the pure
@@ -3227,6 +3270,63 @@ jobs:
       - name: Size manifest + budget gate (#1096 AC1, gh-1684 AC3)
         run: python3 scripts/size_manifest.py check build/fa-extension.zip --baseline scripts/size_budget/fa-extension.tsv
 
+  # gh-2918: PR-time macOS/iOS size-budget projection. The #1096 gate
+  # only measures REAL artifacts (build-macos.yml mac zip, build-mobile
+  # IPA — release-only producers), so PR #2898 merged green with
+  # smart_turn_v3.onnx (8,679,182 B) and the v1.0.937 tag train red at
+  # `Size manifest + budget gate (mac zip)` on both arches (ci-red
+  # #2910; PR #2911 reseeded the floors afterwards — the remediation,
+  # not the prevention). This leg closes it with pure math, no build:
+  # scripts/size_project_pr.py maps the PR's changed declared assets to
+  # their per-family flutter_assets manifest paths, projects each
+  # committed floor, and gates the projection with the REAL
+  # scripts/size_manifest.py check — same +5% per-line budget, same
+  # NEW-line share, same first-party TOTAL rule, byte-identical output.
+  # Non-projectable weight (Dart AOT, dependency frameworks) is printed
+  # as an explicit coverage note; the ci.yml build-macos (debug)
+  # compile-proof leg and the tag-train gates remain the backstop there.
+  app-size-projection:
+    name: App size-budget projection (PR deltas)
+    runs-on: ubuntu-latest
+    needs: [release-pending, release-dedupe, changes]
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      needs.changes.outputs.appsize == 'true' &&
+      needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
+    # Pure math over the PR diff — no flutter SDK, no build; the floor
+    # projections + the real gate per family finish in seconds.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # base...head diff for the delta below
+          # gh-1477: blobless — historical blobs are never read; git
+          # lazy-fetches the few blobs the delta actually sizes.
+          filter: blob:none
+
+      - name: Project the macOS/iOS floors from the PR delta + gate
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.pull_request.base.sha }}"
+          HEAD="${{ github.event.pull_request.head.sha }}"
+          # SM validation dispatches carry NO pull_request context:
+          # derive the validated diff from git (the classifier's
+          # merge-base model). merge-base failing fails SAFE — the
+          # fork point degrades to origin/main, which can only
+          # over-include older commits into the projection.
+          if [ -z "$HEAD" ]; then
+            HEAD="$(git rev-parse HEAD)"
+            BASE="$(git merge-base origin/main "$HEAD" 2>/dev/null || echo origin/main)"
+          fi
+          python3 scripts/size_project_pr.py check \
+            --base "$BASE" --head "$HEAD" \
+            --baseline scripts/size_budget/fa-macos-arm64.tsv \
+            --baseline scripts/size_budget/fa-macos-x64.tsv \
+            --baseline scripts/size_budget/fa-ios.tsv \
+            --forbid '^Symbols/' --forbid 'coach_anny\.glb$'
+
   # Issue #433: flutter_app CRAP ratchet — the app's beasts were never
   # gated (the root crap4dart.yaml covers core lib/bin only). The 2
   # flutter-tests shards above now emit --coverage; this job merges them
@@ -4519,7 +4619,7 @@ jobs:
   quality-gate:
     name: Quality gate
     runs-on: ubuntu-latest
-    needs: [release-pending, release-dedupe, changes, static, flutter-analyze, test-core, coverage-gate, guards, model-switch-reg, flutter-tests, app-crap-gate, test-faui, perf-gate, usage-fold, cli-visual-settings, cube-kernel-live, build-web, build-android, build-ios, build-macos, integration-mock, hostile-env, fa-aot-build, pty-integration-linux, pty-coverage-gate, pty-visual, supply-chain, dep-audit, installer-portability, installer-verify, install-pin-gate, flutter-app-exzone, flutter-app-goldens, flutter-app-lock-smoke, office-addin-suite, extension-size-gate]
+    needs: [release-pending, release-dedupe, changes, static, flutter-analyze, test-core, coverage-gate, guards, model-switch-reg, flutter-tests, app-crap-gate, test-faui, perf-gate, usage-fold, cli-visual-settings, cube-kernel-live, build-web, build-android, build-ios, build-macos, integration-mock, hostile-env, fa-aot-build, pty-integration-linux, pty-coverage-gate, pty-visual, supply-chain, dep-audit, installer-portability, installer-verify, install-pin-gate, flutter-app-exzone, flutter-app-goldens, flutter-app-lock-smoke, office-addin-suite, extension-size-gate, app-size-projection]
     if: always() && !cancelled() && needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
     # gh-2462: !cancelled() — a CANCELLED ci.yml run is a NON-VERDICT, never
     # a failure verdict. With plain always() the aggregate ran against legs
@@ -4577,6 +4677,7 @@ jobs:
           echo "lock-smoke  = ${{ needs.flutter-app-lock-smoke.result }}"
           echo "office-addin  = ${{ needs.office-addin-suite.result }}"
           echo "ext-size-gate = ${{ needs.extension-size-gate.result }}"
+          echo "app-size-proj = ${{ needs.app-size-projection.result }}"
           echo "model-switch-reg = ${{ needs.model-switch-reg.result }}"
       - name: Fail on any real failure (skipped security = dodge = FAIL)
         id: gate
@@ -4614,6 +4715,7 @@ jobs:
           R_LOCK_SMOKE: ${{ needs.flutter-app-lock-smoke.result }}
           R_OFFICE_ADDIN: ${{ needs.office-addin-suite.result }}
           R_EXT_SIZE: ${{ needs.extension-size-gate.result }}
+          R_APP_SIZE: ${{ needs.app-size-projection.result }}
           R_MODEL_SWITCH_REG: ${{ needs.model-switch-reg.result }}
         run: |
           fail() { echo "Quality gate FAILED: $1"; exit 1; }
@@ -4658,10 +4760,10 @@ jobs:
                     "installer-portability:$R_INSTALLER_REG" \
                     "installer-verify:$R_INSTALLER_VERIFY" "install-pin-gate:$R_INSTALL_PIN_GATE" \
                     "model-switch-reg:$R_MODEL_SWITCH_REG" \
-                    "flutter-app-exzone:$R_EXZONE" "flutter-app-goldens:$R_GOLDENS" "flutter-app-lock-smoke:$R_LOCK_SMOKE" "office-addin-suite:$R_OFFICE_ADDIN" "extension-size-gate:$R_EXT_SIZE"; do
+                    "flutter-app-exzone:$R_EXZONE" "flutter-app-goldens:$R_GOLDENS" "flutter-app-lock-smoke:$R_LOCK_SMOKE" "office-addin-suite:$R_OFFICE_ADDIN" "extension-size-gate:$R_EXT_SIZE" "app-size-projection:$R_APP_SIZE"; do
             name="${kv%%:*}"; r="${kv#*:}"
             case "$name" in
-              build-web|build-android|build-ios|build-macos|fa-aot-build|installer-verify|install-pin-gate|cube-kernel-live|cli-visual-settings|pty-integration-linux|pty-coverage-gate|pty-visual|flutter-app-lock-smoke|flutter-app-goldens|installer-portability|office-addin-suite|extension-size-gate)
+              build-web|build-android|build-ios|build-macos|fa-aot-build|installer-verify|install-pin-gate|cube-kernel-live|cli-visual-settings|pty-integration-linux|pty-coverage-gate|pty-visual|flutter-app-lock-smoke|flutter-app-goldens|installer-portability|office-addin-suite|extension-size-gate|app-size-projection)
                 if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
                   platform_red=true
                 fi
