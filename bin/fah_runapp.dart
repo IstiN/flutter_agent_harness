@@ -617,7 +617,19 @@ Future<void> runApp(List<String> args) async {
   // The execution env shared by the CLI config (tools, session storage),
   // the presence store (live-session heartbeats) and the per-folder model
   // state IO. Mutable cwd: a resumed session re-points it (see _loadSession).
-  final cliEnv = LocalExecutionEnv(cwd: cwd);
+  // gh-2891: the boot-env scrub decorator composes at the root of the CLI
+  // env chain (below SessionVars/Secrets wiring) so every bash-tool child
+  // shell drops this process's own per-process boot vars (FA_LOG_FILE) —
+  // a nested `fa` inside bash must never re-open the parent's trace.
+  // The leaf scrub lives in LocalShell._environment; the decorator is the
+  // chain-level seam carrying the parent's own boot values.
+  final cliEnv = BootEnvScrubExecutionEnv(
+    LocalExecutionEnv(cwd: cwd),
+    parentBootEnv: FaBootEnvScrubber(
+      caseInsensitive: Platform.isWindows,
+    ).ambientValues(Platform.environment),
+    caseInsensitive: Platform.isWindows,
+  );
 
   // Per-folder model memory: restore the model/provider triple last used
   // in THIS folder — a `/model` switch in another workspace must not leak

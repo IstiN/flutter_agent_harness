@@ -6,7 +6,6 @@ import 'dart:typed_data';
 // Windows console code-page tables (fah_console_cp.dart): kernel32 FFI —
 // the second VM-only boundary besides dart:io above.
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:flutter_agent_harness/io.dart';
 import 'package:flutter_agent_harness/src/cli/session_info_command.dart';
 import 'serve_bridge.dart';
 
@@ -238,7 +237,7 @@ final class TerminalCliIO implements CliIO {
 @internal
 final class FaBrowserBridgeHandle implements BrowserBridgeHandle {
   FaBrowserBridgeHandle({
-    required LocalExecutionEnv env,
+    required ExecutionEnv env,
     required String sessionRoot,
     required String homeDir,
     required String faVersion,
@@ -510,7 +509,7 @@ final class _FaBrowserController implements BrowserController {
 @internal
 Future<int> runSessionInfoVerb({
   required CliIO io,
-  required LocalExecutionEnv env,
+  required ExecutionEnv env,
   required String sessionRoot,
   required SessionCliCommand command,
 }) async {

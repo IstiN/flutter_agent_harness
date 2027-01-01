@@ -313,7 +313,15 @@ final class MockLlmServer {
     HttpRequest request,
     List<Map<String, dynamic>> chunks,
   ) async {
-    request.response.headers.contentType = ContentType('text', 'event-stream');
+    // SSE carries UTF-8 by spec; without an explicit charset dart:io
+    // defaults a text/* content type to latin-1 and `write` throws
+    // "Contains invalid characters" on the first non-Latin-1 character
+    // (an echoed tool result with ✓/→ is enough — gh-2891 E2E).
+    request.response.headers.contentType = ContentType(
+      'text',
+      'event-stream',
+      charset: 'utf-8',
+    );
     final buffer = StringBuffer();
     for (final chunk in chunks) {
       buffer.write('data: ${jsonEncode(chunk)}\n\n');
