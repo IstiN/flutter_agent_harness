@@ -7034,20 +7034,48 @@ jobs:
           # scope ⇒ no marker (fail-open; the gate's legacy fallback still
           # reads this text). Skipped legs are never collected here — an
           # intentionally blocked train files nothing (AC5).
+          # gh-2893 review 🚨: rows carry `c: .conclusion` too — the
+          # cancelled-with-ZERO-failed-steps infra rule in
+          # classify-failures is only reachable when the production feed
+          # includes the conclusion (UT-4b exercises it with hand-built
+          # rows; this line is the real one).
           rows=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {n: .name, l: ((.labels // []) | join(","))}]')
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | {n: .name, l: ((.labels // []) | join(",")), s: ([.steps[]? | select(.conclusion == "failure")] | length), c: .conclusion}]')
           scopes=$(printf '%s' "$rows" | bash scripts/ci_red_scopes.sh rows-to-scopes)
           marker=''
           if [ "$scopes" != '[]' ]; then
             jobs_json=$(printf '%s' "$rows" | jq -c '[.[].n]')
             marker="$(bash scripts/ci_red_scopes.sh marker "$scopes" "$RUN_ID" "$jobs_json")"
           fi
+          # gh-2893 AC4: deterministic code-vs-infra/queue routing. Pure
+          # wait/queue/signing timeouts (pre-stage wait, gh-2718
+          # completeness gate, ci-sign provisioning, cancelled legs with
+          # ZERO failed steps) have no broken source lines: the issue
+          # still files (the circuit breaker must see the red scope!) but
+          # carries ci-red:infra + agent:skip and NO assignee — SM dev
+          # re-derive never dispatches fa-bug-dev on host state. Any
+          # deterministic failure row ⇒ code-defect ⇒ today's ai-teammate
+          # assignment (the agent diagnoses; if it turns out infra-only,
+          # its stop-retry path documents agent:skip).
+          routing=$(printf '%s' "$rows" | bash scripts/ci_red_scopes.sh classify-failures)
+          routing_class=$(printf '%s' "$routing" | jq -r '.class')
+          routing_line="Routing: $routing_class (gh-2893 ci_red_scopes.sh classify-failures)."
+          if [ "$routing_class" = 'infra-or-queue' ]; then
+            routing_line="$routing_line agent:skip — no dev lap; auto-clears when a newer train proves the scope green."
+          fi
+          # the routing labels may not exist on a fresh repo — ensure both
+          # (agent:skip is normally ensured by factory-token-burn.yml)
+          gh label create ci-red:infra --color D4C5F9 \
+            --description "infra/queue timeout — machine loop must not pick this up" >/dev/null 2>&1 || true
+          gh label create agent:skip --color D4C5F9 \
+            --description "Machine loop must not pick this up" >/dev/null 2>&1 || true
           title="[ci-red] $REF failed"
           url="https://github.com/$REPO/actions/runs/$RUN_ID"
           body="**Failed/cancelled jobs:** ${failed:-unknown}
           **Run:** $url
 
-          Auto-filed by the ci-red-report leg; assignee ai-teammate. Closes manually when the ref goes green."
+          $routing_line
+          Auto-filed by the ci-red-report leg; closes automatically when a newer train proves the scope green (gh-2893 ci-green-reconcile)."
           if [ -n "$marker" ]; then
             # Continuation lines stay inside the run block's scalar indent;
             # the leading spaces land in the issue body before the comment
@@ -7059,9 +7087,77 @@ jobs:
           existing=$(gh issue list --repo "$REPO" --state open --label ci-red \
             --json number --jq ".[0].number // empty")
           if [ -n "$existing" ]; then
+            # gh-2893: the class transition applies on UPDATE too — an
+            # infra timeout train de-assigns + labels agent:skip, a code
+            # train re-assigns + drops the skip labels (each run's routing
+            # is the issue's freshest truth).
+            if [ "$routing_class" = 'infra-or-queue' ]; then
+              gh issue edit "$existing" --repo "$REPO" \
+                --add-label ci-red:infra --add-label agent:skip \
+                --remove-assignee ai-teammate >/dev/null 2>&1 || \
+                gh issue edit "$existing" --repo "$REPO" \
+                  --add-label ci-red:infra --add-label agent:skip
+            else
+              gh issue edit "$existing" --repo "$REPO" \
+                --remove-label ci-red:infra --remove-label agent:skip \
+                --assignee ai-teammate >/dev/null 2>&1 || \
+                gh issue edit "$existing" --repo "$REPO" --assignee ai-teammate
+            fi
             gh issue comment "$existing" --repo "$REPO" --body "$body"
-            echo "commented on #$existing"
+            echo "commented on #$existing (routing: $routing_class)"
           else
-            gh issue create --repo "$REPO" --title "$title" --body "$body" \
-              --label bug --label ci-red --assignee ai-teammate
+            if [ "$routing_class" = 'infra-or-queue' ]; then
+              gh issue create --repo "$REPO" --title "$title" --body "$body" \
+                --label bug --label ci-red --label ci-red:infra \
+                --label agent:skip
+            else
+              gh issue create --repo "$REPO" --title "$title" --body "$body" \
+                --label bug --label ci-red --assignee ai-teammate
+            fi
           fi
+
+  # ─────────────────────────────────────────────────────────────────────
+  # gh-2893 — the GREEN-RECOVERY reconciler (the writer counterpart of
+  # the gh-2872 reader above). After every push train (main or v* tag),
+  # scripts/ci_red_reconcile.sh subtracts the scopes PROVEN green by THIS
+  # run (executed `success`, NEVER `skipped` — a leg skipped by the
+  # circuit breaker cannot clear its own blocker) from every OPEN ci-red
+  # issue and either narrows the blocked scopes (trusted `mode:"replace"`
+  # marker) or auto-closes the issue (receipt comment + close). Strict
+  # recency: only scopes whose issue's last trusted red marker predates
+  # THIS run's start are cleared. Author-gated + human-held issues
+  # (`pinned` / `needs-human`) are respected. Best-effort: any API
+  # failure warns and exits 0 — reconciliation never reddens a green
+  # train. Sequenced AFTER ci-red-report (needs) so a same-run red
+  # comment is already on the issue when recency is evaluated; the
+  # strict start-time compare keeps that run conservative.
+  # Pinned by test/ci_workflow_invariants_test.dart (REG-1) and the
+  # IT-replay in test/ci_red_circuit_breaker_test.dart.
+  # ─────────────────────────────────────────────────────────────────────
+  ci-green-reconcile:
+    name: ci-green reconcile → auto-clear ci-red (gh-2893)
+    needs: [quality-gate, binaries, integration, js-ext-integration, publish, watchdog, step-timings, faui-coverage, release-provenance, release-asset-smoke, installer-smoke, install-pin-bump, train-draft-guard, windows-app, macos-app, macos-app-gate, ci-red-report]
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    continue-on-error: true # best-effort: never redden a green train (E3)
+    permissions:
+      issues: write # auto-narrow + auto-close ci-red issues
+      contents: read # shallow checkout for scripts/ci_red_reconcile.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          filter: blob:none
+      - name: Auto-clear / auto-close ci-red issues proven green by this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          bash scripts/ci_red_reconcile.sh
