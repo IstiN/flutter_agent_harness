@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T07:17:28.571Z",
+  "ticketKey": "pr-2907",
+  "headSha": "9c5232d5807d6c0d86d76a75798cc0c9cb97b8e0",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:88271f5714d906b1",
+      "size": 2980
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:e4645d86b318c1ca",
+      "size": 12306
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9218f43c0b2ec2af",
+      "size": 5393
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:e5bf731c67e9dc7c",
+      "size": 2040
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:03c7d479dc940f31",
+      "size": 4718
+    },
+    "request.md": {
+      "hash": "fnv1a64:0c3b54a78a4c7fbc",
+      "size": 4319
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:bf533f87de35a94f",
+      "size": 718
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:9a907c0ac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0e325ece20a8339b",
+      "size": 4405
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0c3b54a78a4c7fbc",
+      "size": 4319
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LEQxl",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "browser_ext/dart/src/agent_host.dart:1128",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: please confirm the \"Connect a provider\" refusal is actually visible on the extension panel's main chat (AC4 \"send is visibly blocked\")**\n\nThe turn gate in `agent_host.dart:1128` (`providerTurnRefusal`) emits only a host `error` event:\n\n```dart\n_sink({'type': 'error', 'error': refusal});\n```\n\nOn the panel side that lands in `RelayAgentService._onHostDiagnosticsEvent` → `_error` (`relay_agent_service.dart:1013`) — the \"error slot\". Tracing the renderers of that slot: `flutter_app/lib/voice/voice_chat_panel.dart:1268` renders `service.error`, but on the main chat surface I find **no** renderer — `ChatScreen`/`WideLayoutShell` build the transcript from `FaChatMessage` rows, and host `error` events append no row (`_finishAssistantError` only handles assistant rows that carry an `error` field, which never exists for a refused turn — the refusal happens before any prompt). Net effect if confirmed: the user's message is echoed optimistically, nothing else happens on screen, and the \"Connect a provider\" text is only in the SW/relay console — indistinguishable from a hang, and AC4's explicit requirement (\"With no provider, send is visibly blocked\" — ticket AC4) is unmet on the visible surface.\n\nPlease either point me at the renderer I missed (the E2E-2/E2E-4 visibility assertions would prove it) or surface the refusal on the chat surface itself — e.g. append a system/error row like the `notice` path (`_onHostNoticeEvent`) or snack it from the shell's send path. The core defect (unconfigured SW answering `fake: привет`) is genuinely fixed by this gate — this is only about the visible-block half of AC4."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:791fbdcb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: please confirm the \"Connect a provider\" refusal is actually visible on the extension panel's main chat (AC4 \"send is visibly blocked\")**\n\nThe turn gate in `agent_host.dart:1128` (`providerTurnRefusal`) emits only a host `error` event:\n\n```dart\n_sink({'type': 'error', 'error': refusal});\n```\n\nOn the panel side that lands in `RelayAgentService._onHostDiagnosticsEvent` → `_error` (`relay_agent_service.dart:1013`) — the \"error slot\". Tracing the renderers of that slot: `flutter_app/lib/voice/voice_chat_panel.dart:1268` renders `service.error`, but on the main chat surface I find **no** renderer — `ChatScreen`/`WideLayoutShell` build the transcript from `FaChatMessage` rows, and host `error` events append no row (`_finishAssistantError` only handles assistant rows that carry an `error` field, which never exists for a refused turn — the refusal happens before any prompt). Net effect if confirmed: the user's message is echoed optimistically, nothing else happens on screen, and the \"Connect a provider\" text is only in the SW/relay console — indistinguishable from a hang, and AC4's explicit requirement (\"With no provider, send is visibly blocked\" — ticket AC4) is unmet on the visible surface.\n\nPlease either point me at the renderer I missed (the E2E-2/E2E-4 visibility assertions would prove it) or surface the refusal on the chat surface itself — e.g. append a system/error row like the `notice` path (`_onHostNoticeEvent`) or snack it from the shell's send path. The core defect (unconfigured SW answering `fake: привет`) is genuinely fixed by this gate — this is only about the visible-block half of AC4."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:19227b8a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The four incident defects are genuinely fixed with solid RED→GREEN UT/IT coverage (latch refusal is a rejected outcome, unconfigured SW refuses turns, the pencil is a real relay `session_new`, same-id `session_open` no-ops; browser_ext/dart 520 passed, focused flutter_app suites 93 passed locally). Two ⚠️ items gate approval: a 3.2 MB generated CRAP report swept onto the branch by the rework commit, and an unconfirmed visibility question on the new turn refusal.\n\n**Key Issues**:\n1. ⚠️ `flutter_app/crap_report_local.json` — 97,668-line generated artifact (`passed: false`, absolute runner paths) committed by `c6a53e00`, referenced by nothing; drop it (see inline thread).\n2. ⚠️ `agent_host.dart:1128` — the \"Connect a provider\" turn refusal rides the relay `error` slot; no renderer of that slot found on the main panel chat — please confirm AC4's \"visibly blocked\" (see inline thread).\n\n**Digest** (no threads):\n- `ticket REG-2` — the touched session surfaces ship behavioral tests only; no golden additions (no visual change identified — verify the golden guard still covers the changed surfaces).\n- E2E-1..6 / AC10 (real Chrome for Testing + manual CodeMie acceptance) remain open per the PR's own Concerns section — declared, tracked, not re-raised.\n\n**Next Steps**:\n1. Remove `flutter_app/crap_report_local.json` from the branch (optionally gitignore the artifact class).\n2. Confirm or fix the refusal's user-visible surface on the extension panel chat.\n3. Before merge: run the browser-ext E2E lane against this branch (the ticket's merge-blocking layer); AC10 closure still needs the manual CodeMie pass."
+    }
+  ]
+}
