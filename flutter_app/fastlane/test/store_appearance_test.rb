@@ -222,21 +222,6 @@ if $PROGRAM_NAME == __FILE__
   raise!("the play leg job matches by its name prefix") unless conc["play"] == "skipped"
   raise!("the sibling legs keep their own conclusions") unless conc["testflight"] == "success" && conc["pubdev"] == "success"
   raise!("a run with no leg jobs falls back to nil per store") unless S.leg_job_conclusions(jobs: []).values.all?(&:nil?)
-  begin
-    S.parse_leg_jobs(raw: nil)
-    raise "no"
-  rescue StandardError => e
-    raise!("a failed jobs read is loud (abort, never 'no jobs')") unless e.message.include?("gh run view")
-  end
-  begin
-    S.parse_leg_jobs(raw: "garbage")
-    raise "no"
-  rescue StandardError => e
-    raise!("unparsable jobs output is loud") unless e.message.include?("unparsable")
-  end
-  parsed_jobs = S.parse_leg_jobs(raw: '[{"name":"Leg: Play (Android external beta)","conclusion":"skipped"},{"name":"x"},{"nameless":true}]')
-  raise!("jobs JSON parses to name/conclusion pairs") unless
-    parsed_jobs.size == 2 && parsed_jobs[0]["conclusion"] == "skipped" && parsed_jobs[1]["conclusion"].nil?
   ok("leg-job conclusions parse loudly; a skipped leg job is the no-op signal")
 
   no_op_day = S.plan_lifecycle(
@@ -260,6 +245,59 @@ if $PROGRAM_NAME == __FILE__
       run_url: "https://ci/runs/gh2913b", now: "2026-09-29T08:00:00Z"
     ).size == 1
   ok("gh-2913: per-store stub gate (skipped leg → report only), bool back-compat")
+  # gh-2912 (the gh-2830 interplay): even completed/success no longer implies
+  # a submit — the publication gate skips every `Leg:` job on a red/pending
+  # CI head and the run stays success (run 53093669625: "publication stays
+  # stopped, zero legs dispatch"). No dispatch ⇒ no appearance premise.
+  skipped_day = [
+    { "name" => "Plan (change detection + versions)", "conclusion" => "success" },
+    { "name" => "Leg: TestFlight", "conclusion" => "skipped" },
+    { "name" => "Leg: Play (Android external beta)", "conclusion" => "skipped" },
+    { "name" => "Leg: pub.dev", "conclusion" => "skipped" },
+  ]
+  dispatched_day = [
+    { "name" => "Plan (change detection + versions)", "conclusion" => "success" },
+    { "name" => "Leg: TestFlight", "conclusion" => "failure" },
+    { "name" => "Leg: Play (Android external beta)", "conclusion" => "success" },
+  ]
+  raise!("every Leg: job skipped → the day dispatched nothing") unless S.leg_dispatched?(skipped_day) == false
+  raise!("any Leg: job that ran → dispatched (even a failed one)") unless S.leg_dispatched?(dispatched_day) == true
+  raise!("no Leg:-named jobs (shape drift) → unknown, never guessed") unless S.leg_dispatched?([{ "name" => "Plan (change detection + versions)", "conclusion" => "success" }]).nil?
+  raise!("no jobs read at all → unknown") unless S.leg_dispatched?(nil).nil?
+  raise!("empty jobs list → unknown") unless S.leg_dispatched?([]).nil?
+  ok("leg_dispatched? judges the gh-2830 green-neutral shape (false/true/nil-unknown)")
+
+  raise!("a zero-leg-dispatch day never stubs absences (gh-2912 class)") if S.stub_due?(**base, leg_conclusion: "success", leg_dispatched: false)
+  raise!("a dispatched day stubs absences per the horizon as before") unless S.stub_due?(**base, leg_conclusion: "success", leg_dispatched: true)
+  raise!("unknown dispatch (manual dispatch, shape drift) keeps old semantics") unless S.stub_due?(**base, leg_conclusion: "success", leg_dispatched: nil)
+  raise!("suppression holds below the horizon too") if S.stub_due?(now: "2026-09-29T06:00:00Z", since: "2026-09-29T05:17:00Z", horizon_minutes: 120, leg_dispatched: false)
+  ok("stub_due? suppresses absences on a green-neutral publication-gate skip day")
+
+  # ── parse_daily_run_jobs (loud dispatch-state read) ───────────────────────
+  jobs = S.parse_daily_run_jobs('[{"name":"Leg: TestFlight","conclusion":"skipped"},{"name":"Plan (change detection + versions)","conclusion":"success"},{"conclusion":"success"}]', run_id: 42)
+  raise!("jobs parse keeps name+conclusion and drops rows without a name") unless jobs == [{ "name" => "Leg: TestFlight", "conclusion" => "skipped" }, { "name" => "Plan (change detection + versions)", "conclusion" => "success" }]
+  raise!("jobs parse maps non-string conclusions to nil") unless S.parse_daily_run_jobs('[{"name":"Leg: TestFlight","conclusion":null}]', run_id: 42).first["conclusion"].nil?
+  begin
+    S.parse_daily_run_jobs(nil, run_id: 42)
+    failed_read = nil
+  rescue RuntimeError => e
+    failed_read = e
+  end
+  raise!("a failed gh run view read raises (never 'dispatched')") if failed_read.nil?
+  begin
+    S.parse_daily_run_jobs("not json", run_id: 42)
+    unparsable = nil
+  rescue RuntimeError => e
+    unparsable = e
+  end
+  raise!("unparsable jobs output raises") if unparsable.nil?
+  ok("parse_daily_run_jobs reads loud (raise on gh failure / unparsable output)")
+
+  # daily_run carries the run id the jobs read needs
+  dr = S.daily_run(raw: '{"createdAt":"2026-09-29T05:17:00Z","databaseId":5309369625,"status":"completed","conclusion":"success"}')
+  raise!("daily_run carries databaseId as run_id") unless dr["run_id"] == 5309369625 && dr["conclusion"] == "success"
+  raise!("daily_run maps a missing databaseId (old gh shape) to nil run_id") unless S.daily_run(raw: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}')["run_id"].nil?
+  ok("daily_run resolves the run id for the jobs read (old shapes stay nil-safe)")
 
   # review gh-1041 thread 7 minor: horizon_minutes free text (.to_i → 0) must
   # never collapse the horizon to "stub immediately".
@@ -281,10 +319,6 @@ if $PROGRAM_NAME == __FILE__
   run = S.daily_run(raw: '{"createdAt":"2026-09-29T05:17:00Z","status":"in_progress","conclusion":null}')
   raise!("the day's run parses created_at/status/conclusion") unless
     run["created_at"] == "2026-09-29T05:17:00Z" && run["status"] == "in_progress" && run["conclusion"].nil?
-  raise!("the run id rides along (gh-2913 leg-job read hangs off it)") unless
-    S.daily_run(raw: '{"databaseId":77,"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}')["database_id"] == 77
-  raise!("an old-shape run without an id stays nil-safe") unless
-    S.daily_run(raw: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}')["database_id"].nil?
   ok("gh run list output parses to leg state; gh failure raises (never 'no run found')")
 
   begin

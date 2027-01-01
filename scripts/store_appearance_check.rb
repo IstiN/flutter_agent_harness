@@ -14,6 +14,9 @@
 #   * absent past the horizon (default 120 min) → EXACTLY ONE stub per store
 #                     (label store-appearance-check), updated in place by
 #                     later checks until the version appears or rolls over;
+#   * the day's daily run being a green-neutral publication-gate skip
+#                     (gh-2830: every `Leg:` job skipped, run still success —
+#                     gh-2912) submits NOTHING → report only, never a stub;
 #   * API error     → reported, never stubbed (noise guard) — the run goes
 #                     red but files nothing.
 #
@@ -267,45 +270,84 @@ end
 # `actions: read` on the workflow token; review thread 3: a FAILED read
 # aborts the lifecycle — it is never "no run found").
 leg = nil
-leg_job_conclusions = {}
 since = env("STORE_APPEARANCE_SINCE")
 lifecycle_error = nil
 if since.nil? && !repo.to_s.empty?
   begin
     leg = S.daily_run(raw: gh!("run", "list", "--repo", repo, "--workflow", "daily-publish.yml",
-                               "--event", "schedule", "--limit", "5",
-                               "--json", "databaseId,createdAt,status,conclusion",
+                               "--event", "schedule", "--limit", "5", "--json", "createdAt,databaseId,status,conclusion",
                                "--jq", ".[0]"))
     since = leg&.dig("created_at")
-    # gh-2913: the run-level conclusion cannot tell a real submit from a
-    # green NO-OP day — the plan gate (gh-2830 red/pending/unknown head,
-    # #159 quiet main) skips EVERY leg job (conclusion `skipped`) while the
-    # run still concludes success, so "Play 1.0.939 absent / submit leg
-    # success" gets filed on a day nothing was submitted. Gate each store's
-    # absence premise on its OWN leg job's conclusion; a run with no
-    # readable id/job list (old gh shape) falls back to the run-level read.
-    if leg.is_a?(Hash) && leg["database_id"]
-      leg_job_conclusions = S.leg_job_conclusions(
-        jobs: S.parse_leg_jobs(raw: gh!("run", "view", leg["database_id"].to_s, "--repo", repo,
-                                        "--json", "jobs",
-                                        "--jq", "[.jobs[] | {name, conclusion}]"))
-      )
-    end
   rescue StandardError => e
     lifecycle_error = e.message
     warn "store-appearance-check: #{e.message}"
   end
 end
+# gh-2912: status/conclusion alone can no longer certify "a submit happened" —
+# the gh-2830 publication gate skips every `Leg:` job on a red/pending CI head
+# while the run still reports success. Read the day's jobs and judge the
+# dispatch; a failed read is loud (lifecycle abort), never "dispatched".
+leg_jobs = nil
+if leg.is_a?(Hash)
+  if leg["run_id"].is_a?(Integer)
+    begin
+      leg_jobs = S.parse_daily_run_jobs(
+        gh!("run", "view", leg["run_id"].to_s, "--repo", repo, "--json", "jobs",
+            "--jq", "[.jobs[] | {name: .name, conclusion: .conclusion}]"),
+        run_id: leg["run_id"]
+      )
+    rescue StandardError => e
+      lifecycle_error = e.message
+      warn "store-appearance-check: #{e.message}"
+    end
+  else
+    # review thread (gh-2915): a scheduled run whose `databaseId` came back
+    # missing or non-Integer cannot certify dispatch. On the stub-eligible
+    # shape (completed + success/unknown conclusion) the old fallback kept
+    # the run-level-conclusion guess — the exact fail-open that filed the
+    # false gh-2912/2913/2914 stubs — so it aborts the lifecycle loud like
+    # every other unread dispatch state. Report-only shapes (in-flight /
+    # known non-success) never stub with or without dispatch knowledge:
+    # legacy semantics stay, but the degrade is warned on stderr so it is
+    # observable in the run log, not only the step summary.
+    if %w[in_progress queued pending waiting].include?(leg["status"].to_s) ||
+       (!leg["conclusion"].nil? && leg["conclusion"] != "success")
+      warn "store-appearance-check: daily run has no usable `databaseId` — dispatch state unknown, legacy semantics (report-only: the leg state itself can never stub)"
+    else
+      lifecycle_error = "daily run has no usable `databaseId` — cannot judge whether the legs dispatched (aborting, not guessing from the conclusion)"
+      warn "store-appearance-check: #{lifecycle_error}"
+    end
+  end
+end
+leg_dispatched = S.leg_dispatched?(leg_jobs)
+# Shape drift (the day's run carries no `Leg:` jobs at all): the dispatch
+# state is unknowable, and post-gh-2830 guessing from the run-level
+# conclusion is what filed the false gh-2912 stubs. A SUCCESSFUL read with
+# an unclassifiable shape is the failed-read family: abort the lifecycle
+# loud (red run, plan nothing) instead of filing on an uncertified premise.
+if leg_jobs && leg_dispatched.nil?
+  lifecycle_error = "daily run #{leg['run_id']} has no `Leg:` jobs — cannot judge whether the legs dispatched (aborting, not guessing from the conclusion)"
+  warn "store-appearance-check: #{lifecycle_error}"
+end
 # review thread 5: a daily-publish leg still running at check time has
 # possibly not uploaded yet — report only, never stub. review thread 7:
 # a leg that ended NON-success never went green — its own [daily-publish]
 # failure stub owns the "version missing" signal, not this check.
-# gh-2913: the gate is PER STORE — the store's own leg-job conclusion when
-# the day's run carries its leg job, the run-level conclusion otherwise.
+# gh-2913: the absence gate is PER STORE on top of the gh-2912 dispatch
+# gate — the coarse `leg_dispatched?` stays true on a PARTIAL skip day
+# (e.g. only the Play leg green-skips while its secrets are absent), and
+# the skipped store's own premise ("a green submit's version should be
+# live") is still false. When the day's job list is readable, each store
+# rides its OWN `Leg:` job's conclusion; when it is not (manual dispatch,
+# old gh shape — `leg_dispatched` nil) every store falls back to the
+# coarse verdict.
+stub_due_coarse = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
+                              leg_status: leg&.dig("status"),
+                              leg_conclusion: leg&.dig("conclusion"),
+                              leg_dispatched: leg_dispatched)
 stub_due = S::STORES.keys.to_h do |store|
-  [store, S.stub_due?(now: now, since: since, horizon_minutes: horizon,
-                      leg_status: leg&.dig("status"),
-                      leg_conclusion: leg_job_conclusions[store] || leg&.dig("conclusion"))]
+  own = leg_dispatched == true ? S.leg_job_conclusions(jobs: leg_jobs)[store] : nil
+  [store, stub_due_coarse && (own.nil? || own != "skipped")]
 end
 
 dry_run = %w[1 true yes].include?(env("STORE_APPEARANCE_DRY_RUN", "").to_s.downcase) || repo.to_s.empty?
@@ -391,6 +433,7 @@ failed = errors.any? || !lifecycle_error.nil? || write_failures.any? ||
          verdicts.any? { |store, v| v["verdict"] == "absent" && stub_due[store] }
 result = {
   "expected" => expected, "now" => now, "since" => since, "stub_due" => stub_due,
+  "leg_dispatched" => leg_dispatched,
   "verdicts" => verdicts, "errors" => errors, "skips" => skips,
   "lifecycle_error" => lifecycle_error, "write_failures" => write_failures,
   "actions" => dry_run ? actions : executed, "dry_run" => dry_run
@@ -411,6 +454,11 @@ end
 if (path = ENV["GITHUB_STEP_SUMMARY"])
   names = (dry_run ? actions : executed).map { |a| a['action'] }
   leg_bits = leg&.dig('status') ? " • leg: #{leg['status']}#{leg['conclusion'] ? "/#{leg['conclusion']}" : ''}" : ''
+  leg_bits << " • legs all skipped by the publication gate (gh-2830) — no submit, stub suppressed" if leg_dispatched == false
+  # only where it is TRUE: during a lifecycle abort the cause rides the
+  # `LIFECYCLE ABORTED` bit below — "legacy semantics" would misattribute
+  # (review digest, gh-2915).
+  leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if lifecycle_error.nil? && leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
   bits = +""
   if lifecycle_error
     bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}"
