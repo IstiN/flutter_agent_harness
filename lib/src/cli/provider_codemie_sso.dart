@@ -24,6 +24,24 @@ import 'agent_cli.dart';
 
 typedef StringStringPair = (String?, String?);
 
+/// Where a cookie SSO login lands (gh-2795): the pre-existing entry on
+/// the endpoint (null on a first add / registry-less host), the resolved
+/// provider name, its secure-store key slot, and the same-account flag
+/// that drives the guided picker's keep-current rows.
+final class CodeMieSsoLanding {
+  const CodeMieSsoLanding({
+    required this.existing,
+    required this.name,
+    required this.keyName,
+    required this.sameAccount,
+  });
+
+  final CustomProviderEntry? existing;
+  final String name;
+  final String keyName;
+  final bool sameAccount;
+}
+
 extension ProviderCodeMieSso on AgentCli {
   /// Runs the CodeMie SSO flow and applies the resulting credentials.
   /// [offerName] is true only for the explicit add flows (typed command,
@@ -99,70 +117,57 @@ extension ProviderCodeMieSso on AgentCli {
       return;
     }
     final baseUrl = '${credentials.apiUrl}/v1';
-    final registry = config.customProviders;
-    // Auto re-authorizations (mid-stream / startup / expired-cookie switch)
-    // keep the entry's name silently; an EXPLICIT connect (typed command,
-    // auth-method picker) ALWAYS asks for the provider-name step — Enter
-    // keeps the existing entry (same-account cookie refresh), a new name
-    // creates a separate entry for a second account.
-    final existing = registry != null
-        ? entryForBaseUrl(registry, baseUrl)
-        : null;
-    final defaultName =
-        existing?.name ?? registry?.deriveName(baseUrl) ?? 'codemie';
-    final name = offerName && registry != null
-        ? (await askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
-              defaultName
-        : defaultName;
-    final keyName = CustomProviderRegistry.keyNameFor(
-      baseUrl,
-      providerName: name,
-    );
     final spec = providerCatalog['openai']!;
-    await storeProviderToken(spec, baseUrl, cookie, keyName: keyName);
+    final landing = await _resolveCodeMieSsoLanding(
+      baseUrl,
+      offerName: offerName,
+    );
+    await storeProviderToken(spec, baseUrl, cookie, keyName: landing.keyName);
 
     // Guided project → model selection. It runs for a NEW account AND on a
     // re-login to the SAME entry (issue #1809 AC2 — the old sameAccount
     // skip hid the picker from every re-auth path): the re-login leads the
     // picker with a keep-current row, so Enter keeps the existing
     // project/model while a pick switches.
-    final sameAccount = existing != null && name == existing.name;
     final guided = await _codemieGuidedSetup(
       credentials.apiUrl,
       cookie,
-      currentProject: sameAccount ? existing.project : null,
-      currentModelId: sameAccount ? existing.modelId : null,
+      currentProject: landing.sameAccount ? landing.existing?.project : null,
+      currentModelId: landing.sameAccount ? landing.existing?.modelId : null,
       // The name step already ran above — the fetch rides the final
       // (possibly user-chosen) identity's binding.
-      providerName: name,
+      providerName: landing.name,
     );
     final (guidedProject, guidedModelId) = guided;
-    final project = guidedProject ?? (sameAccount ? existing.project : null);
-    final modelId = guidedModelId ?? existing?.modelId ?? agent.state.model.id;
+    final project =
+        guidedProject ??
+        (landing.sameAccount ? landing.existing?.project : null);
+    final modelId =
+        guidedModelId ?? landing.existing?.modelId ?? agent.state.model.id;
 
-    if (registry != null) {
-      registry.add(
+    if (config.customProviders != null) {
+      config.customProviders!.add(
         CustomProviderEntry(
-          name: name,
+          name: landing.name,
           apiType: 'openai',
           baseUrl: baseUrl,
           modelId: modelId,
-          keyName: keyName,
+          keyName: landing.keyName,
           authMethod: CustomProviderAuthMethod.sso,
           project: project,
         ),
       );
-      activeCustomName = name;
-      io.writeln('saved provider $name (listed first in /provider)');
+      activeCustomName = landing.name;
+      io.writeln('saved provider ${landing.name} (listed first in /provider)');
     }
     await switchCodeMieProvider(
       spec,
       baseUrl,
       modelId,
       cookie,
-      keyName,
+      landing.keyName,
       project: project,
-      providerName: name,
+      providerName: landing.name,
     );
     final expiresAt = credentials.expiresAt;
     io.writeln(
@@ -172,6 +177,35 @@ extension ProviderCodeMieSso on AgentCli {
           : 'CodeMie session expires in '
                 '~${(expiresAt - DateTime.now().millisecondsSinceEpoch) ~/ 3600000}h '
                 '— re-run /provider codemie sso to renew',
+    );
+  }
+
+  /// Resolves WHERE a cookie SSO login lands: the existing entry on the
+  /// endpoint (re-login), the resolved provider name (explicit connects
+  /// ask; auto re-authorizations keep the entry's name silently —
+  /// issue #1809), its secure-store key slot, and whether the login is
+  /// the SAME account (guides the project/model picker's keep-current
+  /// row). Split out of [applyCodeMieSsoCredentials] to keep both under
+  /// the CRAP ratchet (gh-1234 gate, threshold 12.0).
+  Future<CodeMieSsoLanding> _resolveCodeMieSsoLanding(
+    String baseUrl, {
+    required bool offerName,
+  }) async {
+    final registry = config.customProviders;
+    final existing = registry != null
+        ? entryForBaseUrl(registry, baseUrl)
+        : null;
+    final defaultName =
+        existing?.name ?? registry?.deriveName(baseUrl) ?? 'codemie';
+    final name = offerName && registry != null
+        ? (await askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
+              defaultName
+        : defaultName;
+    return CodeMieSsoLanding(
+      existing: existing,
+      name: name,
+      keyName: CustomProviderRegistry.keyNameFor(baseUrl, providerName: name),
+      sameAccount: existing != null && name == existing.name,
     );
   }
 

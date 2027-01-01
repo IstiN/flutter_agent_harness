@@ -1383,6 +1383,117 @@ void main() {
       },
     );
   });
+
+  group('edit-wizard CodeMie browser mint (gh-2795 CI guards)', () {
+    // Drives the REAL `_mintCodeMieSsoCookie` through the edit wizard's
+    // re-auth picker — the CI CRAP ratchet flagged it CC 4 @ 9% coverage
+    // (max CRAP 16.02 > 12.0). Every branch below is the gate's fix.
+    Future<void> runMintWizard({
+      required Future<CodeMieBrowserCredentials?> Function() authenticate,
+      required List<String> extraLines,
+      required String expectProbe,
+    }) async {
+      final fake = FakeStreamFunction([textTurn('ok')]);
+      final store = FakeSecureKeyStore();
+      final cache = SecureKeyCache(store);
+      await cache.probe();
+      // A stored usable cookie: after the wizard applies, the edit's own
+      // switch re-dispatches the codemie entry — without a usable stored
+      // key that dispatch would restart the SSO login mid-apply.
+      await cache.save('FA_KEY_CODEMIE_LAB_EPAM_COM', '_o=stored-cookie');
+      final registry = CustomProviderRegistry([
+        legacyEntry(
+          'https://codemie.lab.epam.com/code-assistant-api/v1',
+          keyName: 'FA_KEY_CODEMIE_LAB_EPAM_COM',
+        ),
+      ]);
+      final cli = cliFor(
+        fake.call,
+        envVarValue: (_) => null,
+        // The wizard's model step fetches the endpoint list — an empty
+        // answer keeps the test on the manual model-id line (no network).
+        modelsHttpClient: http_testing.MockClient(
+          (request) async => http.Response(jsonEncode(<String>[]), 200),
+        ),
+        secureKeys: cache,
+        customProviders: registry,
+        codeMieSsoAuthenticateFn: (url, onStatus) async => authenticate(),
+      );
+      final run = cli.run();
+      // The REPL boot races the wizard's first prompt — let the banner
+      // land first or the early answers are dropped (no listener yet).
+      await io.out.waitUntilContains('Press /help');
+
+      cli.startProviderEditWizardForTest(registry.entries.single);
+      await io.out.waitUntilContains('editing provider codemie.lab.epam.com');
+      await io.out.waitUntilContains('type a number:');
+      io.sendLine('1'); // openai-like (keep the api type)
+      await io.out.waitUntilContains('base URL (empty =');
+      io.sendLine('');
+      await io.out.waitUntilContains('provider name (empty =');
+      io.sendLine('');
+      // The API key picker offers the browser mint; '2' = the Browser
+      // SSO (CodeMie) row (keep = 1, paste = 3).
+      await io.out.waitUntilContains('re-authorize in the browser');
+      io.sendLine('2');
+      await io.out.waitUntilContains(expectProbe);
+      for (final line in extraLines) {
+        io.sendLine(line);
+      }
+      await io.out.waitUntilContains('model id (empty keeps');
+      io.sendLine('');
+      // The edit's apply switches the entry — settle it before /exit or
+      // the dispatch's prompts would consume the exit line.
+      await io.out.waitUntilContains('switched provider to openai');
+      io.sendLine('/exit');
+      await run;
+    }
+
+    test(
+      'a JWT mint aborts the cookie-shaped apply with the typed form',
+      () async {
+        final jwtToken = _makeJwtToken(exp: 9999999999);
+        await runMintWizard(
+          authenticate: () async => CodeMieJwtCredentials(
+            jwtToken: jwtToken,
+            apiUrl: 'https://codemie.lab.epam.com/code-assistant-api',
+          ),
+          expectProbe: 'returned a jwt credential',
+          extraLines: [''], // falls to the manual key line — keep stored key
+        );
+      },
+    );
+
+    test('a cancelled login falls back to the manual key line', () async {
+      await runMintWizard(
+        authenticate: () async => null,
+        expectProbe: 'authorization did not complete',
+        extraLines: [''],
+      );
+    });
+
+    test('an empty cookie jar aborts with the no-cookies message', () async {
+      await runMintWizard(
+        authenticate: () async => const CodeMieCookieCredentials(
+          cookies: {},
+          apiUrl: 'https://codemie.lab.epam.com/code-assistant-api',
+        ),
+        expectProbe: 'carried no cookies',
+        extraLines: [''],
+      );
+    });
+
+    test('a cookie mint feeds the wizard the full cookie string', () async {
+      await runMintWizard(
+        authenticate: () async => const CodeMieCookieCredentials(
+          cookies: {'_oauth2_proxy': 'wizard-fresh'},
+          apiUrl: 'https://codemie.lab.epam.com/code-assistant-api',
+        ),
+        expectProbe: 'switched provider to openai',
+        extraLines: <String>[], // mint applied — straight to the model line
+      );
+    });
+  });
 }
 
 String _makeJwtToken({required int exp}) {
