@@ -1,4 +1,4 @@
-31373184	Fa.app/Contents/Frameworks/App.framework/Versions/A/App
+31455264	Fa.app/Contents/Frameworks/App.framework/Versions/A/App
 119929	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NOTICES.Z
 90384	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/Geist-Bold.ttf
 90360	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/Geist-ExtraBold.ttf
@@ -41,6 +41,7 @@
 88300	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/SpaceGrotesk-Regular.ttf
 88216	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/SpaceGrotesk-SemiBold.ttf
 2327524	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx
+8679182	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx
 82244	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html
 89344	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview_web/assets/web/web_support.js
 1029324	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
@@ -60,4 +61,4 @@
 1789568	Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3
 18686976	Fa.app/Contents/MacOS/Fa
 188792	Fa.app/Contents/Resources/Assets.car
-116293892	TOTAL
+125055694	TOTAL
