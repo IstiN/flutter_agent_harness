@@ -134,20 +134,27 @@ void main() {
       final script = runScripts();
       expect(
         script,
-        contains('for prewarm_attempt in 1 2 3 4 5'),
+        contains('for prewarm_attempt in 1 2 3 4 5 6'),
         reason:
-            'the classpath prewarm must be BOUNDED (5 attempts) — an '
+            'the classpath prewarm must be BOUNDED (6 attempts) — an '
             'unbounded loop can wedge the leg against a dead mirror; a '
             'single-shot loop re-opens the gh-274 roulette',
       );
       // gh-2736's 60s+120s ladder rides out ~3.5 min total and LOST the
       // race against a >4 min Maven Central 429 window — the prewarm
       // ladder must cover at least ~8 min of ride-out.
+      // gh-2905 rework (Build Android APK (debug), run 53074328222): the
+      // window GREW again — every one of the 5 attempts rode a Maven
+      // Central 429 (`kotlin-gradle-plugins-bom-2.2.20.pom` HEAD → 429)
+      // across the full 30/60/120/240s ladder (02:21→02:29, >8.7 min),
+      // so the ride-out budget itself must now exceed that window: the
+      // 480s rung lifts the ladder to ≈ 15.5 min of ride-out.
       for (final backoff in [
         'sleep 30',
         'sleep 60',
         'sleep 120',
         'sleep 240',
+        'sleep 480',
       ]) {
         expect(
           script,
@@ -166,7 +173,7 @@ void main() {
     final script = runScripts();
     expect(
       script,
-      contains('classpath prewarm failed after 5 attempts'),
+      contains('classpath prewarm failed after 6 attempts'),
       reason:
           'the prewarm must name its budget exhaustion distinctly from '
           'the gh-2736 build-loop failure — an operator reading the red '
@@ -219,7 +226,7 @@ void main() {
       // must resolve with --refresh-dependencies so the repositories
       // are re-queried once the upstream window closes (cached GOOD
       // artifacts are revalidated in place, not re-downloaded).
-      final loopAt = script.indexOf('for prewarm_attempt in 1 2 3 4 5');
+      final loopAt = script.indexOf('for prewarm_attempt in 1 2 3 4 5 6');
       final flagAt = script.indexOf('--refresh-dependencies');
       expect(
         flagAt,
@@ -258,6 +265,33 @@ void main() {
             '--refresh-dependencies must be assigned on the retry branch of '
             'the attempt-1 fork — a flag outside the fork is either a '
             'no-op or a blanket bust (gh-2894)',
+      );
+    },
+  );
+
+  test(
+    'gh-2905 AC7: the build-android ceiling fits the extended prewarm ladder',
+    () {
+      // The gh-2905 rework extends the ride-out to 6 attempts
+      // (30+60+120+240+480s ≈ 15.5 min) against run 53074328222's
+      // >8.7-min Maven Central 429 window. A ceiling that cannot carry
+      // the ladder PLUS the actual APK build would turn a red window
+      // into a red job-cancellation instead — the ceiling must be
+      // raised in lockstep (the timeout is a ceiling, not a cost:
+      // green runs are unaffected).
+      final workflow = loadYaml(read('.github/workflows/ci.yml')) as YamlMap;
+      final jobs = workflow['jobs'] as YamlMap;
+      final job = jobs['build-android'] as YamlMap;
+      final timeout = job['timeout-minutes'] as int;
+      expect(
+        timeout,
+        greaterThanOrEqualTo(40),
+        reason:
+            'ci.yml build-android timeout-minutes ($timeout) cannot carry '
+            'the 6-attempt prewarm ladder (≈ 15.5 min of ride-out) plus '
+            'the APK build itself — a shorter ceiling cancels the job '
+            'mid-ladder and re-opens the run 53074328222 red as a '
+            'timeout red (gh-2905)',
       );
     },
   );

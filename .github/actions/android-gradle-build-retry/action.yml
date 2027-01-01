@@ -19,11 +19,16 @@ description: >-
   in the Gradle cache. Guarded by test/ci_android_gradle_retry_guard_test.dart:
   no build-mobile.yml run-step may drive a Gradle build bare.
   gh-274: the loop is PRECEDED by a Gradle classpath prewarm
-  (`./gradlew help`, 5 attempts / 30-60-120-240s) that resolves the
-  settings-plugin classpath (the KGP marker the restored Gradle cache
-  does not carry) before the build ever runs — the cheap-resolution
-  retry unit the minutes-long build loop could not be; guarded by
-  test/ci_android_gradle_prewarm_guard_test.dart.
+  (`./gradlew help`, 6 attempts / 30-60-120-240-480s ≈ 15.5 min of
+  ride-out) that resolves the settings-plugin classpath (the KGP
+  marker the restored Gradle cache does not carry) before the build
+  ever runs — the cheap-resolution retry unit the minutes-long build
+  loop could not be; guarded by
+  test/ci_android_gradle_prewarm_guard_test.dart. gh-2905 (run
+  53074328222): a Maven Central 429 window outlived the previous
+  5-attempt / ~8 min budget with EVERY attempt throttled, so the
+  ladder grew a 480s rung and the build-android CI ceiling grew with
+  it (40 min) to still carry the ladder plus the build.
 
 inputs:
   working-directory:
@@ -90,17 +95,18 @@ runs:
         # Backoff BEFORE each retried attempt: a failed resolution leaves
         # the rate-limit window open — a fresh invocation is only useful
         # once it has closed (gh-2736's rationale, same shape).
-        for prewarm_attempt in 1 2 3 4 5; do
+        for prewarm_attempt in 1 2 3 4 5 6; do
           if [ "$prewarm_attempt" = 2 ]; then sleep 30; fi
           if [ "$prewarm_attempt" = 3 ]; then sleep 60; fi
           if [ "$prewarm_attempt" = 4 ]; then sleep 120; fi
           if [ "$prewarm_attempt" = 5 ]; then sleep 240; fi
+          if [ "$prewarm_attempt" = 6 ]; then sleep 480; fi
           # gh-2894 (Build Android APK (debug), run 53042051019): the
           # window is not always 429-class. A 404-class artifact-missing
           # verdict ("Could not find trove4j-1.0.20181211.jar") is CACHED
           # by Gradle for 24h per repository — a plain re-invocation
           # answers from the poisoned cache in ~1s (attempt 1 spent 41s
-          # on the network; attempts 2–5 died identically without
+          # on the network; attempts 2–6 died identically without
           # touching it), so the ride-out ladder burns against attempts
           # that can never succeed even after the upstream window closed.
           # Attempt 1 stays plain (fast warm-runner path + the first
@@ -112,15 +118,15 @@ runs:
           else
             PREWARM_FLAGS="--refresh-dependencies"
           fi
-          echo "::notice::gradle classpath prewarm attempt $prewarm_attempt/5 — ./gradlew help $PREWARM_FLAGS"
+          echo "::notice::gradle classpath prewarm attempt $prewarm_attempt/6 — ./gradlew help $PREWARM_FLAGS"
           if ./gradlew help $PREWARM_FLAGS 2>&1 | tee "$PREWARM_LOG"; then
             echo "✅ Gradle classpath warm (attempt $prewarm_attempt)"
             rm -f "$PREWARM_LOG"
             exit 0
           fi
-          echo "::warning::gradle classpath prewarm failed (attempt $prewarm_attempt/5, log above) — a Maven Central 429/404-class outage window is the expected cause (gh-274; the 404 verdict is cached — retried attempts resolve with --refresh-dependencies, gh-2894)"
+          echo "::warning::gradle classpath prewarm failed (attempt $prewarm_attempt/6, log above) — a Maven Central 429/404-class outage window is the expected cause (gh-274; the 404 verdict is cached — retried attempts resolve with --refresh-dependencies, gh-2894)"
         done
-        echo "::error::classpath prewarm failed after 5 attempts — the ride-out budget is spent; full log above. The settings-plugin classpath (org.jetbrains.kotlin.android.gradle.plugin per settings.gradle.kts, gh-274) never resolved; the build below would die on the same first-touch download"
+        echo "::error::classpath prewarm failed after 6 attempts — the ride-out budget is spent; full log above. The settings-plugin classpath (org.jetbrains.kotlin.android.gradle.plugin per settings.gradle.kts, gh-274) never resolved; the build below would die on the same first-touch download"
         rm -f "$PREWARM_LOG"
         exit 1
 
