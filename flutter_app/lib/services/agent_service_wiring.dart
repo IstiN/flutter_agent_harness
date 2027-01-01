@@ -44,12 +44,16 @@ extension AgentServiceWiring on AgentService {
     if (config.providerKind == transformersJsProviderKind) {
       return transformersJsStreamFunction(createTransformersJsService());
     }
-    // CodeMie: the cookie rides in model.headers (set by toModel); pass an
-    // empty key so the adapter skips `Authorization: Bearer`.
-    final apiKey = isCodeMieProvider(config.baseUrl) ? '' : config.apiKey;
-    // Issue #327: provider auth failures surface the owning row's name —
-    // a bare `401: No cookie auth credentials found` gives the user no
-    // idea WHICH provider row to fix. On-device bridges keep raw errors.
+    // CodeMie: the credential form decides the slot (gh-2795). A
+    // COOKIE jar rides model.headers (set by toModel); pass an empty
+    // key so the adapter skips `Authorization: Bearer`. A JWT
+    // credential must KEEP its key — the adapter turns it into
+    // `Authorization: Bearer <jwt>`; blanking it (or sending it as a
+    // cookie) mis-shapes the request and 302-loops every chat turn.
+    final apiKey =
+        isCodeMieProvider(config.baseUrl) && !isCodeMieJwtToken(config.apiKey)
+        ? ''
+        : config.apiKey;
     String? Function() rowLabel = () => connectionDisplayName(
       bootProviderRegistry,
       config.baseUrl,
@@ -130,8 +134,8 @@ extension AgentServiceWiring on AgentService {
       AppLog.i(
         'approval',
         'host prompt tool=${request.toolName} tier=${request.tier.name} '
-        'mode=${beforeMode.name}->${approval.mode.name} '
-        'decision=${decision.name}',
+            'mode=${beforeMode.name}->${approval.mode.name} '
+            'decision=${decision.name}',
       );
       if (decision == ApprovalDecision.approveAlways) {
         approval.allowAlways(request.toolName);

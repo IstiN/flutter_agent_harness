@@ -602,7 +602,9 @@ final class AgentCliConfig {
   /// Optional override for the CodeMie SSO browser flow
   /// (`/provider codemie sso`). Tests inject a fake returning canned
   /// credentials; production runs the localhost-callback browser flow.
-  final Future<CodeMieSsoCredentials?> Function(
+  /// The gh-2795 typed result: a cookie OR a JWT credential (a fake may
+  /// return either variant).
+  final Future<CodeMieBrowserCredentials?> Function(
     String codeMieUrl,
     void Function(String) onStatus,
   )?

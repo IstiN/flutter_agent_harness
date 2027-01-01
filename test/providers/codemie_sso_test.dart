@@ -1,9 +1,44 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:test/test.dart';
+
+/// A JWT-shaped string whose payload encodes [exp] (seconds epoch).
+String _jwtFor(int exp) {
+  final header = base64Url.encode(utf8.encode(jsonEncode({'alg': 'HS256'})));
+  final payload = base64Url.encode(utf8.encode(jsonEncode({'exp': exp})));
+  return '$header.$payload.signature';
+}
+
+/// Base64-encodes [payload] (a JSON-shape map or any JSON literal) the way
+/// the CodeMie login page packages the callback parameter.
+String _b64(Object payload) => base64.encode(utf8.encode(jsonEncode(payload)));
+
+/// A client that fails the test when the code under test makes ANY request —
+/// the single-form short-circuits must stay request-free.
+http.Client _prohibitingClient() => http_testing.MockClient((request) async {
+  fail('unexpected request: ${request.url}');
+});
+
+/// Answers the headers immediately but never completes the body — the
+/// gateway-stall shape the bounded-probe contract must survive.
+final class _StallingBodyClient extends http.BaseClient {
+  final _stalled = StreamController<List<int>>();
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(_stalled.stream, 200);
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
 
 void main() {
   group('codeMieApiBase', () {
@@ -96,10 +131,442 @@ void main() {
       expect(result, exp * 1000);
     });
 
-    test('falls back to ~24h without a usable JWT', () {
-      final before = DateTime.now().millisecondsSinceEpoch;
-      final result = deriveCodeMieExpiresAt(const {});
-      expect(result, greaterThan(before + 23 * 3600000));
+    test('returns null without a usable JWT — no 24h invention (gh-2795)', () {
+      // Upstream bcdf67a1: an opaque cookie-only jar (_oauth2_proxy et al.)
+      // has NO locally knowable expiry — the synthetic 24h fallback is the
+      // bug. Unknown is null, not a fabricated lifetime.
+      expect(deriveCodeMieExpiresAt(const {}), isNull);
+      expect(deriveCodeMieExpiresAt({'_oauth2_proxy': 'opaque'}), isNull);
+      expect(deriveCodeMieExpiresAt({'session': 'a.b.c-not-a-jwt'}), isNull);
+    });
+  });
+
+  group('codeMieCookieExpired (gh-2795 UT-2 truthful expiry)', () {
+    test('an opaque cookie jar is NOT locally expired', () {
+      final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final opaque = '_oauth2_proxy=proxy-val;JSESSIONID=node1';
+      expect(codeMieCookieExpired(opaque), isFalse);
+      // A jar WITH a decodable future exp stays unexpired.
+      expect(
+        codeMieCookieExpired('codemie_access_token=${_jwtFor(exp)}'),
+        isFalse,
+      );
+    });
+
+    test('a decodable past exp IS expired', () {
+      final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60;
+      expect(
+        codeMieCookieExpired('codemie_access_token=${_jwtFor(exp)}'),
+        isTrue,
+      );
+    });
+
+    test('an empty cookie header is expired (nothing to attempt)', () {
+      expect(codeMieCookieExpired(''), isTrue);
+    });
+  });
+
+  group('decodeCodeMieBrowserCallback (gh-2795 UT-1)', () {
+    test('parses a cookies-only callback', () {
+      final callback = decodeCodeMieBrowserCallback(
+        _b64({
+          'cookies': {'codemie_access_token': 'jwt-1', 'session': 's-1'},
+        }),
+      );
+      expect(callback.cookies, {
+        'codemie_access_token': 'jwt-1',
+        'session': 's-1',
+      });
+      expect(callback.authorization, isNull);
+      expect(callback.hasCookies, isTrue);
+      expect(callback.hasAuthorization, isFalse);
+    });
+
+    test('parses a JWT-only callback with a raw authorization value', () {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig';
+      final callback = decodeCodeMieBrowserCallback(
+        _b64({'authorization': jwt}),
+      );
+      expect(callback.cookies, isEmpty);
+      expect(callback.authorization, jwt);
+      expect(callback.hasAuthorization, isTrue);
+    });
+
+    test('strips a case-insensitive Bearer prefix (upstream 68c97aa6)', () {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig';
+      for (final prefixed in [
+        'Bearer $jwt',
+        'bearer $jwt',
+        'BEARER $jwt',
+        'bEaReR $jwt',
+      ]) {
+        final callback = decodeCodeMieBrowserCallback(
+          _b64({'authorization': prefixed}),
+        );
+        expect(callback.authorization, jwt, reason: prefixed);
+      }
+    });
+
+    test('parses cookies and authorization together', () {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig';
+      final callback = decodeCodeMieBrowserCallback(
+        _b64({
+          'cookies': {'_oauth2_proxy': 'p'},
+          'authorization': 'Bearer $jwt',
+        }),
+      );
+      expect(callback.cookies, {'_oauth2_proxy': 'p'});
+      expect(callback.authorization, jwt);
+    });
+
+    test('rejects a callback carrying neither form', () {
+      expect(
+        () => decodeCodeMieBrowserCallback(_b64({'user': 'someone'})),
+        throwsFormatException,
+      );
+      expect(
+        () => decodeCodeMieBrowserCallback(
+          _b64({'cookies': {}, 'authorization': ''}),
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('rejects malformed base64 and JSON', () {
+      expect(
+        () => decodeCodeMieBrowserCallback('not-base64!'),
+        throwsFormatException,
+      );
+      expect(
+        () => decodeCodeMieBrowserCallback(_b64('a string')),
+        throwsFormatException,
+      );
+    });
+
+    test('skips empty, control-character cookie names and unsafe values', () {
+      final callback = decodeCodeMieBrowserCallback(
+        _b64({
+          'cookies': {
+            '': 'dropped',
+            'ok': 'kept',
+            'bad\u0000name': 'dropped',
+            'bad\nname': 'dropped',
+            'badvalue': 'a\nb',
+          },
+        }),
+      );
+      expect(callback.cookies, {'ok': 'kept'});
+    });
+
+    test('decodeCodeMieSsoToken still rejects a cookie-less callback', () {
+      const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig';
+      expect(
+        () => decodeCodeMieSsoToken(_b64({'authorization': jwt})),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('typed browser credentials (gh-2795)', () {
+    test('cookie variant: jar, authType, storedAt, unknown expiry', () {
+      final storedBefore = DateTime.now().millisecondsSinceEpoch;
+      final credentials = CodeMieCookieCredentials(
+        cookies: const {'_oauth2_proxy': 'proxy-val'},
+        apiUrl: 'https://org.example/code-assistant-api',
+      );
+      expect(credentials.authType, CodeMieAuthType.cookie);
+      expect(credentials.cookies, {'_oauth2_proxy': 'proxy-val'});
+      expect(credentials.authToken, '_oauth2_proxy=proxy-val');
+      expect(credentials.apiUrl, 'https://org.example/code-assistant-api');
+      expect(credentials.expiresAt, isNull);
+      expect(credentials.isExpired, isFalse);
+      expect(credentials.storedAtMs, greaterThanOrEqualTo(storedBefore));
+    });
+
+    test('cookie variant: a real exp is enforced (past + boundary)', () {
+      final futureExp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final pastExp = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60;
+      expect(
+        CodeMieCookieCredentials(
+          cookies: {'codemie_access_token': _jwtFor(futureExp)},
+          apiUrl: 'https://org.example/code-assistant-api',
+        ).isExpired,
+        isFalse,
+      );
+      expect(
+        CodeMieCookieCredentials(
+          cookies: {'codemie_access_token': _jwtFor(pastExp)},
+          apiUrl: 'https://org.example/code-assistant-api',
+        ).isExpired,
+        isTrue,
+      );
+    });
+
+    test('jwt variant: raw token, authType, token-derived expiry', () {
+      final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+      final jwt = _jwtFor(exp);
+      final credentials = CodeMieJwtCredentials(
+        jwtToken: jwt,
+        apiUrl: 'https://org.example/code-assistant-api',
+      );
+      expect(credentials.authType, CodeMieAuthType.jwt);
+      expect(credentials.jwtToken, jwt);
+      expect(credentials.expiresAt, exp * 1000);
+      expect(credentials.isExpired, isFalse);
+    });
+
+    test('jwt variant without exp: expiry unknown, never expired', () {
+      final header = base64Url.encode(
+        utf8.encode(jsonEncode({'alg': 'HS256'})),
+      );
+      final payload = base64Url.encode(utf8.encode(jsonEncode({'sub': 'u1'})));
+      final jwt = '$header.$payload.sig';
+      final credentials = CodeMieJwtCredentials(
+        jwtToken: jwt,
+        apiUrl: 'https://org.example/code-assistant-api',
+      );
+      expect(credentials.expiresAt, isNull);
+      expect(credentials.isExpired, isFalse);
+    });
+
+    test('CodeMieSsoCredentials stays constructible (cookie alias)', () {
+      const credentials = CodeMieSsoCredentials(
+        cookies: {'_oauth2_proxy': 'p'},
+        apiUrl: 'https://org/code-assistant-api',
+        expiresAt: 0,
+      );
+      expect(credentials.authType, CodeMieAuthType.cookie);
+      expect(credentials.isExpired, isTrue);
+    });
+  });
+
+  group('resolveCodeMieBrowserCredentials (gh-2795 IT-2)', () {
+    final apiBase = 'https://org.example/code-assistant-api';
+    final cookies = {'_oauth2_proxy': 'p', 'session': 's'};
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.sig';
+
+    test('cookie-only short-circuits without any request', () async {
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: null,
+        apiUrl: apiBase,
+        client: _prohibitingClient(),
+      );
+      expect(result, isA<CodeMieCookieCredentials>());
+    });
+
+    test('jwt-only short-circuits without any request', () async {
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: const {},
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: _prohibitingClient(),
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+      (result as CodeMieJwtCredentials).jwtToken == jwt;
+    });
+
+    test('both forms: 200 JSON /v1/user keeps the cookies', () async {
+      String? cookieHeader;
+      String? authHeader;
+      bool? followRedirects;
+      final client = http_testing.MockClient((request) async {
+        cookieHeader = request.headers['cookie'];
+        authHeader = request.headers['authorization'];
+        followRedirects = request.followRedirects;
+        expect(request.url.toString(), '$apiBase/v1/user');
+        return http.Response(jsonEncode({'applications': []}), 200);
+      });
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      expect(result, isA<CodeMieCookieCredentials>());
+      expect(cookieHeader, '_oauth2_proxy=p;session=s');
+      // Never both forms on the probe (the cookie IS the probe subject).
+      expect(authHeader, isNull);
+      // Redirects stay disabled — a 302 must surface as a status, not a hop.
+      expect(followRedirects, isFalse);
+    });
+
+    test('both forms: 302 to the SSO portal selects the JWT', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response(
+          '',
+          302,
+          headers: {
+            'location': 'https://sso.example.com/oauth2/start?rd=%2Fv1%2Fuser',
+          },
+        ),
+      );
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+    });
+
+    test('both forms: 401 selects the JWT', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response('', 401),
+      );
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+    });
+
+    test('both forms: a 200 HTML login page selects the JWT', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response(
+          '<!DOCTYPE html><html><body>Sign in</body></html>',
+          200,
+        ),
+      );
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+    });
+
+    test('both forms: a 200 non-JSON body selects the JWT', () async {
+      final client = http_testing.MockClient(
+        (request) async => http.Response('gateway timeout, try later', 200),
+      );
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+    });
+
+    test('both forms: a network failure does NOT reject the cookies', () async {
+      final client = http_testing.MockClient(
+        (request) async => throw http.ClientException('socket closed'),
+      );
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: cookies,
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: client,
+      );
+      // Transport error ≠ authoritative rejection: keep the cookie offer.
+      expect(result, isA<CodeMieCookieCredentials>());
+    });
+
+    test('both forms: empty cookie jar falls straight to the JWT', () async {
+      final result = await resolveCodeMieBrowserCredentials(
+        cookies: const {},
+        authorization: jwt,
+        apiUrl: apiBase,
+        client: _prohibitingClient(),
+      );
+      expect(result, isA<CodeMieJwtCredentials>());
+    });
+  });
+
+  group('parseCodeMieAuthExpired (gh-2795 UT-3/AC7)', () {
+    test('a CodeMie auth-expired message yields typed metadata', () {
+      const message =
+          '302: CodeMie session expired — redirected to the SSO '
+          'login portal. [[auth-expired:codemie]]';
+      final outcome = parseCodeMieAuthExpired(
+        message,
+        requestBaseUrl: 'https://codemie.lab.epam.com/code-assistant-api/v1',
+      );
+      expect(outcome, isNotNull);
+      expect(outcome!.provider, 'codemie');
+      // Origin only — no API path segments, no query, no fragment.
+      expect(outcome.orgUrl, 'https://codemie.lab.epam.com');
+      expect(outcome.reauthAction, isNotEmpty);
+    });
+
+    test('non-CodeMie auth-expired markers yield null', () {
+      expect(parseCodeMieAuthExpired('x [[auth-expired:openai]]'), isNull);
+      expect(parseCodeMieAuthExpired('plain failure'), isNull);
+    });
+  });
+
+  group('IT-5 — the yoclip 302 through the REAL formatter (gh-2795 AC7)', () {
+    test('harness 302 error → formatProviderError → parseCodeMieAuthExpired '
+        'carries the full consumer contract', () {
+      // The yoclip incident shape (2026-12-17): a persisted cookie session
+      // on /v1/chat/completions 302s to the authorization endpoint with the
+      // original path as state.
+      final error = ProviderHttpError(
+        302,
+        '<html>redirecting…</html>',
+        requestUrl: Uri.parse(
+          'https://codemie.lab.epam.com/code-assistant-api/v1/'
+          'chat/completions',
+        ),
+        redirectLocation:
+            'https://codemie.lab.epam.com/oauth2/auth?'
+            'client_id=fa-cli&response_type=code&'
+            'state=%2Fcode-assistant-api%2Fv1%2Fchat%2Fcompletions',
+      );
+      final formatted = formatProviderError(error);
+      final outcome = parseCodeMieAuthExpired(
+        formatted,
+        requestBaseUrl: 'https://codemie.lab.epam.com/code-assistant-api/v1',
+      );
+      // Byte-drift guard: the REAL produced message must stay parseable by
+      // the embedded-host contract — a wording change cannot silently
+      // strand the only consumer shim.
+      expect(
+        outcome,
+        isNotNull,
+        reason:
+            'the real formatter output must satisfy parseCodeMieAuthExpired',
+      );
+      expect(outcome!.provider, 'codemie');
+      // Origin only — no API path, no query/state, no fragment.
+      expect(outcome.orgUrl, 'https://codemie.lab.epam.com');
+      expect(outcome.orgUrl, isNot(contains('/v1')));
+      expect(outcome.orgUrl, isNot(contains('?')));
+      // No secret-bearing query survives anywhere in the typed metadata.
+      expect(outcome.orgUrl, isNot(contains('client_id')));
+      expect(outcome.orgUrl, isNot(contains('state')));
+      expect(outcome.reauthAction, 'codemie-browser-signin');
+    });
+  });
+
+  group('the /v1/user probe body read is bounded (gh-2795 review)', () {
+    test('a gateway that stalls the body after the headers still resolves '
+        '— keep the cookies (transport ≠ rejection)', () async {
+      final client = _StallingBodyClient();
+      final result =
+          await resolveCodeMieBrowserCredentials(
+            cookies: const {'_oauth2_proxy': 'proxy'},
+            authorization: _jwtFor(9999999999),
+            apiUrl: 'https://org/code-assistant-api',
+            probeTimeout: const Duration(milliseconds: 20),
+            client: client,
+          ).timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => fail(
+              'the probe hung past the injected deadline — the body read is '
+              'unbounded',
+            ),
+          );
+      // A read timeout is NOT an authoritative rejection: the resolver
+      // keeps the cookie offer (its transport-error contract).
+      expect(result, isA<CodeMieCookieCredentials>());
+      // An INJECTED client is caller-owned — the resolver must not close
+      // it (its finally only disposes a self-created client).
+      expect(client.closed, isFalse);
     });
   });
 

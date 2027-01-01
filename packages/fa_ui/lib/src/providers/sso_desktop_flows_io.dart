@@ -14,7 +14,7 @@ library;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show AiinConnectResult, ChatGptOAuthCredentials, CodeMieSsoCredentials;
+    show AiinConnectResult, ChatGptOAuthCredentials, CodeMieBrowserCredentials;
 import 'package:flutter_agent_harness/io.dart'
     show runAiinConnectCliFlow, runChatGptOAuthCliFlow, runCodeMieSsoCliFlow;
 
@@ -51,7 +51,7 @@ void _requireDesktop(String provider) {
 /// `shouldOpenBrowserFn: () => true`: a desktop app always has a display —
 /// the CLI's headless auto-detect (stdout TTY probe) must not gate the
 /// launch here (gh-1450).
-Future<CodeMieSsoCredentials?> desktopCodeMieSso(
+Future<CodeMieBrowserCredentials?> desktopCodeMieSso(
   String orgUrl,
   void Function(String) onStatus,
 ) {

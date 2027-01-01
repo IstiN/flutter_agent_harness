@@ -8,6 +8,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 import '../providers/codemie_sso.dart';
 import 'openrouter_oauth_server.dart'
     show
@@ -39,7 +41,12 @@ final class CodeMieSsoCallbackServer {
   Future<String?> waitForToken() => _result?.future ?? Future.value();
 
   void _handle(HttpRequest request) {
-    final token = request.uri.queryParameters['token'];
+    // Upstream callback aliases (gh-2795 UT-1): `token` (the original),
+    // plus `auth` and `data` — first present wins.
+    final token =
+        request.uri.queryParameters['token'] ??
+        request.uri.queryParameters['auth'] ??
+        request.uri.queryParameters['data'];
     final success = token != null && token.isNotEmpty;
     request.response.headers.contentType = ContentType.html;
     request.response.statusCode = success
@@ -75,20 +82,25 @@ final class CodeMieSsoCallbackServer {
 }
 
 /// Runs the CodeMie SSO login: starts the callback server, opens (or
-/// prints) the organization's login URL, waits for the token, and decodes
-/// it into [CodeMieSsoCredentials]. Returns null on cancel/timeout/failure.
+/// prints) the organization's login URL, waits for the callback token
+/// (`token`/`auth`/`data` aliases), decodes the cookies and/or authorization
+/// JWT, and resolves them into ONE [CodeMieBrowserCredentials] variant
+/// (gh-2795: both-forms callbacks ride the bounded `/v1/user` acceptance
+/// check — [client] is injectable for tests, default a real `http.Client`).
+/// Returns null on cancel/timeout/failure.
 ///
 /// The authorization URL is printed in EVERY outcome (gh-1450) — launch
 /// attempted, failed, skipped (a `false` [shouldOpenBrowserFn]: the
 /// `--no-browser` flag / `FA_NO_BROWSER` env / headless auto-detect), and
 /// timeout. [openBrowserFn], [shouldOpenBrowserFn] and [timeout] are
 /// injectable for tests.
-Future<CodeMieSsoCredentials?> runCodeMieSsoCliFlow({
+Future<CodeMieBrowserCredentials?> runCodeMieSsoCliFlow({
   required String codeMieUrl,
   required void Function(String) onStatus,
   Future<bool> Function(String) openBrowserFn = openBrowser,
   bool Function() shouldOpenBrowserFn = defaultBrowserLaunchPolicy,
   Duration timeout = const Duration(minutes: 5),
+  http.Client? client,
 }) async {
   final server = CodeMieSsoCallbackServer();
   final port = await server.start(timeout: timeout);
@@ -127,17 +139,23 @@ Future<CodeMieSsoCredentials?> runCodeMieSsoCliFlow({
     return null;
   }
   try {
-    final cookies = decodeCodeMieSsoToken(token);
-    final credentials = CodeMieSsoCredentials(
-      cookies: cookies,
+    final callback = decodeCodeMieBrowserCallback(token);
+    final credentials = await resolveCodeMieBrowserCredentials(
+      cookies: callback.cookies,
+      authorization: callback.authorization,
       apiUrl: codeMieApiBase(codeMieUrl),
-      expiresAt: deriveCodeMieExpiresAt(cookies),
+      storedAt: DateTime.now().millisecondsSinceEpoch,
+      client: client,
     );
-    if (credentials.authToken.isEmpty) {
+    if (credentials is CodeMieCookieCredentials &&
+        credentials.authToken.isEmpty) {
       onStatus('CodeMie SSO callback carried no cookies');
       return null;
     }
     onStatus('CodeMie authorized');
+    // The selected form is visible in the status stream (gh-2795: the
+    // deployment, not the client, decides cookie vs Bearer JWT).
+    onStatus('CodeMie credential form: ${credentials.authType.name}');
     return credentials;
   } on FormatException catch (error) {
     onStatus('CodeMie SSO failed: ${error.message}');
