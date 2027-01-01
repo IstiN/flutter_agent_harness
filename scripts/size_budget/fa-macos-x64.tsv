@@ -1,4 +1,4 @@
-32316000	Fa.app/Contents/Frameworks/App.framework/Versions/A/App
+32382048	Fa.app/Contents/Frameworks/App.framework/Versions/A/App
 119929	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NOTICES.Z
 90384	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/Geist-Bold.ttf
 90360	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/Geist-ExtraBold.ttf
@@ -41,6 +41,7 @@
 88300	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/SpaceGrotesk-Regular.ttf
 88216	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/fonts/SpaceGrotesk-SemiBold.ttf
 2327524	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx
+8679182	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx
 82244	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html
 89344	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview_web/assets/web/web_support.js
 1029324	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/js_widget_runtime/assets/three/jsr_three_native.js
@@ -50,13 +51,13 @@
 224352	Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/liquid_glass_widgets/shaders/liquid_glass_render.frag
 15497008	Fa.app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS
 864880	Fa.app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/icudtl.dat
-99488	Fa.app/Contents/Frameworks/OrderedSet.framework/Versions/A/OrderedSet
+99504	Fa.app/Contents/Frameworks/OrderedSet.framework/Versions/A/OrderedSet
 142064	Fa.app/Contents/Frameworks/cupertino_http.framework/Versions/A/cupertino_http
-2311680	Fa.app/Contents/Frameworks/flutter_inappwebview_macos.framework/Versions/A/flutter_inappwebview_macos
+2312176	Fa.app/Contents/Frameworks/flutter_inappwebview_macos.framework/Versions/A/flutter_inappwebview_macos
 35866048	Fa.app/Contents/Frameworks/libonnxruntime.1.21.0.dylib
 205968	Fa.app/Contents/Frameworks/objective_c.framework/Versions/A/objective_c
 932256	Fa.app/Contents/Frameworks/quickjs_bridge.framework/Versions/A/quickjs_bridge
 1734448	Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3
-19829872	Fa.app/Contents/MacOS/Fa
+19831216	Fa.app/Contents/MacOS/Fa
 188792	Fa.app/Contents/Resources/Assets.car
-123267041	TOTAL
+132014685	TOTAL
