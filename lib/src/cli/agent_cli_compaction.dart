@@ -1531,6 +1531,7 @@ extension AgentCliCompactionRun on AgentCli {
     bool force = false,
     bool softTriggered = false,
     bool mergedHandOver = true,
+    Duration? attemptBudgetOverride,
   }) async {
     // The user's explicit stop wins over any compaction (issue #1085
     // round-1): the abort must not merely cancel the IN-FLIGHT pass — it
@@ -1577,6 +1578,7 @@ extension AgentCliCompactionRun on AgentCli {
         force: force,
         softTriggered: softTriggered,
         mergedHandOver: mergedHandOver,
+        attemptBudgetOverride: attemptBudgetOverride,
       );
     } finally {
       activeCompactionAbort = null;
@@ -1606,6 +1608,7 @@ extension AgentCliCompactionRun on AgentCli {
     bool force = false,
     bool softTriggered = false,
     bool mergedHandOver = true,
+    Duration? attemptBudgetOverride,
   }) async {
     final smol = config.modelRolesResolver?.resolveRole(smolModelRole);
     final hooks = _AutoCompactorCliHooks(
@@ -1635,9 +1638,22 @@ extension AgentCliCompactionRun on AgentCli {
       // Judge budget knob (issue #541): null keeps the 300s default
       // (gh-740 M1: raised from 90s — a 262k-token checkpoint on a slow
       // provider could not be summarized within 90s, bricking sessions).
-      attemptBudget: Duration(
-        seconds: config.compactionJudgeBudgetSeconds ?? 300,
-      ),
+      // gh-2892: the best-effort exit pass passes the SMALLER dedicated
+      // exit budget (min(judgeBudget, compactOnExitTimeoutSeconds)) — a
+      // dead summarizer must never stall a finished run's exit; mid-run
+      // callers pass nothing and keep the full budget.
+      attemptBudget:
+          attemptBudgetOverride ??
+          Duration(seconds: config.compactionJudgeBudgetSeconds ?? 300),
+      // gh-2892 AC4: the SAME override bounds the WHOLE run. The classic
+      // engine defaults its total to attemptBudget × maxAttempts, and
+      // the structured engine's whole-run watchdog defaults to 15 min —
+      // neither would honor a 45s exit budget on its own (the structured
+      // engine's per-call judge budget does not bound the checkpoint
+      // summarize call). One bounded budget for the best-effort pass on
+      // both engines: the first timed-out attempt collapses the ladder
+      // and the finished run exits.
+      totalBudget: attemptBudgetOverride ?? const Duration(minutes: 15),
       // gh-1409: the enabled skills' operative lines ride every
       // summarization prompt as the verbatim-preserve pinned block.
       operativeSkills: cliEnabledSkills,

@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/cli/headless_config.dart';
 import 'package:test/test.dart';
 
 import 'agent_cli_test_support.dart';
@@ -225,7 +226,16 @@ void main() {
 
     tearDown(() => io.close());
 
-    AgentCli compactionCli(FakeStreamFunction stream) => AgentCli(
+    AgentCli compactionCli(
+      FakeStreamFunction stream, {
+      // gh-2892: the marker-counting fixture is a small synthetic
+      // transcript on the full-size window — pin the legacy floor and
+      // the pre-gh-2892 unnamed-run folding so the exit pass fires.
+      HeadlessConfig headless = const HeadlessConfig(
+        compactOnExitAlways: true,
+        compactOnExitMinWindowRatio: 0.0,
+      ),
+    }) => AgentCli(
       config: AgentCliConfig(
         systemPrompt: tinyPrompt,
         runtimeTools: tinyTools(const ['read', 'bash']),
@@ -252,6 +262,7 @@ void main() {
           1.0,
           measured: true,
         ),
+        headless: headless,
       ),
       io: io,
       streamFunction: stream.call,

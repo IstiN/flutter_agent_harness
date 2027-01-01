@@ -398,7 +398,12 @@ const fileOnlyConfigKeys = <String, String>{
       'cadence (gh-1459) — how long `fa -p` stays alive for awaited '
       'background jobs after the final answer, and how often it reminds '
       'the model what it waits for — plus the compact-on-exit kill '
-      'switch (gh-2507, `compactOnExit`); operational, tuned in the file.',
+      'switch (gh-2507, `compactOnExit`) and its gh-2892 knobs: the '
+      'window-ratio fold floor (`compactOnExitMinWindowRatio`), the '
+      'per-pass budget (`compactOnExitTimeoutSeconds`), and the '
+      'force-even-unnamed-runs switch (`compactOnExitAlways`, also the '
+      '`--[no-]compact-on-exit` flag / `FA_COMPACT_ON_EXIT` env); '
+      'operational, tuned in the file.',
   // The fabric section carries the HOST's discovery announcements (issue
   // #27 phase 2) — written by hosts, read by the runtime, never user-edited.
   'fabric':
