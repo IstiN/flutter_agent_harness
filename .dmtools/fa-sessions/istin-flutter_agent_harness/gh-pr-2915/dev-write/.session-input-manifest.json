@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T11:30:44.744Z",
+  "ticketKey": "pr-2915",
+  "headSha": "503c54e5ca5f088caa208a322585cc84eec4a4a2",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f9ee11b53da67fba",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:dfb8f4b24dd01362",
+      "size": 4667
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:c7373a2969f5f50f",
+      "size": 1825
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:bd9ec65a2346e9ac",
+      "size": 3088
+    },
+    "request.md": {
+      "hash": "fnv1a64:430efd9387a6f0cf",
+      "size": 2693
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:429b5be4a03e15a7",
+      "size": 715
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d98f0ed2c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:812a7c8a221f7d7f",
+      "size": 2769
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:430efd9387a6f0cf",
+      "size": 2693
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LGnzt",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/store_appearance_check.rb:291",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the missing-`run_id` fallback still fails open to the pre-fix semantics**\n\nAt `scripts/store_appearance_check.rb:291` the dispatch read is gated on `leg[\"run_id\"].is_a?(Integer)`. When `databaseId` comes back missing or non-Integer (old gh shape, or a future shape drift on `gh run list --json …databaseId`), the check silently skips the jobs read, `leg_dispatched` stays `nil`, and `stub_due?` keeps the legacy semantics — i.e. exactly the run-level-conclusion guess that filed the false gh-2912/2913/2914 stubs. The run stays green; the only signal is one step-summary line (`:427`).\n\nThis follows the file's existing \"missing field → legacy semantics\" convention (same as a missing `conclusion`), so it is not a bug today — `gh` always returns `databaseId` when requested. But within this PR's own fail-closed philosophy the shape-drift treatment is inconsistent: a successful jobs read with no `Leg:` jobs aborts the lifecycle loud, while a missing run-level id degrades silently to the defect class this PR eliminates.\n\nConsider one of:\n1. Treat a missing `run_id` on a scheduled run the same way as shape drift (lifecycle abort), or at least `warn` on stderr so the degrade path is observable in the run log, not only the summary;\n2. Pin the fallback in an IT scenario (completed/success + no `databaseId` → legacy stubs filed + summary notes legacy semantics), so the contract is explicit and test-covered."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:09d8e8a5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the missing-`run_id` fallback still fails open to the pre-fix semantics**\n\nAt `scripts/store_appearance_check.rb:291` the dispatch read is gated on `leg[\"run_id\"].is_a?(Integer)`. When `databaseId` comes back missing or non-Integer (old gh shape, or a future shape drift on `gh run list --json …databaseId`), the check silently skips the jobs read, `leg_dispatched` stays `nil`, and `stub_due?` keeps the legacy semantics — i.e. exactly the run-level-conclusion guess that filed the false gh-2912/2913/2914 stubs. The run stays green; the only signal is one step-summary line (`:427`).\n\nThis follows the file's existing \"missing field → legacy semantics\" convention (same as a missing `conclusion`), so it is not a bug today — `gh` always returns `databaseId` when requested. But within this PR's own fail-closed philosophy the shape-drift treatment is inconsistent: a successful jobs read with no `Leg:` jobs aborts the lifecycle loud, while a missing run-level id degrades silently to the defect class this PR eliminates.\n\nConsider one of:\n1. Treat a missing `run_id` on a scheduled run the same way as shape drift (lifecycle abort), or at least `warn` on stderr so the degrade path is observable in the run log, not only the summary;\n2. Pin the fallback in an IT scenario (completed/success + no `databaseId` → legacy stubs filed + summary notes legacy semantics), so the contract is explicit and test-covered."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:69f615cf",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2830 green-neutral skip-day is now correctly distinguished from a real submit (tri-state `leg_dispatched?`, loud `gh run view` jobs read, loud lifecycle aborts on failed/shape-drifted reads, no new permissions needed — `actions: read` already granted). Verified on the head revision: 58 Ruby checks and 33 IT scenarios green; the old code's false-stub behavior is confirmed by inspection of `origin/main` (`stub_due?` trusted run-level `success` alone). One suggestion and two digest nits remain — none block merge.\n\n**Key Issues**:\n- 💡 `scripts/store_appearance_check.rb:291` — a missing/non-Integer `databaseId` silently reverts to the pre-fix legacy semantics (the exact false-stub class this PR fixes); consider failing loud or pinning the fallback in an IT scenario (see inline thread).\n\n**Digest (ranked, no threads)**:\n- `scripts/store_appearance_check.rb:427` — the step-summary \"legacy semantics\" note also fires when the jobs read failed (lifecycle abort), where \"old gh shape\" misattributes the cause.\n- `flutter_app/fastlane/store_appearance.rb:170` — comment typo: \"rolover\" → \"rollover\".\n\n**Next Steps**:\n1. Safe to merge as-is; the suggestion thread can ride a follow-up.\n2. gh-2912/2913/2914 auto-close when the train actually ships (stub lifecycle untouched) — no manual action needed."
+    }
+  ]
+}
