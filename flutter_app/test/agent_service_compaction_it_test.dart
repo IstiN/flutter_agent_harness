@@ -2,6 +2,13 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+// Every test here spins the full agent-service stack (fakes, no network)
+// and runs ~25s apiece on the Linux CI shard — well under the 30s default
+// locally but over it once the shard's sibling processes contend (run
+// 53175496016: IT-4 store-override timed out at 0:30 under load while
+// 11/11 pass locally in the same 25s ballpark). Raise the ceiling, same
+// as the cli_visual suites.
+@Timeout(Duration(minutes: 2))
 /// gh-1077 — app-side compaction integration tests (fakes, no network):
 ///
 /// - **IT-1 (AC1)**: a session driven past the threshold compacts, and the
