@@ -186,3 +186,47 @@ dir. An explicit `--stages coverage` still runs the ratchet standalone.
   coverage weekly and files an ai-teammate "raise coverage to X" issue —
   the baseline itself only moves through a reviewed PR (issue #927).
 
+
+## Release size budgets and the PR-time projection (gh-2918)
+
+The #1096 artifact size ratchet (`scripts/size_manifest.py check`) gates the
+REAL artifacts at release time: `build-macos.yml` compares each mac zip
+against `scripts/size_budget/fa-macos-{arm64,x64}.tsv`, `build-mobile.yml`
+compares the IPA against `fa-ios.tsv`, and `ci.yml`'s tag-train
+`build-extension` / PR `extension-size-gate` legs compare `fa-extension.zip`
+against `fa-extension.tsv`. Semantics: any tracked line growing beyond +5%
+fails, a NEW line heavier than 5% of the baseline first-party TOTAL fails,
+and the first-party TOTAL (vendored engine rows carved out with a warning)
+may grow beyond +5% only through the documented escape hatch —
+`check --reseed` + a committed floor.
+
+Before gh-2918 that ratchet was release-only for macOS/iOS: PR #2898 merged
+green with `smart_turn_v3.onnx` (8,679,182 B) and the v1.0.937 tag train red
+on both arches at the mac-zip gate (ci-red #2910). The pre-merge net is now:
+
+- **`app-size-projection` (ci.yml, gh-2918)** — path-triggered on PRs and SM
+  validation dispatches that touch `flutter_app/**`, `packages/**`,
+  `lib/**`, `pubspec*`, `assets/**`, `scripts/size_budget/**`, the gate
+  tools, or the producing/gating workflows. `scripts/size_project_pr.py`
+  maps the PR's changed declared assets (`flutter_app/pubspec.yaml`
+  `assets:`/`fonts:`, `packages/*/pubspec.yaml`) to their per-family
+  `flutter_assets` manifest paths, projects each committed floor, and gates
+  the projection with the REAL `size_manifest.py check` — same +5% /
+  NEW-line-share / first-party-TOTAL semantics, byte-identical output,
+  `--forbid` deny-lists carried for iOS. Non-projectable weight (Dart AOT,
+  dependency frameworks) is printed as an explicit coverage note and left
+  to the compile leg + tag train; changed-but-undeclared files under asset
+  roots warn (they cannot ship). The leg is a quality-gate platform-class
+  input: red blocks the merge, but never holds the pure-Dart publish.
+- **Compile proof** — the ci.yml `build-macos` (debug) leg
+  (`flutter build macos --debug`, gh-2817 lineage) stays the macOS
+  compile/asset/link check: path-triggered on `app||shared` diffs and
+  blocking through quality-gate.
+
+A floor reseed is a CONSCIOUS act in the PR that moves the weight: project
+the new shape (`size_project_pr.py reseed`), commit the floor, and travel
+the shape pins with it (`test/ci_2817_macos_size_floor_test.dart`,
+`test/ci_2815_ios_size_floor_test.dart`,
+`test/ci_2918_pr_size_projection_test.dart` — the v1.0.937 asset addition
+is pinned RED against the pre-reseed floor and GREEN after the committed
+reseed).
