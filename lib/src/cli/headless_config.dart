@@ -62,18 +62,24 @@ const int defaultCompactOnExitTimeoutSeconds = 45;
 
 /// Whether the end-of-run headless compaction (gh-2507) fires for a
 /// session whose raw history is [messageCount] messages ≈
-/// [estimatedTokens] transcript tokens: the floor is cleared when EITHER
-/// dimension is strictly over its bound — a few messages with one huge
-/// tool result compact just like many tiny turns, and a session AT a
-/// floor is not over it. [tokenFloor] is the effective token bound
-/// (gh-2892: the caller passes
+/// [estimatedTokens] transcript tokens. [tokenFloor] is the effective
+/// token bound (gh-2892: the caller passes
 /// `max(compactOnExitMinTokens, round(window × minWindowRatio))`;
-/// the default keeps the legacy flat floor). Pure — unit-tested directly.
+/// the default keeps the legacy flat floor). [messageDimension] keeps
+/// the legacy `> compactOnExitMinMessages` OR-dimension alive — gh-2507
+/// byte-identical when true; the window-ratio gate passes false (gh-2892
+/// review round 2: the floor is token-only where a ratio actually
+/// scales it, or a real review leg's 40+ mostly-small messages would
+/// clear any ratio floor on message count alone). A session AT a floor
+/// is not over it. Pure — unit-tested directly.
 bool compactOnExitFloorReached({
   required int messageCount,
   required int estimatedTokens,
   int tokenFloor = compactOnExitMinTokens,
-}) => messageCount > compactOnExitMinMessages || estimatedTokens > tokenFloor;
+  bool messageDimension = true,
+}) =>
+    (messageDimension && messageCount > compactOnExitMinMessages) ||
+    estimatedTokens > tokenFloor;
 
 /// Whether the live [messageCount] is near a learned provider
 /// message-cap (gh-1680): the pre-emptive trigger
@@ -128,7 +134,7 @@ String? compactOnExitSkipReason({
   if (!hasSession) return 'no session';
   if (!compactOnExit) return 'headless.compactOnExit: false (kill switch)';
   if (!explicitSessionTarget && !compactOnExitAlways) {
-    return 'ephemeral print run (no --session/--continue)';
+    return 'ephemeral print run (no --session/--resume)';
   }
   if (!compactionEnabled) return 'compaction disabled';
   if (abortRequested) return 'run abort requested';
@@ -159,10 +165,22 @@ String? _belowFloorSkipReason({
   required int? contextWindowTokens,
   required double minWindowRatio,
 }) {
+  // The window-ratio gate is token-only (gh-2892 review round 2): the
+  // legacy gh-2507 message dimension (> 16 foldable messages) survives
+  // only where no ratio scaling is in play — the ratio-0.0 restore and
+  // the unknown window — where the flat floor's byte-identical OR
+  // semantics stand. A real review leg (20–30 sequential tool calls ≈
+  // 40–60 foldable messages) must not clear the floor on message count
+  // alone at 19% of a 700k window — that is the stall AC2 kills.
+  final messageDimension =
+      minWindowRatio <= 0 ||
+      contextWindowTokens == null ||
+      contextWindowTokens <= 0;
   if (compactOnExitFloorReached(
     messageCount: messageCount,
     estimatedTokens: estimatedTokens,
     tokenFloor: compactOnExitTokenFloor(contextWindowTokens, minWindowRatio),
+    messageDimension: messageDimension,
   )) {
     return null;
   }
@@ -280,6 +298,7 @@ final class HeadlessConfig {
         'compactOnExit',
         'compactOnExitMinWindowRatio',
         'compactOnExitTimeoutSeconds',
+        'compactOnExitAlways',
       }.contains('$key')) {
         throw ConfigException('unknown "headless" key: $key');
       }
@@ -289,6 +308,10 @@ final class HeadlessConfig {
     final compactOnExit = node['compactOnExit'];
     if (compactOnExit != null && compactOnExit is! bool) {
       throw ConfigException('"headless.compactOnExit" must be a boolean');
+    }
+    final compactOnExitAlways = node['compactOnExitAlways'];
+    if (compactOnExitAlways != null && compactOnExitAlways is! bool) {
+      throw ConfigException('"headless.compactOnExitAlways" must be a boolean');
     }
     final minWindowRatio = _unitRatio(node, 'compactOnExitMinWindowRatio');
     final exitTimeout = _positiveInt(node, 'compactOnExitTimeoutSeconds');
@@ -300,6 +323,7 @@ final class HeadlessConfig {
           minWindowRatio ?? defaultCompactOnExitMinWindowRatio,
       compactOnExitTimeoutSeconds:
           exitTimeout ?? defaultCompactOnExitTimeoutSeconds,
+      compactOnExitAlways: compactOnExitAlways is bool && compactOnExitAlways,
     );
   }
 
@@ -362,6 +386,7 @@ final class HeadlessConfig {
         '  compactOnExitMinWindowRatio: $compactOnExitMinWindowRatio',
       if (compactOnExitTimeoutSeconds != defaultCompactOnExitTimeoutSeconds)
         '  compactOnExitTimeoutSeconds: $compactOnExitTimeoutSeconds',
+      if (compactOnExitAlways) '  compactOnExitAlways: true',
     ];
     return lines.isEmpty ? '' : '${lines.join('\n')}\n';
   }

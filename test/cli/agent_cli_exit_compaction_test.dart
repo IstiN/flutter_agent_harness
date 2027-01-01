@@ -582,6 +582,54 @@ void main() {
   );
 
   test(
+    'a low-fill named session with MANY SEQUENTIAL turns skips — the '
+    'ratio floor is token-only (review PRRT_…uNM: 9 sequential tool '
+    'rounds ≈ 20 foldable messages > 16 must not clear the floor)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      // RED prediction: the exit pass RUNS today — the legacy gh-2507
+      // message dimension (messageCount > 16) clears the floor inside
+      // compactOnExitFloorReached even though ≈108k/700k = 15.4% sits
+      // far below the 140k ratio floor — exactly the real review-leg
+      // shape (20–30 mostly-sequential tool calls) the ticket names.
+      final turns = [
+        for (var i = 1; i <= 9; i++)
+          toolTurn([
+            ToolCall(
+              id: 't-seq$i',
+              name: 'read',
+              arguments: {'path': 'wide$i.txt'},
+            ),
+          ]),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ];
+      final stream = FakeStreamFunction(turns);
+      final cli = buildCli(
+        stream,
+        model: _wideModel(),
+        headless: const HeadlessConfig(),
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      expect(
+        stream.calls,
+        // 9 sequential read rounds + the final reply ONLY — the exit
+        // pass must not spend a single summarizer call (the scripted
+        // exitSummaryTurn stays unconsumed when the gate skips).
+        10,
+        reason:
+            '9 sequential read rounds + the reply only — the ~16% fill '
+            'skips the exit pass no matter how many small turns it took',
+      );
+      final records = await recordsOnDisk();
+      expect(records.where(isHideRecord), isEmpty);
+    },
+  );
+
+  test(
     'ratio 0.0 restores the legacy flat floor on the wide window '
     '(gh-2892 AC2: byte-identical legacy behavior)',
     timeout: const Timeout(Duration(seconds: 120)),
@@ -610,7 +658,7 @@ void main() {
 
   test(
     'an unnamed one-shot print run skips the exit pass — session-reuse '
-    'intent (gh-2892 AC1: no --session/--continue on argv)',
+    'intent (gh-2892 AC1: no --session/--resume on argv)',
     timeout: const Timeout(Duration(seconds: 120)),
     () async {
       final stream = FakeStreamFunction([
@@ -727,6 +775,7 @@ void main() {
       );
     },
   );
+
   /// A VALID hand-over reply (the `## Open User Requests` heading is
   /// graded — a missing heading buys ONE corrective retry): the transfer
   /// text rides after the `## Hand-over` heading.
