@@ -467,6 +467,7 @@ void main() {
           '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
           '{"name":"Leg: TestFlight","conclusion":"success"},'
           '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
+      List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
       List<Map<String, Object>> ciRedIssues = const [],
     }) {
@@ -479,12 +480,19 @@ void main() {
       );
       File('$stubDir/summarized.txt').writeAsStringSync(summarizedBodies);
       File('$stubDir/daily_run.json').writeAsStringSync(dailyRunJson);
-      File('$stubDir/ci_red_issues.json').writeAsStringSync(
-        jsonEncode(ciRedIssues),
+      // gh-2914: what `gh issue list --label ci-red` serves for the
+      // fail-closed publication-window probe.
+      File(
+        '$stubDir/ci_red_issues.json',
+      ).writeAsStringSync(jsonEncode(ciRedIssues));
+      // gh-2912: the day's daily-publish run's JOB list (`gh run view --json
+      // jobs`) — a DISPATCHED day by default (some `Leg:` job ran), so every
+      // pre-existing scenario keeps its semantics; gh-2912 tests pass the
+      // skipped shape. gh-2913 tests pass `dailyRunJobs` instead — the
+      // structured per-store skip shapes (partial skip day).
+      File('$stubDir/daily_jobs.json').writeAsStringSync(
+        dailyRunJobs.isEmpty ? dailyJobsJson : jsonEncode(dailyRunJobs),
       );
-      // Default = a DISPATCHED day (some `Leg:` job ran) — every pre-existing
-      // scenario keeps its semantics; gh-2912 tests pass the skipped shape.
-      File('$stubDir/daily_jobs.json').writeAsStringSync(dailyJobsJson);
       File('$stubDir/log').writeAsStringSync('');
       final gh = File('$stubDir/bin/gh');
       gh.writeAsStringSync('''
@@ -537,6 +545,7 @@ exit 0
           '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
           '{"name":"Leg: TestFlight","conclusion":"success"},'
           '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
+      List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
       String? ghFailVerb,
       List<Map<String, Object>> ciRedIssues = const [],
@@ -549,6 +558,7 @@ exit 0
         summarizedBodies: summarizedBodies,
         dailyRunJson: dailyRunJson,
         dailyJobsJson: dailyJobsJson,
+        dailyRunJobs: dailyRunJobs,
         failIssueList: failIssueList,
         ciRedIssues: ciRedIssues,
       );
@@ -615,6 +625,11 @@ exit 0
       return jsonDecode(line.substring('STORE_APPEARANCE_RESULT '.length))
           as Map<String, dynamic>;
     }
+
+    /// gh-2913: `stub_due` in the result JSON is per-store now — true only
+    /// where the store's own leg job green-submitted (or no job state exists).
+    bool stubDueAllFalse(Map<String, dynamic> r) =>
+        (r['stub_due'] as Map).values.every((v) => v == false);
 
     List<String> ghLog() => File('$stubDir/log').readAsLinesSync();
 
@@ -747,7 +762,8 @@ exit 0
           ciRedIssues: [
             {
               'number': 2910,
-              'body': '**Failed/cancelled jobs:** Advance vpinned marker [failure]\n'
+              'body':
+                  '**Failed/cancelled jobs:** Advance vpinned marker [failure]\n'
                   '<!-- fa-ci-red-scopes '
                   '{"scopes":["macos","provenance","publish"],"run":53051985509,'
                   '"jobs":["Advance vpinned marker"]} -->',
@@ -780,7 +796,8 @@ exit 0
         expect(
           log.where((l) => l.contains('issue create')),
           isEmpty,
-          reason: 'the blocker owns the signal — no absence stubs while '
+          reason:
+              'the blocker owns the signal — no absence stubs while '
               'publication is fail-closed',
         );
         expect(
@@ -861,7 +878,7 @@ exit 0
         now: '2026-09-29T06:00:00Z',
       );
       expect(r.exitCode, 0, reason: 'an early manual check must not alarm');
-      expect(resultOf(r)['stub_due'], false);
+      expect(stubDueAllFalse(resultOf(r)), isTrue);
       expect(ghLog().where((l) => l.contains('issue create')), isEmpty);
     });
 
@@ -1131,7 +1148,134 @@ exit 0
         isEmpty,
         reason: 'an absence stub would just duplicate the leg failure stub',
       );
-      expect(resultOf(failed)['stub_due'], isFalse);
+      expect(stubDueAllFalse(resultOf(failed)), isTrue);
+    });
+
+    test('a green NO-OP day never stubs absences: the store\'s leg job was '
+        'SKIPPED while the run concluded success (gh-2913)', () async {
+      if (!rubyAvailable) return;
+      // gh-2913 shape: the daily run is completed/success (that is all the
+      // pre-gh-2913 check ever read), but the plan gate green-skipped the
+      // legs — the Play leg job's own conclusion is `skipped`, so nothing
+      // was submitted and the absence premise ("a green submit's version
+      // should be live") is false for Play only.
+      final noPlay = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"databaseId":77,"createdAt":"2026-09-29T05:17:00Z",'
+            '"status":"completed","conclusion":"success"}',
+        dailyRunJobs: [
+          {'name': 'plan', 'conclusion': 'success'},
+          {'name': 'Leg: TestFlight', 'conclusion': 'success'},
+          {
+            'name': 'Leg: Play (Android external beta)',
+            'conclusion': 'skipped',
+          },
+          {'name': 'Leg: pub.dev', 'conclusion': 'success'},
+        ],
+      );
+      expect(
+        noPlay.exitCode,
+        1,
+        reason: 'the other stores still hold the premise',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')).length,
+        2,
+        reason: 'only the stores whose leg actually submitted file stubs',
+      );
+      expect(
+        ghLog().where((l) => l.contains('Play 1.0.485 absent')),
+        isEmpty,
+        reason:
+            'a skipped Play leg never submitted — no absence stub (gh-2913)',
+      );
+      final due = resultOf(noPlay)['stub_due'] as Map;
+      expect(due['play'], isFalse, reason: 'the skipped leg owns no premise');
+      expect(due['testflight'], isTrue);
+      expect(due['pubdev'], isTrue);
+    });
+
+    test('a known-failed leg job never stubs its own store\'s absence — '
+        'fail-closed like the doctrine it cites (review, gh-2913)', () async {
+      if (!rubyAvailable) return;
+      // review thread (gh-2913 leg #3): the per-store gate must be
+      // fail-closed — ANY known non-success own conclusion (`failure`,
+      // `cancelled`, `timed_out`) means the leg never went green, so its
+      // absence premise is false and the leg's own [daily-publish] failure
+      // stub owns the signal (gh-1041 thread 7). Unreachable via deployed
+      // shapes today (a failed leg fails the run), so the IT harness
+      // injects the job list directly.
+      final failedPlay = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"databaseId":78,"createdAt":"2026-09-29T05:17:00Z",'
+            '"status":"completed","conclusion":"success"}',
+        dailyRunJobs: [
+          {'name': 'plan', 'conclusion': 'success'},
+          {'name': 'Leg: TestFlight', 'conclusion': 'success'},
+          {
+            'name': 'Leg: Play (Android external beta)',
+            'conclusion': 'failure',
+          },
+          {'name': 'Leg: pub.dev', 'conclusion': 'success'},
+        ],
+      );
+      expect(
+        failedPlay.exitCode,
+        1,
+        reason: 'the other stores still hold the premise',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')).length,
+        2,
+        reason: 'only the stores whose leg actually submitted file stubs',
+      );
+      expect(
+        ghLog().where((l) => l.contains('Play 1.0.485 absent')),
+        isEmpty,
+        reason: 'a FAILED Play leg never went green — no absence stub',
+      );
+      final due = resultOf(failedPlay)['stub_due'] as Map;
+      expect(due['play'], isFalse, reason: 'the failed leg owns no premise');
+      expect(due['testflight'], isTrue);
+      expect(due['pubdev'], isTrue);
+    });
+
+    test('an all-skipped green day (plan gate: red head / quiet main) never '
+        'stubs absences (gh-2913)', () async {
+      if (!rubyAvailable) return;
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"databaseId":77,"createdAt":"2026-09-29T05:17:00Z",'
+            '"status":"completed","conclusion":"success"}',
+        dailyRunJobs: [
+          {'name': 'plan', 'conclusion': 'success'},
+          {'name': 'Leg: TestFlight', 'conclusion': 'skipped'},
+          {
+            'name': 'Leg: Play (Android external beta)',
+            'conclusion': 'skipped',
+          },
+          {'name': 'Leg: pub.dev', 'conclusion': 'skipped'},
+        ],
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason: 'a no-op day owns no absence premise at all',
+      );
+      expect(ghLog().where((l) => l.contains('issue create')), isEmpty);
+      expect(stubDueAllFalse(resultOf(r)), isTrue);
     });
 
     test('a green-neutral publication-gate skip dispatched nothing → no '
@@ -1180,7 +1324,7 @@ exit 0
             '(the gh-2912 class)',
       );
       final result = resultOf(r);
-      expect(result['stub_due'], isFalse);
+      expect(stubDueAllFalse(result), isTrue);
       expect(result['leg_dispatched'], isFalse);
     });
 
