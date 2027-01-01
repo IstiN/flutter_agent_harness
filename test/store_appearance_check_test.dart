@@ -165,8 +165,7 @@ void main() {
         expect(
           onlyStep['run'].toString(),
           contains('"\$STORES_INPUT"'),
-          reason:
-              'the input rides an intermediate env var (GitHub hardening guide)',
+          reason: 'the input rides an intermediate env var (GitHub hardening guide)',
         );
         final env = onlyStep['env'] as YamlMap;
         expect(env['STORES_INPUT'].toString(), r'${{ inputs.stores }}');
@@ -219,13 +218,10 @@ void main() {
       },
     );
 
-    test(
-      'fastlane processing wait is untouched (upload-owned, not the custom wait)',
-      () {
-        expect(fastfile, contains('skip_waiting_for_build_processing: false'));
-        expect(fastfile, contains('TESTFLIGHT_WAIT_TIMEOUT_SECONDS'));
-      },
-    );
+    test('fastlane processing wait is untouched (upload-owned, not the custom wait)', () {
+      expect(fastfile, contains('skip_waiting_for_build_processing: false'));
+      expect(fastfile, contains('TESTFLIGHT_WAIT_TIMEOUT_SECONDS'));
+    });
 
     test('touched workflows are still valid YAML', () {
       for (final path in [
@@ -439,9 +435,8 @@ void main() {
         'user.name',
         't',
       ], workingDirectory: dir.path);
-      File(
-        '${dir.path}/pubspec.yaml',
-      ).writeAsStringSync('name: fixture\nversion: $version\n');
+      File('${dir.path}/pubspec.yaml')
+          .writeAsStringSync('name: fixture\nversion: $version\n');
       Process.runSync('git', ['add', '.'], workingDirectory: dir.path);
       Process.runSync('git', [
         'commit',
@@ -455,6 +450,9 @@ void main() {
 
     /// A stub `gh` that records every invocation and answers the issue/run
     /// reads from canned files (same style as release_hygiene_test.dart).
+    /// [ciRedIssues] is what `gh issue list --label ci-red` serves — the
+    /// gh-2872 blocked-scope probe (scripts/ci_red_gate.sh) reads exactly
+    /// that; `[]` = no open ci-red blocker (fail-open default).
     void makeGhStub({
       List<Map<String, Object>> openStubs = const [],
       List<int> publishStubs = const [],
@@ -466,6 +464,7 @@ void main() {
           '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
       List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
+      List<Map<String, Object>> ciRedIssues = const [],
     }) {
       final root = Directory.systemTemp.createTempSync('gh-stub-');
       stubDir = root.path;
@@ -476,6 +475,10 @@ void main() {
       );
       File('$stubDir/summarized.txt').writeAsStringSync(summarizedBodies);
       File('$stubDir/daily_run.json').writeAsStringSync(dailyRunJson);
+      // gh-2914: what `gh issue list --label ci-red` serves for the
+      // fail-closed publication-window probe.
+      File('$stubDir/ci_red_issues.json')
+          .writeAsStringSync(jsonEncode(ciRedIssues));
       // gh-2912: the day's daily-publish run's JOB list (`gh run view --json
       // jobs`) — a DISPATCHED day by default (some `Leg:` job ran), so every
       // pre-existing scenario keeps its semantics; gh-2912 tests pass the
@@ -493,8 +496,15 @@ if [ -n "\$GH_FAIL_VERB" ] && [ "\$1 \$2" = "\$GH_FAIL_VERB" ]; then exit 1; fi
 case "\$1 \$2" in
   "issue list"*)
     if [ "\$FAIL_ISSUE_LIST" = "1" ]; then exit 1; fi
+    if [[ "\$*" == *"--label ci-red"* ]]; then
+      cat "\$GH_STUB_DIR/ci_red_issues.json"; exit 0
+    fi
     if [[ "\$*" == *"--label store-appearance-check"* ]]; then cat "\$GH_STUB_DIR/open_stubs.json"
     else cat "\$GH_STUB_DIR/publish_stubs.json"; fi
+    exit 0 ;;
+  "api "*)
+    # gh-2872 probe reads: per-issue association + comment markers.
+    if [[ "\$*" == *"/comments"* ]]; then echo "[]"; else echo '{"author_association":"CONTRIBUTOR"}'; fi
     exit 0 ;;
   "issue view"*) cat "\$GH_STUB_DIR/summarized.txt"; exit 0 ;;
   "run list"*) cat "\$GH_STUB_DIR/daily_run.json"; exit 0 ;;
@@ -532,6 +542,7 @@ exit 0
       List<Map<String, Object>> dailyRunJobs = const [],
       bool failIssueList = false,
       String? ghFailVerb,
+      List<Map<String, Object>> ciRedIssues = const [],
     }) async {
       await startServer(asc: asc, play: play, pubdev: pubdev);
       makeFixtureRepo(fixtureVersion);
@@ -543,6 +554,7 @@ exit 0
         dailyJobsJson: dailyJobsJson,
         dailyRunJobs: dailyRunJobs,
         failIssueList: failIssueList,
+        ciRedIssues: ciRedIssues,
       );
       final summaryFile = File('$fixtureRepo/step-summary.md');
       final port = servers.last.port;
@@ -660,41 +672,38 @@ exit 0
       },
     );
 
-    test(
-      'real JWTs ride the wire: ES256 to ASC, RS256 assertion to the Play token endpoint',
-      () async {
-        if (!rubyAvailable) return;
-        await runCheck();
-        final ascAuth = capturedAuth.firstWhere(
-          (a) => a.contains('/asc/v1/apps'),
-        );
-        final ascToken = ascAuth.split('Bearer ').last;
-        expect(ascAuth, contains('Bearer '));
-        expect(
-          ascToken.split('.').length,
-          3,
-          reason: 'a real ES256 JWT, not a stub string',
-        );
-        expect(
-          ascToken.split('.')[0],
-          'eyJhbGciOiJFUzI1NiIsImtpZCI6IlRFU1RLSUQiLCJ0eXAiOiJKV1QifQ',
-          reason: 'header decodes to {alg:ES256, kid:TESTKID, typ:JWT}',
-        );
-        final grant = capturedGrants.single;
-        expect(
-          grant,
-          contains(
-            'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer',
-          ),
-        );
-        final assertion = Uri.splitQueryString(grant)['assertion']!;
-        expect(
-          assertion.split('.').length,
-          3,
-          reason: 'a real RS256 assertion minted from the SA key',
-        );
-      },
-    );
+    test('real JWTs ride the wire: ES256 to ASC, RS256 assertion to the Play token endpoint', () async {
+      if (!rubyAvailable) return;
+      await runCheck();
+      final ascAuth = capturedAuth.firstWhere(
+        (a) => a.contains('/asc/v1/apps'),
+      );
+      final ascToken = ascAuth.split('Bearer ').last;
+      expect(ascAuth, contains('Bearer '));
+      expect(
+        ascToken.split('.').length,
+        3,
+        reason: 'a real ES256 JWT, not a stub string',
+      );
+      expect(
+        ascToken.split('.')[0],
+        'eyJhbGciOiJFUzI1NiIsImtpZCI6IlRFU1RLSUQiLCJ0eXAiOiJKV1QifQ',
+        reason: 'header decodes to {alg:ES256, kid:TESTKID, typ:JWT}',
+      );
+      final grant = capturedGrants.single;
+      expect(
+        grant,
+        contains(
+          'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer',
+        ),
+      );
+      final assertion = Uri.splitQueryString(grant)['assertion']!;
+      expect(
+        assertion.split('.').length,
+        3,
+        reason: 'a real RS256 assertion minted from the SA key',
+      );
+    });
 
     test(
       'absent past the horizon → exactly one stub per absent store, exit 1',
@@ -728,41 +737,115 @@ exit 0
       },
     );
 
-    test(
-      'a second identical check updates the stubs in place (no duplicates, REG)',
-      () async {
-        if (!rubyAvailable) return;
-        final r = await runCheck(
-          asc: 'absent',
-          play: 'absent',
-          pubdev: 'absent',
-          openStubs: [
-            {
-              'number': 11,
-              'title': '[store-appearance-check] TestFlight 1.0.485 absent',
-            },
-            {
-              'number': 12,
-              'title': '[store-appearance-check] Play 1.0.485 absent',
-            },
-            {
-              'number': 13,
-              'title': '[store-appearance-check] pub.dev 1.0.485 absent',
-            },
-          ],
-        );
-        expect(r.exitCode, 1);
-        final log = ghLog();
-        expect(
-          log.where((l) => l.contains('issue create')),
-          isEmpty,
-          reason: 'the stubs exist — filing again would duplicate',
-        );
-        expect(log.where((l) => l.startsWith('issue comment 11')).length, 1);
-        expect(log.where((l) => l.startsWith('issue comment 12')).length, 1);
-        expect(log.where((l) => l.startsWith('issue comment 13')).length, 1);
-      },
-    );
+    test('publication fail-closed (open ci-red publish blocker) → report only: no stubs, exit 0 (gh-2914)', () async {
+      if (!rubyAvailable) return;
+      // The live gh-2914 shape: open ci-red #2910 carries a trusted
+      // github-actions[bot] marker whose scopes cover the publication
+      // path — the tag trains legitimately skip their submits, so an
+      // absence stub's premise ("a green submit's version should be
+      // live") is false and the blocker issue owns the signal.
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        ciRedIssues: [
+          {
+            'number': 2910,
+            'body':
+                '**Failed/cancelled jobs:** Advance vpinned marker [failure]\n'
+                '<!-- fa-ci-red-scopes '
+                '{"scopes":["macos","provenance","publish"],"run":53051985509,'
+                '"jobs":["Advance vpinned marker"]} -->',
+            'author': {'login': 'github-actions[bot]'},
+          },
+        ],
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason:
+            'a designed pause (gh-2872 fail-closed) is not a defect — '
+            '${r.stderr}',
+      );
+      final result = resultOf(r);
+      expect(
+        result['publish_blocked'],
+        true,
+        reason: 'the run result must record WHY nothing was stubbed',
+      );
+      expect(
+        result['publish_blockers'],
+        contains('2910'),
+        reason: 'the blocker evidence names the owning issue',
+      );
+      for (final store in ['testflight', 'play', 'pubdev']) {
+        expect((result['verdicts'] as Map)[store]['verdict'], 'absent');
+      }
+      final log = ghLog();
+      expect(
+        log.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason:
+            'the blocker owns the signal — no absence stubs while '
+            'publication is fail-closed',
+      );
+      expect(
+        log.where((l) => l.contains('issue comment')),
+        isEmpty,
+        reason: 'nothing to update in place either — report-only',
+      );
+      expect(
+        File('$fixtureRepo/step-summary.md').readAsStringSync(),
+        contains('fail-closed'),
+        reason: 'the run summary surfaces the pause with its blocker',
+      );
+    });
+
+    test('control: the same absences with NO open ci-red blocker still stub (gh-2914 counterfactual)', () async {
+      if (!rubyAvailable) return;
+      final r = await runCheck(asc: 'absent', play: 'absent', pubdev: 'absent');
+      expect(r.exitCode, 1, reason: 'absence without a blocker stays loud');
+      final result = resultOf(r);
+      expect(result['publish_blocked'], false);
+      expect(
+        ghLog().where((l) => l.contains('issue create')).length,
+        3,
+        reason: 'the suppression must never fire without an actual blocker',
+      );
+    });
+
+    test('a second identical check updates the stubs in place (no duplicates, REG)', () async {
+      if (!rubyAvailable) return;
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        openStubs: [
+          {
+            'number': 11,
+            'title': '[store-appearance-check] TestFlight 1.0.485 absent',
+          },
+          {
+            'number': 12,
+            'title': '[store-appearance-check] Play 1.0.485 absent',
+          },
+          {
+            'number': 13,
+            'title': '[store-appearance-check] pub.dev 1.0.485 absent',
+          },
+        ],
+      );
+      expect(r.exitCode, 1);
+      final log = ghLog();
+      expect(
+        log.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: 'the stubs exist — filing again would duplicate',
+      );
+      expect(log.where((l) => l.startsWith('issue comment 11')).length, 1);
+      expect(log.where((l) => l.startsWith('issue comment 12')).length, 1);
+      expect(log.where((l) => l.startsWith('issue comment 13')).length, 1);
+    });
 
     test('absence below the horizon only reports — no stub, exit 0', () async {
       if (!rubyAvailable) return;
@@ -825,23 +908,20 @@ exit 0
       },
     );
 
-    test(
-      'once-a-day guard: the green summary is not repeated within the day (REG)',
-      () async {
-        if (!rubyAvailable) return;
-        final r = await runCheck(
-          publishStubs: [7],
-          summarizedBodies:
-              '<!-- store-appearance-check:green-summary 2026-09-29 -->',
-        );
-        expect(r.exitCode, 0);
-        expect(
-          ghLog().where((l) => l.contains('issue comment 7')),
-          isEmpty,
-          reason: 'the marker already carries today\'s summary',
-        );
-      },
-    );
+    test('once-a-day guard: the green summary is not repeated within the day (REG)', () async {
+      if (!rubyAvailable) return;
+      final r = await runCheck(
+        publishStubs: [7],
+        summarizedBodies:
+            '<!-- store-appearance-check:green-summary 2026-09-29 -->',
+      );
+      expect(r.exitCode, 0);
+      expect(
+        ghLog().where((l) => l.contains('issue comment 7')),
+        isEmpty,
+        reason: 'the marker already carries today\'s summary',
+      );
+    });
 
     test(
       '--only scopes the run, and missing secrets skip green-neutrally',
@@ -874,34 +954,30 @@ exit 0
       },
     );
 
-    test(
-      'the play leg stays read-only: the edit is always deleted, never committed',
-      () async {
-        if (!rubyAvailable) return;
-        await runCheck(play: 'absent');
-        expect(
-          capturedAuth.any(
-            (a) => a.startsWith('POST /play/') && a.contains('/edits '),
-          ),
-          isTrue,
-          reason: 'the edit is created (reads require one)',
-        );
-        expect(
-          capturedAuth.any((a) => a.startsWith('DELETE /play/')),
-          isTrue,
-          reason: 'edits.insert must be abandoned (read-only contract)',
-        );
-        expect(
-          capturedAuth.where(
-            (a) =>
-                a.startsWith('POST /play/') &&
-                a.contains('edits/EDIT-1:commit'),
-          ),
-          isEmpty,
-          reason: 'a commit would PUBLISH — forbidden (I3)',
-        );
-      },
-    );
+    test('the play leg stays read-only: the edit is always deleted, never committed', () async {
+      if (!rubyAvailable) return;
+      await runCheck(play: 'absent');
+      expect(
+        capturedAuth.any(
+          (a) => a.startsWith('POST /play/') && a.contains('/edits '),
+        ),
+        isTrue,
+        reason: 'the edit is created (reads require one)',
+      );
+      expect(
+        capturedAuth.any((a) => a.startsWith('DELETE /play/')),
+        isTrue,
+        reason: 'edits.insert must be abandoned (read-only contract)',
+      );
+      expect(
+        capturedAuth.where(
+          (a) =>
+              a.startsWith('POST /play/') && a.contains('edits/EDIT-1:commit'),
+        ),
+        isEmpty,
+        reason: 'a commit would PUBLISH — forbidden (I3)',
+      );
+    });
 
     test(
       'edits.insert rides Content-Type: application/json (gh-2207: Net::HTTP '
@@ -975,8 +1051,7 @@ exit 0
         play: 'absent',
         pubdev: 'absent',
         since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"in_progress","conclusion":null}',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"in_progress","conclusion":null}',
       );
       expect(running.exitCode, 0, reason: 'a running leg owns the horizon');
       expect(
@@ -1004,8 +1079,7 @@ exit 0
         play: 'absent',
         pubdev: 'absent',
         since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
       );
       expect(finished.exitCode, 1, reason: 'absent past the horizon is loud');
       expect(
@@ -1028,8 +1102,7 @@ exit 0
         play: 'absent',
         pubdev: 'absent',
         since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"failure"}',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"failure"}',
       );
       expect(
         failed.exitCode,
@@ -1139,8 +1212,7 @@ exit 0
         play: 'absent',
         pubdev: 'absent',
         since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
         dailyJobsJson:
             '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
             '{"name":"Sweep stale release drafts","conclusion":"success"},'
@@ -1186,8 +1258,7 @@ exit 0
         pubdev: 'absent',
         since: null,
         ghFailVerb: 'run view',
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
       );
       expect(r.exitCode, 1, reason: 'a failed gh read is loud, not silent');
       expect(
@@ -1214,10 +1285,8 @@ exit 0
         play: 'absent',
         pubdev: 'absent',
         since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":99}',
-        dailyJobsJson:
-            '[{"name":"Plan (change detection + versions)","conclusion":"success"}]',
+        dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":99}',
+        dailyJobsJson: '[{"name":"Plan (change detection + versions)","conclusion":"success"}]',
       );
       expect(r.exitCode, 1, reason: 'an unreadable dispatch shape is loud');
       expect(
@@ -1237,52 +1306,54 @@ exit 0
       );
     });
 
-    test('a scheduled run without a usable `databaseId` aborts loud — the '
-        'fail-open to legacy stub semantics is gone (review thread 1)', () async {
-      if (!rubyAvailable) return;
-      // completed/success + NO `databaseId` used to silently skip the jobs
-      // read: `leg_dispatched` stayed nil and `stub_due?` kept the exact
-      // run-level-conclusion guess that filed the false gh-2912/2913/2914
-      // stubs. Predicted pre-fix failure: `issue create` ×3, empty
-      // lifecycle_error (run green-washed by stub_due alone). Post-fix the
-      // missing id is the shape-drift family: loud lifecycle abort, plan
-      // nothing.
-      final r = await runCheck(
-        asc: 'absent',
-        play: 'absent',
-        pubdev: 'absent',
-        since: null,
-        dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}',
-      );
-      expect(
-        r.exitCode,
-        1,
-        reason: 'an uncertifiable dispatch premise never exits green',
-      );
-      expect(
-        ghLog().where((l) => l.contains('issue create')),
-        isEmpty,
-        reason:
-            'the silent legacy fallback filed exactly these stubs '
-            '(the gh-2912 class) — it must plan nothing instead',
-      );
-      expect(
-        resultOf(r)['leg_dispatched'],
-        isNull,
-        reason: 'no run id — no jobs read, so the dispatch state is unknown',
-      );
-      expect(
-        (resultOf(r)['lifecycle_error'] as String?) ?? '',
-        contains('databaseId'),
-        reason: 'the abort names the missing id, not a generic gh failure',
-      );
-      expect(
-        ghLog().any((l) => l.contains('run view')),
-        isFalse,
-        reason: 'there is no run id to hang a jobs read on',
-      );
-    });
+    test(
+      'a scheduled run without a usable `databaseId` aborts loud — the '
+      'fail-open to legacy stub semantics is gone (review thread 1)',
+      () async {
+        if (!rubyAvailable) return;
+        // completed/success + NO `databaseId` used to silently skip the jobs
+        // read: `leg_dispatched` stayed nil and `stub_due?` kept the exact
+        // run-level-conclusion guess that filed the false gh-2912/2913/2914
+        // stubs. Predicted pre-fix failure: `issue create` ×3, empty
+        // lifecycle_error (run green-washed by stub_due alone). Post-fix the
+        // missing id is the shape-drift family: loud lifecycle abort, plan
+        // nothing.
+        final r = await runCheck(
+          asc: 'absent',
+          play: 'absent',
+          pubdev: 'absent',
+          since: null,
+          dailyRunJson: '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}',
+        );
+        expect(
+          r.exitCode,
+          1,
+          reason: 'an uncertifiable dispatch premise never exits green',
+        );
+        expect(
+          ghLog().where((l) => l.contains('issue create')),
+          isEmpty,
+          reason:
+              'the silent legacy fallback filed exactly these stubs '
+              '(the gh-2912 class) — it must plan nothing instead',
+        );
+        expect(
+          resultOf(r)['leg_dispatched'],
+          isNull,
+          reason: 'no run id — no jobs read, so the dispatch state is unknown',
+        );
+        expect(
+          (resultOf(r)['lifecycle_error'] as String?) ?? '',
+          contains('databaseId'),
+          reason: 'the abort names the missing id, not a generic gh failure',
+        );
+        expect(
+          ghLog().any((l) => l.contains('run view')),
+          isFalse,
+          reason: 'there is no run id to hang a jobs read on',
+        );
+      },
+    );
 
     test('a failed gh WRITE turns the run red and is recorded '
         '(review gh-1041 thread 8)', () async {
@@ -1305,11 +1376,9 @@ exit 0
       );
       final result = resultOf(r);
       expect((result['write_failures'] as List), isNotEmpty);
-      final close =
-          (result['actions'] as List).firstWhere(
-                (a) => a['action'] == 'close_stub',
-              )
-              as Map;
+      final close = (result['actions'] as List).firstWhere(
+        (a) => a['action'] == 'close_stub',
+      ) as Map;
       expect(close['done'], isFalse, reason: 'the failed write is annotated');
       final r2 = await runCheck(
         openStubs: [
@@ -1320,11 +1389,9 @@ exit 0
         ],
       );
       expect(r2.exitCode, 0, reason: '${r2.stderr}');
-      final close2 =
-          (resultOf(r2)['actions'] as List).firstWhere(
-                (a) => a['action'] == 'close_stub',
-              )
-              as Map;
+      final close2 = (resultOf(r2)['actions'] as List).firstWhere(
+        (a) => a['action'] == 'close_stub',
+      ) as Map;
       expect(close2['done'], isTrue);
     });
   });

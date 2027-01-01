@@ -399,9 +399,22 @@ module StoreAppearance
   #                       green-summary marker (idempotency, REG)
   #   run_url           — this check run's URL (evidence in every body)
   #   now               — RFC3339 stamp for bodies
+  #   publish_blocked   — gh-2872 interplay (gh-2914): an open ci-red
+  #                       blocker fail-closes the publication path, so the
+  #                       tag trains legitimately SKIP their store submits
+  #                       and the absence premise ("a green submit's
+  #                       version should be live") does not hold. The
+  #                       planner stays READ-ONLY on absent verdicts (no
+  #                       stub create/update/supersede) — the blocker issue
+  #                       owns the signal (the same doctrine as a FAILED
+  #                       leg, review gh-1041 thread 7). Closers (present /
+  #                       rolled_over) are not suppression targets: a
+  #                       version that appears during the pause still
+  #                       resolves its stub.
   # Returns actions; the IO script executes them via gh verbatim:
   #   create_stub / comment_stub / close_stub / comment_summary
-  def plan_lifecycle(expected:, verdicts:, stub_due:, open_stubs:, publish_stub_numbers:, summarized:, run_url:, now:, errors: {}, leg: nil)
+  def plan_lifecycle(expected:, verdicts:, stub_due:, open_stubs:, publish_stub_numbers:, summarized:, run_url:, now:, errors: {}, leg: nil, publish_blocked: false)
+
     actions = []
     # Normalize the gate to per-store: a bool applies to every store, a Hash
     # is taken literally (a missing key = not due).
@@ -429,26 +442,31 @@ module StoreAppearance
                        "store" => store, "reason" => reason }
         end
       when "absent"
-        # A stale stub (expectation moved on, still absent) is superseded by
-        # the current expectation's stub — exactly one live stub per store.
-        stale_stubs.each do |stub|
-          actions << { "action" => "close_stub", "number" => stub["number"],
-                       "store" => store,
-                       "reason" => "expectation rolled over to #{expected_version} (still absent) — superseding this stub" }
-        end
-        # gh-2913: gate on THIS store's leg — a green-no-op day (leg job
-        # skipped, run still success) owns no absence premise here.
-        if due_by_store[store]
-          body = absence_body(
-            display: display, version: expected_version, verdict: verdict,
-            run_url: run_url, now: now, updated: !exact_stub.nil?, leg: leg
-          )
-          if exact_stub
-            actions << { "action" => "comment_stub", "number" => exact_stub["number"],
-                         "store" => store, "title" => exact_title, "body" => body }
-          else
-            actions << { "action" => "create_stub", "store" => store,
-                         "title" => exact_title, "body" => body }
+        # gh-2914: a fail-closed publication window is a DESIGNED pause —
+        # write nothing (no create, no in-place update, no supersede); the
+        # next unblocked check reconciles the whole state.
+        unless publish_blocked
+          # A stale stub (expectation moved on, still absent) is superseded by
+          # the current expectation's stub — exactly one live stub per store.
+          stale_stubs.each do |stub|
+            actions << { "action" => "close_stub", "number" => stub["number"],
+                         "store" => store,
+                         "reason" => "expectation rolled over to #{expected_version} (still absent) — superseding this stub" }
+          end
+          # gh-2913: gate on THIS store's leg — a green-no-op day (leg job
+          # skipped, run still success) owns no absence premise here.
+          if due_by_store[store]
+            body = absence_body(
+              display: display, version: expected_version, verdict: verdict,
+              run_url: run_url, now: now, updated: !exact_stub.nil?, leg: leg
+            )
+            if exact_stub
+              actions << { "action" => "comment_stub", "number" => exact_stub["number"],
+                           "store" => store, "title" => exact_title, "body" => body }
+            else
+              actions << { "action" => "create_stub", "store" => store,
+                           "title" => exact_title, "body" => body }
+            end
           end
         end
       end

@@ -81,6 +81,42 @@ if expected.nil?
   exit 1
 end
 
+# ── publication fail-closed probe (gh-2872 interplay, gh-2914) ───────────────
+# While an open ci-red blocker fail-closes the publication path
+# (publish_fail_closed — the exact flag the ci.yml publish job consumes),
+# the tag trains legitimately SKIP their store submits: the absence stub's
+# premise ("a green submit's version should be live") does not hold and the
+# blocker issue owns the signal — the same doctrine as a FAILED leg (review
+# gh-1041 thread 7). Probe with the gate's OWN reader (one reader, one
+# truth); ANY failure = fail-open: suppression must never hide a real
+# absence (gh-2872 AC6).
+publish_blocked = false
+publish_blockers = nil
+gate = File.join(SCRIPT_DIR, "ci_red_gate.sh")
+if File.exist?(gate)
+  begin
+    gate_out = Tempfile.create(["ci-red-gate", ".out"])
+    begin
+      if system("bash", gate, gate_out.path, out: File::NULL, err: File::NULL)
+        gate_text = File.read(gate_out.path)
+        publish_blocked = gate_text.match?(/^publish_fail_closed=true$/)
+        publish_blockers = gate_text[/^blockers=(.*)$/, 1]
+        publish_blockers = nil if publish_blockers.to_s.strip.empty?
+        if publish_blocked
+          warn "store-appearance-check: publication fail-closed (gh-2872, blockers: #{publish_blockers}) — absence stubs suppressed, report-only"
+        end
+      else
+        warn "store-appearance-check: ci-red gate probe failed (#{$?}) — fail-open, absence stubs stay armed"
+      end
+    ensure
+      gate_out.close
+      gate_out.unlink
+    end
+  rescue StandardError => e
+    warn "store-appearance-check: ci-red gate probe error (#{e.message}) — fail-open, absence stubs stay armed"
+  end
+end
+
 # ── HTTP helpers ─────────────────────────────────────────────────────────────
 def http(verb, url, headers:, body: nil)
   uri = URI(url)
@@ -386,7 +422,7 @@ actions = lifecycle_error ? [] : S.plan_lifecycle(
   expected: expected, verdicts: verdicts, stub_due: stub_due,
   open_stubs: open_stubs, publish_stub_numbers: publish_stubs,
   summarized: summarized, run_url: run_url, now: now, errors: errors,
-  leg: leg
+  leg: leg, publish_blocked: publish_blocked
 )
 
 # ── execute the plan ─────────────────────────────────────────────────────────
@@ -429,10 +465,14 @@ actions.each do |action|
 end
 
 # ── report ───────────────────────────────────────────────────────────────────
+# gh-2914: an absence under a fail-closed publication window is a DESIGNED
+# pause (gh-2872 AC5 — intentional skips never redden), not a defect: only
+# an unblocked absence turns the run red. API/lifecycle/write failures do.
 failed = errors.any? || !lifecycle_error.nil? || write_failures.any? ||
-         verdicts.any? { |store, v| v["verdict"] == "absent" && stub_due[store] }
+         verdicts.any? { |store, v| v["verdict"] == "absent" && stub_due[store] && !publish_blocked }
 result = {
   "expected" => expected, "now" => now, "since" => since, "stub_due" => stub_due,
+  "publish_blocked" => publish_blocked, "publish_blockers" => publish_blockers,
   "leg_dispatched" => leg_dispatched,
   "verdicts" => verdicts, "errors" => errors, "skips" => skips,
   "lifecycle_error" => lifecycle_error, "write_failures" => write_failures,
@@ -460,6 +500,7 @@ if (path = ENV["GITHUB_STEP_SUMMARY"])
   # (review digest, gh-2915).
   leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if lifecycle_error.nil? && leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
   bits = +""
+  bits << " • publication fail-closed: #{publish_blockers || 'true'} (absence stubs suppressed — gh-2872, gh-2914)" if publish_blocked
   if lifecycle_error
     bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}"
   end
