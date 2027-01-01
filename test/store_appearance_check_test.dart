@@ -463,6 +463,10 @@ void main() {
       List<int> publishStubs = const [],
       String summarizedBodies = '',
       String dailyRunJson = '',
+      String dailyJobsJson =
+          '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
+          '{"name":"Leg: TestFlight","conclusion":"success"},'
+          '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
       bool failIssueList = false,
       List<Map<String, Object>> ciRedIssues = const [],
     }) {
@@ -478,6 +482,9 @@ void main() {
       File('$stubDir/ci_red_issues.json').writeAsStringSync(
         jsonEncode(ciRedIssues),
       );
+      // Default = a DISPATCHED day (some `Leg:` job ran) — every pre-existing
+      // scenario keeps its semantics; gh-2912 tests pass the skipped shape.
+      File('$stubDir/daily_jobs.json').writeAsStringSync(dailyJobsJson);
       File('$stubDir/log').writeAsStringSync('');
       final gh = File('$stubDir/bin/gh');
       gh.writeAsStringSync('''
@@ -499,6 +506,7 @@ case "\$1 \$2" in
     exit 0 ;;
   "issue view"*) cat "\$GH_STUB_DIR/summarized.txt"; exit 0 ;;
   "run list"*) cat "\$GH_STUB_DIR/daily_run.json"; exit 0 ;;
+  "run view"*) cat "\$GH_STUB_DIR/daily_jobs.json"; exit 0 ;;
 esac
 copy=0
 for arg in "\$@"; do
@@ -525,6 +533,10 @@ exit 0
       List<int> publishStubs = const [],
       String summarizedBodies = '',
       String dailyRunJson = '',
+      String dailyJobsJson =
+          '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
+          '{"name":"Leg: TestFlight","conclusion":"success"},'
+          '{"name":"Leg: Play (Android external beta)","conclusion":"success"}]',
       bool failIssueList = false,
       String? ghFailVerb,
       List<Map<String, Object>> ciRedIssues = const [],
@@ -536,6 +548,7 @@ exit 0
         publishStubs: publishStubs,
         summarizedBodies: summarizedBodies,
         dailyRunJson: dailyRunJson,
+        dailyJobsJson: dailyJobsJson,
         failIssueList: failIssueList,
         ciRedIssues: ciRedIssues,
       );
@@ -989,7 +1002,8 @@ exit 0
           expect(
             ct,
             contains('application/json'),
-            reason: 'Google rejects the form-typed body with '
+            reason:
+                'Google rejects the form-typed body with '
                 '"Cannot bind query parameter" (gh-2207)',
           );
         }
@@ -1054,6 +1068,14 @@ exit 0
       );
       expect(running.exitCode, 0, reason: 'a running leg owns the horizon');
       expect(
+        running.stderr,
+        contains('databaseId'),
+        reason:
+            'an old-shape run without a usable databaseId degrades loudly '
+            '(stderr warn) — the report-only legacy path stays observable '
+            '(review thread 1)',
+      );
+      expect(
         ghLog().any((l) => l.contains('run list')),
         isTrue,
         reason: 'the leg state is fetched via gh run list (actions:read)',
@@ -1071,13 +1093,18 @@ exit 0
         pubdev: 'absent',
         since: null,
         dailyRunJson:
-            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}',
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
       );
       expect(finished.exitCode, 1, reason: 'absent past the horizon is loud');
       expect(
         ghLog().where((l) => l.contains('issue create')).length,
         3,
         reason: 'a finished leg + absence past the horizon files the stubs',
+      );
+      expect(
+        resultOf(finished)['leg_dispatched'],
+        isTrue,
+        reason: 'a dispatched-and-green day keeps the absence premise',
       );
     });
 
@@ -1105,6 +1132,166 @@ exit 0
         reason: 'an absence stub would just duplicate the leg failure stub',
       );
       expect(resultOf(failed)['stub_due'], isFalse);
+    });
+
+    test('a green-neutral publication-gate skip dispatched nothing → no '
+        'absence stubs (gh-2912, the gh-2830 interplay)', () async {
+      if (!rubyAvailable) return;
+      // gh-2830 AC3: on a red/pending CI verdict the daily plan exports
+      // changed=false and SKIPS every `Leg:` job — the run still reports
+      // completed/success, but it dispatched ZERO legs and submitted
+      // NOTHING. stub_due? used to trust that run-level success and file
+      // three false "absent past the horizon" stubs — the recorded
+      // gh-2912/2913/2914 failure (predicted pre-fix: exit 1, issue
+      // create ×3, and no `run view` read at all).
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
+        dailyJobsJson:
+            '[{"name":"Plan (change detection + versions)","conclusion":"success"},'
+            '{"name":"Sweep stale release drafts","conclusion":"success"},'
+            '{"name":"Leg: TestFlight","conclusion":"skipped"},'
+            '{"name":"Leg: Play (Android external beta)","conclusion":"skipped"},'
+            '{"name":"Leg: pub.dev","conclusion":"skipped"}]',
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason:
+            'nothing was submitted ⇒ no appearance premise; report only — '
+            'the first real dispatch after CI greens owns the stub',
+      );
+      expect(
+        ghLog().any((l) => l.contains('run view')),
+        isTrue,
+        reason:
+            "the legs' dispatch state is read from the daily run's jobs "
+            '(gh run view --json jobs, actions:read)',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')),
+        isEmpty,
+        reason:
+            'a zero-leg-dispatch day never files absence stubs '
+            '(the gh-2912 class)',
+      );
+      final result = resultOf(r);
+      expect(result['stub_due'], isFalse);
+      expect(result['leg_dispatched'], isFalse);
+    });
+
+    test('a failed `gh run view` jobs read aborts the lifecycle — no stubs '
+        '(loud-read invariant, review gh-1041 thread 3 family)', () async {
+      if (!rubyAvailable) return;
+      // The absence WOULD stub past the horizon — but the dispatch-state
+      // read itself fails, so the run must go red and plan nothing instead
+      // of guessing "dispatched" from the run-level conclusion alone.
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        ghFailVerb: 'run view',
+        dailyRunJson:
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":5309369625}',
+      );
+      expect(r.exitCode, 1, reason: 'a failed gh read is loud, not silent');
+      expect(
+        (resultOf(r)['lifecycle_error'] as String?) ?? '',
+        isNotEmpty,
+        reason: 'the aborted lifecycle is part of the machine result',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: 'no stub may be planned on unread dispatch state',
+      );
+    });
+
+    test('no `Leg:` jobs in the day\'s run (shape drift) → loud lifecycle '
+        'abort, no stubs — the dispatch state is never guessed', () async {
+      if (!rubyAvailable) return;
+      // A SUCCESSFUL jobs read with an unclassifiable shape is the
+      // failed-read family: the check cannot certify "a submit happened",
+      // so it aborts the lifecycle (red run, plan nothing) instead of
+      // repeating the gh-2912 guess from the run-level conclusion.
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success","databaseId":99}',
+        dailyJobsJson:
+            '[{"name":"Plan (change detection + versions)","conclusion":"success"}]',
+      );
+      expect(r.exitCode, 1, reason: 'an unreadable dispatch shape is loud');
+      expect(
+        resultOf(r)['leg_dispatched'],
+        isNull,
+        reason: 'shape drift is unknown — neither true nor false is guessed',
+      );
+      expect(
+        (resultOf(r)['lifecycle_error'] as String?) ?? '',
+        contains('no `Leg:` jobs'),
+        reason: 'the abort names the unjudgeable shape',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: 'unknown dispatch state plans nothing (fail-closed)',
+      );
+    });
+
+    test('a scheduled run without a usable `databaseId` aborts loud — the '
+        'fail-open to legacy stub semantics is gone (review thread 1)', () async {
+      if (!rubyAvailable) return;
+      // completed/success + NO `databaseId` used to silently skip the jobs
+      // read: `leg_dispatched` stayed nil and `stub_due?` kept the exact
+      // run-level-conclusion guess that filed the false gh-2912/2913/2914
+      // stubs. Predicted pre-fix failure: `issue create` ×3, empty
+      // lifecycle_error (run green-washed by stub_due alone). Post-fix the
+      // missing id is the shape-drift family: loud lifecycle abort, plan
+      // nothing.
+      final r = await runCheck(
+        asc: 'absent',
+        play: 'absent',
+        pubdev: 'absent',
+        since: null,
+        dailyRunJson:
+            '{"createdAt":"2026-09-29T05:17:00Z","status":"completed","conclusion":"success"}',
+      );
+      expect(
+        r.exitCode,
+        1,
+        reason: 'an uncertifiable dispatch premise never exits green',
+      );
+      expect(
+        ghLog().where((l) => l.contains('issue create')),
+        isEmpty,
+        reason:
+            'the silent legacy fallback filed exactly these stubs '
+            '(the gh-2912 class) — it must plan nothing instead',
+      );
+      expect(
+        resultOf(r)['leg_dispatched'],
+        isNull,
+        reason: 'no run id — no jobs read, so the dispatch state is unknown',
+      );
+      expect(
+        (resultOf(r)['lifecycle_error'] as String?) ?? '',
+        contains('databaseId'),
+        reason: 'the abort names the missing id, not a generic gh failure',
+      );
+      expect(
+        ghLog().any((l) => l.contains('run view')),
+        isFalse,
+        reason: 'there is no run id to hang a jobs read on',
+      );
     });
 
     test('a failed gh WRITE turns the run red and is recorded '

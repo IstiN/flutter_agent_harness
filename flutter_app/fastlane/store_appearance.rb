@@ -154,7 +154,7 @@ module StoreAppearance
   # (TestFlight worst case ≈ 220 min after start) — stubbing then is a false
   # positive by construction, so the check reports only and a later check
   # (next day, or a manual re-run) owns the stub.
-  def stub_due?(now:, since:, horizon_minutes:, leg_status: nil, leg_conclusion: nil)
+  def stub_due?(now:, since:, horizon_minutes:, leg_status: nil, leg_conclusion: nil, leg_dispatched: nil)
     return false if %w[in_progress queued pending waiting].include?(leg_status.to_s)
     # review gh-1041 thread 7: `completed` alone is not "the submit went
     # green" — a failed/cancelled/timed-out leg never uploaded, so an
@@ -163,6 +163,13 @@ module StoreAppearance
     # signal. Any KNOWN non-success conclusion → report only. A missing
     # conclusion (old gh shape, manual dispatch) keeps the old semantics.
     return false if !leg_conclusion.nil? && leg_conclusion != "success"
+    # gh-2912 (the gh-2830 interplay): even `completed`/`success` no longer
+    # implies a submit happened — the publication gate skips every `Leg:`
+    # job on a red/pending CI head and the run stays success (a green-neutral
+    # no-op). No dispatch ⇒ no premise: report only; the first real dispatch
+    # after CI greens (or a later train's rollover) owns the stub. nil
+    # (jobs unreadable / shape drift / manual dispatch) keeps old semantics.
+    return false if leg_dispatched == false
 
     return true if since.nil? # no daily run found — a manual check owns the horizon itself
 
@@ -186,10 +193,12 @@ module StoreAppearance
   # "empty state" — an empty stub list read from a failed gh call is what
   # files DUPLICATE stubs (AC3's exactly-one guarantee).
 
-  # `gh run list --json createdAt,status,conclusion --jq '.[0]'` output →
-  # { "created_at" =>, "status" =>, "conclusion" => } for the day's
-  # daily-publish run; nil when there is no scheduled run (quiet day).
-  # raw nil = the gh call itself failed → raise.
+  # `gh run list --json createdAt,databaseId,status,conclusion --jq '.[0]'`
+  # output → { "run_id" =>, "created_at" =>, "status" =>, "conclusion" => }
+  # for the day's daily-publish run; nil when there is no scheduled run
+  # (quiet day). run_id drives the jobs read that judges whether the legs
+  # DISPATCHED at all (gh-2830 interplay, gh-2912). raw nil = the gh call
+  # itself failed → raise.
   def daily_run(raw:)
     raise "gh run list failed — cannot resolve the legs' start time (aborting, not treating as 'no run found')" if raw.nil?
 
@@ -197,10 +206,51 @@ module StoreAppearance
     return nil if parsed.nil? || !parsed.is_a?(Hash) # empty/null output = no run found
 
     {
+      "run_id" => parsed["databaseId"].is_a?(Integer) ? parsed["databaseId"] : nil,
       "created_at" => parsed["createdAt"].is_a?(String) ? parsed["createdAt"] : nil,
       "status" => parsed["status"].is_a?(String) ? parsed["status"] : nil,
       "conclusion" => parsed["conclusion"].is_a?(String) ? parsed["conclusion"] : nil,
     }
+  end
+
+  # `gh run view <id> --json jobs --jq '[.jobs[] | {name, conclusion}]'`
+  # output → [{ "name" =>, "conclusion" => }]. raw nil (gh failed) or
+  # unparsable output → raise — the dispatch-state read is load-bearing for
+  # the absence decision, so it obeys the same loud-read contract as
+  # parse_issue_list (review gh-1041 thread 3).
+  def parse_daily_run_jobs(raw, run_id:)
+    raise "gh run view #{run_id} (jobs) failed — cannot judge whether the day's legs dispatched (aborting, not guessing from the conclusion)" if raw.nil?
+
+    parsed = JSON.parse(raw.to_s) rescue nil
+    raise "gh run view #{run_id} (jobs) returned unparsable output — aborting the lifecycle" unless parsed.is_a?(Array)
+
+    parsed.filter_map do |job|
+      next nil unless job.is_a?(Hash) && job["name"].is_a?(String)
+
+      { "name" => job["name"], "conclusion" => job["conclusion"].is_a?(String) ? job["conclusion"] : nil }
+    end
+  end
+
+  # ── Did the day's legs actually DISPATCH? (gh-2912, the gh-2830 shape) ────
+  # gh-2830: ZERO legs dispatch from a head whose CI verdict is not green —
+  # the plan job exports changed=false and SKIPS every `Leg:` job while the
+  # run itself still reports completed/success (run 53093669625, Jan 1 2027:
+  # "verdict gate: head … is pending — publication stays stopped"). A
+  # green-neutral no-op submitted NOTHING, so run-level status/conclusion
+  # alone cannot tell "dispatched and green" from "published nothing" —
+  # exactly the premise gap that filed the false gh-2912/2913/2914 stubs.
+  #
+  #   true   — at least one `Leg:` job ran (dispatched, whatever its verdict)
+  #   false  — every `Leg:` job skipped ⇒ green-neutral no-op, no submit
+  #   nil    — unknown (no jobs read / no `Leg:`-named jobs at all: shape
+  #            drift) — callers never guess from nil
+  def leg_dispatched?(jobs)
+    return nil if jobs.nil?
+
+    legs = jobs.select { |j| j["name"].to_s.start_with?("Leg:") }
+    return nil if legs.empty?
+
+    legs.any? { |j| j["conclusion"] != "skipped" }
   end
 
   # `gh issue list --json number,title` output → [{ "number" =>, "title" => }].
