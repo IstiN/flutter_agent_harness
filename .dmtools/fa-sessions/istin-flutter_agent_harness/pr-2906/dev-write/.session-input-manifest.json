@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T13:29:10.045Z",
+  "ticketKey": "pr-2906",
+  "headSha": "78e58fcf052ebb4987f589529e6e63dee82a1050",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:948dc9891ff7f0aa",
+      "size": 3218
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:44e8185fbad00338",
+      "size": 319
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:40826bdb4d6c58c1",
+      "size": 1694
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:bfbfa6c12997591e",
+      "size": 1094
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f92e766cdeacf5ef",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:7a6237a19494a60c",
+      "size": 17815
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:3cc175febe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3209a4431a43e324",
+      "size": 545
+    },
+    "request.md": {
+      "hash": "fnv1a64:f68a79efd73ff488",
+      "size": 147
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cf2fe3e1c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:218ded3c2306fb5d",
+      "size": 200
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:f68a79efd73ff488",
+      "size": 147
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:1f1bf268",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The app decode path drops the JWT on both-forms callbacks without the `/v1/user` acceptance probe (AC3)**\n\n`decodeCodeMieSsoCredentials` maps \"authorization present **and** cookies present\" straight to `CodeMieCookieCredentials` — the offered JWT is discarded and no acceptance check runs. The doc comment says \"the CLI flow owns the bounded `/v1/user` check\", but the CLI flow (`runCodeMieSsoCliFlow` → `resolveCodeMieBrowserCredentials`) only serves the CLI/desktop hop. The mobile/iOS WebView surfaces land here directly (`_webViewSso` → `CodeMieSsoWebViewPage` → this decoder), so on those hosts a both-forms callback **always** stores the cookies:\n\n- on a deployment that rejects/redirects those cookies, the app stores a dead jar and throws away a live JWT — the user hits an auth-expired card and must redo the whole browser sign-in, exactly the loop this ticket exists to remove;\n- ticket.md:76: \"If both forms are present, offer cookies first **only after a bounded `/v1/user` acceptance check with redirects disabled**\" — the capability table's login-validation row (\"Cookie rejected + JWT present → JWT\") is not host-scoped, and AC3 (ticket.md:118) is currently satisfied only on the CLI path (IT-2 tests the resolver, not this decoder).\n\n**Fix direction**: `_completeSignIn` is already async with an injectable fetch surface — route the both-forms case through `resolveCodeMieBrowserCredentials(...)` (a fake `http.Client` keeps the test deterministic) instead of preferring cookies in the sync decoder. Cookie-only and JWT-only callbacks keep their request-free short-circuits, so nothing else changes."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:d2e9fda3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: AC7's runnable consumer integration fixture is missing — the typed auth-expired outcome has zero non-test callers**\n\n`parseCodeMieAuthExpired` / `CodeMieAuthExpiredOutcome` / `reauthAction` are exported as the embedded-host contract (AC7, ticket.md:122), but nothing in the repo produces or consumes them end-to-end: `parseCodeMieAuthExpired` is called only by its own unit test, and `codemie-browser-signin` appears nowhere else. The ticket explicitly puts \"the harness contract **and a runnable consumer integration fixture**\" in scope (ticket.md:90), and the test matrix lists IT-5 (ticket.md:137): \"replay the yoclip 302 shape **through the harness** and invoke the host reauth callback; verify no process exit and no auto-repair until new credentials are confirmed.\"\n\nToday's coverage proves the two halves separately — `provider_common_test` asserts the 302 formatting (host-neutral wording, sanitized Location) and `codemie_sso_test` parses a hand-written message — but no test chains the real path: harness 302 error → `_formatAuthRedirect` formatted message → `parseCodeMieAuthExpired` → typed outcome with provider + origin-only org + reauth action. The unit test's hand-written message also doesn't match the produced format byte-for-byte, so a future wording change could silently break the only consumer shim the contract guarantees.\n\n**Fix direction**: one deterministic test (e.g. in `test/providers/` or `test/hosts/`) that feeds the yoclip-shaped 302 `ProviderHttpError` through the real error formatter and asserts the parsed outcome (`provider == 'codemie'`, org is origin-only, no query/state anywhere, `reauthAction` present) — that is IT-5's harness-through core and pins the contract embedded hosts code against."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:350dac15",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: The \"bounded\" `/v1/user` probe bounds only the headers — the body read is unbounded**\n\n`.timeout(const Duration(seconds: 30))` covers `httpClient.send(...)` (connection + response headers), but `await response.stream.bytesToString()` on the next line has no deadline. A gateway that answers headers and then stalls the body leaves `resolveCodeMieBrowserCredentials` — and therefore the whole `/provider codemie sso` completion — hanging indefinitely, despite the doc contract calling this a \"bounded\" acceptance check.\n\n**Fix direction**: bound the whole probe, e.g. apply the timeout to the combined future (`await httpClient.send(...)` then `.timeout` on `bytesToString()` too), or race the body read against the same 30s deadline. The transport-error path already treats a timeout as \"keep the cookies\", so no new semantics are needed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:b71083f0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 1 — 🚨 App hosts apply a JWT CodeMie credential mis-shaped (`Cookie: <raw JWT>`, no Bearer)\n\n**Fixed on this branch** — the credential form now decides the slot on every app connection path, classified by the shared `isCodeMieJwtToken` shape check (commits `94706b5a`, `3fd5dfc4`, `f0f4013`, all at rework head `71d01a3`):\n\n- `flutter_app/lib/services/codemie_sso_flow.dart:236-241` — `_completeSignIn` branches on the typed credentials: `CodeMieJwtCredentials` saves the **raw JWT** as the provider key, `CodeMieCookieCredentials` keeps today's cookie string.\n- `flutter_app/lib/services/agent_service_wiring.dart:47-57` — `streamFunctionFor` blanks the stream key only for cookie-shaped CodeMie providers (`isCodeMieProvider(...) && !isCodeMieJwtToken(config.apiKey)`); a JWT **keeps its key**, so the adapter sends `Authorization: Bearer <jwt>` (and no cookie header — see below — so both forms are never sent together).\n- `flutter_app/lib/services/agent_service_compaction.dart:107-115` — `toModel()` puts the stored key into headers as `'cookie': apiKey` **only** when it is not a JWT; a JWT rides `codeMieRequestHeaders` only (client header present, `cookie` absent), so restore/boot re-applying through `toModel()`/`streamFunctionFor()` (boot restore: `boot_config_codec.dart:116` → `AgentService.configure` → `agent_service.dart:1024/2719`) can no longer re-apply the mis-shape.\n- `packages/fa_ui/lib/src/providers/sso_flows.dart:139-141` `landCodeMieSso` saves the JWT the same typed way; its consuming hosts are the app connection paths above, which now classify by shape.\n- Digest note done: `saveCodemieConnection`'s doc contract no longer claims \"a bearer key never exists there\" (`codemie_sso_flow_steps.dart:248-254` now documents the cookie-or-JWT contract).\n\n**Test coverage**: `flutter_app/test/agent_config_codemie_headers_test.dart:41` pins the exact failure shape — a JWT key on a CodeMie `AgentConfig` → `model.headers` has `x-codemie-client` but **no `cookie` entry** (Bearer rides the key); the pre-existing cookie test proves AC2 behavior unchanged. SDK suite green: `dart test test/providers/codemie_sso_test.dart test/providers/provider_common_test.dart` → 87 passed.\n\n— Audit (gh-957): no code change required — this thread is already addressed on the current head or an invalid finding. Resolved by rework run https://github.com/IstiN/flutter_agent_harness/actions/runs/53110153358."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:7b911b67",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 2 — ⚠️ App decode path drops the JWT on both-forms callbacks without the `/v1/user` acceptance probe (AC3)\n\n**Fixed on this branch** — the app decoder no longer has its own cookie-preference shortcut; every app surface now resolves through the ONE upstream contract (commits `94706b5a`, `3fd5dfc4`, `f0f4013`, at rework head `71d01a3`):\n\n- `flutter_app/lib/services/codemie_sso_flow_steps.dart:416-441` — `decodeCodeMieSsoCredentials` is now async and delegates the both-forms case to `resolveCodeMieBrowserCredentials` (the bounded `/v1/user` acceptance probe with redirects disabled: non-2xx/redirect/HTML selects the JWT, a transport failure keeps the cookie offer). Cookie-only and JWT-only callbacks keep their request-free short-circuits inside the resolver.\n- The injectable transport is threaded through every app surface: `runCodemieSsoFlow(probeClient:)` → `_authenticate`/`_nonLoopbackCodeMieSso` → `systemAuthSessionCodeMieSso(probeClient:)` (iOS) and `CodeMieSsoWebViewPage(probeClient:)` (`codemie_sso_flow.dart:61-97,151-166`, `codemie_sso_webview.dart:47-63,81-88`); production passes `null` (resolver owns a throwaway client). The desktop loopback hop rides `runCodeMieSsoCliFlow`, which already runs the probe. AC3 is no longer CLI-scoped.\n\n**Test coverage** (`flutter_app/test/services/codemie_sso_flow_steps_test.dart`, deterministic via a fake `http.Client`): line 347 jwt-only and line 359 cookie-only short-circuits make **no** probe request (prohibiting client); line 372 BOTH forms + rejecting probe → the JWT survives; line 392 BOTH forms + accepting probe → cookies kept; line 408 probe transport error → no false rejection, cookies kept. App suite green: `flutter test test/services/codemie_sso_flow_steps_test.dart test/agent_config_codemie_headers_test.dart test/ui/screens/codemie_sso_webview_test.dart` → 54 passed.\n\n— Audit (gh-957): no code change required — this thread is already addressed on the current head or an invalid finding. Resolved by rework run https://github.com/IstiN/flutter_agent_harness/actions/runs/53110153358."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:b26ca0f4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 3 — ⚠️ AC7's runnable consumer integration fixture is missing (IT-5)\n\n**Fixed on this branch** (commit `94706b5a`, at rework head `71d01a3`): the harness-through chain the thread asked for now exists as a deterministic test — `test/providers/codemie_sso_test.dart:502`, group **\"IT-5 — the yoclip 302 through the REAL formatter (gh-2795 AC7)\"**:\n\n- builds the real yoclip-incident shape as a `ProviderHttpError` (302 on `/code-assistant-api/v1/chat/completions`, HTML body, redirect `Location` carrying `client_id`/`response_type`/`state=<original path>`),\n- feeds it through the REAL `formatProviderError` (no hand-written message — this is the byte-drift guard the thread called out),\n- parses the produced message with `parseCodeMieAuthExpired(requestBaseUrl: ...)` and asserts the full consumer contract: `provider == 'codemie'`, `orgUrl` is origin-only (`https://codemie.lab.epam.com` — no `/v1` path, no `?`, no `client_id`/`state` anywhere), and `reauthAction == 'codemie-browser-signin'` — the action embedded hosts key their own sign-in affordance off.\n\nA wording drift in `_formatAuthRedirect`/`formatProviderError` now fails this test instead of silently stranding the only consumer shim. The thread's IT-5 host-callback half (\"invoke the host reauth callback; verify no process exit\") stays with the embedded hosts' own surfaces — `parseCodeMieAuthExpired`/`CodeMieAuthExpiredOutcome.reauthAction` are the typed hand-off they consume, now pinned end-to-end on the harness side.\n\n**Verification**: SDK suite green at head — `dart test test/providers/codemie_sso_test.dart test/providers/provider_common_test.dart` → 87 passed, including this group.\n\n— Audit (gh-957): no code change required — this thread is already addressed on the current head or an invalid finding. Resolved by rework run https://github.com/IstiN/flutter_agent_harness/actions/runs/53110153358."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:f0c2a427",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 4 — 💡 The \"bounded\" `/v1/user` probe bounds only the headers — the body read is unbounded\n\n**Fixed on this branch** (commit `94706b5a`, at rework head `71d01a3`):\n\n- `lib/src/providers/codemie_sso.dart:479` — the body read is now on the same deadline: `await response.stream.bytesToString().timeout(probeTimeout)`. The new `probeTimeout` parameter (default `const Duration(seconds: 30)`, line 446) bounds **each leg** of the probe — connection + response headers AND the body read — and the doc contract was updated to say so (lines 436-443).\n- No new semantics: a fired body-read timeout lands in the existing transport-error path — the cookie offer is kept (transport failure ≠ authoritative rejection).\n\n**Test coverage**: `test/providers/codemie_sso_test.dart:546` — a `_StallingBodyClient` that answers headers 200 and never completes the body must still resolve within an injected 20 ms `probeTimeout` (guarded by an outer 5 s `fail` timer, so a regression re-hangs the test instead of passing it), asserting the cookies are kept and the injected caller-owned client is not closed. SDK suite green: `dart test test/providers/codemie_sso_test.dart` → passed (87 across the two provider suites).\n\n— Audit (gh-957): no code change required — this thread is already addressed on the current head or an invalid finding. Resolved by rework run https://github.com/IstiN/flutter_agent_harness/actions/runs/53110153358."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:1effceec",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: App hosts apply a JWT CodeMie credential mis-shaped — `Cookie: <raw JWT>` with no `Authorization: Bearer`**\n\n`_completeSignIn` now saves the JWT variant's raw token as the provider key (`key: credential` here), and `saveCodemieConnection` feeds it to `service.reconfigure(AgentConfig(apiKey: key))`. But the app's connection paths still treat **every** CodeMie provider as cookie-only:\n\n- `flutter_app/lib/services/agent_service_wiring.dart:49` — `streamFunctionFor` forces the stream key to `''` for any `isCodeMieProvider(config.baseUrl)` (the adapter then skips `Authorization: Bearer`);\n- `flutter_app/lib/services/agent_service_compaction.dart:108-110` — `toModel()` puts the stored key into model headers verbatim: `{...codeMieRequestHeaders, 'cookie': apiKey}` — a raw JWT is not a `name=value` pair, so the gateway receives neither a usable cookie nor a Bearer;\n- there is no JWT/cookie shape classification anywhere in `flutter_app/lib` (`isCodeMieJwtToken` has zero app-side uses), so restore/boot re-applies the same mis-shape.\n\nNet effect: on any app surface (desktop, iOS, Android, WebView), a JWT-only sign-in completes — project/model pickers work because the sign-in fetches ride `fetchCodeMieProjectsWithJwtLenient`/`fetchCodeMieModelsWithJwtLenient` — and then **every chat turn fails** with a 302/auth-expired loop, because the credential is sent in the wrong slot. This violates AC1's \"uses Bearer auth for project/model/**chat** requests\" (ticket.md:116) and the capability table's chat-streaming row \"Bearer JWT / never send both accidentally\" (ticket.md:101).\n\nNote the CLI side already guards exactly this: the edit wizard refuses to store a JWT into a cookie-shaped key slot (`lib/src/cli/provider_commands.dart:210-219`), and `switchToSavedCodeMieProvider` classifies by `authMethod`/`isCodeMieJwtToken` before dispatching (`lib/src/cli/codemie_provider_commands.dart:485-491`). The app path has no equivalent. `packages/fa_ui/lib/src/providers/sso_flows.dart` `landCodeMieSso` saves the JWT the same way (`registry.rememberKey(..., credential)`) — its consuming hosts need the same treatment.\n\n**Fix direction**: record the credential form with the saved provider (the typed `credentials` is right there in `_completeSignIn`), and branch in `toModel()`/`streamFunctionFor` (or a shared classifier): JWT → Bearer key, empty `cookie` header; cookie → today's behavior unchanged (AC2 keeps working)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:445c3402",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The cookie/JWT credential contract itself is well built — typed credentials, upstream callback aliases, the bounded `/v1/user` fallback, truthful expiry, and strong CLI test coverage (145 CodeMie tests pass at HEAD). But the Flutter app applies a JWT credential mis-shaped (`Cookie: <raw JWT>`, Bearer forced empty), so JWT sign-ins complete on app hosts and then fail every chat turn, and two ticket-contract gaps remain on the app/mobile path.\n\n**Key Issues**:\n1. 🚨 `flutter_app` JWT credentials ride the cookie-only connection path — sign-in succeeds, chat 302-loops (AC1/AC8 chat leg broken on every app surface).\n2. ⚠️ App/mobile both-forms callbacks drop the JWT without the `/v1/user` acceptance probe — AC3 is satisfied on the CLI path only.\n3. ⚠️ AC7's in-scope runnable consumer integration fixture (IT-5) is absent; `parseCodeMieAuthExpired`/`reauthAction` have no non-test callers.\n4. 💡 The probe's body read is unbounded despite the \"bounded check\" contract.\n\n**Next Steps**:\n1. Record the credential form with the saved app provider and branch the Bearer-vs-cookie header/key assembly in `toModel()`/`streamFunctionFor` (CLI already does this classification — reuse the shape check).\n2. Route the app both-forms case through `resolveCodeMieBrowserCredentials` (async, injectable client) instead of the sync cookie-preference shortcut.\n3. Add the IT-5-style test: yoclip 302 through the real error formatter → typed outcome (provider, origin-only org, reauth action, no query/state).\n4. Bound the probe body read with the same 30s deadline.\n\nDigest (non-thread notes): `saveCodemieConnection`'s doc contract still says \"[key] is the session cookie string … a bearer key never exists there\" — update it with the JWT branch when fixing #1; `packages/fa_ui` `landCodeMieSso` saves JWT keys identically and needs the same restore treatment on its consuming hosts. Live E2E acceptance (E2E-1/2/3) remains a closure condition per the ticket — mock-only green covers merge, not issue closure."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:23fa44c5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 71d01a36de1b11a9d68ee9e15a37cef09382a1ff — run 53115964683 still queued at 2027-01-01T10:39:03.634Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
