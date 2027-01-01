@@ -1639,7 +1639,7 @@ void main() {
             'cli-visual-settings|pty-integration-linux|pty-coverage-gate|'
             'pty-visual|flutter-app-lock-smoke|flutter-app-goldens|'
             'installer-portability|'
-            'office-addin-suite|extension-size-gate)',
+            'office-addin-suite|extension-size-gate|app-size-projection)',
           ),
           reason:
               'every platform/native/PTY leg must be publish-exempt — '
@@ -1648,7 +1648,8 @@ void main() {
               'never the publish), gh-1596 adds installer-portability '
               'and gh-1659 the office-addin suite to the same '
               'publish-exempt class, gh-1684 AC3 the extension size gate '
-              '(a zip-size red blocks the merge, never the publish)',
+              '(a zip-size red blocks the merge, never the publish), '
+              'gh-2918 the PR-time size projection',
         );
       },
     );

@@ -33,8 +33,22 @@
 // the gate itself printed into the run 52933052403 logs, byte-copied
 // into the embedded manifests below (the exact `--reseed` output
 // shape):
-//   - arm64: 62 rows + TOTAL 116293892
+//   - arm64: 62 rows + TOTAL 116293892 (the gh-2896 reseed shape)
 //   - x64:   61 rows + TOTAL 123267041
+//
+// gh-2918 reseed (the pin travels with the floor, the gh-2896
+// precedent): the smart-turn asset (PR #2898, smart_turn_v3.onnx
+// 8,679,182 B) ships on every platform; the v1.0.932 floors lacked the
+// row, the v1.0.937 tag train red at `TOTAL-1P +7.5%/+7.1%` (run
+// 53051985509, ci-red #2910) and PR #2911 reseeded after the fact.
+// This tree carries the PRE-reseed shape — the floor is moved by the
+// gh-2918 PR itself via the new PR-time projection's reseed
+// (scripts/size_project_pr.py): one NEW tracked row per arch, TOTAL
+// = the v1.0.932 shape + 8,679,182 (arm64 124,973,074 — +7.5% vs the
+// v1.0.932 floor; x64 131,946,223 — +7.0%). test/
+// ci_2918_pr_size_projection_test.dart pins the projection + the
+// reseed byte-exactness; this file keeps pinning the floor-vs-artifact
+// round trip at the new shape.
 //
 // This test pins both floors, two ways each (the gh-2337 structure):
 //   1. the REAL gate (`scripts/size_manifest.py check`) run against the
@@ -78,11 +92,11 @@ const x64Baseline = 'scripts/size_budget/fa-macos-x64.tsv';
 /// v1.0.932 arm64 zip TOTAL (run 52933052403 gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor;
 /// the gh-2896 reseed of the v1.0.917 floor 115035663).
-const arm64ArtifactTotalBytes = 116293892;
+const arm64ArtifactTotalBytes = 124973074;
 
 /// v1.0.932 x86_64 zip TOTAL (same run, "Build macOS x86_64" gate; the
 /// gh-2896 reseed of the v1.0.917 floor 121980767).
-const x64ArtifactTotalBytes = 123267041;
+const x64ArtifactTotalBytes = 131946223;
 
 /// The rows that breached the +5% per-line budget and red run
 /// 52933052403, per baseline_arch — the gate's exact GREW lines
@@ -285,6 +299,10 @@ const arm64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx',
   ],
   [
+    8679182,
+    'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx',
+  ],
+  [
     82244,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html',
   ],
@@ -348,7 +366,7 @@ const arm64ArtifactManifest = [
   [1789568, 'Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3'],
   [18686976, 'Fa.app/Contents/MacOS/Fa'],
   [188792, 'Fa.app/Contents/Resources/Assets.car'],
-  [116293892, 'TOTAL'],
+  [124973074, 'TOTAL'],
 ];
 
 /// The gate-printed manifest of the failing run's x86_64 artifact
@@ -525,6 +543,10 @@ const x64ArtifactManifest = [
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/silero_vad.onnx',
   ],
   [
+    8679182,
+    'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/models/smart_turn_v3.onnx',
+  ],
+  [
     82244,
     'Fa.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/flutter_inappwebview/assets/t_rex_runner/t-rex.html',
   ],
@@ -584,7 +606,7 @@ const x64ArtifactManifest = [
   [1734448, 'Fa.app/Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3'],
   [19829872, 'Fa.app/Contents/MacOS/Fa'],
   [188792, 'Fa.app/Contents/Resources/Assets.car'],
-  [123267041, 'TOTAL'],
+  [131946223, 'TOTAL'],
 ];
 
 /// Builds a directory standing in for the run's artifact: one real
@@ -706,19 +728,19 @@ void main() {
     }
   });
 
-  test('arm64 floor is the v1.0.932 shape (62 rows + TOTAL 116293892, '
-      'gh-2817 + gh-2846 + gh-2896)', () {
+  test('arm64 floor is the gh-2918 shape (63 rows + TOTAL 124973074, '
+      'gh-2817 + gh-2846 + gh-2896 + gh-2918)', () {
     final rows = readBaseline(arm64Baseline);
     expect(
       rows['TOTAL'],
       arm64ArtifactTotalBytes,
       reason:
-          "the committed arm64 floor must be the reseeded v1.0.932 shape "
-          '(run 52933052403 "Build macOS arm64" gate-printed manifest) — '
-          'the gh-2875 dependency-refresh growth is intentional, the '
-          "gate's own reseed case",
+          "the committed arm64 floor must be the reseeded gh-2918 shape "
+          "(the v1.0.932 gate-printed manifest + the smart_turn_v3.onnx "
+          'row, projected by scripts/size_project_pr.py) — the growth is '
+          "intentional, the gate's own reseed case",
     );
-    expect(rows.length, 63, reason: '62 tracked rows + TOTAL');
+    expect(rows.length, 64, reason: '63 tracked rows + TOTAL');
     expect(
       rows.keys.where((k) => k.contains('js_widget_runtime/assets/three')),
       hasLength(3),
@@ -726,17 +748,18 @@ void main() {
     );
   });
 
-  test('x64 floor is the v1.0.932 shape (61 rows + TOTAL 123267041, '
-      'gh-2817 + gh-2846 + gh-2896)', () {
+  test('x64 floor is the gh-2918 shape (62 rows + TOTAL 131946223, '
+      'gh-2817 + gh-2846 + gh-2896 + gh-2918)', () {
     final rows = readBaseline(x64Baseline);
     expect(
       rows['TOTAL'],
       x64ArtifactTotalBytes,
       reason:
-          'the committed x64 floor must be the reseeded v1.0.932 shape '
-          '(run 52933052403 "Build macOS x86_64" gate-printed manifest)',
+          'the committed x64 floor must be the reseeded gh-2918 shape '
+          '(the v1.0.932 gate-printed manifest + the smart_turn_v3.onnx '
+          'row, projected by scripts/size_project_pr.py)',
     );
-    expect(rows.length, 62, reason: '61 tracked rows + TOTAL');
+    expect(rows.length, 63, reason: '62 tracked rows + TOTAL');
   });
 
   test('arm64 floor gates the v1.0.932 artifact shape green (gh-2896)', () {
@@ -749,10 +772,11 @@ void main() {
       result.exitCode,
       0,
       reason:
-          'the committed arm64 floor must accept the shipped v1.0.932 '
-          'shape — the pre-reseed floor (v1.0.917) red run 52933052403 '
-          '`GREW +7.1% sqlite3 1671040 -> 1789568` (intentional gh-2875 '
-          "growth, the gate's own reseed case). Gate "
+          'the committed arm64 floor must accept the shipped gh-2918 '
+          'shape (v1.0.932 + smart_turn_v3.onnx) — the pre-reseed floor '
+          'red runs 52933052403 (gh-2875) and 53051985509 (v1.0.937, '
+          'the smart-turn NEW row) (intentional growth, '
+          "the gate's own reseed case). Gate "
           'output:\n${result.stdout}\n${result.stderr}',
     );
     expect(result.stdout, contains('size budget OK'));
@@ -783,7 +807,7 @@ void main() {
       File(arm64Baseline).readAsBytesSync(),
       reason:
           'the committed $arm64Baseline must be the byte-exact '
-          '`--reseed` output for the shipped v1.0.932 shape (62 rows '
+          '`--reseed` output for the shipped gh-2918 shape (63 rows '
           '≥ 64 KiB + TOTAL, path-sorted) — any hand-edit drift '
           'desyncs the floor from what the gate would have seeded',
     );
@@ -799,10 +823,11 @@ void main() {
       result.exitCode,
       0,
       reason:
-          'the committed x64 floor must accept the shipped v1.0.932 '
-          'shape — run 52933052403 x86_64 (the pre-reseed v1.0.917 '
-          'floor red it with `GREW +36.3% cupertino_http 104208 -> '
-          '142064` + `GREW +5.0% App 30776256 -> 32316000`). Gate '
+          'the committed x64 floor must accept the shipped gh-2918 '
+          'shape (v1.0.932 + smart_turn_v3.onnx) — the pre-reseed '
+          'floors red runs 52933052403 (`GREW +36.3% cupertino_http`) '
+          'and 53051985509 (`TOTAL-1P +7.1%`, the smart-turn NEW row). '
+          'Gate '
           'output:\n${result.stdout}\n${result.stderr}',
     );
     expect(result.stdout, contains('size budget OK'));
@@ -829,7 +854,7 @@ void main() {
       File(x64Baseline).readAsBytesSync(),
       reason:
           'the committed $x64Baseline must be the byte-exact '
-          '`--reseed` output shape (61 rows ≥ 64 KiB + TOTAL, '
+          '`--reseed` output shape (62 rows ≥ 64 KiB + TOTAL, '
           'path-sorted)',
     );
   });

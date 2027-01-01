@@ -157,13 +157,14 @@ void main() {
         contains(
           'flutter-app-lock-smoke|flutter-app-goldens|installer-portability|'
           'office-addin-suite|'
-          'extension-size-gate)',
+          'extension-size-gate|app-size-projection)',
         ),
         reason:
             'platform class (#1368): a red macOS leg blocks the MERGE '
             'via the aggregate but never holds the pure-Dart publish '
             'hostage (gh-1659 grew the class with the office-addin '
-            'suite, gh-1684 AC3 the extension size gate)',
+            'suite, gh-1684 AC3 the extension size gate, gh-2918 the '
+            'PR-time size projection)',
       );
     });
 

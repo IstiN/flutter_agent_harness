@@ -54,7 +54,8 @@
 // scripts/size_budget/fa-ios.tsv is now the gh-2826 shape (run
 // 51731489696, TOTAL 149863062). The jsr 0.4.213 bundle rows are
 // byte-identical in that reseed (the overrides below stay as the
-// no-op guard), the fixture TOTAL travels to 149863062, and the
+// no-op guard), the fixture TOTAL travels with the floor const below,
+// and the
 // gh-2826 row-level ack (Runner/App/silero keep-set) is pinned by
 // IosFaVoiceOnxRatchetTest in scripts/test_size_manifest.py.
 //
@@ -86,14 +87,14 @@ const iosBaseline = 'scripts/size_budget/fa-ios.tsv';
 const jsr213WebBytes = 990622;
 const jsr213NativeBytes = 1029324;
 
-/// iOS artifact TOTAL of the shipped gh-2826 shape (run 51731489696):
-/// 127,304,572 (the gh-2815 jsr 0.4.213 TOTAL) + 18,636,688 (Runner —
-/// onnxruntime-c/-objc 1.23.0 static pods link into the executable,
-/// gh-2813) + 2,327,524 (silero_vad.onnx NEW row) + 1,568,640 (App
-/// voice code) + smaller rows = 149,863,062 — the committed floor's
-/// TOTAL row (the gh-2826 reseed; the pin travels with the floor, the
-/// gh-2817 macOS precedent).
-const iosNewTotalBytes = 149863062;
+/// iOS artifact TOTAL of the shipped shape: 149,863,062 (the gh-2826
+/// voice/ONX reseed — 127,304,572 jsr 0.4.213 + 18,636,688 Runner +
+/// 2,327,524 silero_vad.onnx + 1,568,640 App voice code + smaller rows)
+/// + 8,679,182 (the gh-2918 smart_turn_v3.onnx NEW row — the
+/// v1.0.937 break's asset, projected + reseeded pre-merge) =
+/// 158,542,244 — the committed floor's TOTAL row (the pin travels with
+/// the floor, the gh-2817 macOS precedent).
+const iosNewTotalBytes = 158542244;
 
 /// Builds a directory artifact with the failing run's shape: the
 /// committed baseline rows, with every `js_widget_runtime/.../three/`
@@ -286,8 +287,9 @@ void main() {
       reason:
           'the committed $iosBaseline must be the byte-exact '
           '`--reseed` output for the shipped shape (rows '
-          'path-sorted, TOTAL 149,863,062 — the gh-2826 voice/ONX '
-          'reseed) — any hand-edit drift '
+          'path-sorted, TOTAL 158,542,244 — the gh-2918 '
+          'smart_turn_v3.onnx reseed on top of the gh-2826 voice/ONX '
+          'shape) — any hand-edit drift '
           'desyncs the floor from what the gate would have seeded',
     );
   });
