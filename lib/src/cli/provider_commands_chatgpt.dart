@@ -155,7 +155,9 @@ extension ProviderChatGptAuth on AgentCli {
   }) async {
     final verifier = generateChatGptPkceVerifier();
     final state = generateChatGptState();
-    const redirectUri = 'http://127.0.0.1:1455/auth/callback';
+    // gh-2797: the one canonical loopback builder — the pasted redirect
+    // and the exchange must carry the same URI the authorize URL did.
+    final redirectUri = chatGptLoopbackCallbackUri(1455).toString();
     final authUrl = buildChatGptAuthorizeUrl(
       redirectUri: redirectUri,
       codeChallenge: generateChatGptPkceChallenge(verifier),

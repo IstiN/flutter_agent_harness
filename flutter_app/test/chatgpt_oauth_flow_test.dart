@@ -353,8 +353,9 @@ void main() {
   });
 
   group('the iOS WebView fallback hop (issue #773 via #861)', () {
-    // The loopback redirect the webview intercepts; the port is never bound.
-    const redirectUri = 'http://localhost:1455/auth/callback';
+    // The loopback redirect the webview intercepts; the port is never
+    // bound. gh-2797: the canonical Codex origin is 127.0.0.1.
+    const redirectUri = 'http://127.0.0.1:1455/auth/callback';
 
     // The production hop binds real ports and talks to the platform
     // channel — every test in this group forces `sessionUnavailable`, so
@@ -386,7 +387,7 @@ void main() {
               required String codeVerifier,
             }) async {
               expect(code, 'code-1');
-              expect(redirectUri, 'http://localhost:1455/auth/callback');
+              expect(redirectUri, 'http://127.0.0.1:1455/auth/callback');
               return _credentials('alice@example.com');
             },
       );
@@ -711,7 +712,8 @@ void main() {
       expect(url.host, 'auth.openai.com');
       expect(url.path, '/oauth/authorize');
       final redirect = Uri.parse(url.queryParameters['redirect_uri']!);
-      expect(redirect.host, 'localhost');
+      // gh-2797: the canonical Codex origin — never a localhost alias.
+      expect(redirect.host, '127.0.0.1');
       expect(redirect.path, '/auth/callback');
       expect(redirect.port, isNot(0));
       return (url, redirect);
