@@ -3743,6 +3743,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "53136852755"
+    },
+    {
+      "leg": "rework",
+      "at": "2027-01-01T13:24:13Z",
+      "prompt": 565154,
+      "completion": 16423,
+      "total": 581577,
+      "cacheRead": 6323520,
+      "requests": 51,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "53139549616"
     }
   ],
   "issue-2918": [
