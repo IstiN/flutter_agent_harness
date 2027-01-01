@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T23:45:25.366Z",
+  "ticketKey": "gh-2913",
+  "headSha": "bb537659c9438f5938d36e306fd285f6acf8bcd6",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:cb2852ad8e6e3745",
+      "size": 3616
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:7f5707cb6e41b03b",
+      "size": 881
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b126d76c0573a5fe",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:c74396bf63a564f5",
+      "size": 9106
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:8883a7dac318fe14",
+      "size": 3958
+    },
+    "request.md": {
+      "hash": "fnv1a64:9ef3b3c854ba6eb3",
+      "size": 1968
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:060d3e41c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:502a4cf9d3a4f9be",
+      "size": 2039
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:9ef3b3c854ba6eb3",
+      "size": 1968
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:3ac2e055",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: per-store gate should be fail-closed like the doctrine it cites**\n\n`stub_due?(...)` (review gh-1041 thread 7, `flutter_app/fastlane/store_appearance.rb:157`) enforces \"any KNOWN non-success conclusion → report only — the leg's own [daily-publish] failure stub owns the signal\". The new per-store gate implements that doctrine only for `skipped`:\n\n```ruby\n[store, stub_due_coarse && (own.nil? || own != \"skipped\")]\n```\n\nA store whose own leg job concluded `failure` / `cancelled` / `timed_out` still gets `stub_due = true` (when the coarse run-level gate passes) — its premise (\"a green submit's version should be live\") is just as false as on a skipped day, and its signal belongs to the [daily-publish] failure stub per the same thread-7 ruling.\n\nToday this is unreachable in the deployed shapes (the leg jobs carry no job-level `continue-on-error`, so a failed/cancelled leg fails/cancels the run and `stub_due_coarse` goes false) — which is why this is a suggestion, not a bug. But the block comment above this line states the contract as \"each store's premise rides its OWN leg job's conclusion\"; aligning it fail-closed keeps the contract true without relying on the run-level gate as an accidental backstop:\n\n```ruby\n[store, stub_due_coarse && (own.nil? || own == \"success\")]\n```\n\n(keeps the deliberate `nil` fallback for old-gh-shape/renamed jobs documented on `leg_job_conclusions`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:fcc0fdcd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Fixed — gate made fail-closed as suggested\n\nAdopted verbatim: `scripts/store_appearance_check.rb` now computes the per-store gate as\n\n```ruby\n[store, stub_due_coarse && (own.nil? || own == \"success\")]\n```\n\nso ANY known non-success own conclusion (`skipped`, `failure`, `cancelled`, `timed_out`) drops the store's absence premise — report only, signal owned by the leg's own `[daily-publish]` stub per gh-1041 thread 7 — while the deliberate `nil` fallback (manual dispatch / old gh shape / renamed jobs) still defers to the coarse run-level verdict. The block comment above the gate now states the fail-closed contract explicitly instead of relying on the run-level gate as an accidental backstop.\n\nTests (TDD, RED recorded first):\n\n- `test/store_appearance_check_test.dart` — new IT scenario \"a known-failed leg job never stubs its own store's absence — fail-closed like the doctrine it cites (review, gh-2913)\": injects `Leg: Play` conclusion `failure` with a run-level `success` (unreachable via deployed shapes, as the thread notes, so the IT harness injects the job list) → RED on the old gate (0/1: Play stub filed, `stub_due['play']` true), GREEN on the fix (39/39 in the file): exactly 2 stubs, no Play stub, per-store map correct.\n- `flutter_app/fastlane/test/store_appearance_test.rb` — `leg_job_conclusions` now also asserts `failure` and `cancelled` own conclusions are carried verbatim (the fail-closed gate's inputs); 63/63 checks green.\n\nBoth suites green on this head; local changelog-guard run passes once the staged entry commits (`changelog/entries/2913-store-appearance-per-store-leg-gate.md`)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:b1bf65d3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2027-01-01T12:25:30.610Z"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:6467d73d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2913 fix itself is correct and well-tested (per-store stub gate on the leg job's own conclusion; Ruby 63 checks + all 38 Dart tests in `test/store_appearance_check_test.dart` green locally, incl. the two new gh-2913 regression tests). One blocking repo-hygiene defect: the final merge commit `c7e91adf` silently deletes `.fah/memory/notes/n_1053_3361_71898ab4.md`, which still exists on `origin/main` — merging as-is destroys the gh-2892 LFS/crap4dart dev-self-check note (data loss; memory deltas must ride the sync lane, never a feature branch).\n\n**Key Issues**:\n- 🚨 `c7e91adf` dropped a memory note present on its own main parent (evidence in thread) — restore `git checkout origin/main -- .fah/memory/notes/n_1053_3361_71898ab4.md`.\n- ⚠️ **No changelog entry and the PR description's justification is refuted by the repo**: it claims \"the gh-1041 store-appearance family has no `changelog/entries/` precedent\", but `changelog/entries/2914-store-appearance-fail-closed-pause.md` (same family, `scope: ci`, issue 2914) is exactly that precedent. The guard `scripts/check_changelog_entry.py:26-28` hard-requires an added entry on pull_request events unless the `no-changelog` label is present — the PR carries neither an entry nor the label (labels: `ai_validated`, `golden-regen`, `ai_reviewing`; local guard run: `::error::no changelog/entries/... file ADDED`). Fix: add an entry modeled on 2914's, or apply `no-changelog` with a corrected rationale.\n\n**Next Steps**:\n1. Restore the deleted memory note (see thread 1).\n2. Add `changelog/entries/2913-*.md` (`type: fix`, `scope: ci`) or waive via the `no-changelog` label.\n3. Optional hardening: make the per-store gate fail-closed (`own == \"success\"`, see thread 2).\n\nDigest: none — informational only, the PR also carries the label-driven machine commit `7c5679c5` `[golden-regen]` (macOS pixel baseline re-capture), which is the documented golden-regen lane, not scope creep."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:d408ce41",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "📍 **`.fah/memory/notes/n_1053_3361_71898ab4.md:1`**\n\n🚨 severity: BLOCKING —\n🚨 **BLOCKING: the merge silently deletes a project memory note that still exists on `main`**\n\nThe final merge commit `c7e91adf` (sm-silent-update, 2027-01-01T17:07Z) resolved the merge so that `.fah/memory/notes/n_1053_3361_71898ab4.md` is **deleted**, although the file exists on `main` (added by the `chore(memory): sync agent project memory` commit `418e1fbb`, still present at `origin/main` = `eaca0d0c`) — i.e. the merge dropped a file its own main parent contains. Neither this branch nor the leg's rolling branch `fa-sess/gh-2913` retains the note, so nothing re-adds it after merge: merging this PR permanently destroys the note from the memory store.\n\nThe note is gh-2892's dev-self-check knowledge — `git lfs pull --include <fixture-glob>` healing for `test/integration/screenshots/omp_ref/*.png` on ephemeral fa runners + the crap4dart re-activation rule — exactly the operational knowledge this PR's own CI triage relied on (the PR description cites the LFS-pointer healing for `omp_reg_parity_test.dart`).\n\nIt also violates the documented memory doctrine: memory deltas are synced onto the rolling memory branch automatically and must **never** be carried on a feature branch (`.fah/memory` is not to be `git add`ed to a PR).\n\n**Fix** — restore the file from main and commit:\n\n```bash\ngit checkout origin/main -- .fah/memory/notes/n_1053_3361_71898ab4.md\ngit commit -m \"gh-2913: restore memory note dropped by merge resolution\"\n```\n\nEvidence: `git diff origin/main...HEAD -- .fah/memory/notes/n_1053_3361_71898ab4.md` → `deleted file`; `git show c7e91adf -m --stat` → the merge removes exactly this file relative to its main parent; `git cat-file -e origin/main:.fah/memory/notes/n_1053_3361_71898ab4.md` → present."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:9f7c1fa2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review round 2: all findings resolved)\n\n**Summary**: Both round-1 findings are verified fixed on head `da0959e`, and the round-1 changelog gap is closed — the new hunks introduce no new defects (full re-verification green: changelog guard ok, Ruby 63/63, Dart file 39/39).\n\n**Key Issues**:\n- ✅ **F1 (🚨 BLOCKING, memory-note deletion) — FIXED**: `.fah/memory/notes/n_1053_3361_71898ab4.md` is restored on the branch as a new file whose blob (`ca475cc0`) is byte-identical to `origin/main`'s — `git diff origin/main...HEAD` no longer deletes anything under `.fah/`.\n- ✅ **F2 (💡 SUGGESTION, fail-closed per-store gate) — FIXED verbatim**: `scripts/store_appearance_check.rb:394` now reads `[store, stub_due_coarse && (own.nil? || own == \"success\")]` with the fail-closed contract documented in the block comment; covered by a new IT (failed `Leg: Play` + run-level `success` ⇒ no Play stub, siblings keep theirs, `test/store_appearance_check_test.dart:1202`) and new Ruby assertions for `failure`/`cancelled` conclusions.\n- ✅ **Round-1 changelog gap — CLOSED**: `changelog/entries/2913-store-appearance-per-store-leg-gate.md` added (`type: fix`, `scope: ci`, issue 2913); its bullets match the shipped behavior, and `scripts/check_changelog_entry.py --pr-context true` now passes without any waiver label.\n- ℹ️ Informational, not counted: the PR description still says \"No changelog entry … no precedent\" — stale now that the entry ships; also the branch carries the label-driven `[golden-regen]` machine commit (documented lane, not scope creep).\n\n**Next Steps**:\n1. Mergeable as-is — no rework required; only suggestion-tier or lower remains (none open)."
+    }
+  ]
+}
