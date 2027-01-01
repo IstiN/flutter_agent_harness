@@ -29,11 +29,16 @@ import 'package:test/test.dart';
 
 import 'fa_cube_headless_helper.dart';
 
-/// ≈800 chars per tool result ≈ 200 estimated tokens — 22 results ≈ 4.4k
-/// tokens, over the flat 4096 floor, under any mid-run trigger.
-const _pad =
+/// ≈2.4k chars per tool result ≈ 600 estimated tokens — 22 results ≈
+/// 13k tokens: over the window-ratio floor (the gh-2892 review round
+/// made the floor below a scaled window token-only — the legacy
+/// `> 16 messages` OR-dimension no longer clears it; the CI red this
+/// fixture shape caught), yet under the mid-run over-window trigger
+/// (window − reserve ≈ 30k on this catalog window), so the skip tests
+/// fold nowhere and the forced counterfactual folds only at exit.
+const _padLine =
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-    // 8 lines × 100 chars = 800.
+    // 8 lines × 100 chars = 800 per line-group.
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
@@ -41,6 +46,7 @@ const _pad =
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+final _pad = List.filled(24, _padLine).join();
 
 /// The checkpoint-prompt needle: the exit-pass digest request's last user
 /// message carries the compaction prompt verbatim. Three shapes depending
