@@ -3640,7 +3640,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: [release-pending, release-dedupe, changes]
     if: (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') && needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
-    timeout-minutes: 20
+    # gh-2905: carries the 6-attempt prewarm ride-out (≈ 15.5 min) PLUS
+    # the APK build — the old 20-min ceiling cancelled the job mid-ladder
+    # when the Maven Central 429 window (run 53074328222) outlived the
+    # previous budget. A ceiling, not a cost: green runs are unaffected.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
