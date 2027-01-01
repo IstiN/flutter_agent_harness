@@ -23,11 +23,20 @@ typedef SandboxNameSessionName = ({String? sandboxName, String? sessionName});
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
   /// Runs the relay's new-session action when the surface has one;
-  /// true = handled (the local clone path must not run).
+  /// true = handled (the local clone path must not run). A structured
+  /// busy rejection ([RelaySessionBusyError], gh-2796 E6) surfaces as a
+  /// visible snack — the running transcript is preserved, never silently
+  /// opened onto itself or cloned locally.
   Future<bool> resetViaRelay(AgentService service) async {
     final relayReset = service.newSessionAction;
     if (relayReset == null) return false;
-    await relayReset();
+    try {
+      await relayReset();
+    } on RelaySessionBusyError {
+      if (mounted) {
+        showFahErrorSnack(context, context.l10n.sessionBusyTurn);
+      }
+    }
     return true;
   }
 
@@ -98,9 +107,13 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
     if (mintingFromBrand) return;
     mintingFromBrand = true;
     try {
+      // gh-2796 AC5/AC6: relay-first, before any config gate — the brand
+      // long-press on the extension panel is `session_new` even with no
+      // provider configured.
+      final active = widget.manager.active?.service;
+      if (active != null && await resetViaRelay(active)) return;
       final target = newSessionTarget;
       if (target == null) return;
-      if (await resetViaRelay(target.service)) return;
       // Fire-and-forget: the ack is flow control for nobody.
       unawaited(HapticFeedback.mediumImpact());
       await createSessionInChosenFolder(target.service, target.config);
