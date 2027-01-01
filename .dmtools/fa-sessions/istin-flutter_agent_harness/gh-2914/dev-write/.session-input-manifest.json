@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-01T12:50:01.260Z",
+  "ticketKey": "gh-2914",
+  "headSha": "b97c6977281ac80f103f12c142b586f8f9e59fe4",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:a60ea3616f8ffd6d",
+      "size": 2488
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:7564dc8009f87ad3",
+      "size": 893
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:27e4216d6156a6b3",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:c657de954490d24d",
+      "size": 4291
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:da38f551abe87722",
+      "size": 2310
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3266d60d9a59c9ba",
+      "size": 513
+    },
+    "request.md": {
+      "hash": "fnv1a64:e2501c55d39452a4",
+      "size": 1175
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e079fa39c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:590198628667b4b1",
+      "size": 1240
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e2501c55d39452a4",
+      "size": 1175
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix mirrors gh-2872's own fail-closed flag (`publish_fail_closed` from `scripts/ci_red_gate.sh` — the same value the ci.yml publish jobs consume) into the store-appearance check: while a publication blocker is open, `plan_lifecycle` stays read-only on absent verdicts (no create / in-place update / supersede), closers still resolve, the run exits 0 instead of red, and the result/step-summary record *why*. Any gate failure fails **open** (suppression never hides a real absence, gh-2872 AC6), `publish_blocked` is an opt-in kwarg so existing callers are untouched, and marker-derived `blockers` text is whitelist-filtered before it reaches the step summary (no injection surface). Tests cover the planner trio (blocked → no stubs; stale stub not superseded; present still closes), the full gate→probe→suppress wiring, and the counterfactual (no blocker → 3 stubs, exit 1); 57 Ruby checks + 32 Dart ITs pass locally.\n\n**Key Issues**: none blocking or important. Two minor notes (digest, no threads — neither defends correctness/security/CI/ticket contract):\n- `changelog/entries/2914-*.md` missing — per docs/agents/commits-releases.md:229 PRs add their own entry; recent precedent shows it is not gate-enforced (gh-2797, gh-2874, gh-2895, gh-2900 merged without one), so release notes will omit this fix unless added.\n- The probe's defensive fail-open branch on a non-zero gate exit (`store_appearance_check.rb:108` — the gate contract never exits non-zero, so only bash-missing/unreadable fires it) has no direct test; its fail-open outcome is nonetheless the default exercised by every existing test.\n\n**Next Steps**:\n1. Optionally add `changelog/entries/2914-store-appearance-fail-closed-pause.md` before merge so the release notes carry the change.\n2. Merge — no rework required; the ticket's absence signal stays owned by the open ci-red blocker until the version appears (exactly-one-stub and reconciliation semantics preserved)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:3b7da10c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix mirrors gh-2872's own fail-closed flag (`publish_fail_closed` from `scripts/ci_red_gate.sh` — the same value the ci.yml publish jobs consume) into the store-appearance check: while a publication blocker is open, `plan_lifecycle` stays read-only on absent verdicts (no create / in-place update / supersede), closers still resolve, the run exits 0 instead of red, and the result/step-summary record *why*. Any gate failure fails **open** (suppression never hides a real absence, gh-2872 AC6), `publish_blocked` is an opt-in kwarg so existing callers are untouched, and marker-derived `blockers` text is whitelist-filtered before it reaches the step summary (no injection surface). Tests cover the planner trio (blocked → no stubs; stale stub not superseded; present still closes), the full gate→probe→suppress wiring, and the counterfactual (no blocker → 3 stubs, exit 1); 57 Ruby checks + 32 Dart ITs pass locally.\n\n**Key Issues**: none blocking or important. Two minor notes (digest, no threads — neither defends correctness/security/CI/ticket contract):\n- `changelog/entries/2914-*.md` missing — per docs/agents/commits-releases.md:229 PRs add their own entry; recent precedent shows it is not gate-enforced (gh-2797, gh-2874, gh-2895, gh-2900 merged without one), so release notes will omit this fix unless added.\n- The probe's defensive fail-open branch on a non-zero gate exit (`store_appearance_check.rb:108` — the gate contract never exits non-zero, so only bash-missing/unreadable fires it) has no direct test; its fail-open outcome is nonetheless the default exercised by every existing test.\n\n**Next Steps**:\n1. Optionally add `changelog/entries/2914-store-appearance-fail-closed-pause.md` before merge so the release notes carry the change.\n2. Merge — no rework required; the ticket's absence signal stays owned by the open ci-red blocker until the version appears (exactly-one-stub and reconciliation semantics preserved)."
+    }
+  ]
+}
