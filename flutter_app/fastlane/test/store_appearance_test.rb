@@ -280,6 +280,46 @@ if $PROGRAM_NAME == __FILE__
   raise!("no leg state → no leg line, nothing else changes") unless !a[0]["body"].include?("Submit leg at check time") && a.size == 1
   ok("absence stub body carries the day's leg state when known")
 
+  # gh-2872 interplay (gh-2914): while an open ci-red blocker fail-closes
+  # publication, the tag trains legitimately SKIP their store submits —
+  # the absence premise ("a green submit's version should be live") does
+  # not hold, so the planner must stay read-only on absent verdicts (no
+  # create / update / supersede); the blocker issue owns the signal.
+  a = S.plan_lifecycle(
+    expected: expected485, verdicts: { "testflight" => tf_absent },
+    stub_due: true, open_stubs: [], publish_stub_numbers: [], summarized: [],
+    run_url: "https://ci/runs/1", now: "2026-09-29T07:17:00Z",
+    publish_blocked: true
+  )
+  raise!("publication fail-closed → absent stores plan no stub actions") unless a.empty?
+  ok("publication fail-closed (open ci-red blocker) → absence plans no stubs")
+
+  # supersede is a stub mutation too — while blocked, a stale absent stub
+  # stays untouched; the next unblocked check reconciles the whole state.
+  a = S.plan_lifecycle(
+    expected: expected485, verdicts: { "testflight" => tf_absent },
+    stub_due: true,
+    open_stubs: stubs.call(["[store-appearance-check] TestFlight 1.0.484 absent"]),
+    publish_stub_numbers: [], summarized: [],
+    run_url: "https://ci/runs/1", now: "2026-09-29T07:17:00Z",
+    publish_blocked: true
+  )
+  raise!("publication fail-closed → a stale absent stub is not superseded") unless a.empty?
+  ok("publication fail-closed → stale absent stubs are not superseded")
+
+  # a version that appears (or rolls over) during the pause still resolves:
+  # closers are not suppression targets — only absence stub WRITES are.
+  a = S.plan_lifecycle(
+    expected: expected485, verdicts: { "testflight" => tf_present },
+    stub_due: true,
+    open_stubs: stubs.call(["[store-appearance-check] TestFlight 1.0.485 absent"]),
+    publish_stub_numbers: [], summarized: [],
+    run_url: "https://ci/runs/1", now: "2026-09-29T07:17:00Z",
+    publish_blocked: true
+  )
+  raise!("publication fail-closed must not block closers") unless a.size == 1 && a[0]["action"] == "close_stub"
+  ok("publication fail-closed → present still closes the stub")
+
   a = S.plan_lifecycle(
     expected: expected485, verdicts: { "testflight" => tf_absent },
     stub_due: true,
