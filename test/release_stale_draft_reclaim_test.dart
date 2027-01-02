@@ -772,4 +772,301 @@ void main() {
       });
     },
   );
+  // ── gh-3174 — green fail-closed-train staged drafts are hygiene too ──────
+  // The v1.0.933/v1.0.938 shape (the exact drafts this issue swept): the
+  // gh-2872 ci-red circuit breaker blocked a whitelisted scope, so the tag
+  // train ran GREEN with release-provenance ("Sign release checksums")
+  // SKIPPED — the publish point is unreachable (rerun --failed never
+  // resurrects skipped jobs) and the staged draft was never published. The
+  // sweep's train_diagnosis() only looks at FAILED trains, so this class
+  // came back EMPTY, fell through to the generic bot-bucket finding, and
+  // re-filed the recurring sweep issue with the provably false "a
+  // `gh release create` step died between asset upload and publish" prose
+  // (both creating runs concluded success). The stale sweep must apply the
+  // green-train criterion like the gh-250 failed-train one: a STALE
+  // well-formed-marker draft whose owner run completed, whose tag has NO
+  // queued/in-flight ci.yml push train, and whose newest concluded train
+  // SUCCEEDED with a SKIPPED release-provenance is the gh-2872 designed
+  // expiry — reclaimed as routine hygiene (gh-236/2372/250 convention:
+  // visible, never a finding, so the issue auto-closes on this traffic).
+  // Fail-safe mirrors gh-250 exactly: an in-flight train on the tag keeps
+  // the finding (a live train may still publish), a success (the publish
+  // point ran — an anomaly) or any other conclusion, unmarked drafts, and
+  // any lookup failure keep the existing bot-bucket finding semantics.
+  group(
+    'gh-3174 — sweep reclaims green fail-closed-train staged drafts as hygiene',
+    () {
+      final staleDate = DateTime.now()
+          .toUtc()
+          .subtract(const Duration(hours: 30))
+          .toIso8601String()
+          .substring(0, 19);
+      // The production marker shape: the draft's owner run IS the green
+      // train (the ci.yml staging legs stamp their own run id).
+      Map<String, Object> staleMarkerDraft(String tag, int id) => {
+        'tag_name': tag,
+        'id': id,
+        'draft': true,
+        'created_at': '${staleDate}Z',
+        'author': {'login': 'IstiN', 'type': 'User'},
+        'body':
+            'Release $tag\n'
+            '<!-- release-draft-owner: run/53080571115/job/binaries-ubuntu-x64-tar -->',
+      };
+      final trainUrl = 'https://github.com/OWNER/REPO/actions/runs/53080571115';
+      // The v1.0.938 train shape: GREEN overall, the publish point
+      // fail-closed-SKIPPED under blocked scopes, nothing failed.
+      const failClosedTrainJobs = {
+        'jobs': [
+          {
+            'name': 'ci-red blocked-scope gate (gh-2872)',
+            'conclusion': 'success',
+          },
+          {'name': 'Build macOS (debug)', 'conclusion': 'success'},
+          {'name': 'Sign release checksums', 'conclusion': 'skipped'},
+          {'name': 'Publish to pub.dev', 'conclusion': 'skipped'},
+          {'name': 'Advance vpinned marker', 'conclusion': 'skipped'},
+        ],
+      };
+      Map<String, String> fixtures({
+        String trainRuns = '',
+        String trainJobs = '',
+        String runStatus = '',
+      }) => {
+        'issues.tsv': '',
+        'runs.tsv': '',
+        if (trainRuns.isNotEmpty) 'train-runs.json': trainRuns,
+        if (trainJobs.isNotEmpty) 'train-jobs.json': trainJobs,
+        if (runStatus.isNotEmpty) 'run-status.json': runStatus,
+      };
+
+      test('a STALE marker draft on a GREEN train with skipped provenance is '
+          'reclaimed as hygiene — deleted, never a re-filing finding', () {
+        final run = runSweeper(
+          'cb-stale',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 53080571115,
+                  'conclusion': 'success',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode(failClosedTrainJobs),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.938', 938001),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/938001'),
+          reason: 'the gh-2872 designed expiry still deletes the draft',
+        );
+        expect(
+          run.body,
+          isNull,
+          reason:
+              'nothing died and nothing failed to publish — the '
+              'fail-closed skip is the designed lifecycle, so the reclaim '
+              'must NOT re-file the recurring sweep issue',
+        );
+        expect(logText, isNot(contains('issue create')));
+        expect(
+          run.stdoutText,
+          contains('fail-closed=v1.0.938'),
+          reason: 'the job summary names the fail-closed reclaims',
+        );
+        expect(run.stdoutText, contains('issue=none needed'));
+        expect(run.stdoutText, isNot(contains('::error::')));
+      });
+
+      test('multi-item: stale drafts on two green fail-closed tags are both '
+          'reclaimed as hygiene (no issue either way)', () {
+        final run = runSweeper(
+          'cb-twins',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 53080571115,
+                  'conclusion': 'success',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode(failClosedTrainJobs),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.933', 933001),
+              staleMarkerDraft('v1.0.938', 938002),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/933001'),
+        );
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/938002'),
+        );
+        expect(run.body, isNull, reason: 'hygiene reclaims never file');
+        expect(run.stdoutText, contains('fail-closed=v1.0.933 v1.0.938'));
+      });
+
+      test('a GREEN train whose publish point SUCCEEDED is not this class — '
+          'a staged draft that rotted under a successful publish point stays '
+          'the bot-bucket finding (anomaly needing eyes)', () {
+        final run = runSweeper(
+          'cb-prov-success',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 53080571115,
+                  'conclusion': 'success',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode({
+                'jobs': [
+                  {'name': 'Sign release checksums', 'conclusion': 'success'},
+                ],
+              }),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.938', 938003),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/938003'),
+          reason: 'deletion timing is unchanged — only the accounting differs',
+        );
+        expect(
+          run.body,
+          isNotNull,
+          reason:
+              'success provenance means the publish point RAN — a '
+              'draft that still rotted is an anomaly, so the finding '
+              'semantics hold',
+        );
+        expect(
+          run.stdoutText,
+          isNot(contains('fail-closed=v1.0.938')),
+          reason:
+              'the unclassifiable shape must not land in the '
+              'fail-closed counters',
+        );
+      });
+
+      test('a queued/in-flight newer train on the tag keeps the finding — a '
+          'live train may still publish the staged draft', () {
+        final run = runSweeper(
+          'cb-inflight-train',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 53080571200,
+                  'conclusion': null,
+                  'url':
+                      'https://github.com/OWNER/REPO/actions/runs/53080571200',
+                },
+                {
+                  'databaseId': 53080571115,
+                  'conclusion': 'success',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode(failClosedTrainJobs),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.938', 938004),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/938004'),
+          reason: 'the delete is never gated on the diagnosis (gh-2105)',
+        );
+        expect(
+          run.body,
+          isNotNull,
+          reason:
+              'a live train may still publish — fail-safe keeps the '
+              'existing finding semantics (never reclassify blind)',
+        );
+        expect(run.stdoutText, isNot(contains('fail-closed=v1.0.938')));
+      });
+
+      test(
+        'no diagnosable train at all keeps the legacy bot-bucket finding — '
+        'a genuinely dead create (no train to explain the draft) still files',
+        () {
+          final run = runSweeper(
+            'cb-no-train',
+            fixtures()
+              ..['releases.json'] = jsonEncode([
+                staleMarkerDraft('v1.0.938', 938005),
+              ]),
+          );
+          final logText = run.log.join('\n');
+          expect(
+            logText,
+            contains('api -X DELETE repos/OWNER/REPO/releases/938005'),
+          );
+          expect(
+            run.body,
+            isNotNull,
+            reason:
+                'the legacy class (create died, no train to explain it) '
+                'must keep filing — the green-train probe only reclassifies '
+                'on a diagnosable green fail-closed train',
+          );
+          expect(
+            run.body,
+            contains('gh release create'),
+            reason: 'the legacy prose is unchanged in this path',
+          );
+          expect(run.stdoutText, isNot(contains('fail-closed=v1.0.938')));
+        },
+      );
+
+      test('when an open sweep issue exists, the clean-sweep auto-close names '
+          'the fail-closed reclaims — the reclaim must never be invisible', () {
+        final run = runSweeper(
+          'cb-close',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 53080571115,
+                  'conclusion': 'success',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode(failClosedTrainJobs),
+            )
+            ..['issues.tsv'] =
+                '12\t[daily-publish] stale release drafts swept\n'
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.938', 938006),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('issue close 12'),
+          reason: 'only fail-closed drafts were reclaimed — auto-close',
+        );
+        expect(
+          logText,
+          contains('fail-closed'),
+          reason: 'the close comment names the reclaim class',
+        );
+        expect(run.stdoutText, contains('auto-closed #12'));
+        expect(run.body, isNull, reason: 'the auto-close must not re-file');
+      });
+    },
+  );
 }
