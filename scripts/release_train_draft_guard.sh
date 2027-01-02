@@ -30,13 +30,21 @@
 #     creator leg, e.g. build-macos.yml from the daily cli leg, may be
 #     mid-upload — the train can fail faster than a sibling workflow
 #     finishes attaching);
+#     gh-3174 exception: THIS train's own drafts are exempt from the
+#     completed check — the owner run is this run, whose status can never
+#     be "completed" while the guard executes inside it (v1.0.933
+#     in_progress / v1.0.938 queued deadlocked the keep forever). With a
+#     SKIPPED publish point every same-run creator has already settled
+#     (the needs chain runs through release-provenance), so the same-run
+#     draft is reclaimed below instead of rotting into the sweeper.
 #   - unmarked drafts (no marker = no proof of pipeline ownership — E1,
 #     gh-2008; a human draft is never deleted here);
 #   - any owner-run status lookup failure (never delete blind).
 #
-# Env: GITHUB_REPOSITORY; needs `contents: write` (release delete) and
-# `actions: read` (owner-run status probe — same grant model as the
-# sweep-drafts job, review of #294).
+# Env: GITHUB_REPOSITORY, GITHUB_RUN_ID (default Actions env — the
+#      same-run exemption, gh-3174); needs `contents: write` (release
+#      delete) and `actions: read` (owner-run status probe — same grant
+#      model as the sweep-drafts job, review of #294).
 set -euo pipefail
 
 tag="${1:?usage: release_train_draft_guard.sh <tag>}"
@@ -89,8 +97,28 @@ while IFS=$'\t' read -r id marker_run; do
   # actions:read, API blip) — keeps the draft: never delete blind.
   # Explicit jq pipe (not gh's --jq): mirrors sweep_stale_drafts.sh, where
   # every JSON probe is filtered by a real jq stage.
-  status=$(gh run view "$marker_run" --repo "$repo" --json status 2>/dev/null \
-    | jq -r '.status // empty' 2>/dev/null || echo "")
+  #
+  # EXCEPT the guard's OWN run (gh-3174): the ci.yml draft-creating legs
+  # stamp RELEASE_DRAFT_IDENTITY: run/${{ github.run_id }}/job/..., so a
+  # same-run draft's marker names THIS train — and a run can never be
+  # "completed" while its own train-draft-guard job is executing inside it
+  # (v1.0.933 saw in_progress, v1.0.938 queued; the draft then rotted 24h
+  # until the daily sweeper re-filed the recurring sweep issue). The
+  # completed check is structurally unsatisfiable for same-run drafts, and
+  # the mid-upload concern it guards against does not apply to them: this
+  # job needs release-provenance, which needs every draft-creating job
+  # (binaries, web-spa, build-extension, windows-app, macos-app), so all
+  # same-run creators have settled before the guard starts — and a skipped
+  # publish point (the only way this script deletes at all) is unreachable
+  # forever (rerun --failed never resurrects skipped jobs; the post-fix
+  # train publishes a NEW tag's draft). Marker runs from OTHER (concurrent)
+  # runs keep the strict completed/lookup-failure fail-safe below.
+  if [ "$marker_run" = "${GITHUB_RUN_ID:-}" ]; then
+    status="completed"
+  else
+    status=$(gh run view "$marker_run" --repo "$repo" --json status 2>/dev/null \
+      | jq -r '.status // empty' 2>/dev/null || echo "")
+  fi
   if [ "$status" != "completed" ]; then
     echo "::warning::train draft guard: draft $id for $tag is owned by run $marker_run (status: ${status:-<lookup failed>}) — the owner is not provably done; refusing to delete a possibly mid-upload draft. The 24h sweeper remains the backstop (issue #282)"
     kept=$((kept + 1))
