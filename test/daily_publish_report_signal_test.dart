@@ -345,6 +345,10 @@ ReportRun runReport(
   bool withWorkflowYaml = false,
   String pubdevStatusOverride = 'up-to-date',
 
+  /// `needs.plan.result` — gh-3212: a cancelled plan job cascades
+  /// `cancelled` into every leg, the whole-run-cancellation shape.
+  String planResult = 'success',
+
   /// OS-tool stand-ins (name -> script body) installed in a PATH-prepended
   /// dir — reproduces host differences (e.g. BSD `date`/`sed` on macOS dev
   /// hosts, gh-1649) without requiring that host.
@@ -379,7 +383,7 @@ ReportRun runReport(
     'GITHUB_STEP_SUMMARY': '$dir/summary.md',
     'NEXT_TAG': 'v9.9.9',
     'DAILY_PUBLISH_ASSIGNEE': 'ai-teammate',
-    'PLAN_RESULT': 'success',
+    'PLAN_RESULT': planResult,
     for (final leg in const [
       'TESTFLIGHT',
       'PLAY',
@@ -642,6 +646,148 @@ final noise line
       expect(r.createdBody, contains('5h59m53s'));
       // No ceiling known -> say so, never invent one.
       expect(r.createdBody, isNot(contains('timeout ceiling')));
+    });
+  });
+
+  // ── AC2.5 — whole-run cancellation guard (gh-3212) ───────────────────────
+  //
+  // Run 53260765343 shape: an operator cancelled the whole daily run ~12s
+  // in — the plan job died mid-checkout (7s of a 20m ceiling) and every
+  // leg was marked `cancelled` with zero executed steps (the legs all
+  // `needs: plan`; none ever started; no build-macos child was ever
+  // dispatched). The report job (`if: always()`) then filed one issue per
+  // leg plus one for the plan job — five noise issues from one operator
+  // cancel (gh-3209/3210/3212/3213/3215, the gh-3212 class).
+  //
+  // Jobs fixture mirroring that run's jobs API table.
+  const run555JobsWholeRunCanceled = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:48Z", "completedAt": "2026-10-10T05:17:55Z", "steps": []},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:59Z", "completedAt": "2026-10-10T05:17:59Z", "steps": []},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:59Z", "completedAt": "2026-10-10T05:17:59Z", "steps": []},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:58Z", "completedAt": "2026-10-10T05:17:58Z", "steps": []},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:58Z", "completedAt": "2026-10-10T05:17:58Z", "steps": []}
+  ]
+}
+''';
+
+  /// A plan job killed AT its own timeout-minutes ceiling (the gh-147
+  /// time-bomb class): a genuine plan defect, not an operator cancel —
+  /// the plan issue must still be filed.
+  const run555JobsPlanTimedOut = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:00Z", "completedAt": "2026-10-10T05:27:00Z", "steps": [{"name": "Detect main movement and derive versions", "conclusion": "cancelled"}]},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": null, "completedAt": null, "steps": []},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "cancelled", "startedAt": null, "completedAt": null, "steps": []}
+  ]
+}
+''';
+
+  group('whole-run cancellation guard (gh-3212)', () {
+    test('operator whole-run cancel (plan killed far below its ceiling) '
+        'files NOTHING and stays green', () {
+      // RED prediction (recorded before any production change): the guard
+      // does not exist yet, so `process_leg`'s `cancelled)` case and the
+      // PLAN_RESULT branch drive `file_or_comment` for the cancelled plan
+      // job and every never-started leg — the run exits non-zero and
+      // issues are created where none may be.
+      final r = runReport(
+        'whole-run-canceled',
+        planResult: 'cancelled',
+        legResults: const {
+          'testflight': 'cancelled',
+          'play': 'cancelled',
+          'pubdev': 'cancelled',
+          'cli': 'cancelled',
+          'website': 'cancelled',
+          'addin': 'cancelled',
+        },
+        fixtures: const {'run-555.json': run555JobsWholeRunCanceled},
+        withWorkflowYaml: true,
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason:
+            'nothing failed — the run was operator-cancelled before the '
+            'legs began; the daily goes red via the run conclusion alone. '
+            'Script said: ${r.output}',
+      );
+      expect(
+        r.created,
+        isFalse,
+        reason:
+            'leg issues for jobs that never started are noise '
+            '(gh-3209/3210/3212/3213/3215). Created: ${r.createdBody}',
+      );
+      expect(r.comments, isEmpty, reason: r.comments);
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: 'no filing at all: ${r.ghLog}',
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue close')),
+        isEmpty,
+        reason:
+            'nothing went green — open leg issues must stay open: '
+            '${r.ghLog}',
+      );
+      expect(r.output, contains('::notice::whole-run cancellation'));
+      // The summary still tells the truth about what happened.
+      expect(r.summary, contains('whole-run cancellation'));
+      expect(
+        r.summary,
+        isNot(contains('❌')),
+        reason: 'a cancelled-not-failed run must not render red rows',
+      );
+    });
+
+    test('plan killed AT its own timeout ceiling still files the plan '
+        'issue — the guard never suppresses a genuine timeout', () {
+      final r = runReport(
+        'plan-timeout-at-ceiling',
+        planResult: 'cancelled',
+        legResults: const {'cli': 'cancelled', 'website': 'cancelled'},
+        fixtures: const {'run-555.json': run555JobsPlanTimedOut},
+        withWorkflowYaml: true,
+      );
+      // A genuine plan timeout is a real defect: loud exit + the plan issue.
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(
+        r.ghLog.join('\n'),
+        contains('--title [daily-publish] plan leg failed'),
+        reason: 'the plan timeout is filed, not swallowed: ${r.ghLog}',
+      );
+      // The legs (needs: plan) never started even in this shape — their
+      // cancelled results are fall-out in both branches, so exactly one
+      // issue (the plan's) is filed.
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')).length,
+        1,
+        reason: 'exactly the plan issue, no per-leg fall-out: ${r.ghLog}',
+      );
+    });
+
+    test('unresolvable jobs API keeps the loud pre-guard behavior — the '
+        'guard never goes silent on missing data', () {
+      // No run-555.json fixture: the jobs API read fails, elapsed-vs-ceiling
+      // cannot classify the cancel, so the pre-guard filing behavior stands
+      // (fail-loud, never fail-silent on a shape we cannot classify).
+      final r = runReport(
+        'plan-canceled-no-jobs-api',
+        planResult: 'cancelled',
+        legResults: const {'cli': 'cancelled'},
+        withWorkflowYaml: true,
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(
+        r.ghLog.join('\n'),
+        contains('--title [daily-publish] plan leg failed'),
+        reason: '${r.ghLog}',
+      );
     });
   });
 

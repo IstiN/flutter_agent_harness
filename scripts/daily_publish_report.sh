@@ -17,7 +17,10 @@
 #   GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_SERVER_URL   runner defaults
 #
 # Exits non-zero when any leg failed or was cancelled (the daily run goes
-# red too); all-skipped stays green (#159 lesson).
+# red too); all-skipped stays green (#159 lesson). Exception (gh-3212): a
+# whole-run cancellation — the PLAN job cancelled far below its own
+# timeout-minutes ceiling — means the legs never started; their cancelled
+# results are fall-out, nothing is filed and the report exits 0.
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY}"
@@ -392,8 +395,16 @@ process_leg() {
       file_or_comment "$id" "$prefix" "$url"
       ;;
     cancelled)
-      icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      if [ "$plan_canceled" -eq 1 ]; then
+        # gh-3212: the plan job was cancelled — the legs (all `needs: plan`)
+        # never started, so this cancelled result is whole-run fall-out,
+        # not a leg defect. Render it truthfully; file nothing.
+        icon="⏭️"
+        status="cancelled (whole-run cancellation fall-out — leg never started)"
+      else
+        icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
+        file_or_comment "$id" "$prefix" "$url" "cancelled"
+      fi
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -415,12 +426,51 @@ process_leg() {
   echo "| $display | \`$version\` | $icon $status | $link_cell |" >> "$rows"
 }
 
+# ── whole-run cancellation guard (gh-3212) ──────────────────────────────────
+# A cancelled PLAN job cascades `cancelled` into every leg (they all
+# `needs: plan`) with zero executed steps — the legs never began, so their
+# cancelled results are UNOBSERVED fall-out, not leg defects. Distinguish
+# WHY plan died by elapsed vs its own timeout-minutes ceiling (the same
+# cancelled_job_info machinery the gh-1478/gh-1649 digests use):
+#   far below the ceiling → operator/infra whole-run kill: file NOTHING and
+#     stay green (gh-3212: one operator cancel on run 53260765343 filed a
+#     plan issue + five per-leg issues in ~20s). Nothing is lost — a
+#     cancelled run records no green baseline, so the next daily's change
+#     detector re-dispatches every leg.
+#   at/near the ceiling   → genuine plan timeout (the gh-147 time-bomb
+#     class): the plan issue is still filed; only the never-started legs'
+#     filings are suppressed (fall-out in both shapes).
+# Unresolvable job info (empty jobs API) keeps the loud pre-guard behavior.
+plan_canceled=0
+whole_run_canceled=0
+if [ "${PLAN_RESULT:-success}" = "cancelled" ]; then
+  plan_canceled=1
+  pc_info=$(cancelled_job_info "Plan")
+  pc_ceiling=$(leg_ceiling_minutes "Plan")
+  if [ -n "$pc_info" ] && [ -n "$pc_ceiling" ]; then
+    IFS=$'\t' read -r pc_name pc_start pc_end <<< "$pc_info"
+    pc_s=$(iso_to_epoch "$pc_start" || true)
+    pc_e=$(iso_to_epoch "$pc_end" || true)
+    if [ -n "$pc_s" ] && [ -n "$pc_e" ] && [ "$pc_e" -ge "$pc_s" ] \
+       && [ $(((pc_e - pc_s) * 2)) -le $((pc_ceiling * 60)) ]; then
+      whole_run_canceled=1
+      echo "::notice::whole-run cancellation detected (gh-3212): the plan job was cancelled far below its ${pc_ceiling}m ceiling, so every leg's cancelled result is never-started fall-out — nothing filed; the next daily re-runs everything."
+    fi
+  fi
+fi
+
 # Plan job: a failure here means legs never ran correctly — it gets its own
-# issue instead of escaping the self-healing loop.
+# issue instead of escaping the self-healing loop. Under the whole-run
+# cancellation guard the cancelled plan is rendered as fall-out too —
+# filing it would re-create the gh-3209 noise from the same operator kill.
 if [ "${PLAN_RESULT:-success}" != "success" ]; then
-  file_or_comment plan "Plan (change detection + versions)" ""
-  failed_legs+="plan "
-  echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  if [ "$whole_run_canceled" -eq 1 ]; then
+    echo "| Plan | - | ⚠️ cancelled (whole-run cancellation — nothing filed) | [daily run]($daily_url) |" >> "$rows"
+  else
+    file_or_comment plan "Plan (change detection + versions)" ""
+    failed_legs+="plan "
+    echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  fi
 else
   close_if_open plan
 fi
