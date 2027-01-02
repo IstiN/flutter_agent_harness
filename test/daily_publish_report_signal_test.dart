@@ -345,6 +345,10 @@ ReportRun runReport(
   bool withWorkflowYaml = false,
   String pubdevStatusOverride = 'up-to-date',
 
+  /// needs.plan.result — 'success' by default; 'cancelled'/'failure' drive
+  /// the report's plan-branch paths.
+  String planResult = 'success',
+
   /// OS-tool stand-ins (name -> script body) installed in a PATH-prepended
   /// dir — reproduces host differences (e.g. BSD `date`/`sed` on macOS dev
   /// hosts, gh-1649) without requiring that host.
@@ -379,7 +383,7 @@ ReportRun runReport(
     'GITHUB_STEP_SUMMARY': '$dir/summary.md',
     'NEXT_TAG': 'v9.9.9',
     'DAILY_PUBLISH_ASSIGNEE': 'ai-teammate',
-    'PLAN_RESULT': 'success',
+    'PLAN_RESULT': planResult,
     for (final leg in const [
       'TESTFLIGHT',
       'PLAY',
@@ -642,6 +646,173 @@ final noise line
       expect(r.createdBody, contains('5h59m53s'));
       // No ceiling known -> say so, never invent one.
       expect(r.createdBody, isNot(contains('timeout ceiling')));
+    });
+  });
+
+  // ── gh-3210 — whole-run cancellation must not fan out per-leg issues ────
+  // Daily run 53260765343 (2027-01-02): the owner dispatched the daily
+  // manually and cancelled the whole run ~15s later, before any leg ran a
+  // step. GitHub marked the plan job AND every leg job `cancelled` at the
+  // same instant, and the report filed five separate "[daily-publish] <leg>
+  // leg failed" issues (plan 3209, play 3210, cli 3212, website 3213, addin
+  // 3215) from ONE operator action. A whole-run kill is not leg evidence:
+  // the per-leg `cancelled` verdicts are spillover, the child runs were
+  // never judged, and the next daily run re-dispatches and judges fresh.
+  //
+  /// The gh-3210 shape: plan cancelled mid-checkout + every leg cancelled
+  /// together within seconds, zero steps run anywhere (real job names and
+  /// timestamps from run 53260765343).
+  const run555WholeRunCancelledJobs = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:48Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 11, "name": "Leg: TestFlight", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 22, "name": "Leg: pub.dev", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"}
+  ]
+}
+''';
+
+  group('whole-run cancellation (gh-3210)', () {
+    test(
+      'a whole-run kill files NO per-leg issues and stays green-neutral',
+      () {
+        final r = runReport(
+          'whole-run-cancel',
+          planResult: 'cancelled',
+          legResults: const {
+            'testflight': 'cancelled',
+            'play': 'cancelled',
+            'pubdev': 'cancelled',
+            'cli': 'cancelled',
+            'website': 'cancelled',
+            'addin': 'cancelled',
+          },
+          fixtures: const {'run-555.json': run555WholeRunCancelledJobs},
+          withWorkflowYaml: true,
+        );
+        expect(
+          r.created,
+          isFalse,
+          reason:
+              'one operator cancellation must not file five "leg failed" '
+              'issues (gh-3209/3210/3212/3213/3215):\n${r.output}',
+        );
+        expect(
+          r.ghLog.where((l) => l.contains('issue create')),
+          isEmpty,
+          reason: r.ghLog.join('\n'),
+        );
+        expect(r.comments, isEmpty, reason: r.comments);
+        // The report job goes green-neutral: the run itself already carries
+        // the cancelled verdict; failing the report would just re-state it.
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.summary, contains('whole run'));
+        // The table rows still show the cancelled verdict — visibly, but as
+        // spillover, not as leg failures.
+        expect(r.summary, contains('⚠️'));
+      },
+    );
+
+    test('a whole-run kill never closes a leg issue either', () {
+      // A cancelled verdict is not a green verdict: an open issue for a
+      // leg from an earlier run stays open.
+      final r = runReport(
+        'whole-run-cancel-no-close',
+        planResult: 'cancelled',
+        legResults: const {'testflight': 'cancelled', 'play': 'cancelled'},
+        fixtures: const {
+          'run-555.json': run555WholeRunCancelledJobs,
+          'issues.json':
+              '[{"number": 3194, "title": "[daily-publish] testflight leg failed", "body": "x"}]',
+        },
+        withWorkflowYaml: true,
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue close')),
+        isEmpty,
+        reason: r.ghLog.join('\n'),
+      );
+      expect(r.exitCode, 0, reason: r.output);
+    });
+
+    test('mixed shape: a genuinely failed leg still files; cancelled '
+        'siblings do not', () {
+      // One leg carries a real failure verdict while the whole-run kill
+      // cancelled the rest — the failure files (unchanged), the cancelled
+      // legs stay silent.
+      final r = runReport(
+        'whole-run-mixed',
+        planResult: 'cancelled',
+        legResults: const {
+          'pubdev': 'failure',
+          'play': 'cancelled',
+          'website': 'cancelled',
+        },
+        legUrls: const {
+          'pubdev': 'https://github.com/OWNER/REPO/actions/runs/777',
+        },
+        fixtures: const {
+          'run-555.json': run555WholeRunCancelledJobs,
+          'failed-log-777.txt': _injectedFailureLog,
+          'search.json': '[]',
+        },
+        withWorkflowYaml: true,
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        hasLength(1),
+        reason:
+            'only the pubdev failure files; the cancelled play/website legs '
+            'must not file:\n${r.ghLog.join('\n')}',
+      );
+      expect(r.created, isTrue, reason: r.output);
+      expect(
+        r.createdBody,
+        contains('**Leg:** `pubdev`'),
+        reason: 'the pubdev failure digest — the only real verdict',
+      );
+      expect(r.exitCode, isNot(0), reason: 'the pubdev failure reddens');
+      expect(r.summary, contains('whole run'));
+    });
+
+    test('boundary: exactly two cancelled jobs (plan + one leg) already '
+        'classify as a whole-run kill', () {
+      // n=2 is the detector's threshold — the smallest shape that proves
+      // the kill hit the RUN, not one leg. The leg never ran (cancelled
+      // alongside plan), so there is no leg evidence to file. The fixture
+      // carries exactly two `cancelled` jobs; the rest finished green
+      // before the kill.
+      final twoCanceledJobs = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:48Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 11, "name": "Leg: TestFlight", "conclusion": "success", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:34:00Z"},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 22, "name": "Leg: pub.dev", "conclusion": "success", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:34:01Z"},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "success", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:34:01Z"},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "success", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:34:00Z"},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "success", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:34:00Z"}
+  ]
+}
+''';
+      final r = runReport(
+        'whole-run-boundary-2',
+        planResult: 'cancelled',
+        legResults: const {'play': 'cancelled'},
+        fixtures: {'run-555.json': twoCanceledJobs},
+        withWorkflowYaml: true,
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: r.ghLog.join('\n'),
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.summary, contains('whole run'));
     });
   });
 

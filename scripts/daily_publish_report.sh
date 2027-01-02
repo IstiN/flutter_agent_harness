@@ -26,6 +26,7 @@ assignee="${DAILY_PUBLISH_ASSIGNEE:-ai-teammate}"
 next_tag="${NEXT_TAG:-}"
 failed_legs=""
 actions=""
+whole_run_note=""
 rows="$(mktemp)"
 trap 'rm -f "$rows"' EXIT
 
@@ -163,6 +164,34 @@ cancelled_job_info() { # $1 = job-name fragment; "name<TAB>startedAt<TAB>complet
                           and (.name | contains($frag)))]
         | .[0] | if . == null then "" else [.name, .startedAt, .completedAt] | @tsv end' \
     2>/dev/null || true
+}
+
+# gh-3210 — whole-run cancellation detector. A genuine leg defect cancels
+# exactly ONE job of this run (the leg's own timeout-minutes kill — the
+# gh-1478 digest shape). A WHOLE-RUN kill (operator abort, infrastructure
+# kill) cancels the plan job and every leg job TOGETHER, most before any
+# step ran — run 53260765343's shape: dispatched 06:33:43Z, plan + all 7
+# legs `cancelled` at 06:33:58Z, five "leg failed" issues filed from one
+# operator action. The discriminator is this run's own jobs API: >= 2 jobs
+# carrying the `cancelled` conclusion = one kill hitting the whole run, so
+# every per-leg `cancelled` verdict is spillover, not leg evidence. The
+# run-level conclusion itself is NOT usable mid-run (the report job is an
+# always() job still executing inside the run — the run API still serves
+# in-progress there); the per-job conclusions ARE final the moment the
+# cancellation lands. Memoized: one jobs-API read for the whole report.
+WHOLE_RUN_CANCELED=""
+is_whole_run_cancellation() {
+  if [ -z "$WHOLE_RUN_CANCELED" ]; then
+    local n
+    n=$(gh run view "$GITHUB_RUN_ID" --repo "$repo" --json jobs 2>/dev/null \
+      | jq -r '[.jobs[] | select(.conclusion == "cancelled")] | length' \
+      2>/dev/null) || n=0
+    case "${n:-0}" in
+      ''|*[!0-9]*) n=0 ;;
+    esac
+    if [ "$n" -ge 2 ]; then WHOLE_RUN_CANCELED="yes"; else WHOLE_RUN_CANCELED="no"; fi
+  fi
+  [ "$WHOLE_RUN_CANCELED" = "yes" ]
 }
 
 leg_ceiling_minutes() { # $1 = job-name fragment; echoes timeout-minutes from the workflow or nothing
@@ -392,8 +421,17 @@ process_leg() {
       file_or_comment "$id" "$prefix" "$url"
       ;;
     cancelled)
-      icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      if is_whole_run_cancellation; then
+        # gh-3210: one whole-run kill (operator abort / infra kill) — the
+        # per-leg verdict is spillover, not leg evidence. Render it, file
+        # nothing, keep the report green-neutral; the next daily run
+        # re-dispatches and judges every leg fresh.
+        icon="⚠️"; status="cancelled (whole run — no issue filed)"
+        whole_run_note=1
+      else
+        icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
+        file_or_comment "$id" "$prefix" "$url" "cancelled"
+      fi
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -416,11 +454,19 @@ process_leg() {
 }
 
 # Plan job: a failure here means legs never ran correctly — it gets its own
-# issue instead of escaping the self-healing loop.
+# issue instead of escaping the self-healing loop. A whole-run kill that
+# cancelled the plan job itself is the gh-3210 shape — the plan verdict is
+# spillover from the same kill as every leg's, so it renders (never files)
+# with the rest.
 if [ "${PLAN_RESULT:-success}" != "success" ]; then
-  file_or_comment plan "Plan (change detection + versions)" ""
-  failed_legs+="plan "
-  echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  if [ "${PLAN_RESULT:-}" = "cancelled" ] && is_whole_run_cancellation; then
+    whole_run_note=1
+    echo "| Plan | - | ⚠️ cancelled (whole run — no issue filed) | [daily run]($daily_url) |" >> "$rows"
+  else
+    file_or_comment plan "Plan (change detection + versions)" ""
+    failed_legs+="plan "
+    echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  fi
 else
   close_if_open plan
 fi
@@ -467,10 +513,19 @@ process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   else
     echo "_No issue lifecycle actions this run._"
   fi
+  if [ -n "$whole_run_note" ]; then
+    echo
+    echo "**Whole-run cancellation (gh-3210):** two or more jobs of this run were cancelled together — one operator/infrastructure kill, not per-leg defects. The \`cancelled\` verdicts are spillover: no issues filed, none closed. The next daily run re-dispatches and judges every leg fresh."
+  fi
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
 if [ -n "$failed_legs" ]; then
   echo "::error::daily-publish legs failed: ${failed_legs% } — issues filed/updated, see the job summary"
   exit 1
+fi
+if [ -n "$whole_run_note" ]; then
+  echo "::notice::whole-run cancellation detected — multiple jobs of this run were cancelled together, so the per-leg cancelled verdicts are spillover from one kill, not leg defects (gh-3210). No issues filed; the next daily run re-judges every leg fresh."
+  echo "daily-publish report complete — whole-run cancellation, nothing to heal"
+  exit 0
 fi
 echo "daily-publish report complete — no failing legs"
