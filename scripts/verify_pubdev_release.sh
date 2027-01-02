@@ -53,6 +53,16 @@
 #                           starvation may hold a queued run for hours
 #   recovered           the failed tag-push publish run was re-run and
 #                       pub.dev caught up
+#   publish-gate-held   the tag run is green but its publish job was
+#                       SKIPPED by the gh-2872 ci-red fail-closed gate (an
+#                       open ci-red issue blocks a whitelisted scope —
+#                       publication is held BY DESIGN; the blocker issue
+#                       is the single tracker, a rerun re-exports the same
+#                       gate verdict, and a manual publish is impossible:
+#                       pub.dev trusted publishing is OIDC-from-tag-push
+#                       only). Neutral skip; publication resumes when the
+#                       blocker issue(s) close, the next daily re-verifies
+#                       (gh-3195).
 #   private             publish_to: none — nothing to verify
 # Alarms — each error says WHICH state (Never-again #2):
 #   «never triggered (only release-event run(s) …)»  — pub.dev OIDC rejects
@@ -79,6 +89,9 @@ set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}"
 out="${GITHUB_OUTPUT:?GITHUB_OUTPUT must be set}"
+# The gh-3195 classification consults the gh-2872 gate reader (same
+# checkout, scripts/ci_red_gate.sh).
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 grace="${RELEASE_FLIGHT_GRACE_SECS:-900}" # AC1: «no run at all» window bound
 read_sleep="${PUBDEV_READ_SLEEP_SECS:-10}"  # test seam (production: 10s)
 poll_sleep="${PUBDEV_POLL_SLEEP_SECS:-20}"  # test seam (production: 20s)
@@ -157,6 +170,89 @@ read_published_version() {
   # the classification. Return the failure explicitly; callers decide.
   [ "$ok" -eq 0 ] || return 1
   printf '%s' "$acc"
+}
+
+# Poll until the API catches up. The rerun's publish job already
+# verified 'pub.dev verified: flutter_agent_harness <v>' itself;
+# a single read 52s later hit a stale replica and false-errored
+# the whole leg (2026-09-28 daily run) — match the publish job's
+# poll approach: up to 10 min. Returns 0 the moment the version
+# lands; $published2 holds the last read.
+# (Defined BEFORE the success branch: the gh-3195 gate-clear recovery
+# calls settle_recovery → poll_caught_up from the success branch, and a
+# bash function definition only exists once the reader has passed it.)
+poll_caught_up() {
+  published2=""
+  for attempt in $(seq 1 30); do
+    published2=$(curl -fsS --retry 3 \
+      https://pub.dev/api/packages/flutter_agent_harness | jq -r '.latest.version')
+    [ "$published2" = "$pubspec" ] && return 0
+    echo "pub.dev API still serves '$published2' (want $pubspec, attempt $attempt/30)"
+    sleep "$poll_sleep"
+  done
+  return 1
+}
+
+# Post-rerun outcome classifier (gh-3195): shared by the gh-2675 rung-2
+# escalation and the gate-clear revival of a skipped publish chain. The
+# store governs (gh-1522) — a red rerun whose publish job still uploaded
+# recovers; a green rerun that still did not upload is the manual alarm
+# (exactly one escalation, never a loop). Every path EXITS.
+settle_recovery() {
+  if [ "$conclusion" != "success" ]; then
+    echo "::warning::rerun of the $tag publish run failed ($conclusion) — checking pub.dev before alarming"
+  fi
+  if poll_caught_up; then
+    emit "published=$published2"
+    emit "status=recovered"
+    echo "::notice::recovered — re-ran the $tag publish run, pub.dev now serves $pubspec"
+    exit 0
+  fi
+  emit "published=$published2"
+  if [ "$conclusion" != "success" ]; then
+    echo "::error::rerun of the $tag publish run failed ($conclusion) and the pub.dev API still serves $published2 after 10 min, not $pubspec — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+    exit 1
+  fi
+  echo "::error::rerun went green but the pub.dev API keeps serving $published2 after 10 min, not $pubspec — publish did not upload; manual publish needed"
+  exit 1
+}
+
+# One recovery cycle: rerun the run ([$1] = "--failed" or "" for a FULL
+# rerun), watch it to a terminal state (bounded), and leave the outcome in
+# $rstatus/$conclusion. A rerun that cannot START fails loud (#1370
+# review); a rerun still executing past the watch is a neutral skip — the
+# next scheduled daily re-verifies while the rerun continues server-side.
+# (Defined BEFORE the success branch: the gh-3195 gate-clear revival calls
+# it from the success path, and a bash function definition only exists
+# once the reader has passed it.)
+recover_cycle() {
+  if [ -n "${1:-}" ]; then
+    if ! gh run rerun "$run_id" --repo "$repo" --failed 2>/dev/null; then
+      echo "::error::could not start the rerun of the $tag publish run ($run_id, concluded $conclusion) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+      exit 1
+    fi
+  else
+    if ! gh run rerun "$run_id" --repo "$repo" 2>/dev/null; then
+      echo "::error::could not start the full rerun of the $tag publish run ($run_id) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+      exit 1
+    fi
+  fi
+  sleep "$poll_sleep"
+  # Bounded watch — the leg's 60m ceiling must survive appear-wait + rerun +
+  # post-verify (thread: budget arithmetic); `timeout` is absent on some
+  # dev hosts (macOS/BSD), fall back to the unbounded watch there.
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 900 gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
+  else
+    gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
+  fi
+  rstatus=$(gh run view "$run_id" --repo "$repo" --json status --jq .status 2>/dev/null || echo unknown)
+  conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion 2>/dev/null || echo unknown)
+  if [ "$rstatus" != "completed" ]; then
+    # The bounded watch lapsed (or the API blipped) with the rerun still
+    # executing — outcome unobserved: neutral skip, the next daily re-verifies.
+    in_flight "rerun of the $tag publish run is $rstatus — outcome unobserved, not failed"
+  fi
 }
 
 # Top of the leg — the pre-PR inline loop ran in the main shell under
@@ -376,66 +472,64 @@ if [ "$conclusion" = "success" ]; then
     echo "::notice::the $tag push run completed and pub.dev now serves $fresh"
     exit 0
   fi
-  # Push run went green but pub.dev still serves $fresh — not
-  # recoverable by rerunning.
+
+  # gh-3195: a GREEN run does not prove the publish job RAN — the gh-2872
+  # ci-red fail-closed gate SKIPS it (a skip never reddens the run) while
+  # any ci-red issue is open, and the fa#456 needs graph can skip it
+  # transitively. «publish did not upload» is only true when the job
+  # actually ran; read the job's own conclusion first.
+  publish_conclusion=$(gh run view "$run_id" --repo "$repo" --json jobs \
+    --jq '[.jobs[] | select(.name == "Publish to pub.dev")][0].conclusion' \
+    2>/dev/null) || publish_conclusion=""
+  if [ "$publish_conclusion" = "skipped" ]; then
+    gate_out="$(mktemp)"
+    gate_err="$(mktemp)"
+    # The gh-2872 gate reader never exits non-zero and fail-opens on any
+    # read error — its «fail-open, every scope runs» warning is the marker.
+    # Job permissions here match the sibling dispatch legs that already run
+    # this exact reader (contents:read + actions:write — proven to read
+    # issues there). Output keys of interest: publish_fail_closed,
+    # blockers («2910:macos,provenance,publish»).
+    if bash "$script_dir/ci_red_gate.sh" "$gate_out" 2>"$gate_err" \
+      && grep -q '^publish_fail_closed=' "$gate_out" \
+      && ! grep -q 'fail-open' "$gate_err"; then
+      gate_holds="$(sed -n 's/^publish_fail_closed=//p' "$gate_out")"
+      gate_blockers="$(sed -n 's/^blockers=//p' "$gate_out")"
+      if [ "$gate_holds" = "true" ]; then
+        # The publish path is held fail-closed BY DESIGN (gh-2872 AC4/D4):
+        # the blocker issue is the single tracker (AC5 — no new issue, the
+        # skipped leg is not a failure), a rerun cannot help (the gate job
+        # re-exports the same verdict), and a manual publish is impossible
+        # (pub.dev trusted publishing is OIDC-from-tag-push only). Neutral
+        # skip: publication resumes when the blocker issue(s) close; the
+        # next daily re-verifies (E9).
+        emit "published=$fresh"
+        emit "status=publish-gate-held"
+        echo "::notice::skipped: publication is held fail-closed by the gh-2872 ci-red gate (open ci-red blocker(s): ${gate_blockers:-unknown}) — publish resumes when the blocker issue(s) close; the next daily re-verifies."
+        exit 0
+      fi
+      # Skipped by the gate THEN, gate CLEAR now (the blocker closed after
+      # the tag ran): the skip is revivable — gh-2675 rung 2, a FULL rerun
+      # re-runs every job including the skipped publish chain.
+      echo "::warning::$tag's publish job was skipped (ci-red gate clear now) — escalating to a full rerun to revive the skipped publish chain (gh-2675)"
+      recover_cycle
+      settle_recovery
+    fi
+    # The skip's cause is UNOBSERVED (the gate read failed fail-open, or
+    # could not produce a verdict): neutral, never a false «did not
+    # upload» — the next daily re-verifies.
+    in_flight "the $tag run is green but its publish job was SKIPPED and the skip cause is unobserved (the ci-red gate read failed) — the next daily re-verifies"
+  fi
+  if [ -z "$publish_conclusion" ] || [ "$publish_conclusion" = "null" ]; then
+    in_flight "the $tag run is green but its publish job conclusion is unreadable (the jobs read failed or the job name drifted) — outcome unobserved, the next daily re-verifies"
+  fi
+  # Push run went green, the publish job RAN, pub.dev still serves $fresh
+  # — not recoverable by rerunning.
   echo "::error::tag run for $tag succeeded but pub.dev still serves $fresh (was $published) — publish did not upload. Manual publish needed (see issue)."
   exit 1
 fi
 
 echo "tag run $run_id concluded $conclusion — re-running its failed jobs (keeps the original tag-push event/OIDC claims)"
-
-# One recovery cycle: rerun the run ([$1] = "--failed" or "" for a FULL
-# rerun), watch it to a terminal state (bounded), and leave the outcome in
-# $rstatus/$conclusion. A rerun that cannot START fails loud (#1370
-# review); a rerun still executing past the watch is a neutral skip — the
-# next scheduled daily re-verifies while the rerun continues server-side.
-recover_cycle() {
-  if [ -n "${1:-}" ]; then
-    if ! gh run rerun "$run_id" --repo "$repo" --failed 2>/dev/null; then
-      echo "::error::could not start the rerun of the $tag publish run ($run_id, concluded $conclusion) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
-      exit 1
-    fi
-  else
-    if ! gh run rerun "$run_id" --repo "$repo" 2>/dev/null; then
-      echo "::error::could not start the full rerun of the $tag publish run ($run_id) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
-      exit 1
-    fi
-  fi
-  sleep "$poll_sleep"
-  # Bounded watch — the leg's 60m ceiling must survive appear-wait + rerun +
-  # post-verify (thread: budget arithmetic); `timeout` is absent on some
-  # dev hosts (macOS/BSD), fall back to the unbounded watch there.
-  if command -v timeout >/dev/null 2>&1; then
-    timeout 900 gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
-  else
-    gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
-  fi
-  rstatus=$(gh run view "$run_id" --repo "$repo" --json status --jq .status 2>/dev/null || echo unknown)
-  conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion 2>/dev/null || echo unknown)
-  if [ "$rstatus" != "completed" ]; then
-    # The bounded watch lapsed (or the API blipped) with the rerun still
-    # executing — outcome unobserved: neutral skip, the next daily re-verifies.
-    in_flight "rerun of the $tag publish run is $rstatus — outcome unobserved, not failed"
-  fi
-}
-
-# Poll until the API catches up. The rerun's publish job already
-# verified 'pub.dev verified: flutter_agent_harness <v>' itself;
-# a single read 52s later hit a stale replica and false-errored
-# the whole leg (2026-09-28 daily run) — match the publish job's
-# poll approach: up to 10 min. Returns 0 the moment the version
-# lands; $published2 holds the last read.
-poll_caught_up() {
-  published2=""
-  for attempt in $(seq 1 30); do
-    published2=$(curl -fsS --retry 3 \
-      https://pub.dev/api/packages/flutter_agent_harness | jq -r '.latest.version')
-    [ "$published2" = "$pubspec" ] && return 0
-    echo "pub.dev API still serves '$published2' (want $pubspec, attempt $attempt/30)"
-    sleep "$poll_sleep"
-  done
-  return 1
-}
 
 recover_cycle --failed
 if [ "$conclusion" != "success" ]; then
@@ -467,19 +561,4 @@ recover_cycle
 # Same doctrine as rung 1: the store governs. A red full rerun whose
 # publish job still uploaded (e.g. the publish step itself succeeded while
 # a re-flaked leg went red) recovers instead of false-alarming.
-if [ "$conclusion" != "success" ]; then
-  echo "::warning::full rerun of the $tag publish run failed ($conclusion) — checking pub.dev before alarming"
-fi
-if poll_caught_up; then
-  emit "published=$published2"
-  emit "status=recovered"
-  echo "::notice::recovered — full re-ran the $tag publish run, pub.dev now serves $pubspec"
-  exit 0
-fi
-emit "published=$published2"
-if [ "$conclusion" != "success" ]; then
-  echo "::error::full rerun of the $tag publish run failed ($conclusion) and the pub.dev API still serves $published2 after 10 min, not $pubspec — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
-  exit 1
-fi
-echo "::error::rerun went green but the pub.dev API keeps serving $published2 after 10 min, not $pubspec — publish did not upload; manual publish needed"
-exit 1
+settle_recovery
