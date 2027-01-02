@@ -814,6 +814,59 @@ final noise line
       expect(r.exitCode, 0, reason: r.output);
       expect(r.summary, contains('whole run'));
     });
+
+    test('two legs hit their OWN ceilings in one run — both digests file '
+        '(NOT a whole-run kill)', () {
+      // Rework-review blind spot of a raw ">=2 cancelled jobs" count: a
+      // shared external outage (App Store Connect, GitHub API, pub.dev)
+      // can hang TWO watchers past their own timeout-minutes in the SAME
+      // run. Both jobs are genuine self-timeouts — killed AT their
+      // ceiling, like the gh-1478 single-leg shape — so the detector must
+      // not classify them as a whole-run kill: both digests file and the
+      // report reddens. Predicted RED on the pre-fix detector: the raw
+      // n>=2 count misreads this shape as a whole-run kill, files 0
+      // issues and exits 0 — silently suppressing both digests.
+      final twoOwnCeilingTimeouts = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "success", "startedAt": "2027-01-02T06:33:48Z", "completedAt": "2027-01-02T06:34:30Z"},
+    {"databaseId": 11, "name": "Leg: TestFlight", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:00Z", "completedAt": "2026-10-10T11:16:53Z"},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "success", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T07:33:59Z"},
+    {"databaseId": 22, "name": "Leg: pub.dev", "conclusion": "success", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:40:00Z"},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": "2026-10-10T05:17:00Z", "completedAt": "2026-10-10T11:16:53Z"},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "success", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:50:00Z"},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "success", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:45:00Z"}
+  ]
+}
+''';
+      final r = runReport(
+        'whole-run-two-own-ceiling-timeouts',
+        legResults: const {'testflight': 'cancelled', 'cli': 'cancelled'},
+        fixtures: {'run-555.json': twoOwnCeilingTimeouts},
+        withWorkflowYaml: true,
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        hasLength(2),
+        reason:
+            'testflight and cli are both at their own 360m ceilings '
+            '(5h59m53s elapsed) — genuine leg-timeout digests, not '
+            'spillover of one kill:\n${r.ghLog.join('\n')}',
+      );
+      expect(
+        r.createdBody,
+        contains('Cancelled while running'),
+        reason: r.createdBody,
+      );
+      expect(r.exitCode, isNot(0), reason: 'cancelled legs redden');
+      expect(
+        r.summary,
+        isNot(contains('whole run')),
+        reason:
+            'at-ceiling cancellations are leg timeouts, not a whole-run '
+            'kill:\n${r.summary}',
+      );
+    });
   });
 
   // ── AC3 — root-cause dedup by normalized signature (#1473 vs #1452) ─────
