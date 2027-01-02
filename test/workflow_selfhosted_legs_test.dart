@@ -637,6 +637,10 @@ void main() {
             script,
             anyOf(
               contains('git clone --reference'),
+              allOf(
+                contains('clone --reference'),
+                contains('http.lowSpeedLimit'),
+              ),
               // gh-2453 (build-macos-cli): the gh-1644 stall guard wraps
               // the clone — git "${GUARD[@]}" clone --no-checkout …
               // --reference "$MIRROR" — so the mirror-seeded shape check
@@ -644,7 +648,9 @@ void main() {
               allOf(contains('clone --no-checkout'), contains('--reference')),
             ),
             reason:
-                'the local-mirror clone shape is kept (gh-1600, $entry.key)',
+                'the local-mirror clone shape is kept (gh-1600, $entry.key) — '
+                'bare or gh-1644-stall-guarded (gh-2910), it must seed from '
+                'the local mirror',
           );
           expect(
             RegExp(
