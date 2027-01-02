@@ -314,12 +314,13 @@ RunResult runReport(
     environment: env,
   );
   final created = <String>[];
-  final createdFiles = Directory(dir)
-      .listSync()
-      .whereType<File>()
-      .where((f) => f.path.contains('/created-'))
-      .toList()
-    ..sort((a, b) => a.path.compareTo(b.path));
+  final createdFiles =
+      Directory(dir)
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.contains('/created-'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
   for (final f in createdFiles) {
     created.add(f.readAsStringSync());
   }
@@ -427,7 +428,8 @@ void main() {
       expect(
         r.createArgs.single,
         contains('[daily-publish] pubdev leg failed'),
-        reason: 'single-entry filing keeps the per-leg title '
+        reason:
+            'single-entry filing keeps the per-leg title '
             '(inject-failure drill contract)',
       );
       expect(r.assignCalls, isEmpty, reason: 'no confirmation yet');
@@ -555,7 +557,10 @@ void main() {
         1,
         reason: 'two failing legs must NOT fan out: ${r.createArgs}',
       );
-      expect(r.createArgs.single, contains('[daily-publish] run 555: 2 legs failed'));
+      expect(
+        r.createArgs.single,
+        contains('[daily-publish] run 555: 2 legs failed'),
+      );
       expect(r.createArgs.single, contains('--label needs-triage'));
       expect(r.createsWithAssignee, isEmpty);
       expect(r.createdBodies.single, contains('### pubdev'));
@@ -584,33 +589,38 @@ void main() {
         },
       );
       expect(r.createCount, 1, reason: '\$r.createArgs');
-      expect(r.createArgs.single, contains('[daily-publish] run 555: 2 legs failed'));
+      expect(
+        r.createArgs.single,
+        contains('[daily-publish] run 555: 2 legs failed'),
+      );
       expect(r.createdBodies.single, contains('### plan'));
       expect(r.createdBodies.single, contains('### pubdev'));
     });
 
-    test('both legs have open per-leg issues → comments only, nothing filed',
-        () {
-      final r = runReport(
-        'per-leg-dedup',
-        legResults: const {'pubdev': 'failure', 'cli': 'failure'},
-        legUrls: const {
-          'pubdev': 'https://github.com/OWNER/REPO/actions/runs/777',
-          'cli': 'https://github.com/OWNER/REPO/actions/runs/890',
-        },
-        fixtures: {
-          'failed-log-777.txt': _pubdevLog,
-          'failed-log-890.txt': _cliLog,
-          'search.json': '[]',
-          'issues.json':
-              '[{"number": 140, "title": "[daily-publish] pubdev leg failed"},'
-              '{"number": 141, "title": "[daily-publish] cli leg failed"}]',
-        },
-      );
-      expect(r.createCount, 0, reason: '\$r.createArgs');
-      expect(r.comments, contains('── comment on #140 ──'));
-      expect(r.comments, contains('── comment on #141 ──'));
-    });
+    test(
+      'both legs have open per-leg issues → comments only, nothing filed',
+      () {
+        final r = runReport(
+          'per-leg-dedup',
+          legResults: const {'pubdev': 'failure', 'cli': 'failure'},
+          legUrls: const {
+            'pubdev': 'https://github.com/OWNER/REPO/actions/runs/777',
+            'cli': 'https://github.com/OWNER/REPO/actions/runs/890',
+          },
+          fixtures: {
+            'failed-log-777.txt': _pubdevLog,
+            'failed-log-890.txt': _cliLog,
+            'search.json': '[]',
+            'issues.json':
+                '[{"number": 140, "title": "[daily-publish] pubdev leg failed"},'
+                '{"number": 141, "title": "[daily-publish] cli leg failed"}]',
+          },
+        );
+        expect(r.createCount, 0, reason: '\$r.createArgs');
+        expect(r.comments, contains('── comment on #140 ──'));
+        expect(r.comments, contains('── comment on #141 ──'));
+      },
+    );
   });
 
   // ── AC4 — cancelled never assigns; consolidated never assigns ───────────
@@ -635,13 +645,59 @@ void main() {
       expect(r.createsWithAssignee, isEmpty);
       expect(r.assignCalls, isEmpty, reason: r.output);
     });
+
+    test('rework: a cancelled entry whose log carries a REAL error line '
+        'comments on the open issue but NEVER confirm-assigns', () {
+      // Review PRRT_kwDOTXdlLc7LUfZp: failing_steps() deliberately matches
+      // cancelled jobs, so a cancelled leg with produced failure output is
+      // an expected input — its signature matches the previous red run's
+      // open issue and the old code confirm-assigned from a no-verdict run.
+      // The failure leg is noise-only (empty signature → no sig-dedup), so
+      // every search hit belongs to the CANCELLED entry.
+      final r = runReport(
+        'mixed-run-cancelled-confirm',
+        legResults: const {'pubdev': 'failure', 'cli': 'cancelled'},
+        legUrls: const {
+          'pubdev': 'https://github.com/OWNER/REPO/actions/runs/777',
+        },
+        fixtures: {
+          'failed-log-777.txt': _noiseLog,
+          // real signal in the CANCELLED leg's job log (own-run jobs path:
+          // run-555.json resolves the cancelled CLI job 13 → its log)
+          'run-555.json':
+              '{"jobs":[{"databaseId":13,'
+              '"name":"Leg: CLI + macOS desktop","conclusion":"cancelled",'
+              '"startedAt":"2026-10-10T05:17:00Z",'
+              '"completedAt":"2026-10-10T11:16:53Z"}]}',
+          'failed-log-job-13.txt': _cliLog,
+          'search.json': '[{"number": 141}]',
+          'issues.json':
+              '[{"number": 141, "title": "[daily-publish] cli leg failed", '
+              '"body": "stale digest", "assignees": [], "labels": []}]',
+        },
+      );
+      expect(r.createCount, 1, reason: '${r.createArgs}');
+      expect(
+        r.comments,
+        contains('── comment on #141 ──'),
+        reason: 'the fresh data point still lands',
+      );
+      expect(
+        r.assignCalls,
+        isEmpty,
+        reason:
+            'a cancelled entry has NO verdict — it must never confirm:\n'
+            '${r.ghLog.join('\n')}',
+      );
+    });
   });
 
   // ── T4 — scripts/issue_assign_if_confirmed.sh unit contract ────────────
   group('T4 — issue_assign_if_confirmed.sh gate', () {
     late String bin;
     setUp(() {
-      final dir = '${_fixtureRoot.path}/gate-${DateTime.now().microsecondsSinceEpoch}';
+      final dir =
+          '${_fixtureRoot.path}/gate-${DateTime.now().microsecondsSinceEpoch}';
       Directory('$dir/bin').createSync(recursive: true);
       bin = dir;
       File('$bin/bin/gh').writeAsStringSync(r'''
@@ -707,8 +763,8 @@ esac
       final logFile = File('$bin/gh.log');
       if (logFile.existsSync()) logFile.deleteSync();
       final res = Process.runSync(
-        'bash',
-        ['scripts/issue_assign_if_confirmed.sh', ...args],
+        'timeout',
+        ['10', 'bash', 'scripts/issue_assign_if_confirmed.sh', ...args],
         workingDirectory: Directory.current.path,
         environment: {
           'PATH': '$bin/bin:${Platform.environment['PATH']}',
@@ -736,7 +792,7 @@ esac
 
     test('--cancelled → never assigns, exit 0', () {
       final r = runGate(
-[        '7', '--reason', 'create', '--signature', 'boom', '--cancelled'],
+        ['7', '--reason', 'create', '--signature', 'boom', '--cancelled'],
         fixtures: {
           'issues.json':
               '[{"number": 7, "title": "x", "assignees": [], "labels": []}]',
@@ -750,19 +806,52 @@ esac
       File('$bin/issues.json').writeAsStringSync(
         '[{"number": 7, "title": "x", "assignees": [], "labels": []}]',
       );
-      final r1 = runGate(['7', '--reason', 'create', '--signature', 'server said no']);
-      expect(r1.assignCalls, hasLength(1), reason: 'output: ${r1.output}\nlog: ${r1.ghLog}');
+      final r1 = runGate([
+        '7',
+        '--reason',
+        'create',
+        '--signature',
+        'server said no',
+      ]);
+      expect(
+        r1.assignCalls,
+        hasLength(1),
+        reason: 'output: ${r1.output}\nlog: ${r1.ghLog}',
+      );
       expect(r1.assignCalls.single, contains('issue edit 7'));
       expect(r1.exitCode, 0);
       // Second call: already assigned → no-op (still exactly one edit call).
-      final r2 = runGate(['7', '--reason', 'create', '--signature', 'server said no']);
+      final r2 = runGate([
+        '7',
+        '--reason',
+        'create',
+        '--signature',
+        'server said no',
+      ]);
       expect(r2.assignCalls, isEmpty, reason: '${r2.ghLog}');
       expect(r2.exitCode, 0);
     });
 
+    test('rework: a value-taking flag as the LAST arg must not hang the '
+        'arg loop (shift 2 no-op → infinite parse)', () {
+      // Review digest: a value-taking flag last → empty default and
+      // `shift 2` a silent no-op → the while loop re-reads it forever.
+      // Best-effort contract: warn and exit 0. (The 30s per-test timeout
+      // is the hang detector — the old script fails this by hanging.)
+      final r = runGate(
+        ['7', '--repo', 'OWNER/REPO', '--signature'],
+        fixtures: {
+          'issues.json':
+              '[{"number": 7, "title": "x", "assignees": [], "labels": []}]',
+        },
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.assignCalls, isEmpty, reason: 'no signature value → no assign');
+    });
+
     test('--reason create without a signature stays unassigned', () {
       final r = runGate(
-[        '7', '--reason', 'create'],
+        ['7', '--reason', 'create'],
         fixtures: {
           'issues.json':
               '[{"number": 7, "title": "x", "assignees": [], "labels": []}]',
@@ -774,7 +863,7 @@ esac
 
     test('--reason confirm without a signature stays unassigned', () {
       final r = runGate(
-[        '7', '--reason', 'confirm'],
+        ['7', '--reason', 'confirm'],
         fixtures: {
           'issues.json':
               '[{"number": 7, "title": "x", "assignees": [], "labels": []}]',
@@ -786,7 +875,7 @@ esac
 
     test('--reason triage-label assigns iff triage:confirmed present', () {
       final r1 = runGate(
-[        '7', '--reason', 'triage-label'],
+        ['7', '--reason', 'triage-label'],
         fixtures: {
           'issues.json':
               '[{"number": 7, "title": "x", "assignees": [], '
@@ -795,13 +884,128 @@ esac
       );
       expect(r1.assignCalls, hasLength(1));
       final r2 = runGate(
-[        '8', '--reason', 'triage-label'],
+        ['8', '--reason', 'triage-label'],
         fixtures: {
           'issues.json':
               '[{"number": 8, "title": "y", "assignees": [], "labels": []}]',
         },
       );
       expect(r2.assignCalls, isEmpty);
+    });
+  });
+
+  // ── T6 — behavioral: ci-red code-defect create wires the gate to the
+  // CREATED issue number (review PRRT_kwDOTXdlLc7LUfZp/6: the old fragment
+  // passed "${url##*/}" — the failing RUN id — so create-time assignment
+  // never fired). Executes the real YAML fragment under a stubed gh.
+  group('T6 — ci-red code-defect create gate wiring (behavioral)', () {
+    test('the gate receives the created issue number, never the run id', () {
+      final ci = File('.github/workflows/ci.yml').readAsLinesSync();
+      // the code-defect create is the LAST `gh issue create --repo "$REPO"`
+      // line (the first is the infra-or-queue branch)
+      var createIdx = -1;
+      for (var i = 0; i < ci.length; i++) {
+        if (ci[i].contains(
+          'gh issue create --repo "\$REPO" --title "\$title"',
+        )) {
+          createIdx = i;
+        }
+      }
+      expect(createIdx, greaterThan(0), reason: 'create line found');
+      var endIdx = createIdx;
+      while (endIdx < ci.length && !ci[endIdx].contains('|| true')) {
+        endIdx++;
+      }
+      expect(endIdx, lessThan(ci.length), reason: 'gate terminator found');
+      final fragment = ci
+          .sublist(createIdx, endIdx + 1)
+          .map((l) => l.replaceFirst(RegExp(r'^\s{14}'), ''))
+          .join('\n');
+      expect(fragment, contains('gh issue create'), reason: fragment);
+
+      // stub gh: `issue create` mints issue 77; 77 is the ONLY issue in
+      // state, so any gate call aimed at the run id 987654 fails loudly.
+      final dir =
+          '${_fixtureRoot.path}/cireddir-${DateTime.now().microsecondsSinceEpoch}';
+      Directory('$dir/bin').createSync(recursive: true);
+      File('$dir/bin/gh').writeAsStringSync(r'''
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG_FILE"
+state="$GH_STUB_DIR/state-issues.json"
+[ -f "$state" ] || echo '[]' > "$state"
+cmd="$1"; shift || true
+case "$cmd" in
+  label) exit 0 ;;
+  issue)
+    sub="$1"; shift || true
+    case "$sub" in
+      create)
+        body=""
+        while [ $# -gt 0 ]; do
+          case "$1" in --body-file) body="$2"; shift 2 ;; *) shift ;; esac
+        done
+        jq '. + [{"number": 77, "title": "", "assignees": [], "labels": []}]' \
+          "$state" > "$state.tmp" && mv "$state.tmp" "$state"
+        echo "https://github.com/OWNER/REPO/issues/77" ;;
+      view)
+        num="$1"; shift || true
+        while [ $# -gt 0 ]; do
+          case "$1" in --repo|--json) shift 2 ;; *) shift ;; esac
+        done
+        jq --argjson n "$num" '[.[] | select(.number == $n)][0]' "$state"
+        [ "$(jq --argjson n "$num" '[.[] | select(.number == $n)] | length' "$state")" = "1" ] ;;
+      edit)
+        num="$1"; shift || true
+        add=""
+        while [ $# -gt 0 ]; do
+          case "$1" in --add-assignee) add="$2"; shift 2 ;; *) shift ;; esac
+        done
+        [ -n "$add" ] && jq --argjson n "$num" --arg a "$add" \
+          'map(if .number == $n then .assignees = ((.assignees // []) + [{"login": $a}] | unique) else . end)' \
+          "$state" > "$state.tmp" && mv "$state.tmp" "$state"
+        ;;
+    esac ;;
+esac
+''');
+      Process.runSync('chmod', ['+x', '$dir/bin/gh']);
+      File('$dir/state-issues.json').writeAsStringSync('[]');
+      final res = Process.runSync(
+        'bash',
+        ['-c', fragment],
+        workingDirectory: Directory.current.path,
+        environment: {
+          'PATH': '$dir/bin:${Platform.environment['PATH']}',
+          'REPO': 'OWNER/REPO',
+          'GITHUB_REPOSITORY': 'OWNER/REPO',
+          'GH_TOKEN': 'stub',
+          'GH_STUB_DIR': dir,
+          'GH_LOG_FILE': '$dir/gh.log',
+          'DAILY_PUBLISH_ASSIGNEE': 'ai-teammate',
+          'title': 'ci-red scope marker',
+          'body': 'digest body',
+          'url': 'https://github.com/OWNER/REPO/actions/runs/987654',
+          'marker': 'CI-RED-SIG cli scope: unit',
+        },
+      );
+      final log = File('$dir/gh.log').existsSync()
+          ? File('$dir/gh.log').readAsLinesSync()
+          : <String>[];
+      expect(res.exitCode, 0, reason: '${res.stdout}${res.stderr}');
+      expect(
+        log.where((l) => l.contains('--add-assignee')),
+        hasLength(1),
+        reason: 'a non-empty deterministic marker assigns at create:\n$log',
+      );
+      expect(
+        log.singleWhere((l) => l.contains('--add-assignee')),
+        contains('issue edit 77'),
+        reason: 'the CREATED issue — not the run id 987654',
+      );
+      expect(
+        log.join('\n'),
+        isNot(contains('issue edit 987654')),
+        reason: log.join('\n'),
+      );
     });
   });
 
@@ -815,16 +1019,47 @@ esac
       '.github/workflows/nightly.yml': ['.yml'],
     };
 
+    /// Rework (review PRRT_kwDOTXdlLc7LUfaY): every real create in these
+    /// filers spans `\`-continuation lines with the flags on the NEXT
+    /// physical line — a per-line scan cannot see `--assignee` there,
+    /// which is exactly the gh-3223 regression shape. Join continuations
+    /// (what bash actually executes) BEFORE matching.
+    List<String> offendersFor(String content) {
+      final joined = content.split('\n').fold<List<String>>([], (acc, l) {
+        if (acc.isNotEmpty && acc.last.endsWith('\\')) {
+          return acc
+            ..[acc.length - 1] = acc.last.substring(0, acc.last.length - 1) + l;
+        }
+        return acc..add(l);
+      });
+      return [
+        for (var i = 0; i < joined.length; i++)
+          if (joined[i].contains('issue create') &&
+              joined[i].contains('--assignee'))
+            'line ${i + 1}: ${joined[i].trim()}',
+      ];
+    }
+
+    test('the guard itself catches a continuation-line --assignee', () {
+      // RED-proof for the old per-line scan: neither physical line below
+      // carries both needles, yet bash executes them as one command.
+      // one JOINED line: the backslash-n is the joined continuation,
+      // so a naive per-line scan sees no line carrying both needles
+      // two PHYSICAL lines: line 1 ends with the continuation backslash
+      // and carries only 'issue create'; line 2 carries --assignee.
+      // The old per-line scan saw no offender; the joined scan must.
+      const line1 = 'gh issue create --repo "x" \\';
+      final line2 = '  --label bug --assignee ai-teammate';
+      final synthetic = '$line1\n$line2';
+      expect(offendersFor(synthetic), hasLength(1));
+      expect(offendersFor('gh issue create --assignee x'), hasLength(1));
+    });
+
     test('no auto-filer passes --assignee on a gh issue create', () {
       for (final path in filers.keys) {
-        final lines = File(path).readAsLinesSync();
-        final offenders = <String>[];
-        for (var i = 0; i < lines.length; i++) {
-          final l = lines[i];
-          if (l.contains('issue create') && l.contains('--assignee')) {
-            offenders.add('$path:${i + 1}: ${l.trim()}');
-          }
-        }
+        final offenders = offendersFor(
+          File(path).readAsStringSync(),
+        ).map((o) => '$path:$o').toList();
         expect(
           offenders,
           isEmpty,
@@ -835,42 +1070,77 @@ esac
       }
     });
 
-    test('every auto-filer routes assignment through the confirmation gate',
-        () {
-      for (final path in filers.keys) {
-        expect(
-          File(path).readAsStringSync(),
-          contains('issue_assign_if_confirmed.sh'),
-          reason: '$path must assign via scripts/issue_assign_if_confirmed.sh',
-        );
+    test('is_whole_run_cancellation covers exactly the legs daily-publish '
+        'wires (a 7th leg must not silently disable the gate)', () {
+      // Rework digest: the gate hard-codes the six legs; derive the sets
+      // from both sides and demand equality so adding a leg redests this.
+      final wf = File('.github/workflows/daily-publish.yml').readAsStringSync();
+      final wfLegs = RegExp(
+        r'^\s+(LEG_[A-Z]+):',
+        multiLine: true,
+      ).allMatches(wf).map((m) => m.group(1)!).toSet();
+      final scriptLines = File(
+        'scripts/daily_publish_report.sh',
+      ).readAsLinesSync();
+      final fnIdx = scriptLines.indexWhere(
+        (l) => l.startsWith('is_whole_run_cancellation() {'),
+      );
+      expect(fnIdx, greaterThan(0), reason: 'gate function found');
+      // the body ends at a line that is exactly '}' ('}' inside \${...}
+      // parameter expansions would end the scan too early)
+      var fnEnd = fnIdx;
+      while (fnEnd < scriptLines.length && scriptLines[fnEnd].trim() != '}') {
+        fnEnd++;
       }
+      final fnLegs = RegExp(r'LEG_[A-Z]+')
+          .allMatches(scriptLines.sublist(fnIdx, fnEnd + 1).join('\n'))
+          .map((m) => m.group(0))
+          .toSet();
+      expect(wfLegs, isNotEmpty, reason: 'workflow wires LEG_* env legs');
+      expect(fnLegs, wfLegs, reason: 'gate legs must match the wired legs');
     });
 
-    test('the gate script exists, is executable, and documents the contract',
-        () {
-      final script = File('scripts/issue_assign_if_confirmed.sh');
-      expect(script.existsSync(), isTrue, reason: 'gate script must exist');
-      final mode = FileStat.statSync(script.path).mode;
-      expect(
-        (mode & 0x49) != 0, // 0o111 — any execute bit
-        isTrue,
-        reason: 'gate script must be executable',
-      );
-      final body = script.readAsStringSync();
-      for (final needle in [
-        '--reason',
-        '--signature',
-        '--cancelled',
-        'triage:confirmed',
-        'needs-triage',
-      ]) {
-        expect(body, contains(needle), reason: 'missing: $needle');
-      }
-      expect(
-        Process.runSync('bash', ['-n', script.path]).exitCode,
-        0,
-        reason: 'gate script must be valid bash',
-      );
-    });
+    test(
+      'every auto-filer routes assignment through the confirmation gate',
+      () {
+        for (final path in filers.keys) {
+          expect(
+            File(path).readAsStringSync(),
+            contains('issue_assign_if_confirmed.sh'),
+            reason:
+                '$path must assign via scripts/issue_assign_if_confirmed.sh',
+          );
+        }
+      },
+    );
+
+    test(
+      'the gate script exists, is executable, and documents the contract',
+      () {
+        final script = File('scripts/issue_assign_if_confirmed.sh');
+        expect(script.existsSync(), isTrue, reason: 'gate script must exist');
+        final mode = FileStat.statSync(script.path).mode;
+        expect(
+          (mode & 0x49) != 0, // 0o111 — any execute bit
+          isTrue,
+          reason: 'gate script must be executable',
+        );
+        final body = script.readAsStringSync();
+        for (final needle in [
+          '--reason',
+          '--signature',
+          '--cancelled',
+          'triage:confirmed',
+          'needs-triage',
+        ]) {
+          expect(body, contains(needle), reason: 'missing: $needle');
+        }
+        expect(
+          Process.runSync('bash', ['-n', script.path]).exitCode,
+          0,
+          reason: 'gate script must be valid bash',
+        );
+      },
+    );
   });
 }

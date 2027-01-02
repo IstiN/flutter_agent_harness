@@ -7249,9 +7249,9 @@ jobs:
               # only on a deterministic signal — a non-empty scope marker.
               # An empty marker (no deterministic failure rows) stays for
               # triage / a confirming train.
-              gh issue create --repo "$REPO" --title "$title" --body "$body" \
-                --label bug --label ci-red --label needs-triage
-              bash scripts/issue_assign_if_confirmed.sh "${url##*/}" \
+              created_url=$(gh issue create --repo "$REPO" --title "$title" \
+                --body "$body" --label bug --label ci-red --label needs-triage)
+              bash scripts/issue_assign_if_confirmed.sh "${created_url##*/}" \
                 --repo "$REPO" --reason create --signature "$marker" \
                 >/dev/null 2>&1 || true
             fi

@@ -431,9 +431,17 @@ post_process_failures() { # gh-3223: dedup first, then one consolidated filing p
         # consolidated run-scoped issue is multi-root by definition and is
         # NEVER auto-assigned — triage splits it first.
         matched_title=$(gh issue view "$sigmatch" --repo "$repo" --json title --jq '.title' 2>/dev/null || true)
+        # gh-3223 rework: fail-CLOSED - a failed view (empty title) must not
+        # confirm-assign a possibly consolidated issue - and a CANCELLED
+        # entry has no verdict: it may comment (fresh data point) but must
+        # never confirm/assign ai-teammate.
         case "$matched_title" in
           "[daily-publish] run "*) : ;;
-          *) gate_assign "$sigmatch" confirm "$sig" ;;
+          *)
+            if [ -n "$matched_title" ] && [ "$result" != "cancelled" ]; then
+              gate_assign "$sigmatch" confirm "$sig"
+            fi
+            ;;
         esac
         continue
       fi

@@ -45,10 +45,15 @@ repo="${GITHUB_REPOSITORY:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --reason) reason="${2:-}"; shift 2 ;;
-    --signature) sig="${2:-}"; shift 2 ;;
+    # a value-taking flag as the LAST arg makes 'shift 2' a silent no-op
+    # → infinite parse loop; warn and exit (best-effort must never hang).
+    --reason) [ $# -ge 2 ] || { warn "missing value for --reason"; exit 0; }
+      reason="$2"; shift 2 ;;
+    --signature) [ $# -ge 2 ] || { warn "missing value for --signature"; exit 0; }
+      sig="$2"; shift 2 ;;
     --cancelled) cancelled=1; shift ;;
-    --repo) repo="${2:-}"; shift 2 ;;
+    --repo) [ $# -ge 2 ] || { warn "missing value for --repo"; exit 0; }
+      repo="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) num="$1"; shift ;;
   esac
