@@ -330,9 +330,15 @@ void main() {
       'floors are reseeded', () {
     for (final spec in [
       // The gate prints f'TOTAL-1P +{pct:6.1f}%' — width-6 padded.
+      // The iOS floor was reseeded again by gh-3194 (the gh-2875
+      // native-assets refresh: App +5.4%, sqlite3 +7.2%, TOTAL
+      // 158542244 -> 160129377), so the stripped pre-reseed TOTAL is
+      // now 160129377 - 8679182 = 151450195 and the smart_turn delta
+      // prints +5.7% (was +5.8% against the gh-2918 shape). The pin
+      // travels with the floor.
       (baseline: arm64Baseline, pct: 'TOTAL-1P +   7.5%'),
       (baseline: x64Baseline, pct: 'TOTAL-1P +   7.0%'),
-      (baseline: iosBaseline, pct: 'TOTAL-1P +   5.8%'),
+      (baseline: iosBaseline, pct: 'TOTAL-1P +   5.7%'),
     ]) {
       test('${spec.baseline}: pre-reseed floor + smart_turn delta REDs', () {
         final pre = stripSmartTurnRows(spec.baseline);
@@ -453,15 +459,22 @@ void main() {
 
     test('every floor still carries a TOTAL row and its pre-reseed + '
         'smart_turn value', () {
+      // The gh-3194 reseed moved the iOS floor past the v1.0.937
+      // projection (the gh-2875 native-assets refresh: App +5.4%,
+      // sqlite3 +7.2%) — its TOTAL pins the reseeded 160129377 shape,
+      // no longer pre-reseed + smart_turn (the pin travels with the
+      // floor, the AC1 comment above).
+      const reseededTotals = <String, int>{iosBaseline: 160129377};
       for (final entry in preReseedTotals.entries) {
         final rows = readFloor(entry.key);
         final total = rows.firstWhere((r) => r.name == 'TOTAL');
+        final expected =
+            reseededTotals[entry.key] ?? entry.value + smartTurnBytes;
         expect(
           total.bytes,
-          entry.value + smartTurnBytes,
+          expected,
           reason:
-              '${entry.key} TOTAL = pre-reseed ${entry.value} + the '
-              'shipped asset',
+              '${entry.key} TOTAL = ${reseededTotals.containsKey(entry.key) ? 'the committed shape (gh-3194 reseed)' : 'pre-reseed ${entry.value} + the shipped asset'}',
         );
       }
     });
