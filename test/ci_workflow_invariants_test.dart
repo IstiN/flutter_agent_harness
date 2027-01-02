@@ -23,8 +23,11 @@
 ///   REG-4  (AC4 wiring) ci-red-report consumes
 ///          `ci_red_scopes.sh classify-failures`: infra-or-queue trains
 ///          file/update with `ci-red:infra` + `agent:skip` and NO
-///          ai-teammate assignee; code-defect trains keep the legacy
-///          assignment.
+///          ai-teammate assignee; code-defect trains file UNASSIGNED with
+///          `needs-triage` and route assignment through
+///          scripts/issue_assign_if_confirmed.sh (gh-3223 filing contract:
+///          create is never assigned; a confirming red train re-assigns
+///          through the gate).
 library;
 
 import 'dart:io';
@@ -255,10 +258,40 @@ void main() {
       },
     );
 
-    test('code-defect keeps the ai-teammate assignment', () {
+    test('code-defect files UNASSIGNED (gh-3223): needs-triage at create, '
+        'no ai-teammate', () {
+      // gh-3223 filing contract: no auto-filer hands a fresh issue to the
+      // factory at create time — the ci-red create carries needs-triage and
+      // the confirmation gate decides the assignee.
+      // the code-defect create is the LAST `gh issue create` in the block
+      // (the first is the infra-or-queue branch)
+      final createIdx = block.lastIndexOf(
+        'gh issue create --repo "\$REPO" --title "\$title"',
+      );
+      final createLine = block
+          .substring(createIdx)
+          .split('\n')
+          .take(6)
+          .join('\n');
+      expect(
+        createLine,
+        contains('--label bug --label ci-red --label needs-triage'),
+        reason: createLine,
+      );
+      expect(
+        createLine,
+        isNot(contains('--assignee')),
+        reason: 'gh-3223: never assign at create — $createLine',
+      );
       expect(
         block,
-        contains('--label bug --label ci-red --assignee ai-teammate'),
+        contains('issue_assign_if_confirmed.sh'),
+        reason: 'assignment must route through the gh-3223 confirmation gate',
+      );
+      expect(
+        block,
+        contains('--reason confirm'),
+        reason: 'a confirming red train re-assigns through the gate',
       );
     });
 

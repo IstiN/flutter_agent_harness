@@ -2,12 +2,21 @@
 # Daily auto-publish report (issue #161): renders the per-run job-summary
 # table and drives the self-healing issue lifecycle.
 #
-#   failing/cancelled leg -> file a bug issue assigned to the owner; dedup
-#     guard: an OPEN issue labeled `daily-publish` with the same title gets
-#     a fresh comment (new run link + log excerpt) instead of a duplicate
+#   whole-run cancellation (every wired leg cancelled AND the plan did not
+#     fail) -> files NOTHING: ⏹ rows, ::notice, exit 0 — the run conclusion
+#     is already cancelled and the next daily re-runs the legs (gh-3223)
+#   failing/cancelled leg -> dedup-guarded filing; when ≥2 entries (legs
+#     and/or plan) fail in one run they consolidate into ONE issue
+#     "[daily-publish] run <id>: N legs failed" (gh-3223) instead of
+#     fanning out per leg
+#   EVERY filing is created UNASSIGNED with needs-triage: the factory
+#     (ai-teammate) is added only through scripts/issue_assign_if_confirmed.sh —
+#     a second red run with the same normalized signature, or an owner's
+#     `triage:confirmed` label (gh-3223; incident 53260765343)
 #   green leg -> auto-close that leg's still-open issue with a comment
 #
 # Inputs come from environment (set by the daily-publish.yml report job):
+
 #   PLAN_RESULT         needs.plan.result — a plan failure files its own issue
 #   LEG_<NAME>          needs result: success | failure | skipped | cancelled
 #   LEG_<NAME>_URL      child run URL (empty on internal/skip paths)
@@ -22,15 +31,19 @@ set -euo pipefail
 
 repo="${GITHUB_REPOSITORY}"
 daily_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
-assignee="${DAILY_PUBLISH_ASSIGNEE:-ai-teammate}"
 next_tag="${NEXT_TAG:-}"
 failed_legs=""
 actions=""
 rows="$(mktemp)"
 trap 'rm -f "$rows"' EXIT
+# gh-3223: the confirmation gate — the ONLY path that hands a filed issue
+# to the factory (best-effort; never reddens this report).
+gate_script="$(dirname "${BASH_SOURCE[0]}")/issue_assign_if_confirmed.sh"
 
 gh label create daily-publish --repo "$repo" --color B60205 \
   --description "Auto-filed by the daily auto-publish pipeline" >/dev/null 2>&1 || true
+gh label create needs-triage --repo "$repo" --color FBCA04 \
+  --description "Auto-filed, unconfirmed — factory assignment waits for the gh-3223 confirmation gate" >/dev/null 2>&1 || true
 
 # ── log collection ─────────────────────────────────────────────────────────
 # Failing job/step names and the last ~50 log lines, from the child run when
@@ -223,20 +236,19 @@ same_run_issues() { # gh-2359 AC3: open issues already filed from THIS daily run
     || true
 }
 
-file_or_comment() { # $1 = leg id, $2 = log prefix, $3 = child run url, $4 = leg result
-  local leg="$1" prefix="$2" url="$3" result="${4:-failure}"
+entry_digest() { # $1 = leg id, $2 = log prefix, $3 = child run url, $4 = leg result,
+                # $5 = output file; echoes the normalized signature ("" = no verdict)
+  local leg="$1" prefix="$2" url="$3" result="${4:-failure}" out="$5"
   # Job-name fragment for the own-run jobs API (the yaml display names add
   # parentheticals the report's display names don't carry).
   local frag="${prefix%% (*}"
-  local child_id title steps excerpt body sig
+  local child_id steps excerpt sig
   child_id="${url##*/}"
-  title="[daily-publish] $leg leg failed"
   steps=$(failing_steps "$child_id" "$prefix")
   excerpt=$(log_excerpt "$child_id" "$frag")
   sig=""
   [ -z "$excerpt" ] || sig=$(printf '%s\n' "$excerpt" | error_signature)
 
-  body="$(mktemp)"
   {
     echo "**Leg:** \`$leg\`"
     # #345/#347: a cancelled leg job means the WATCHER died (whole-run
@@ -299,60 +311,154 @@ file_or_comment() { # $1 = leg id, $2 = log prefix, $3 = child run url, $4 = leg
     echo
     echo "---"
     echo "Auto-filed by the daily auto-publish pipeline; auto-closes when this leg goes green. Pause the pipeline with \`gh workflow disable daily-publish.yml -R $repo\`."
-  } > "$body"
+  } > "$out"
+  printf '%s' "$sig"
+}
 
-  # gh-1478 root-cause dedup: when the normalized signature matches an OPEN
-  # issue's body/comments (any label — #1452 is not a daily-publish issue),
-  # the root cause is already tracked: comment there with the new run link
-  # instead of filing a symptom duplicate that re-fires every day.
-  if [ -n "$sig" ]; then
-    local sigmatch
-    sigmatch=$(find_issue_by_signature "$sig")
-    if [ -n "$sigmatch" ]; then
-      {
-        echo "**Root-cause dedup (gh-1478):** this failure's error signature matches #$sigmatch — the digest below is a fresh data point for that issue, not a new bug."
-        echo
-        cat "$body"
-      } > "$body.sig"
-      gh issue comment "$sigmatch" --repo "$repo" --body-file "$body.sig" >/dev/null
-      actions+="updated #${sigmatch} ($leg — signature matches an open root cause)"$'\n'
-      rm -f "$body" "$body.sig"
-      return 0
-    fi
-  fi
+# ── gh-3223 filing contract ────────────────────────────────────────────────
+# Dedup resolves first (signature → per-leg title), then the unresolved
+# entries file ONCE: a single entry keeps its per-leg issue; ≥2 consolidate
+# into one run-scoped issue. Every create is UNASSIGNED with needs-triage;
+# `ai-teammate` is added only through the confirmation gate.
 
-  local existing
-  existing=$(find_open_issue "$title")
-  # gh-2359 AC3: computed BEFORE the create — a same-run peer listed after
-  # the create could be this very issue (GitHub list-after-create is only
-  # eventually consistent).
-  local peers
+gate_assign() { # $1 = issue number, $2 = reason (create|confirm|triage-label), $3 = signature
+  bash "$gate_script" "$1" --repo "$repo" --reason "$2" --signature "$3" \
+    >/dev/null 2>&1 || true
+}
+
+entries="" # deferred failing entries: id|prefix|url|result ('|': none of the
+           # fields ever carries one, and a NON-whitespace IFS keeps the empty
+           # url field of plan/cancelled entries intact through `read`)
+record_entry() { # <id> <prefix> <url> <result>
+  entries+="$1|$2|$3|$4"$'\n'
+}
+
+cross_link() { # $1 = created issue url; $2 = peers (newline-separated numbers)
+  local created="$1" peers="$2"
+  [ -n "$peers" ] || return 0
+  local peer_list
+  peer_list=$(printf '%s' "$peers" | awk '{printf "%s#%s", (NR > 1 ? ", " : ""), $1}')
+  gh issue comment "${created##*/}" --repo "$repo" \
+    --body "**Same-run cross-link (gh-2359):** same run as ${peer_list} — roots may be shared. One failing run can file several issues; check whether a single root cause covers them before fixing each in parallel." >/dev/null
+  actions+="cross-linked ${created} with same-run issue(s) ${peer_list}"$'\n'
+}
+
+file_single() { # one unresolved entry → its per-leg issue (UNASSIGNED + needs-triage)
+  local leg="$1" digest="$4"
+  local title="[daily-publish] $leg leg failed"
+  local peers created
+  # Computed BEFORE the create — a same-run peer listed after the create
+  # could be this very issue (GitHub list-after-create is only eventually
+  # consistent).
   peers=$(same_run_issues)
-  if [ -n "$existing" ]; then
-    gh issue comment "$existing" --repo "$repo" --body-file "$body" >/dev/null
-    actions+="updated #${existing} ($leg still failing)"$'\n'
+  printf '\n%s\n' \
+    "_Filed UNASSIGNED (gh-3223 filing contract): the factory is assigned only after confirmation — a second red run with the same error signature, or an owner's \`triage:confirmed\` label._" \
+    >> "$digest"
+  created=$(gh issue create --repo "$repo" --title "$title" --body-file "$digest" \
+    --label bug --label daily-publish --label needs-triage 2>/dev/null || true)
+  if [ -n "$created" ]; then
+    actions+="filed ${created} ($leg failed — unassigned (needs-triage); factory waits for the gh-3223 confirmation gate)"$'\n'
+    cross_link "$created" "$peers"
   else
-    local created
-    created=$(gh issue create --repo "$repo" --title "$title" --body-file "$body" \
-      --label bug --label daily-publish --assignee "$assignee" 2>/dev/null || true)
-    if [ -n "$created" ]; then
-      actions+="filed ${created} ($leg failed)"$'\n'
-      if [ -n "$peers" ]; then
-        # gh-2359 AC3: cross-link at file time — one failing run can file
-        # several issues with different signatures and one shared root;
-        # the comment names every peer so the fixes don't duplicate work.
-        local peer_list
-        peer_list=$(printf '%s' "$peers" | awk '{printf "%s#%s", (NR > 1 ? ", " : ""), $1}')
-        gh issue comment "${created##*/}" --repo "$repo" \
-          --body "**Same-run cross-link (gh-2359):** same run as ${peer_list} — roots may be shared. One failing run can file several issues; check whether a single root cause covers them before fixing each in parallel." >/dev/null
-        actions+="cross-linked ${created} with same-run issue(s) ${peer_list}"$'\n'
-      fi
-    else
-      echo "::warning::could not file the self-healing issue for leg '$leg' (permissions?)"
-      actions+="FAILED to file an issue for $leg"$'\n'
-    fi
+    echo "::warning::could not file the self-healing issue for leg '$leg' (permissions?)"
+    actions+="FAILED to file an issue for $leg"$'\n'
+  fi
+}
+
+file_consolidated() { # $1 = unresolved file (id prefix url result digest), $2 = count
+  local unresolved="$1" n="$2"
+  local body peers created
+  peers=$(same_run_issues)
+  body="$(mktemp)"
+  {
+    echo "**Daily run:** $daily_url"
+    echo "**Failing legs:** $n — several entries of this run failed together; ONE consolidated filing instead of a fan-out (gh-3223)."
+    echo
+    echo "Split into per-leg issues once triage confirms distinct roots. Filed UNASSIGNED — consolidated issues are never auto-assigned: a factory run against an ambiguous multi-root issue is exactly the #3220/#3221/#322 duplicate-PR class."
+    echo
+    local leg prefix url result digest
+    while IFS='|' read -r leg prefix url result digest; do
+      [ -n "$leg" ] || continue
+      echo "### $leg"
+      echo
+      cat "$digest"
+      echo
+    done < "$unresolved"
+    echo "---"
+    echo "Auto-filed by the daily auto-publish pipeline (consolidated filing, gh-3223). Pause the pipeline with \`gh workflow disable daily-publish.yml -R $repo\`."
+  } > "$body"
+  created=$(gh issue create --repo "$repo" \
+    --title "[daily-publish] run ${GITHUB_RUN_ID}: $n legs failed" \
+    --body-file "$body" \
+    --label bug --label daily-publish --label needs-triage 2>/dev/null || true)
+  if [ -n "$created" ]; then
+    actions+="filed ${created} (run ${GITHUB_RUN_ID}: $n legs failed — consolidated, unassigned (needs-triage))"$'\n'
+    cross_link "$created" "$peers"
+  else
+    echo "::warning::could not file the consolidated self-healing issue for run ${GITHUB_RUN_ID} (permissions?)"
+    actions+="FAILED to file the consolidated issue for run ${GITHUB_RUN_ID}"$'\n'
   fi
   rm -f "$body"
+}
+
+post_process_failures() { # gh-3223: dedup first, then one consolidated filing per run
+  local unresolved count digest_tmp=""
+  unresolved="$(mktemp)"
+  while IFS='|' read -r leg prefix url result; do
+    [ -n "$leg" ] || continue
+    local digest sigmatch matched_title existing
+    digest="$(mktemp)"
+    digest_tmp+="$digest "
+    sig=$(entry_digest "$leg" "$prefix" "$url" "$result" "$digest")
+    # gh-1478 root-cause dedup: when the normalized signature matches an OPEN
+    # issue's body/comments (any label — #1452 is not a daily-publish issue),
+    # the root cause is already tracked: comment there with the new run link
+    # instead of filing a symptom duplicate.
+    if [ -n "$sig" ]; then
+      sigmatch=$(find_issue_by_signature "$sig")
+      if [ -n "$sigmatch" ]; then
+        {
+          echo "**Root-cause dedup (gh-1478):** this failure's error signature matches #$sigmatch — the digest below is a fresh data point for that issue, not a new bug."
+          echo
+          cat "$digest"
+        } > "$digest.cmt"
+        gh issue comment "$sigmatch" --repo "$repo" --body-file "$digest.cmt" >/dev/null
+        actions+="updated #${sigmatch} ($leg — signature matches an open root cause)"$'\n'
+        rm -f "$digest" "$digest.cmt"
+        # gh-3223 confirmation: a DIFFERENT run's digest carrying the same
+        # normalized signature is the second-red-run confirmation. A
+        # consolidated run-scoped issue is multi-root by definition and is
+        # NEVER auto-assigned — triage splits it first.
+        matched_title=$(gh issue view "$sigmatch" --repo "$repo" --json title --jq '.title' 2>/dev/null || true)
+        case "$matched_title" in
+          "[daily-publish] run "*) : ;;
+          *) gate_assign "$sigmatch" confirm "$sig" ;;
+        esac
+        continue
+      fi
+    fi
+    existing=$(find_open_issue "[daily-publish] $leg leg failed")
+    if [ -n "$existing" ]; then
+      gh issue comment "$existing" --repo "$repo" --body-file "$digest" >/dev/null
+      actions+="updated #${existing} ($leg still failing)"$'\n'
+      rm -f "$digest"
+      continue
+    fi
+    printf '%s|%s|%s|%s|%s\n' "$leg" "$prefix" "$url" "$result" "$digest" \
+      >> "$unresolved"
+  done <<< "$entries"
+  count=$(grep -c . "$unresolved" || true)
+  if [ "$count" -eq 1 ]; then
+    local leg prefix url result digest
+    IFS='|' read -r leg prefix url result digest < "$unresolved"
+    file_single "$leg" "$prefix" "$url" "$digest"
+  elif [ "$count" -ge 2 ]; then
+    file_consolidated "$unresolved" "$count"
+  fi
+  # digest temp files for every entry this pass (deduped ones already gone)
+  # shellcheck disable=SC2086
+  [ -z "$digest_tmp" ] || rm -f $digest_tmp
+  rm -f "$unresolved"
 }
 
 close_if_open() { # $1 = leg id
@@ -389,11 +495,11 @@ process_leg() {
       ;;
     failure)
       icon="❌"; status="failure"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url"
+      record_entry "$id" "$prefix" "$url" "failure"
       ;;
     cancelled)
       icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      record_entry "$id" "$prefix" "$url" "cancelled"
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -415,10 +521,54 @@ process_leg() {
   echo "| $display | \`$version\` | $icon $status | $link_cell |" >> "$rows"
 }
 
+# ── whole-run cancellation gate (gh-3223) ──────────────────────────────────
+# Incident 53260765343: a run cancelled ~12 s after dispatch (plan killed
+# mid-checkout, every leg `cancelled` with zero steps) fanned out into 7
+# issues in a minute. A whole-run kill is the operator/infra's verdict — the
+# run conclusion is already cancelled and the next daily re-runs the legs —
+# so it files NOTHING: ⏹ rows, ::notice, exit 0. Requires ALL SIX wired
+# legs cancelled AND the plan not failed: a single cancelled leg (or a plan
+# failure) is still a real verdict and files as usual.
+is_whole_run_cancellation() {
+  [ "${PLAN_RESULT:-success}" != "failure" ] || return 1
+  [ "${LEG_TESTFLIGHT:-}" = "cancelled" ] || return 1
+  [ "${LEG_PLAY:-}" = "cancelled" ] || return 1
+  [ "${LEG_PUBDEV:-}" = "cancelled" ] || return 1
+  [ "${LEG_CLI:-}" = "cancelled" ] || return 1
+  [ "${LEG_WEBSITE:-}" = "cancelled" ] || return 1
+  [ "${LEG_ADDIN:-}" = "cancelled" ] || return 1
+}
+
+if is_whole_run_cancellation; then
+  echo "| Plan | - | ⏹ ${PLAN_RESULT:-cancelled} — whole-run cancellation | [daily run]($daily_url) |" >> "$rows"
+  while IFS='|' read -r _leg_display; do
+    echo "| $_leg_display | - | ⏹ cancelled — whole-run cancellation | [daily run]($daily_url) |" >> "$rows"
+  done <<'LEG_ROWS'
+TestFlight
+Play (Android beta)
+pub.dev
+CLI + macOS desktop
+Website
+Outlook add-in
+LEG_ROWS
+  {
+    echo "## Daily auto-publish"
+    echo
+    echo "Run: $daily_url • est. next tag: \`$next_tag\`"
+    echo "| Leg | Version | Status | Links |"
+    echo "| --- | --- | --- | --- |"
+    cat "$rows"
+    echo
+    echo "_Whole-run cancellation (gh-3223): every leg was cancelled and the plan did not fail — nothing filed, nothing closed; the next daily re-runs the legs._"
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+  echo "::notice::whole-run cancellation (all legs cancelled, plan not failed) — no issues filed, no issues closed"
+  exit 0
+fi
+
 # Plan job: a failure here means legs never ran correctly — it gets its own
 # issue instead of escaping the self-healing loop.
 if [ "${PLAN_RESULT:-success}" != "success" ]; then
-  file_or_comment plan "Plan (change detection + versions)" ""
+  record_entry plan "Plan (change detection + versions)" "" "${PLAN_RESULT}"
   failed_legs+="plan "
   echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
 else
@@ -450,6 +600,9 @@ process_leg website "Website" "${LEG_WEBSITE:-}" "${LEG_WEBSITE_URL:-}" \
   "" "[fa1.dev](https://fa1.dev)"
 process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   "" "[manifest](https://fa1.dev/outlook/manifest.xml)"
+
+# ── deferred filings: dedup first, then one consolidated issue per run ─────
+post_process_failures
 
 # ── job summary ────────────────────────────────────────────────────────────
 {

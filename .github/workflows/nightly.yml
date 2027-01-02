@@ -703,6 +703,12 @@ jobs:
           gh label create nightly-red-escalated --force \
             --description "Nightly red 2+ consecutive scheduled nights (issue #1267 N3)" \
             --color D93F0B --repo "$repo"
+          # gh-3223 filing contract: filings created UNASSIGNED with
+          # needs-triage; ai-teammate is added only through
+          # scripts/issue_assign_if_confirmed.sh.
+          gh label create needs-triage --force \
+            --description "Auto-filed, unconfirmed — factory assignment waits for the gh-3223 confirmation gate" \
+            --color FBCA04 --repo "$repo" >/dev/null 2>&1 || true
           # Failing job names of this run, plus the run URL.
           failing=$(gh api \
             "repos/$repo/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
@@ -735,11 +741,24 @@ jobs:
             echo "decision: commented the open tracker #$existing (no duplicate filed)"
             echo "decision: commented the open tracker #$existing (no duplicate filed)" >> "$GITHUB_STEP_SUMMARY"
             target="$existing"
+            # gh-3223: a second red night on the same tracker is the
+            # confirmation — assignment goes through the gate (idempotent).
+            # "(unknown)" failing-job lists are no-verdict → never assigned.
+            if [ "$failing" != "(unknown)" ]; then
+              bash scripts/issue_assign_if_confirmed.sh "$existing" --repo "$repo" \
+                --reason confirm --signature "$failing" >/dev/null 2>&1 || true
+            fi
           else
+            # gh-3223: unassigned at create (needs-triage); the gate assigns
+            # when the failing-job list is a real verdict, never "(unknown)".
             target=$(gh issue create --title "$title" --label nightly-red \
-              --body "$body" --assignee ai-teammate --repo "$repo")
-            echo "decision: filed $target"
-            echo "decision: filed $target" >> "$GITHUB_STEP_SUMMARY"
+              --label needs-triage --body "$body" --repo "$repo")
+            echo "decision: filed $target (unassigned — needs-triage, gh-3223)"
+            echo "decision: filed $target (unassigned — needs-triage, gh-3223)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$failing" != "(unknown)" ]; then
+              bash scripts/issue_assign_if_confirmed.sh "${target##*/}" --repo "$repo" \
+                --reason create --signature "$failing" >/dev/null 2>&1 || true
+            fi
           fi
           if [ "$streak" -ge 1 ]; then
             gh issue edit "$target" --add-label nightly-red-escalated --repo "$repo"
