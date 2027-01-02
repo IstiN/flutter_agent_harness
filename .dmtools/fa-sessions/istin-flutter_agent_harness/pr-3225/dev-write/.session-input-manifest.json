@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-02T11:46:06.159Z",
+  "ticketKey": "pr-3225",
+  "headSha": "e2edb2c5c14da03a59eaf8cc6cacc8b22769c424",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f95d67ac86d7755b",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:e253c71a09b6d16c",
+      "size": 15321
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:f3b6608a7979f060",
+      "size": 6856
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:ae6c7c33db951ac6",
+      "size": 602
+    },
+    "request.md": {
+      "hash": "fnv1a64:6d08793e9e2f852b",
+      "size": 206
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:0cdd092567c78e6b",
+      "size": 903
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:10def469c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8e1e61d706d8aca9",
+      "size": 259
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:6d08793e9e2f852b",
+      "size": 206
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LUfY6",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: ci-red create path passes the Actions run ID to the confirmation gate — the create-time assignment can never fire**\n\nAt this line the freshly created issue's URL is never captured, so the gate receives `\"${url##*/}\"` — but `url` is the **failing run's URL** (`url=\"https://github.com/$REPO/actions/runs/$RUN_ID\"`, set ~50 lines above), i.e. `$RUN_ID`, not an issue number:\n\n```bash\ngh issue create --repo \"$REPO\" --title \"$title\" --body \"$body\" \\\n  --label bug --label ci-red --label needs-triage\nbash scripts/issue_assign_if_confirmed.sh \"${url##*/}\" \\\n  --repo \"$REPO\" --reason create --signature \"$marker\" \\\n  >/dev/null 2>&1 || true\n```\n\n`gh issue view <run-id>` inside the gate always fails (run IDs are orders of magnitude beyond issue numbers), so the gate warns and exits 0. Net effect:\n\n- The comment four lines up — \"the gate assigns only on a deterministic signal — a non-empty scope marker\" — is **dead code**: a code-defect ci-red train with a non-empty `$marker` never gets assigned.\n- This contradicts `docs/ci.md` (confirmation gate section: \"a single-run signal is **deterministic and non-empty** ... (`--reason create`): a ci-red code-defect scope marker ...\").\n- It is also a behavior regression vs. the old code, which assigned `ai-teammate` on the first red train; now code-defect ci-red issues wait for a *second* red train (the `existing` path, which correctly passes `$existing`).\n\nFix — capture the create output like the other filers already do (nightly.yml `${target##*/}`, coverage-gardener `${created_url##*/}`, sweep `${created_issue##*/}`):\n\n```bash\ncreated_url=$(gh issue create --repo \"$REPO\" --title \"$title\" --body \"$body\" \\\n  --label bug --label ci-red --label needs-triage)\nbash scripts/issue_assign_if_confirmed.sh \"${created_url##*/}\" \\\n  --repo \"$REPO\" --reason create --signature \"$marker\" \\\n  >/dev/null 2>&1 || true\n```\n\nPlease also add a stubbed-gh test for the ci-red create path asserting the gate receives the created issue number — none of the current tests exercise this call, which is why the wrong argument survived."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LUfZp",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/daily_publish_report.sh",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: a cancelled entry can confirm-assign ai-teammate — violates the \"cancelled never assigns\" contract this PR documents**\n\n`post_process_failures` reads `result` into the loop but never consults it before the confirmation assign. When a cancelled leg's child run already produced failed steps, `log_excerpt` (`gh run view --log-failed`) yields real error lines → a non-empty signature → `find_issue_by_signature` matches the open issue from the previous red run → `gate_assign \"$sigmatch\" confirm \"$sig\"` assigns `ai-teammate` **from a run that had no verdict**.\n\nThis directly contradicts the contract this PR writes into `docs/ci.md`:\n\n> \"A `cancelled`/no-verdict run NEVER produces an assignee (whole-run cancellations file nothing at all; **a cancelled entry inside a mixed run never carries the signature that assigns**)\"\n\nand the ticket's root cause #3 (\"Cancellation/no-verdict runs never produce an assignee\"). Note the codebase itself anticipates this shape: `failing_steps` deliberately matches `.conclusion == \"cancelled\"` jobs, so cancelled entries with real failure data are an expected input, not a corner case.\n\nThe AC4 tests cover the *create* path (mixed run → zero assign calls) but not this *confirm* path — a cancelled entry whose signature matches an open issue is untested.\n\nFix: skip the confirm-assign for no-verdict entries — `result` is already in scope:\n\n```bash\ncase \"$matched_title\" in\n  \"[daily-publish] run \"*) : ;;\n  *)\n    # gh-3223: a cancelled entry carries no verdict — it may comment\n    # (fresh data point) but must never confirm/assign.\n    [ \"$result\" = \"cancelled\" ] || gate_assign \"$sigmatch\" confirm \"$sig\" ;;\nesac\n```\n\nand add the missing test: mixed run where the cancelled leg's `failed-log` fixture contains a real error line and `search.json`/`issues.json` expose a matching open issue → assert `assignCalls` stays empty."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7LUfaY",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/daily_publish_report_filing_contract_test.dart",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the T5 static guard cannot see `--assignee` on continuation lines — every actual create in these filers is multi-line**\n\nThe guard scans per-line for a line containing both `issue create` and `--assignee`:\n\n```dart\nif (l.contains('issue create') && l.contains('--assignee')) {\n```\n\nBut all four risky create invocations in the guarded files span continuation lines, with the flags on the *next* physical line — e.g. `scripts/daily_publish_report.sh`:\n\n```bash\ncreated=$(gh issue create --repo \"$repo\" --title \"$title\" --body-file \"$digest\" \\\n  --label bug --label daily-publish --label needs-triage 2>/dev/null || true)\n```\n\n(same shape in `ci.yml`, `nightly.yml`, `coverage-gardener.yml`, `sweep_stale_drafts.sh`). A future change that re-adds `--assignee ai-teammate` on the continuation line — exactly the gh-3223 regression this test exists to pin — lands on a line without `issue create` and passes the guard silently.\n\nSince this repo relies on static guards as the enforcement mechanism for shell/CI contracts (the ci-sign pattern), the guard should parse what bash actually executes: join `\\`-continuations before matching, e.g.\n\n```dart\nfinal joined = lines\n    .fold<List<String>>([], (acc, l) {\n      if (acc.isNotEmpty && acc.last.endsWith('\\\\')) {\n        return acc..[acc.length - 1] = acc.last.substring(0, acc.last.length - 1) + l;\n      }\n      return acc..add(l);\n    });\nfinal offenders = [\n  for (var i = 0; i < joined.length; i++)\n    if (joined[i].contains('issue create') && joined[i].contains('--assignee'))\n      '$path:${i + 1}: ${joined[i].trim()}',\n];\n```\n\nand keep the per-line scan as a cheap pre-filter if desired. As written, the T5 \"no auto-filer passes --assignee\" assertion gives false confidence: it is green today but does not pin the AC it documents."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:bd6b73bb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: ci-red create path passes the Actions run ID to the confirmation gate — the create-time assignment can never fire**\n\nAt this line the freshly created issue's URL is never captured, so the gate receives `\"${url##*/}\"` — but `url` is the **failing run's URL** (`url=\"https://github.com/$REPO/actions/runs/$RUN_ID\"`, set ~50 lines above), i.e. `$RUN_ID`, not an issue number:\n\n```bash\ngh issue create --repo \"$REPO\" --title \"$title\" --body \"$body\" \\\n  --label bug --label ci-red --label needs-triage\nbash scripts/issue_assign_if_confirmed.sh \"${url##*/}\" \\\n  --repo \"$REPO\" --reason create --signature \"$marker\" \\\n  >/dev/null 2>&1 || true\n```\n\n`gh issue view <run-id>` inside the gate always fails (run IDs are orders of magnitude beyond issue numbers), so the gate warns and exits 0. Net effect:\n\n- The comment four lines up — \"the gate assigns only on a deterministic signal — a non-empty scope marker\" — is **dead code**: a code-defect ci-red train with a non-empty `$marker` never gets assigned.\n- This contradicts `docs/ci.md` (confirmation gate section: \"a single-run signal is **deterministic and non-empty** ... (`--reason create`): a ci-red code-defect scope marker ...\").\n- It is also a behavior regression vs. the old code, which assigned `ai-teammate` on the first red train; now code-defect ci-red issues wait for a *second* red train (the `existing` path, which correctly passes `$existing`).\n\nFix — capture the create output like the other filers already do (nightly.yml `${target##*/}`, coverage-gardener `${created_url##*/}`, sweep `${created_issue##*/}`):\n\n```bash\ncreated_url=$(gh issue create --repo \"$REPO\" --title \"$title\" --body \"$body\" \\\n  --label bug --label ci-red --label needs-triage)\nbash scripts/issue_assign_if_confirmed.sh \"${created_url##*/}\" \\\n  --repo \"$REPO\" --reason create --signature \"$marker\" \\\n  >/dev/null 2>&1 || true\n```\n\nPlease also add a stubbed-gh test for the ci-red create path asserting the gate receives the created issue number — none of the current tests exercise this call, which is why the wrong argument survived."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:4e4f2425",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: a cancelled entry can confirm-assign ai-teammate — violates the \"cancelled never assigns\" contract this PR documents**\n\n`post_process_failures` reads `result` into the loop but never consults it before the confirmation assign. When a cancelled leg's child run already produced failed steps, `log_excerpt` (`gh run view --log-failed`) yields real error lines → a non-empty signature → `find_issue_by_signature` matches the open issue from the previous red run → `gate_assign \"$sigmatch\" confirm \"$sig\"` assigns `ai-teammate` **from a run that had no verdict**.\n\nThis directly contradicts the contract this PR writes into `docs/ci.md`:\n\n> \"A `cancelled`/no-verdict run NEVER produces an assignee (whole-run cancellations file nothing at all; **a cancelled entry inside a mixed run never carries the signature that assigns**)\"\n\nand the ticket's root cause #3 (\"Cancellation/no-verdict runs never produce an assignee\"). Note the codebase itself anticipates this shape: `failing_steps` deliberately matches `.conclusion == \"cancelled\"` jobs, so cancelled entries with real failure data are an expected input, not a corner case.\n\nThe AC4 tests cover the *create* path (mixed run → zero assign calls) but not this *confirm* path — a cancelled entry whose signature matches an open issue is untested.\n\nFix: skip the confirm-assign for no-verdict entries — `result` is already in scope:\n\n```bash\ncase \"$matched_title\" in\n  \"[daily-publish] run \"*) : ;;\n  *)\n    # gh-3223: a cancelled entry carries no verdict — it may comment\n    # (fresh data point) but must never confirm/assign.\n    [ \"$result\" = \"cancelled\" ] || gate_assign \"$sigmatch\" confirm \"$sig\" ;;\nesac\n```\n\nand add the missing test: mixed run where the cancelled leg's `failed-log` fixture contains a real error line and `search.json`/`issues.json` expose a matching open issue → assert `assignCalls` stays empty."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:f179d385",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the T5 static guard cannot see `--assignee` on continuation lines — every actual create in these filers is multi-line**\n\nThe guard scans per-line for a line containing both `issue create` and `--assignee`:\n\n```dart\nif (l.contains('issue create') && l.contains('--assignee')) {\n```\n\nBut all four risky create invocations in the guarded files span continuation lines, with the flags on the *next* physical line — e.g. `scripts/daily_publish_report.sh`:\n\n```bash\ncreated=$(gh issue create --repo \"$repo\" --title \"$title\" --body-file \"$digest\" \\\n  --label bug --label daily-publish --label needs-triage 2>/dev/null || true)\n```\n\n(same shape in `ci.yml`, `nightly.yml`, `coverage-gardener.yml`, `sweep_stale_drafts.sh`). A future change that re-adds `--assignee ai-teammate` on the continuation line — exactly the gh-3223 regression this test exists to pin — lands on a line without `issue create` and passes the guard silently.\n\nSince this repo relies on static guards as the enforcement mechanism for shell/CI contracts (the ci-sign pattern), the guard should parse what bash actually executes: join `\\`-continuations before matching, e.g.\n\n```dart\nfinal joined = lines\n    .fold<List<String>>([], (acc, l) {\n      if (acc.isNotEmpty && acc.last.endsWith('\\\\')) {\n        return acc..[acc.length - 1] = acc.last.substring(0, acc.last.length - 1) + l;\n      }\n      return acc..add(l);\n    });\nfinal offenders = [\n  for (var i = 0; i < joined.length; i++)\n    if (joined[i].contains('issue create') && joined[i].contains('--assignee'))\n      '$path:${i + 1}: ${joined[i].trim()}',\n];\n```\n\nand keep the per-line scan as a cheap pre-filter if desired. As written, the T5 \"no auto-filer passes --assignee\" assertion gives false confidence: it is green today but does not pin the AC it documents."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:fb455e6f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-3223 filing contract is well designed and the 32-test behavioral suite passes, but two correctness gaps breach the contract the PR itself documents: the ci-red create path passes the Actions run ID instead of the created issue number to the confirmation gate (create-time assignment is dead code), and a cancelled entry with a real error signature can confirm-assign `ai-teammate`, which `docs/ci.md` explicitly forbids. A third ⚠️: the T5 static guard scans per-line and is blind to `--assignee` on `\\`-continuation lines, so it cannot pin the AC it claims.\n\n**Key Issues**:\n1. ⚠️ `.github/workflows/ci.yml:7254` — gate receives `${url##*/}` = run ID, not the new issue number → code-defect ci-red trains never assign at create (regression vs. old first-train assignment; contradicts the inline comment and docs/ci.md).\n2. ⚠️ `scripts/daily_publish_report.sh:435` — sig-dedup confirm fires for `result=cancelled` entries; docs/ci.md: \"a cancelled entry inside a mixed run never carries the signature that assigns\" — unimplemented; no test covers it.\n3. ⚠️ `test/daily_publish_report_filing_contract_test.dart:824` — T5 guard misses multi-line `gh issue create` continuations where every real filer puts its flags.\n\n**Digest (ranked, no threads)**:\n- `scripts/issue_assign_if_confirmed.sh:44-49` — `--reason`/`--signature`/`--repo` as the last arg make `shift 2` a silent no-op → infinite parse loop; unreachable from current callers, but one `[ $# -ge 2 ]` check makes the best-effort script hang-proof.\n- `scripts/daily_publish_report.sh:431-436` — if the `gh issue view` for `matched_title` fails transiently, the empty title falls through to `*)` and confirm-assigns a possibly consolidated issue (fail-open on the \"consolidated is never auto-assigned\" guard); prefer fail-closed (`[ -n \"$matched_title\" ]` before the case).\n- `scripts/daily_publish_report.sh:532-541` — `is_whole_run_cancellation` hard-codes the six legs; adding a 7th leg to daily-publish.yml silently disables the gate (filings resume) — derive the list or add a guard test tying it to the workflow.\n- Ticket fix #4 (factory-side single-flight: dev agent checks open PRs/issues for the same run URL/signature before branching; CI fail-close on `Closes #N` with an open linked PR) is not delivered by this PR — if required for gh-3223 closure, please confirm it is tracked separately.\n- `test/daily_publish_report_filing_contract_test.dart` (e.g. lines 700, 764) — odd bracket formatting (`runGate(` + `[` on the next line with extra indent) is not `dart format` output; cosmetic only (no CI format gate).\n\n**Next Steps**:\n1. Capture `created_url=$(gh issue create ...)` in ci.yml and pass the issue number to the gate; add a stubbed-gh test for the ci-red create path.\n2. Guard the confirm-assign with `[ \"$result\" = \"cancelled\" ] ||` and add the mixed-run confirm test.\n3. Make the T5 guard continuation-aware; rerun the filing-contract suite."
+    }
+  ]
+}
