@@ -251,14 +251,34 @@ the safe way to smoke one channel.
 The release size ratchet (`scripts/size_manifest.py check` vs the committed
 `scripts/size_budget/*.tsv` floors) runs on the real artifacts in
 `build-macos.yml` (mac zip), `build-mobile.yml` (IPA) and the
-`fa-extension.zip` legs. The pre-merge net is ci.yml's
-`app-size-projection` leg (path-triggered, quality-gate platform class):
-`scripts/size_project_pr.py` projects each macOS/iOS floor from the PR's
-changed declared assets and gates the projection with the real gate —
-pure math, no build. Full semantics + the reseed protocol:
+`fa-extension.zip` legs. The pre-merge net is two-legged (gh-2918 + gh-3224):
+
+- **`app-size-projection`** (path-triggered, quality-gate platform class):
+  `scripts/size_project_pr.py` projects each macOS/iOS floor from the PR's
+  changed declared assets and gates the projection with the real gate —
+  pure math, no build. Seconds-fast first line; Dart AOT and dependency
+  frameworks cannot project and are printed as a coverage note.
+- **`build-ios` / `build-macos` real-artifact gates (gh-3224)**: the two
+  macOS legs build the RELEASE shape on the PR head
+  (`flutter build ios --release --no-codesign` / `flutter build
+  macos --release`, path-triggered on `app||shared`), package the built
+  artifact exactly like the release legs (unsigned Payload/ IPA, unsigned
+  `ditto -c -k` mac zip after the same release-shape prune) and run the
+  release gate commands VERBATIM (fa-ios.tsv + wasm keep-set /
+  fa-macos-<arch>.tsv + `--init-if-missing`). This is the backstop for the
+  non-projectable weight class (#3194: App.framework/App +5.4%,
+  sqlite3.framework +7.2% — merged green, red'd at TestFlight). Cost: the
+  release build replaces the debug compile proof — one build per PR either
+  way, a few minutes slower on the same caches/timeouts; both gates block
+  through the `Quality gate` aggregate, the single required status context
+  (no separate branch-protection entry to register). Fail-closed parity is
+  pinned by `test/ci_3224_pr_real_artifact_size_gate_test.dart`, which
+  extracts the gate invocations from the release workflows and the PR legs
+  and compares them flag-by-flag.
+
+Full semantics + the reseed protocol:
 `docs/agents/quality-gates.md` § "Release size budgets and the PR-time
-projection". The macOS compile proof stays the `build-macos` (debug) leg
-(path-triggered on `app||shared`, blocking via quality-gate).
+projection".
 
 ## Golden baseline self-healing on PRs
 

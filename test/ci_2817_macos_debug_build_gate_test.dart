@@ -1,5 +1,5 @@
 // gh-2817 rework — failure-triage guard for the ci.yml `build-macos`
-// (debug) leg, pinned after run 50763513949 (job 156650577601, commit
+// leg, pinned after run 50763513949 (job 156650577601, commit
 // 3a8487fa) failed with:
 //
 //   error: the following command failed with exit code 0 but produced no
@@ -56,7 +56,11 @@ import 'package:yaml/yaml.dart';
 
 const workflowPath = '.github/workflows/ci.yml';
 const jobName = 'build-macos';
-const stepName = 'flutter build macos (debug)';
+// gh-3224 travels the step name with the leg: the build-macos leg now
+// builds the release shape (`flutter build macos (release)`) so it can
+// gate the real Fa.app zip (test/ci_3224_pr_real_artifact_size_gate_
+// test.dart); the gh-2817 triage contract below is unchanged.
+const stepName = 'flutter build macos (release)';
 
 /// The SPECIFIC pod-drift signatures the iOS leg greps for
 /// (ci.yml build-ios failure triage) — a log line must carry one of these
@@ -149,9 +153,9 @@ void main() {
     // Exactly ONE retry: the crash signature is probed once as the retry
     // gate (attempt 1 → retry; attempt 2 → fall through to triage), and
     // the probe is the ONLY continue path.
-    final retryProbes = RegExp.escape(toolCrashSignature)
-        .allMatches(run)
-        .length;
+    final retryProbes = RegExp.escape(
+      toolCrashSignature,
+    ).allMatches(run).length;
     expect(
       retryProbes,
       1,

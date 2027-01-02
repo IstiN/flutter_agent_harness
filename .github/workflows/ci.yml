@@ -3853,7 +3853,7 @@ jobs:
           command: flutter build apk --debug --flavor store
 
   build-ios:
-    name: Build iOS (debug, unsigned)
+    name: Build iOS (release, unsigned) + size gate
     # The owner's box carries Xcode 27 — the Duo layout channel's iOS 27
     # fold APIs (UIView.reservedRegions, UITraitCollection.verticalBarEdge)
     # do not exist in any hosted SDK (Xcode 26.6 tops out at iOS 26.5).
@@ -4078,7 +4078,48 @@ jobs:
           targets: arm64-ios
           package-roots: flutter_app
 
-      - name: flutter build ios (debug, unsigned)
+      # gh-3224: the #1331 size diet runs BEFORE the release build, same as
+      # build-mobile.yml — coach_anny.glb (5.6 MB never-loaded js_widget_
+      # runtime test fixture) must never enter the bundle, or the fa-ios.tsv
+      # floors (seeded from the pruned release IPA) would compare a
+      # different artifact family. Same resolution + prune as the release
+      # leg's "Prune never-loaded package test fixture (#1331)" step.
+      - name: Prune never-loaded package test fixture (#1331)
+        run: |
+          set -euo pipefail
+          # NOTE: no percent-decoding of the file: URI — pub-cache paths on
+          # this runner carry no URI escapes; add unquoting if that changes.
+          JS_WR=$(python3 -c '
+            import json, pathlib
+            cfg = json.loads(pathlib.Path("flutter_app/.dart_tool/package_config.json").read_text())
+            p = next((q for q in cfg["packages"] if q["name"] == "js_widget_runtime"), None)
+            print(p["rootUri"] if p else "")
+          ')
+          if [ -z "$JS_WR" ]; then
+            echo "::warning::js_widget_runtime not in package_config.json — no fixture to prune, skipping"
+            exit 0
+          fi
+          case "$JS_WR" in
+            file://*) JS_WR=${JS_WR#file://} ;;
+          esac
+          case "$JS_WR" in
+            /*) ;;
+            *) JS_WR="$GITHUB_WORKSPACE/$JS_WR" ;;
+          esac
+          GLB="$JS_WR/test/assets/coach_anny.glb"
+          if [ -f "$GLB" ]; then
+            rm -f "$GLB"
+            echo "pruned coach_anny.glb (5.6 MB never-loaded test fixture, #1331) from $JS_WR"
+          else
+            echo "coach_anny.glb already absent — nothing to prune"
+          fi
+
+      # gh-3224: this leg now builds the RELEASE shape — AOT weight
+      # (App.framework/App) and linked pod frameworks exist only here; a
+      # debug compile proof cannot measure the #3194 growth class. The
+      # DerivedData wipe + failure triage below stay unchanged (gh-2134 /
+      # gh-1296 lineage).
+      - name: flutter build ios (release, unsigned)
         # E2, corrected by gh-1296: classify the failure by EVIDENCE in the
         # log, not by a blanket keyword. The old grep matched 'cocoapods' or
         # 'pod install' in EVERY flutter iOS build log ("Running pod
@@ -4176,7 +4217,7 @@ jobs:
           if [ -z "${matched:-}" ]; then
             echo "gh-2134: no DerivedData dir matched (fresh box, or nothing stale/orphaned)"
           fi
-          if ! flutter build ios --debug --no-codesign 2>&1 | tee /tmp/build-ios.log; then
+          if ! flutter build ios --release --no-codesign 2>&1 | tee /tmp/build-ios.log; then
             if grep -qE 'Building native assets failed|build_hooks failed|Hash of downloaded file|build\.dart returned with exit code' /tmp/build-ios.log; then
               if grep -q 'Hash of downloaded file' /tmp/build-ios.log; then
                 echo "::error::iOS build failed in the NATIVE-ASSETS layer: a package build hook downloaded a prebuilt artifact whose SHA-256 no longer matches the hash pinned in the package (upstream re-uploaded a release asset, gh-1296). NOT a CocoaPods/Podfile problem. It self-heals when upstream restores the asset — or bump the package version. The hook's 'To reproduce run:' line above names the package; check its GitHub releases. Raw log above."
@@ -4191,8 +4232,52 @@ jobs:
             exit 1
           fi
 
+      # gh-3224: the PR-level REAL-artifact size gate. The gh-2918 delta
+      # projection maps declared flutter_assets only — Dart AOT
+      # (App.framework/App) and dependency frameworks (sqlite3.framework)
+      # are non-projectable, so a >5% growth in that class merged green and
+      # red'd only at TestFlight (#3194, run 53253172727). This step zips
+      # the built Runner.app as Payload/ into an unsigned IPA — the same
+      # manifest paths the fa-ios.tsv floors were seeded from (missing
+      # _CodeSignature rows print as non-gating `removed` lines) — and runs
+      # the build-mobile.yml release ratchet command VERBATIM, plus the
+      # same wasm runtime keep-set loop. Pinned flag-for-flag against the
+      # release gate by test/ci_3224_pr_real_artifact_size_gate_test.dart,
+      # so the two can never drift into "PR green / release red" again.
+      - name: PR real-artifact size gate (iOS unsigned IPA, gh-3224)
+        run: |
+          set -euo pipefail
+          APP_DIR="flutter_app/build/ios/iphoneos/Runner.app"
+          test -d "$APP_DIR"
+          STAGE="$RUNNER_TEMP/gh3224-ipa"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          cp -R "$APP_DIR" "$STAGE/Payload/Runner.app"
+          IPA_PATH="fa-pr-unsigned.ipa"
+          rm -f "$IPA_PATH"
+          # ditto --keepParent: root entry is Payload/ — the release-IPA
+          # manifest shape (Payload/Runner.app/...).
+          (cd "$STAGE" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/$IPA_PATH")
+          MANIFEST=$(mktemp)
+          trap 'rm -f "$MANIFEST"' EXIT
+          python3 scripts/size_manifest.py check fa-pr-unsigned.ipa \
+            --baseline scripts/size_budget/fa-ios.tsv \
+            --forbid '^Symbols/' --forbid 'coach_anny\.glb$' \
+            --manifest-out "$MANIFEST"
+          for ASSET in \
+            flutter_assets/assets/wasm/python.wasm \
+            flutter_assets/assets/wasm/qjs.wasm \
+            flutter_assets/assets/wasm/coreutils.wasm \
+            flutter_assets/assets/wasm/lua.wasm; do
+            grep -q "$ASSET" "$MANIFEST" || {
+              echo "::error::$ASSET missing from the IPA — the js-apps WASM runtime must always ship (owner directive, #1331)"
+              exit 1
+            }
+          done
+          echo "✅ wasm runtime keep-set present; PR iOS size ratchet green (gh-3224)"
+
   build-macos:
-    name: Build macOS (debug)
+    name: Build macOS (release) + size gate
     runs-on: [self-hosted, macos-m5]
     needs: [release-pending, release-dedupe, changes]
     if: (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') && needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
@@ -4338,10 +4423,21 @@ jobs:
           ls -la "$DEST/WasmRun.xcframework"
       - uses: ./.github/actions/flutter-pub-get
 
-      - name: flutter build macos (debug)
+      - name: flutter build macos (release)
         run: |
           set -o pipefail
           cd flutter_app
+          # gh-3224 rework: the fa-macos-<arch>.tsv floors are seeded from
+          # build-macos.yml's SINGLE-arch builds (FLUTTER_XCODE_ARCHS="$ARCH",
+          # matrix.arch); an unpinned release build defaults to a universal
+          # (arm64+x86_64) fat binary and doubles every Mach-O row — the gate
+          # would red on artifact shape, not real growth. Derive the same
+          # runner arch the gate whitelists and pin the build to it.
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64|arm64) ;;
+            *) echo "::error::mac arch '$ARCH' has no size baseline mapping — add scripts/size_budget/fa-macos-<arch>.tsv and extend this whitelist" >&2; exit 1 ;;
+          esac
           # gh-2817 rework: triage mirrors the iOS sibling leg, plus ONE
           # bounded re-attempt for the self-hosted tool-crash signature.
           # run 50763513949: CompileXIB died with no ibtool stderr
@@ -4356,7 +4452,7 @@ jobs:
           attempt=1
           while true; do
             rm -f /tmp/build-macos.log
-            if flutter build macos --debug 2>&1 | tee /tmp/build-macos.log; then
+            if FLUTTER_XCODE_ARCHS="$ARCH" flutter build macos --release 2>&1 | tee /tmp/build-macos.log; then
               exit 0
             fi
             if [ "$attempt" -eq 1 ] && grep -q 'failed with exit code 0 but produced no further output' /tmp/build-macos.log; then
@@ -4373,6 +4469,63 @@ jobs:
             fi
             exit 1
           done
+
+      # gh-3224: the release-shape size diet, same call as the
+      # build-macos.yml "Package as DMG" step (#1096 AC4 + direction 3):
+      # assets/wasm (~47 MB WASI modules no desktop code path loads) and
+      # the js_widget_runtime/test fixture (coach_anny.glb) are cut from
+      # flutter_assets BEFORE the zip — without this the fa-macos-<arch>.tsv
+      # floors (seeded from the pruned release zip) would gate a different
+      # artifact family. Fails loudly on a flutter_assets layout drift
+      # instead of silently shipping the fat bundle.
+      - name: Release-shape prune (#1096 size diet)
+        run: |
+          set -euo pipefail
+          APP_PATH="flutter_app/build/macos/Build/Products/Release/Fa.app"
+          ASSETS="$APP_PATH/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets"
+          bash scripts/prune_flutter_assets.sh "$ASSETS" \
+            assets/wasm packages/js_widget_runtime/test
+
+      # gh-3224: package the unsigned release Fa.app into the same zip
+      # shape build-macos.yml gates (ditto -c -k --keepParent → root entry
+      # Fa.app/). No signing on PR legs — codesign adds only _CodeSignature
+      # rows, which the gate prints as non-gating `removed` lines.
+      - name: Package unsigned release zip (PR size shape)
+        run: |
+          set -euo pipefail
+          APP_PATH="flutter_app/build/macos/Build/Products/Release/Fa.app"
+          test -d "$APP_PATH"
+          ZIP_NAME="fa-macos-pr-unsigned.zip"
+          rm -f "$ZIP_NAME"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_NAME"
+          echo "packaged $ZIP_NAME ($(wc -c < "$ZIP_NAME" | tr -d ' ') bytes)"
+
+      # gh-3224: the PR-level REAL-artifact size gate — the build-macos.yml
+      # release gate command VERBATIM (single source: the script), on the
+      # PR head. The gh-2918 delta projection cannot see AOT/framework
+      # weight, so the #3194-class growth (App.framework/App +5.4%,
+      # sqlite3.framework +7.2%) used to merge green and red the tag train
+      # (gh-2910 class). Pinned flag-for-flag against the release gate by
+      # test/ci_3224_pr_real_artifact_size_gate_test.dart.
+      - name: PR real-artifact size gate (mac zip, gh-3224)
+        run: |
+          set -euo pipefail
+          # Same arch whitelist as the release gate: an arch with no
+          # baseline mapping FAILS — never self-seeds green.
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64) BASELINE_ARCH="x64" ;;
+            arm64) BASELINE_ARCH="arm64" ;;
+            *) echo "::error::mac arch '$ARCH' has no size baseline mapping — add scripts/size_budget/fa-macos-<arch>.tsv and extend this whitelist" >&2; exit 1 ;;
+          esac
+          # Same whitelist shape as the build-macos.yml release gate — an
+          # unmapped arch FAILS loudly, never self-seeds green.
+          case "$BASELINE_ARCH" in
+            arm64|x64) ;;
+            *) echo "::error::mac arch '$BASELINE_ARCH' has no size baseline mapping — add scripts/size_budget/fa-macos-<arch>.tsv and extend this whitelist" >&2; exit 1 ;;
+          esac
+          python3 scripts/size_manifest.py check fa-macos-pr-unsigned.zip \
+            --baseline "scripts/size_budget/fa-macos-${BASELINE_ARCH}.tsv" --init-if-missing
 
   # ─────────────────────────────────────────────────────────────────────────
   # SEC-08 (#796): CI supply-chain gate. Runs on EVERY PR — no path gating,
