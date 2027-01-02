@@ -369,10 +369,30 @@ end
 # possibly not uploaded yet — report only, never stub. review thread 7:
 # a leg that ended NON-success never went green — its own [daily-publish]
 # failure stub owns the "version missing" signal, not this check.
-stub_due = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
-                       leg_status: leg&.dig("status"),
-                       leg_conclusion: leg&.dig("conclusion"),
-                       leg_dispatched: leg_dispatched)
+# gh-2913: the absence gate is PER STORE on top of the gh-2912 dispatch
+# gate — the coarse `leg_dispatched?` stays true on a PARTIAL skip day
+# (e.g. only the Play leg green-skips while its secrets are absent), and
+# the skipped store's own premise ("a green submit's version should be
+# live") is still false. When the day's job list is readable, each store
+# rides its OWN `Leg:` job's conclusion, FAIL-CLOSED (review, gh-2913):
+# any known non-success conclusion (`skipped`, `failure`, `cancelled`,
+# `timed_out`) means the leg never went green, so the store owns no
+# absence premise and its signal belongs to the leg's own [daily-publish]
+# stub (gh-1041 thread 7). When the job list is not readable (manual
+# dispatch, old gh shape — `leg_dispatched` nil) every store falls back
+# to the coarse verdict.
+stub_due_coarse = S.stub_due?(now: now, since: since, horizon_minutes: horizon,
+                              leg_status: leg&.dig("status"),
+                              leg_conclusion: leg&.dig("conclusion"),
+                              leg_dispatched: leg_dispatched)
+stub_due = S::STORES.keys.to_h do |store|
+  own = leg_dispatched == true ? S.leg_job_conclusions(jobs: leg_jobs)[store] : nil
+  # review (gh-2913): fail-closed — only a SUCCESS own conclusion keeps the
+  # absence premise; skipped/failure/cancelled/timed_out all mean the leg
+  # never submitted, and `nil` (unreadable job list) falls back to the
+  # coarse verdict, as documented above.
+  [store, stub_due_coarse && (own.nil? || own == "success")]
+end
 
 dry_run = %w[1 true yes].include?(env("STORE_APPEARANCE_DRY_RUN", "").to_s.downcase) || repo.to_s.empty?
 open_stubs = []
@@ -457,7 +477,7 @@ end
 # pause (gh-2872 AC5 — intentional skips never redden), not a defect: only
 # an unblocked absence turns the run red. API/lifecycle/write failures do.
 failed = errors.any? || !lifecycle_error.nil? || write_failures.any? ||
-         verdicts.any? { |_, v| v["verdict"] == "absent" && stub_due && !publish_blocked }
+         verdicts.any? { |store, v| v["verdict"] == "absent" && stub_due[store] && !publish_blocked }
 result = {
   "expected" => expected, "now" => now, "since" => since, "stub_due" => stub_due,
   "publish_blocked" => publish_blocked, "publish_blockers" => publish_blockers,
@@ -489,12 +509,17 @@ if (path = ENV["GITHUB_STEP_SUMMARY"])
   leg_bits << " • leg dispatch state unknown (no jobs read — old gh shape) — legacy semantics" if lifecycle_error.nil? && leg_dispatched.nil? && leg.is_a?(Hash) && leg_jobs.nil?
   bits = +""
   bits << " • publication fail-closed: #{publish_blockers || 'true'} (absence stubs suppressed — gh-2872, gh-2914)" if publish_blocked
-  bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}" if lifecycle_error
-  bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}" if write_failures.any?
+  if lifecycle_error
+    bits << " • LIFECYCLE ABORTED: #{lifecycle_error.to_s[0, 120]}"
+  end
+  if write_failures.any?
+    bits << " • WRITE FAILURES: #{write_failures.join('; ').to_s[0, 200]}"
+  end
+  due_bits = S::STORES.keys.map { |s| "#{s}=#{stub_due[s]}" }.join(' ')
   File.write(path, <<~SUMMARY, mode: "a")
     ## Store appearance check (gh-1041)
 
-    Expected: app `#{expected['app']}` • pub.dev `#{expected['pubdev']}` • horizon #{horizon} min (legs started: `#{since || 'unknown'}`#{leg_bits}) • stub due: #{stub_due}#{bits}
+    Expected: app `#{expected['app']}` • pub.dev `#{expected['pubdev']}` • horizon #{horizon} min (legs started: `#{since || 'unknown'}`#{leg_bits}) • stub due: #{due_bits}#{bits}
 
     | Store | Expected | Verdict |
     | --- | --- | --- |
