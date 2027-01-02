@@ -335,22 +335,35 @@ class IosFaVoiceOnxRatchetTest(unittest.TestCase):
                 "WASM runtime must always ship (owner directive, #1331)")
 
     def test_floor_was_reseeded_to_voice_onx_shape(self):
+        # The gh-3194 reseed (the gh-2875 native-assets refresh, real
+        # artifact of run 53253795843) moved the floor's Runner BELOW
+        # the gh-2826 observation (28815088 -> 28808608): the pin
+        # travels with the floor, exact for the rows it tracks. The
+        # gh-2826 one-way ack stays covered by
+        # test_committed_floor_accepts_voice_onx_shape (a floor that
+        # regresses >5% under the gh-2826 shape still reds there).
         baseline_path, baseline = self.load_committed_baseline()
-        self.assertGreaterEqual(
-            baseline[self.RUNNER], self.OBSERVED_RUNNER,
-            f"{baseline_path}: the Runner floor still carries the "
-            f"pre-voice {baseline[self.RUNNER]} bytes; onnxruntime-c/-objc "
-            f"1.23.0 (gh-2813) statically links to "
-            f"{self.OBSERVED_RUNNER} — re-seed the floor (intentional-"
-            "growth ack, gh-2826)")
+        self.assertEqual(
+            baseline[self.RUNNER], 28808608,
+            f"{baseline_path}: the Runner floor {baseline[self.RUNNER]} "
+            f"drifted from the gh-3194 reseed shape (28808608, the "
+            f"real artifact of run 53253795843 — the gh-2826 shape "
+            f"itself stays accepted at {self.OBSERVED_RUNNER})")
         self.assertIn(self.SILERO, baseline,
                       f"{baseline_path}: silero_vad.onnx missing from the "
                       "floor — the VAD model asset ships in flutter_assets "
                       "(gh-2826)")
-        self.assertGreaterEqual(
-            baseline["TOTAL"], self.OBSERVED_TOTAL,
-            f"{baseline_path}: TOTAL floor {baseline['TOTAL']} predates "
-            f"the voice shape {self.OBSERVED_TOTAL} (gh-2826)")
+        self.assertEqual(
+            baseline[self.SILERO], self.OBSERVED_SILERO,
+            f"{baseline_path}: silero_vad.onnx {baseline[self.SILERO]} "
+            f"!= the shipped {self.OBSERVED_SILERO} (gh-2826, unchanged "
+            "by the gh-3194 reseed)")
+        self.assertEqual(
+            baseline["TOTAL"], 160129377,
+            f"{baseline_path}: TOTAL floor {baseline['TOTAL']} != the "
+            "gh-3194 reseed shape 160129377 (run 53253795843; the "
+            f"gh-2826 voice shape {self.OBSERVED_TOTAL} stays accepted "
+            "via the sibling acceptance test)")
 
 
 class MacosFaVoiceOnxRatchetTest(unittest.TestCase):
