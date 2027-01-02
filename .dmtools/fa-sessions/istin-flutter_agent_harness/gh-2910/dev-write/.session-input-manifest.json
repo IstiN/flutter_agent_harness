@@ -1,0 +1,3015 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-02T07:03:07.135Z",
+  "ticketKey": "gh-2910",
+  "headSha": "0c5bef40d5a56b86d5db644c6c65f916728b0fb0",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:4c05d4ebcfbbe36f",
+      "size": 1077
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:029f57362ea4dddf",
+      "size": 1617
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:e5404dceb47b7d46",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:281484b9a26846fc",
+      "size": 88630
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:74998042be4268cf",
+      "size": 5950
+    },
+    "request.md": {
+      "hash": "fnv1a64:0ecf7e0340852250",
+      "size": 1535
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:3572de56c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:faf1f5e04254664c",
+      "size": 1619
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0ecf7e0340852250",
+      "size": 1535
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:d672ece6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:01:58.362Z — the merge train #3000 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:9d80dde4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: run id mistranscribed — `5305802930` should be `53058029330`**\n\nThis file cites the dispatched producer run as `5305802930` (10 digits) in 11 places (header comment lines 6 and 34, the doc-comment blocks, and the test `reason` strings). The changelog entry (`changelog/entries/2910-macos-size-floor-smart-turn-checkout-tolerance.md`, line 14) and the PR description both cite **`53058029330`** (11 digits), which matches the era's run-id width (the CI run is `53051985509`).\n\nNothing behavioral hangs on it, but these reason strings are the floor's provenance record — the byte-exact `--reseed` contract depends on identifying the exact failing run whose gate-printed manifest was transcribed. A dropped digit breaks that audit trail for the next reseed lap. Suggest a global `5305802930` → `53058029330` replace in this file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:ef6edf02",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply to PRRT_kwDOTXdlLc7LGC_g — BLOCKING: checkout hardening covers 2 of 5 mirror-seeded copies\n\nFixed in commit `688b6224` — all three unpatched copies now carry the gh-2910 shape, and the guard is pattern-based so this drift can't recur silently.\n\n## What changed\n\n- **`build-macos.yml` `build-macos`** (checkout step ~line 333): was a single un-retried, un-guarded `git clone --depth=1` with bare `rm -rf \"$CLONE_TARGET\"` at :384/:409. Now: gh-1644 stall guard (`http.lowSpeedLimit=1000`/`lowSpeedTime=60`), bounded 3-attempt retry with `::error` on exhaustion, per-attempt dirty-target re-check that falls back to the existing `$GITHUB_WORKSPACE.checkout` sidecar, and every cleanup rm tolerated (`2>/dev/null || true`) — including the trailing move-back rm. The build-cache park/restore around the checkout is untouched.\n- **`build-mobile.yml` `build-ios`** (~line 889) and **`submit-ios`** (~line 1668): had the gh-1692 bounded retry but no stall guard, and the sidecar fallback ran only ONCE before the loop — a writer re-populating after that pinned every retry to the same losing target (exactly run 53051985509's death). Now: stall guard, per-attempt re-check + fallback inside the loop, all cleanups tolerated.\n\n## The guard\n\nNew `test/ci_2910_all_mirror_checkouts_hardened_test.dart` — per the review's suggestion, it discovers every mirror-seeded checkout **by pattern** (every workflow step seeding a clone via `CLONE_TARGET=\"$GITHUB_WORKSPACE\"`, comment-stripped code) instead of naming two files, and asserts on ALL copies:\n\n- AC1: zero bare `rm -rf \"$CLONE_TARGET\"`; ≥3 tolerated cleanups (sidecar-branch, per-attempt, trailing move-back).\n- AC2: the dirty-target → `.checkout` fallback exists INSIDE the clone loop and runs before that attempt's `git clone`.\n- AC3: every clone runs under the gh-1644 stall guard (gh-2453 precedent: an unguarded wedged clone held a job for 44m45s on this pool).\n\nRED was verified on the pre-fix tree: exactly `build-macos`, `build-ios`, `submit-ios` flagged (4 violations each); `ci.yml` `binaries` and `build-macos-cli` (the two first-lap copies) stayed green. GREEN: 25/25 across ci_2910 + ci_2453 + ci_2612; `bash -n` clean on all four patched checkout scripts.\n\n## Residual (accepted, per the review digest)\n\nA writer holding the `.checkout` sidecar itself still dooms all 3 attempts — now as a loud `::error` instead of a silent `set -e` abort. Noted in `outputs/concerns.md` alongside the fa-m5-3 orphan-writer cleanup (runner-side infra, outside the repo).\n\nThe changelog entry's \"Both mirror-seeded copies\" claim is corrected to \"ALL FIVE\" (with the pattern-based guard noted), so the description now matches the code."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:a4d3848b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply to PRRT_kwDOTXdlLc7LGDAt — SUGGESTION: run id mistranscribed (5305802930 → 53058029330)\n\nFixed in commit `688b6224` — global replace of all 11 occurrences in `test/ci_2817_macos_size_floor_test.dart` (header comments lines 6/34, doc-comment blocks, and the test `reason` strings now all cite `53058029330`, matching the changelog entry and the PR description).\n\nVerified: 11 replaced, 0 stale `5305802930` tokens remain, and the byte-exact floor pin suite still passes 8/8 (provenance strings only — no behavioral surface)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:bbbb095c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The size-floor reseed is correct and byte-exact (29 floor/guard tests + 58 changelog guards green, analyzer clean), but the checkout hardening covers only 2 of the 5 mirror-seeded copies — `build-macos.yml` `build-macos`, `build-mobile.yml` `build-ios` and `build-mobile.yml` `submit-ios` still carry the bare `rm -rf \"$CLONE_TARGET\"` / non-retrying clone pattern that killed the arm64 CLI leg, on the same `[self-hosted, macos-m5]` pool where the orphan writer is still alive (concern #2).\n\n**Key Issues**:\n- 🚨 BLOCKING — `build-macos.yml:384,409` (`build-macos` job — the producer that owns the \"Size manifest + budget gate\" this PR reseeds), `build-mobile.yml:927,946,970` (`build-ios`), `build-mobile.yml:1701,1720,1744` (`submit-ios`): the gh-2910 tolerance + per-attempt sidecar fallback were not applied; the changelog's \"Both mirror-seeded copies\" claim (entry line 44) is factually incomplete, and no guard test covers these three copies.\n- 💡 SUGGESTION (digest) — the per-attempt fallback re-checks only the primary path; a writer holding the `.checkout` sidecar still dooms all 3 attempts (now a loud `::error` exit instead of a bare-rm `set -e` abort) — acceptable residual, worth noting for the fa-m5-3 orphan cleanup.\n\n**Next Steps**:\n1. Extend the tolerated-rm + per-attempt sidecar fallback to the `build-macos`, `build-ios` and `submit-ios` mirror checkouts (at minimum `build-macos` + `build-ios` — both produce this train's artifacts).\n2. Extend `ci_2453`/`ci_2612`-style guard coverage over the three unpatched copies so the drift is CI-caught next time.\n3. Fix the run-id transcription `5305802930` (11 occurrences) in `test/ci_2817_macos_size_floor_test.dart` — the changelog and PR description say run `53058029330`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:a7d7dc5e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Re-review of the rework (heads eda24459 → 487d06d1): both prior findings are fixed and verified — all five mirror-seeded checkout copies now carry the tolerated-rm + per-attempt sidecar-fallback + stall-guarded bounded-retry shape, and the new pattern-based guard (`test/ci_2910_all_mirror_checkouts_hardened_test.dart`) discovers every copy so the drift cannot recur silently. The size-floor reseed pins remain byte-exact; the run-id provenance is corrected (11/11 → `53058029330`).\n\n**Key Issues**: none open.\n\n**Next Steps**: merge; the documented no-action residuals stand (iOS floor reseed from its own gate output on the next mobile build; fa-m5-3 orphan-writer cleanup is runner-side infra outside this repo)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:bfbfb7c6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T19:54:32.820Z — the merge train #2920 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:964dcb07",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T19:56:38.099Z — the merge train #2921 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:a3f5a89a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T19:59:06.543Z — the merge train #2922 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:28683ad2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:02:15.430Z — the merge train #2923 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:737c97d5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:05:35.349Z — the merge train #2924 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:14708ed1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:07:55.175Z — the merge train #2925 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:e57d6335",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:09:32.371Z — the merge train #2926 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:0b202e35",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:12:37.056Z — the merge train #2927 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:4cd4eb4e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:15:31.363Z — the merge train #2928 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:31971404",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:18:02.406Z — the merge train #2929 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:1b293903",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:20:02.785Z — the merge train #2930 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:83659f87",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:22:31.364Z — the merge train #2931 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6deefe17",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:24:58.566Z — the merge train #2932 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6d807672",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:26:53.817Z — the merge train #2933 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:a0b83cb0",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:29:03.261Z — the merge train #2934 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:f33aabea",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:31:47.041Z — the merge train #2935 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:22deaff0",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:34:27.458Z — the merge train #2936 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:a1d9b349",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:36:29.106Z — the merge train #2937 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:b9e1629e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:39:01.826Z — the merge train #2938 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:3673ebf7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:41:10.698Z — the merge train #2939 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:5683d3d7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:43:23.188Z — the merge train #2940 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:af406045",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:45:13.447Z — the merge train #2941 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:93503e9e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:49:21.552Z — the merge train #2942 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:0b02a310",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:51:32.299Z — the merge train #2943 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:3f67dd41",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:54:51.941Z — the merge train #2944 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6df66fb4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:57:02.311Z — the merge train #2945 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:dfa5ed3f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T20:59:10.118Z — the merge train #2946 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:0bfbdbd0",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:01:25.286Z — the merge train #2947 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:27428954",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:04:30.369Z — the merge train #2948 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:80f33960",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:08:16.559Z — the merge train #2949 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:e37cdec9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:10:55.916Z — the merge train #2950 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9456bf71",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:14:10.392Z — the merge train #2951 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:1f95c07a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:16:19.023Z — the merge train #2952 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:e9031dac",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:18:28.477Z — the merge train #2953 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:789bcb26",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:20:41.625Z — the merge train #2954 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:dbc8e231",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:22:30.144Z — the merge train #2955 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:ed71b24d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:26:14.802Z — the merge train #2956 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:ebae7a66",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:28:17.795Z — the merge train #2957 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:60538947",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:30:51.581Z — the merge train #2958 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:2a8218c7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:32:47.563Z — the merge train #2959 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:0d4cee62",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:34:45.832Z — the merge train #2960 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:c0ec4162",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:36:22.032Z — the merge train #2961 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:f7f65bfe",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:38:15.730Z — the merge train #2962 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6903ddec",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:40:15.974Z — the merge train #2963 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:636de248",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:42:26.153Z — the merge train #2964 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:4f70e5f6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:44:41.890Z — the merge train #2965 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9a9b790b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:46:51.044Z — the merge train #2966 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:be769654",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:49:17.214Z — the merge train #2967 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:535a9cfd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:55:04.828Z — the merge train #2968 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:99e38e2d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:57:02.368Z — the merge train #2969 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:97d8a5c3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T21:59:16.394Z — the merge train #2970 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:ae128337",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:01:23.135Z — the merge train #2971 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:50f15337",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:03:04.735Z — the merge train #2972 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9568fb10",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:05:24.481Z — the merge train #2973 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:1a97bfd7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:07:18.617Z — the merge train #2974 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:727e556f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:08:57.685Z — the merge train #2975 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:1e11ac10",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:11:31.009Z — the merge train #2976 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:468c68be",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:13:47.597Z — the merge train #2977 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:61dcb7fc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:16:09.748Z — the merge train #2978 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:870073c6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:17:51.143Z — the merge train #2979 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:b79c4dee",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:19:29.298Z — the merge train #2980 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:ca23c0dc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:22:04.395Z — the merge train #2981 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6d9a82c7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:24:32.066Z — the merge train #2982 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:ee7ecec3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:25:58.390Z — the merge train #2983 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:cad08eb4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:27:26.175Z — the merge train #2984 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:2c9caf03",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:29:24.357Z — the merge train #2985 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:c8797f50",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:31:36.850Z — the merge train #2986 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:f41b6168",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:34:09.777Z — the merge train #2987 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:87500a38",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:35:37.156Z — the merge train #2988 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:76ed6ec6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:38:05.438Z — the merge train #2989 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:282c7c16",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:40:22.962Z — the merge train #2990 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:f6c63532",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:42:46.024Z — the merge train #2991 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:e74ee143",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:44:26.651Z — the merge train #2992 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:7bc37e07",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:46:51.973Z — the merge train #2993 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:f3df46ab",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:49:00.966Z — the merge train #2994 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9ceb099f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:50:57.642Z — the merge train #2995 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6472b9ad",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:53:32.823Z — the merge train #2996 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:fc746e68",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:55:15.730Z — the merge train #2997 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:595a65a1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:57:35.714Z — the merge train #2998 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:aa86c348",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T22:59:44.213Z — the merge train #2999 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-01:d9245d93",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: checkout hardening covers 2 of the 5 mirror-seeded copies — the producer job that owns this train's size gate is still exposed**\n\nThe changelog claims \"Both mirror-seeded copies (ci.yml `binaries` desktop matrix + build-macos.yml `build-macos-cli`)\" were hardened. There are **five** copies of the gh-1600 mirror-seeded checkout pattern in the repo, and the three others still have the exact failure mode run 53051985509 died of:\n\n- `.github/workflows/build-macos.yml` **`build-macos`** job (checkout step at line 333): bare `rm -rf \"$CLONE_TARGET\"` at lines **384** and **409**, and a single `git clone --depth=1` with **no retry loop and no stall guard** — if the workspace re-populates after the prune (the orphan writer is still alive on fa-m5-3, per this PR's own concern #2), the clone fails with \"destination path already exists\" and the step dies under `set -euo pipefail` on the first attempt. **This is the producer job that owns the \"Size manifest + budget gate (mac zip)\" step this PR just reseeded the floors for** — the next tag train (concern #3: it re-ships automatically when this lands) runs it on the same `[self-hosted, macos-m5]` pool.\n- `.github/workflows/build-mobile.yml` **`build-ios`** job (line ~927/946/970) and **`submit-ios`** job (line ~1701/1720/1744): same bare-rm pattern, same `[self-hosted, macos-m5]` pool — `build-ios` is the producer for the iOS floor that concern #1 already predicts will red on the next mobile build; its checkout will be exposed to the same race at the same time.\n\nSo the PR's concern note \"the hardened checkout tolerates it\" is true only for the 2 patched copies. And the guard tests (`ci_2453` AC9/AC10, `ci_2612` AC10/AC11) only assert the 2 patched copies — nothing in CI watches the three unpatched ones, so this drift is invisible to the gates.\n\n**Suggested fix**: apply the same two changes (`2>/dev/null || true` on every cleanup rm, per-attempt dirty-target re-check with the `.checkout` sidecar fallback) to the `build-macos`, `build-ios` and `submit-ios` checkouts, and extend the guard tests over all mirror-seeded copies (e.g. iterate every workflow file containing \"Checkout repository from local mirrors\" instead of naming two). Without this, the fix for the ci-red leaves the release train re-breakable by the same writer on the very jobs that must go green."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:640997b7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:03:48.561Z — the merge train #3001 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:d727b846",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:07:03.461Z — the merge train #3002 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:5e04c4b6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:08:35.877Z — the merge train #3003 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:b469716b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:27:11.345Z — the merge train #3004 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:6a7317a5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:29:27.763Z — the merge train #3005 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:299d0a71",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:31:54.772Z — the merge train #3006 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:a4724913",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:34:17.643Z — the merge train #3007 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:c1a4f04e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:36:08.012Z — the merge train #3008 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:7a98ceb5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:38:27.220Z — the merge train #3009 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:965ba81a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:40:36.837Z — the merge train #3010 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9bf36e21",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:43:00.910Z — the merge train #3011 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:9ffd48ee",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:44:45.334Z — the merge train #3012 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:0016253b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:46:33.461Z — the merge train #3013 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:108600ec",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911 at 2027-01-01T23:49:10.353Z — the merge train #3014 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:1623c203",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:50:56.217Z — the merge train #3015 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:58672dd0",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:53:38.528Z — the merge train #3016 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:5402572f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:55:13.486Z — the merge train #3017 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:e98bb1ef",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:57:09.794Z — the merge train #3018 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-01:4bcb371f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-01",
+      "updatedAt": "2027-01-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-01T23:59:18.568Z — the merge train #3019 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:9d295da6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:02:10.314Z — the merge train #3020 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:779c55f5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:04:07.008Z — the merge train #3021 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d62cbd22",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:06:04.085Z — the merge train #3022 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8825dc96",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:07:57.391Z — the merge train #3023 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b8b581fc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:09:49.108Z — the merge train #3024 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1ccfce24",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:11:54.993Z — the merge train #3025 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:fcddf61b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:13:54.199Z — the merge train #3026 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f78af6b1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:16:13.855Z — the merge train #3027 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:179d8374",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:18:09.973Z — the merge train #3028 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:564a6373",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:19:43.057Z — the merge train #3029 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5dbf190e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:22:02.011Z — the merge train #3030 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:2c8f72bf",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:24:03.751Z — the merge train #3031 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d1f4d2d5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:26:07.017Z — the merge train #3032 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:868ef760",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:28:06.340Z — the merge train #3033 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:16674edd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:30:08.495Z — the merge train #3034 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f2940c97",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:32:30.444Z — the merge train #3035 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:33b0d389",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:34:39.152Z — the merge train #3036 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f2fa3d5e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:37:03.930Z — the merge train #3037 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:567226d9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:39:07.169Z — the merge train #3038 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e6224df6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:41:25.638Z — the merge train #3039 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:3abe885a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:42:56.794Z — the merge train #3040 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:2487b43b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:45:16.917Z — the merge train #3041 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:261a47f9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:48:18.924Z — the merge train #3042 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:eab51ef7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:50:47.371Z — the merge train #3043 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:23d1c518",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:52:32.328Z — the merge train #3044 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:267ec6c3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:54:41.256Z — the merge train #3045 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4ded985a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:56:08.532Z — the merge train #3046 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d1e597bf",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T00:58:14.380Z — the merge train #3047 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:2c9de1f3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:00:06.124Z — the merge train #3048 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b7768997",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:01:44.250Z — the merge train #3049 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d20889a6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:03:33.637Z — the merge train #3050 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c7c84331",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:05:50.302Z — the merge train #3051 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:984c82e9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:07:55.836Z — the merge train #3052 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:297abb81",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:09:24.235Z — the merge train #3053 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:03a30381",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:11:33.121Z — the merge train #3054 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1a48a052",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:13:17.354Z — the merge train #3055 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:bfe88b17",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:15:30.953Z — the merge train #3056 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:50adb0f1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:17:40.836Z — the merge train #3057 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8027c45a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:19:27.444Z — the merge train #3058 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4afd0193",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:21:25.669Z — the merge train #3059 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:75fee13c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:22:59.022Z — the merge train #3060 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:80695252",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:24:52.835Z — the merge train #3061 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b40e13f1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:27:28.037Z — the merge train #3062 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1e23b7d6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:29:12.290Z — the merge train #3063 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1426715f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:31:41.635Z — the merge train #3064 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:da5e4d66",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:33:56.905Z — the merge train #3065 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4d2e9e29",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:35:56.161Z — the merge train #3066 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:32cd6b08",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:37:45.347Z — the merge train #3067 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:95b9946a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:39:26.659Z — the merge train #3068 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:65cb6119",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:41:07.411Z — the merge train #3069 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8023ff94",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:43:36.540Z — the merge train #3070 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6feae1b4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:45:30.381Z — the merge train #3071 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:de6adc82",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:47:36.434Z — the merge train #3072 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4aa27bc9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:49:27.887Z — the merge train #3073 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:fa1350fa",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:51:18.471Z — the merge train #3074 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f2bb0306",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:53:24.387Z — the merge train #3075 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d7d1d9f4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:55:17.630Z — the merge train #3076 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d6142ded",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:56:52.502Z — the merge train #3077 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6122e3d4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T01:58:14.654Z — the merge train #3078 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8062a72b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:00:27.641Z — the merge train #3079 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:aaccda93",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:02:38.755Z — the merge train #3080 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ded63540",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:04:46.886Z — the merge train #3081 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e694fbd5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:07:04.065Z — the merge train #3082 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c60d3549",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:10:01.001Z — the merge train #3083 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8b3edade",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:11:54.369Z — the merge train #3084 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c4da1077",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:14:03.968Z — the merge train #3085 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:3132a4eb",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:16:17.241Z — the merge train #3086 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:05c645c2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:18:19.634Z — the merge train #3087 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:99fc1e4e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:20:13.353Z — the merge train #3088 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:14c68def",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:22:26.940Z — the merge train #3089 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4f5bf0d5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:24:18.178Z — the merge train #3090 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:19fd240a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:26:35.766Z — the merge train #3091 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1ec93387",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:28:06.135Z — the merge train #3092 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:051e7f29",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:30:20.720Z — the merge train #3093 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4145fa43",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:32:49.933Z — the merge train #3094 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e72fc704",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:34:48.442Z — the merge train #3095 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:02c32ce1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:37:01.857Z — the merge train #3096 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1c091599",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:38:44.937Z — the merge train #3097 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d157e6fe",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:41:01.378Z — the merge train #3098 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:8d64fc88",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:43:00.291Z — the merge train #3099 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5f94ae13",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:44:53.885Z — the merge train #3100 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ecae6b6c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:46:27.808Z — the merge train #3101 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:33d7f613",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:50:39.997Z — the merge train #3103 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:146051aa",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:52:42.281Z — the merge train #3104 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:87701a21",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:54:32.297Z — the merge train #3105 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1bd6e50a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:56:34.451Z — the merge train #3106 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:af26c0af",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:59:19.769Z — the merge train #3107 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4f7c7d05",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:01:37.443Z — the merge train #3108 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:735d9de9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:03:32.788Z — the merge train #3109 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f7ce6b3e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:05:43.820Z — the merge train #3110 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d1a7f8b5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:07:45.417Z — the merge train #3111 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f656e072",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:09:48.911Z — the merge train #3112 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:539d282b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:11:28.637Z — the merge train #3113 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6d16041b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:13:51.883Z — the merge train #3114 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b14921dd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:16:13.894Z — the merge train #3115 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5bdf9d62",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:18:35.360Z — the merge train #3116 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:907c4cf2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:20:20.120Z — the merge train #3117 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7c54e52f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:22:15.524Z — the merge train #3118 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c4f4e034",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:24:17.948Z — the merge train #3119 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:9356efd5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:26:01.467Z — the merge train #3120 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:54072140",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:28:11.321Z — the merge train #3121 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:38b6a459",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:30:46.120Z — the merge train #3122 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:0f93b7ce",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:32:50.521Z — the merge train #3123 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ceebeb88",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:34:45.579Z — the merge train #3124 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a31e6d02",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:36:42.320Z — the merge train #3125 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:eec570ad",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:38:40.045Z — the merge train #3126 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:714e6f83",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:40:39.285Z — the merge train #3127 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:64d69b39",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:42:57.428Z — the merge train #3128 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:12376fff",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:45:08.406Z — the merge train #3129 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7aa555a6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:47:07.392Z — the merge train #3130 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e5daece5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:48:57.679Z — the merge train #3131 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e280427b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:51:09.419Z — the merge train #3132 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:329f19fc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:53:18.776Z — the merge train #3133 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a99b8a15",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:55:44.670Z — the merge train #3134 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:86cf1fde",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:57:51.755Z — the merge train #3135 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:37c3184f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T03:59:56.547Z — the merge train #3136 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:691c0202",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:01:54.428Z — the merge train #3137 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:904cd636",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:04:03.747Z — the merge train #3138 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d61120e8",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:06:25.663Z — the merge train #3139 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a9dd317f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:08:37.540Z — the merge train #3140 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7742c066",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:10:17.701Z — the merge train #3141 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:efda8b93",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:12:27.490Z — the merge train #3142 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:daa67b06",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:14:43.371Z — the merge train #3143 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:75c7cf1b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:17:13.577Z — the merge train #3144 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:019d15ce",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:19:28.159Z — the merge train #3145 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:60bb8b3f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:21:03.968Z — the merge train #3146 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a02910ca",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:23:35.002Z — the merge train #3147 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b3d9ff43",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:25:36.333Z — the merge train #3148 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:06cc5804",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:28:04.155Z — the merge train #3149 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:787331b7",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:29:43.840Z — the merge train #3150 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6ed0fd92",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:31:59.848Z — the merge train #3151 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7b9861c8",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:34:28.307Z — the merge train #3152 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c46248ce",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:36:46.568Z — the merge train #3153 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:09a860ec",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:38:31.624Z — the merge train #3154 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:aacd9c82",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:40:37.659Z — the merge train #3155 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:4ad7c725",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:43:02.364Z — the merge train #3156 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5ef188d3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:45:19.150Z — the merge train #3157 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:1d6a355d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:47:12.295Z — the merge train #3158 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:0b77de64",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:49:08.627Z — the merge train #3159 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:30300f89",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:51:20.076Z — the merge train #3160 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:41ef0484",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:53:30.275Z — the merge train #3161 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7b4d08e4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:55:22.848Z — the merge train #3162 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:812ede43",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T04:57:32.890Z — the merge train #3163 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ae65bfc8",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:00:01.901Z — the merge train #3164 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d0ae256c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:03:06.526Z — the merge train #3165 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:99b7d4cb",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:08:57.176Z — the merge train #3166 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:80c75c67",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:11:03.501Z — the merge train #3167 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ae222f32",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:13:22.429Z — the merge train #3168 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f2155f4d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:15:51.203Z — the merge train #3169 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6340d2d3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:17:59.634Z — the merge train #3170 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5c43e885",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:19:39.653Z — the merge train #3171 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:13a8704d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:21:53.817Z — the merge train #3172 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:22b47ef2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:24:10.903Z — the merge train #3173 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:aeed455e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:26:17.957Z — the merge train #3175 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ad07a362",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:27:49.976Z — the merge train #3176 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ac08c258",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:29:51.136Z — the merge train #3177 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:6148a078",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:32:16.798Z — the merge train #3178 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e03deaa5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:34:34.709Z — the merge train #3179 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e91c15fe",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:36:16.351Z — the merge train #3180 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:771ecfa9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:37:56.758Z — the merge train #3181 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:000c4766",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:40:02.504Z — the merge train #3182 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a5ee16bf",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:41:56.940Z — the merge train #3183 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b0921f22",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:43:51.770Z — the merge train #3184 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:a4cc0d58",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:45:39.137Z — the merge train #3185 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:cf62b210",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:47:34.449Z — the merge train #3186 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:0dfe2aa4",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:49:31.148Z — the merge train #3187 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:9966ebcc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:51:47.600Z — the merge train #3188 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:07d419dd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:54:24.215Z — the merge train #3189 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:eff6f2f3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:56:17.273Z — the merge train #3190 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c8c513bd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T05:58:32.224Z — the merge train #3191 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f8440394",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:00:57.942Z — the merge train #3192 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:dc611bff",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:03:48.853Z — the merge train #3193 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:b962fe37",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:06:37.495Z — the merge train #3196 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:987ec218",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:08:37.341Z — the merge train #3197 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:d80a245b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:10:53.261Z — the merge train #3198 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:38778046",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:13:06.143Z — the merge train #3199 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:49990e05",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:15:26.524Z — the merge train #3201 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:55f6c2f2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:19:04.955Z — the merge train #3202 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:92bcefb2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:21:54.343Z — the merge train #3203 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:13a6a8dc",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:24:27.055Z — the merge train #3204 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:3d5d3ee2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:27:10.386Z — the merge train #3206 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:c86b7786",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:29:46.236Z — the merge train #3207 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:f9ef8c6a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:32:39.392Z — the merge train #3208 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:0819b0ab",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:34:58.914Z — the merge train #3211 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:ad90a5b1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:38:19.260Z — the merge train #3216 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:5281c578",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:42:39.685Z — the merge train #3217 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:99860817",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:45:58.434Z — the merge train #3218 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:7d280f50",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T06:48:36.390Z — the merge train #3219 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2027-01-02:e7e3cea5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚂 train-cooldown: 2911,2917 at 2027-01-02T02:48:21.734Z — the merge train #3102 (stuck train (validation_failed + rework-loop-escalated)) was dissolved; this exact member tuple will not re-train inside the cooldown window."
+    }
+  ]
+}
