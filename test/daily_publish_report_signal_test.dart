@@ -174,6 +174,29 @@ const _run555JobsCliCancelled = '''
 }
 ''';
 
+/// jobs-API fixture for the gh-3209 shape: the whole daily run was
+/// cancelled 15s in, while the plan job was still inside checkout. Every
+/// leg job is `cancelled` without ever starting (no child run URL exists),
+/// exactly run 53260765343 (2027-01-02): the report job then still ran
+/// (`if: always()`) and filed five "[daily-publish] X leg failed" issues +
+/// commented two pre-existing ones — all false signal.
+const _run555JobsWholeRunCanceled = '''
+{
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:48Z", "completedAt": "2027-01-02T06:33:58Z",
+     "steps": [{"name": "Run actions/checkout", "conclusion": "cancelled"}, {"name": "Detect main movement and derive versions", "conclusion": "skipped"}]},
+    {"databaseId": 2, "name": "Sweep stale release drafts", "conclusion": "success", "startedAt": "2027-01-02T06:34:00Z", "completedAt": "2027-01-02T06:34:31Z"},
+    {"databaseId": 3, "name": "Summary + self-filed issues", "conclusion": "failure", "startedAt": "2027-01-02T06:34:01Z", "completedAt": "2027-01-02T06:34:58Z"},
+    {"databaseId": 11, "name": "Leg: TestFlight", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 22, "name": "Leg: pub.dev", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"}
+  ]
+}
+''';
+
 /// BSD `date` stand-in (gh-1649): macOS/BSD `date` has no GNU `-d` —
 /// `date -u -d <iso> +%s` fails loud there. Emulates the BSD
 /// `date -u -j -f <fmt> <input> +<out>` form for the ISO-UTC shape the
@@ -344,6 +367,7 @@ ReportRun runReport(
   Map<String, String> fixtures = const {},
   bool withWorkflowYaml = false,
   String pubdevStatusOverride = 'up-to-date',
+  String planResult = 'success',
 
   /// OS-tool stand-ins (name -> script body) installed in a PATH-prepended
   /// dir — reproduces host differences (e.g. BSD `date`/`sed` on macOS dev
@@ -379,7 +403,7 @@ ReportRun runReport(
     'GITHUB_STEP_SUMMARY': '$dir/summary.md',
     'NEXT_TAG': 'v9.9.9',
     'DAILY_PUBLISH_ASSIGNEE': 'ai-teammate',
-    'PLAN_RESULT': 'success',
+    'PLAN_RESULT': planResult,
     for (final leg in const [
       'TESTFLIGHT',
       'PLAY',
@@ -642,6 +666,78 @@ final noise line
       expect(r.createdBody, contains('5h59m53s'));
       // No ceiling known -> say so, never invent one.
       expect(r.createdBody, isNot(contains('timeout ceiling')));
+    });
+  });
+
+  // ── gh-3209 — whole-run cancellation files NOTHING ──────────────────────
+  // Run 53260765343 (2027-01-02): an operator cancelled the dispatched run
+  // 15s in, during the plan job's checkout. No leg ever started (all legs
+  // `cancelled`, no child run URL), yet the always() report job still ran
+  // and filed five "[daily-publish] X leg failed" issues (gh-3209/3210/
+  // 3212/3213/3215) plus fresh comments on the two pre-existing leg issues
+  // (gh-3194/3195), then exited 1. A whole-run cancellation is an operator
+  // action, not a leg defect: render the table, file nothing, stay green.
+  group('whole-run cancellation (gh-3209)', () {
+    test(
+      'PLAN_RESULT=cancelled + every leg cancelled -> files nothing, green',
+      () {
+        final r = runReport(
+          'whole-run-cancelled',
+          planResult: 'cancelled',
+          legResults: const {
+            'testflight': 'cancelled',
+            'play': 'cancelled',
+            'pubdev': 'cancelled',
+            'cli': 'cancelled',
+            'website': 'cancelled',
+            'addin': 'cancelled',
+          },
+          fixtures: const {'run-555.json': _run555JobsWholeRunCanceled},
+          withWorkflowYaml: true,
+        );
+        // RED prediction (recorded in outputs/rca.md): the report CREATES
+        // the "[daily-publish] plan leg failed" issue plus one per cancelled
+        // leg (8 `issue create` stub calls, 0 comments) and exits 1 — the
+        // exact false-filing behavior of run 53260765343. After the fix:
+        // zero issue create/comment calls, exit 0.
+        expect(
+          r.ghLog.where((l) => l.contains('issue create')),
+          isEmpty,
+          reason:
+              'a whole-run cancellation must not file issues '
+              '(gh log: ${r.ghLog.join('\n')})',
+        );
+        expect(
+          r.ghLog.where((l) => l.contains('issue comment')),
+          isEmpty,
+          reason: 'a whole-run cancellation must not comment on issues',
+        );
+        expect(r.created, isFalse, reason: r.createdBody);
+        expect(r.commented, isFalse, reason: r.comments);
+        expect(r.exitCode, 0, reason: r.output);
+        // The table still renders (observability), but as cancelled — and
+        // the run link is the only pointer a human needs.
+        expect(r.summary, contains('| Plan |'));
+        expect(r.summary, contains('⚠️ cancelled (whole run)'));
+        expect(r.summary, contains('cancelled (run cancelled before dispatch)'));
+        expect(r.output, contains('::notice::'));
+        expect(
+          r.output,
+          contains('cancelled before plan completed'),
+          reason: 'the notice names the cause instead of a failing-leg list',
+        );
+      },
+    );
+
+    test('a GENUINE plan failure still self-heals its issue (pinned)', () {
+      final r = runReport(
+        'plan-failure-still-files',
+        planResult: 'failure',
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.created, isTrue, reason: r.output);
+      expect(r.createdBody, contains('**Leg:** `plan`'));
+      expect(r.summary, contains('❌ failure'));
     });
   });
 

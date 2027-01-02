@@ -392,8 +392,16 @@ process_leg() {
       file_or_comment "$id" "$prefix" "$url"
       ;;
     cancelled)
-      icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      icon="⚠️"
+      if [ "${whole_run_cancelled:-0}" = "1" ]; then
+        # Whole-run cancellation (gh-3209): the plan job died first, so this
+        # leg never started and never dispatched a child — no digest, no
+        # issue, no failed_legs entry. The run link tells the story.
+        status="cancelled (run cancelled before dispatch)"
+      else
+        status="cancelled (timeout?)"; failed_legs+="$id "
+        file_or_comment "$id" "$prefix" "$url" "cancelled"
+      fi
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -416,13 +424,26 @@ process_leg() {
 }
 
 # Plan job: a failure here means legs never ran correctly — it gets its own
-# issue instead of escaping the self-healing loop.
-if [ "${PLAN_RESULT:-success}" != "success" ]; then
+# issue instead of escaping the self-healing loop. A CANCELLED plan job is
+# different: the whole run was killed before change detection finished
+# (operator cancel / infra kill — gh-3209, run 53260765343: cancelled 15s in
+# during the plan checkout, every leg cancelled before starting), so filing
+# "leg failed" issues would be pure false signal. Classify it as a
+# whole-run cancellation: render the table, file nothing, stay green (same
+# philosophy as all-skipped, #159; the plan baseline reads the last GREEN
+# run, so a cancelled run never becomes a skip baseline).
+whole_run_cancelled=0
+if [ "${PLAN_RESULT:-success}" = "cancelled" ]; then
+  whole_run_cancelled=1
+elif [ "${PLAN_RESULT:-success}" != "success" ]; then
   file_or_comment plan "Plan (change detection + versions)" ""
   failed_legs+="plan "
   echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
 else
   close_if_open plan
+fi
+if [ "$whole_run_cancelled" = "1" ]; then
+  echo "| Plan | - | ⚠️ cancelled (whole run) | [daily run]($daily_url) |" >> "$rows"
 fi
 
 # pub.dev status override — display names MUST match the workflow job names
@@ -469,6 +490,11 @@ process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   fi
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
+if [ "$whole_run_cancelled" = "1" ]; then
+  echo "::notice::daily run was cancelled before plan completed (PLAN_RESULT=cancelled) — no leg dispatched, nothing to heal; no issue filed (gh-3209)"
+  echo "daily-publish report complete — run cancelled, nothing ran (no issue filed)"
+  exit 0
+fi
 if [ -n "$failed_legs" ]; then
   echo "::error::daily-publish legs failed: ${failed_legs% } — issues filed/updated, see the job summary"
   exit 1
