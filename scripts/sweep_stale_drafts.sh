@@ -70,6 +70,26 @@
 # blind on an incomplete diagnosis, and a stale draft with NO failed
 # train to explain it stays a finding).
 #
+# ── green fail-closed-train staged drafts have a lifecycle too (gh-3174) ───
+# A MARKED pipeline draft whose tag's newest concluded ci.yml push train
+# SUCCEEDED with release-provenance ("Sign release checksums") SKIPPED is
+# the gh-2872 circuit breaker's designed expiry: a blocked whitelisted scope
+# keeps the train GREEN (skipped, not failed), the publish point never ran,
+# rerun --failed cannot resurrect skipped jobs, and a post-fix train
+# publishes a NEW tag's draft — nobody will ever publish this one. The old
+# behavior was the gh-250 bug in a green disguise: train_diagnosis() only
+# selects FAILED trains, so this class fell through to the generic "a
+# `gh release create` step died" finding (provably false prose — the
+# creating run is green) and re-filed the recurring sweep issue (v1.0.933,
+# v1.0.938). The sweep reclaims these drafts at the stale expiry as routine
+# hygiene (gh-236/2372/250 convention: visible in the summary, never a
+# stale-draft finding) and names the green train. Fail-safe mirrors gh-250:
+# a queued/in-flight train on the tag, a SUCCESS publish point (the publish
+# point ran and a staged draft still rotted — anomaly needing eyes), any
+# other publish-point conclusion, an in-flight owner run, unmarked drafts,
+# and ANY lookup failure keep the existing bot-bucket finding semantics
+# (never reclassify blind on an incomplete diagnosis).
+#
 # ── artefact-cache drafts have their own lifecycle (gh-236) ────────────────
 # The machine loop (dmtools-agents factory: timerAutoCommitAndSave.js →
 # releaseArtefacts.uploadRawFile → github_get_or_create_draft_release, tag
@@ -165,6 +185,53 @@ train_diagnosis() {
     "$(printf '%s' "$jobs_json" | jq -r '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || echo "")" \
     "$(printf '%s' "$jobs_json" | jq -r '([.jobs[] | select(.name == "Sign release checksums")][0].conclusion // "")' 2>/dev/null || echo "")" \
     "$in_flight"
+}
+
+# ── green fail-closed-train diagnosis (gh-3174) ────────────────────────────
+# Companion to train_diagnosis: that probe only returns FAILED trains, so a
+# GREEN train whose release-provenance was fail-closed-SKIPPED (the gh-2872
+# circuit breaker — the train stays green, skipped not failed, by design) is
+# invisible to it, and a staged draft of such a train fell through to the
+# generic "a `gh release create` step died" finding — provably false prose
+# (nothing died; v1.0.933/v1.0.938 both had green creating runs). Diagnose
+# <tag>'s newest CONCLUDED ci.yml push train when it SUCCEEDED with the
+# publish point SKIPPED; prints one TSV row:
+#
+#   train_id <TAB> url
+#
+# Only reachable when train_diagnosis() is EMPTY (any non-success concluded
+# train wins there), so this train is the newest concluded one. Empty output
+# = no green train / provenance ran / a train is queued or in flight /
+# lookup failed; every consumer degrades fail-safe (the finding stays —
+# never reclassify blind). The publish-point job is matched by the same
+# ci.yml `name:` literal as train_diagnosis — "Sign release checksums"
+# (pinned by test/release_stale_draft_reclaim_test.dart; update together).
+green_train_diagnosis() {
+  local tag="$1" train_json green_train train_id jobs_json in_flight
+  train_json=$(gh run list --repo "$repo" --workflow ci.yml \
+    --branch "$tag" --event push --limit 5 \
+    --json databaseId,conclusion,url 2>/dev/null || echo "[]")
+  in_flight=$(printf '%s' "$train_json" | jq -r '
+    if any(.[]; .conclusion == null) then "in_flight" else "none" end
+  ' 2>/dev/null || echo "unknown")
+  # A live train may still publish the staged draft — never classify under
+  # one (the same fail-safe rule as the gh-250 vessel keep).
+  [ "$in_flight" = "none" ] || return 0
+  green_train=$(printf '%s' "$train_json" | jq -cr '
+    ([.[] | select(.conclusion == "success")][0]
+      | if . == null then empty else
+          {u: (.url // ""), i: .databaseId}
+        end)' 2>/dev/null || echo "")
+  [ -n "$green_train" ] || return 0
+  train_id=$(printf '%s' "$green_train" | jq -r '.i // ""' 2>/dev/null || echo "")
+  jobs_json=$(gh run view "$train_id" --repo "$repo" --json jobs 2>/dev/null || echo "")
+  # The publish point must be provably SKIPPED (unreachable — rerun --failed
+  # never resurrects skipped jobs). A SUCCESS publish point that still left a
+  # staged draft is an anomaly needing eyes: return empty, keep the finding.
+  [ "$(printf '%s' "$jobs_json" | jq -r '([.jobs[] | select(.name == "Sign release checksums")][0].conclusion // "")' 2>/dev/null || echo "")" = "skipped" ] || return 0
+  printf '%s\t%s' \
+    "$train_id" \
+    "$(printf '%s' "$green_train" | jq -r '.u // ""' 2>/dev/null || echo "")"
 }
 
 
@@ -282,6 +349,13 @@ rv_reclaimed_count=0
 rv_kept=""
 rv_kept_tags=""
 rv_kept_count=0
+# gh-3174: green fail-closed-train staged drafts — the gh-2872 circuit
+# breaker's designed expiry (the train stayed GREEN with a SKIPPED publish
+# point, so train_diagnosis never saw it). Lifecycle-managed hygiene like
+# the vessels above: reclaimed at the stale expiry, never a finding.
+cb_reclaimed=""
+cb_reclaimed_tags=""
+cb_reclaimed_count=0
 
 while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
   [ -n "$bucket" ] || continue
@@ -454,6 +528,27 @@ while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
               rv_reclaimed_tags="$rv_reclaimed_tags $tag"
               continue
             fi
+          else
+            # gh-3174: no FAILED train explains the draft — but a GREEN
+            # train whose release-provenance was fail-closed-SKIPPED (the
+            # gh-2872 circuit breaker) explains it just as fully: the
+            # publish point never ran, rerun --failed cannot resurrect
+            # skipped jobs, and a post-fix train publishes a NEW tag's
+            # draft — nobody will ever publish this one. Reclaim as
+            # routine hygiene (the gh-236/2372/250 convention: visible,
+            # never a finding). Fail-safe: an empty probe (no green train,
+            # provenance ran, a train in flight, lookup failed) keeps the
+            # existing finding below — never reclassify blind.
+            cb_diag=$(green_train_diagnosis "$tag")
+            if [ -n "$cb_diag" ]; then
+              cb_train_url=$(printf '%s' "$cb_diag" | cut -f2)
+              gh api -X DELETE "repos/$repo/releases/$id" >/dev/null
+              cb_reclaimed_count=$((cb_reclaimed_count + 1))
+              run_url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$marker_run"
+              cb_reclaimed="$cb_reclaimed- \`$tag\` — created $created by @$author; creating run: $run_url\n  - reclaimed at the stale expiry: the tag train ran GREEN with the publish point fail-closed-SKIPPED (gh-2872 circuit breaker — blocked scopes keep the train green while release-provenance, the sole publish point, never runs; rerun --failed cannot resurrect skipped jobs, and a post-fix train publishes a NEW tag's draft). Nothing died — routine hygiene (gh-236 convention), not a stale-draft finding.\n  - tag train: ${cb_train_url:-<url unavailable>} concluded success — release-provenance skipped (gh-2872 fail-closed)\n"
+              cb_reclaimed_tags="$cb_reclaimed_tags $tag"
+              continue
+            fi
           fi
         fi
       fi
@@ -579,6 +674,14 @@ if [ "$stale_count" -gt 0 ]; then
       printf '%b' "$rv_reclaimed"
       printf '%b' "$rv_kept"
     fi
+    # gh-3174: green fail-closed-train reclaims ride the filed issue the
+    # same way — own section, hygiene prose, never part of the finding
+    # counters.
+    if [ "$cb_reclaimed_count" -gt 0 ]; then
+      echo
+      echo "**Fail-closed skipped-train drafts (green train, publish point unreachable — gh-2872 designed expiry, gh-3174):** $cb_reclaimed_count reclaimed"
+      printf '%b' "$cb_reclaimed"
+    fi
     echo
     echo "**Fresh drafts (<$((max_age / 3600))h):** $fresh_count — untouched (an in-flight run may own them)"
     if [ "$art_kept_count" -gt 0 ]; then
@@ -636,6 +739,9 @@ else
     if [ "$rv_reclaimed_count" -gt 0 ]; then
       close_note+=" Reclaimed $rv_reclaimed_count never-recovered failed-train staged draft(s) (gh-250) — routine hygiene, not a finding."
     fi
+    if [ "$cb_reclaimed_count" -gt 0 ]; then
+      close_note+=" Reclaimed $cb_reclaimed_count green fail-closed-train staged draft(s) (gh-2872 designed expiry, gh-3174) — routine hygiene, not a finding."
+    fi
     gh issue close "$existing" --repo "$repo" \
       --comment "✅ sweep found nothing stale — auto-closing.$close_note" >/dev/null
     issue_action="auto-closed #$existing (clean sweep)"
@@ -646,7 +752,7 @@ fi
 {
   echo "### Release-draft sweeper"
   echo
-  echo "Deleted **$deleted_count** stale pipeline-created draft(s) • reclaimed early: **$reclaimed_count** • twin reclaims (gh-2372): **$twin_count** • recovery-vessel reclaims (gh-250): **$rv_reclaimed_count** reclaimed, **$rv_kept_count** kept (train in flight) • artefact-cache (gh-236): **$art_reclaimed_count** reclaimed at cycle end, **$art_swept_count** swept, **$art_kept_count** kept • failed tag trains named: **$failed_trains** • kept human drafts: **$(printf '%s' "$humans" | grep -c . || true)** • fresh (<$((max_age / 3600))h): **$fresh_count** • issue lifecycle: $issue_action"
+  echo "Deleted **$deleted_count** stale pipeline-created draft(s) • reclaimed early: **$reclaimed_count** • twin reclaims (gh-2372): **$twin_count** • recovery-vessel reclaims (gh-250): **$rv_reclaimed_count** reclaimed, **$rv_kept_count** kept (train in flight) • fail-closed skipped-train reclaims (gh-2872/gh-3174): **$cb_reclaimed_count** • artefact-cache (gh-236): **$art_reclaimed_count** reclaimed at cycle end, **$art_swept_count** swept, **$art_kept_count** kept • failed tag trains named: **$failed_trains** • kept human drafts: **$(printf '%s' "$humans" | grep -c . || true)** • fresh (<$((max_age / 3600))h): **$fresh_count** • issue lifecycle: $issue_action"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
-echo "sweeper: deleted=${deleted_tags# } reclaimed-early=${reclaimed_tags# } twins=${twin_tags# } human-kept=${human_tags# } fresh=$fresh_count art-reclaimed=${art_reclaimed_tags# } art-swept=${art_swept_tags# } art-kept=$art_kept_count vessels=${rv_reclaimed_tags# } vessels-kept=${rv_kept_tags# } issue=$issue_action"
+echo "sweeper: deleted=${deleted_tags# } reclaimed-early=${reclaimed_tags# } twins=${twin_tags# } human-kept=${human_tags# } fresh=$fresh_count art-reclaimed=${art_reclaimed_tags# } art-swept=${art_swept_tags# } art-kept=$art_kept_count vessels=${rv_reclaimed_tags# } vessels-kept=${rv_kept_tags# } fail-closed=${cb_reclaimed_tags# } issue=$issue_action"
