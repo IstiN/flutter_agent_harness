@@ -2300,15 +2300,18 @@ _flutter.loader.load({
       return File('$output/flutter_bootstrap.js').readAsStringSync();
     }
 
-    test('the branded shell stops re-registering the kill-switch worker', () async {
-      final bootstrap = await buildWithBootstrap(
-        '${temp.path}/web-sw',
-        bootstrapWithWorker,
-      );
-      expect(bootstrap, isNot(contains('serviceWorkerSettings')));
-      expect(bootstrap, contains('_flutter.loader.load({'));
-      expect(bootstrap, contains('_flutter.buildConfig'));
-    });
+    test(
+      'the branded shell stops re-registering the kill-switch worker',
+      () async {
+        final bootstrap = await buildWithBootstrap(
+          '${temp.path}/web-sw',
+          bootstrapWithWorker,
+        );
+        expect(bootstrap, isNot(contains('serviceWorkerSettings')));
+        expect(bootstrap, contains('_flutter.loader.load({'));
+        expect(bootstrap, contains('_flutter.buildConfig'));
+      },
+    );
 
     test('an unrecognized service-worker block fails the build', () async {
       await expectLater(

@@ -477,6 +477,42 @@ String headlessDrainDetachCause({
     ? 'reaction cap ($headlessDrainReactionCap reactions)'
     : 'drain ceiling ($drainMs ms)';
 
+/// gh-3227 AC4: whether the drain saw background work spawned AFTER the
+/// tracked high-water marks — a shell job started more recently than
+/// [shellStartedHighWater], or a subagent id outside [knownSubagentIds].
+/// Pure — unit-tested directly.
+bool headlessDrainSpawnedNewWork({
+  required DateTime? shellStartedHighWater,
+  required Iterable<DateTime> shellStartedAts,
+  required Set<String> knownSubagentIds,
+  required Iterable<String> subagentIds,
+}) {
+  for (final startedAt in shellStartedAts) {
+    if (shellStartedHighWater == null ||
+        startedAt.isAfter(shellStartedHighWater)) {
+      return true;
+    }
+  }
+  for (final id in subagentIds) {
+    if (!knownSubagentIds.contains(id)) return true;
+  }
+  return false;
+}
+
+/// gh-3227 AC4: the refreshed drain deadline after a reaction turn
+/// spawned new background work — `max(deadline, now + [drainMs])`, so the
+/// new stage gets a FULL window from the reaction turn's completion while
+/// an already-running job keeps its original (earlier) boundary. Pure —
+/// unit-tested directly.
+DateTime headlessDrainRefreshedDeadline({
+  required DateTime deadline,
+  required DateTime now,
+  required int drainMs,
+}) {
+  final refreshed = now.add(Duration(milliseconds: drainMs));
+  return refreshed.isAfter(deadline) ? refreshed : deadline;
+}
+
 /// The defensive reaction-turn safety cap of the headless drain
 /// (gh-2869 I3): the loop's ONLY iteration bound, counted in actual
 /// reaction runs started (a settled job's or a steered liveness

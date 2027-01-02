@@ -166,9 +166,20 @@ def main() -> int:
     try:
         index = int(index_s)
         shards = manifest["shards"]
+        if index < 0:
+            raise IndexError(index)
         shard = shards[index]
     except (ValueError, KeyError, IndexError):
-        print(f"ERROR: no shard with index {index_s} in {manifest_path}", file=sys.stderr)
+        # gh-3227 AC2: name the valid range — the gh-3224 incident had an
+        # agent loop 1..4 over an 0-indexed manifest and the bare
+        # "no shard with index 4" gave no hint the loop was off by one
+        # (the empty stdout then expanded a whole-repo `dart test`).
+        shard_count = len(manifest.get("shards", []))
+        print(
+            f"ERROR: shard index {index_s} out of range "
+            f"0..{max(shard_count - 1, 0)} in {manifest_path} (0-indexed)",
+            file=sys.stderr,
+        )
         return 1
 
     # Loose root files expand via glob below, so only directory units can

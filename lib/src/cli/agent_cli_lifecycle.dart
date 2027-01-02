@@ -223,7 +223,19 @@ extension AgentCliLifecycle on AgentCli {
     // gh-1459 rework: `0` is the SHELL-job kill switch — the pre-existing
     // subagent drain stays unconditional (see `_headlessDrainAction`).
     final shellDrainDisabled = drainMs == 0;
-    final deadline = waitingClock().add(Duration(milliseconds: drainMs));
+    // gh-3227 AC4: the deadline is NOT fixed for the whole drain anymore —
+    // a settle/liveness reaction turn that SPAWNS new background work
+    // advances it (below), so a stage-2 job gets a full `drainMs` window
+    // instead of the leftover tail of the previous job's clock (gh-3224:
+    // a rerun started at 08:28:28 detached mid-shard at 08:39:00).
+    var deadline = waitingClock().add(Duration(milliseconds: drainMs));
+    // Spawn tracking: the newest shell-job start seen so far + the
+    // subagent ids seen so far. A reaction turn leaving either changed
+    // means it spawned new work (TaskJob carries no timestamp — ids are
+    // unique, so membership is the honest test there).
+    var shellStartHighWater = _headlessLatestShellStart();
+    var knownSubagentIds = _headlessSubagentIds();
+    var deadlineRefreshes = 0;
     final liveness = _HeadlessDrainLiveness(config.headless.shellJobQuietMs);
     var namedWaiting = false;
     var reactions = 0;
@@ -261,6 +273,32 @@ extension AgentCliLifecycle on AgentCli {
       )) {
         reactions++;
       }
+      // gh-3227 AC4: a reaction turn spawned new background work — often
+      // BETWEEN the settle and this wake (the whole settle→notice→spawn
+      // run pipeline can complete inside the round's sleep leg, leaving
+      // `isBusy` false at the isBusy check), so the spawn check runs on
+      // EVERY wake, not only on counted reaction rounds. The new stage
+      // earns a full `drainMs` window from now; a passive drain (liveness
+      // turns that spawn nothing, gh-1459's never-settling watch-loop)
+      // never refreshes and still detaches at the ORIGINAL ceiling.
+      // Bounded by the defensive reaction cap, same as the rounds.
+      if (!shellDrainDisabled &&
+          deadlineRefreshes < headlessDrainReactionCap &&
+          headlessDrainSpawnedNewWork(
+            shellStartedHighWater: shellStartHighWater,
+            shellStartedAts: [for (final job in shellJobs.jobs) job.startedAt],
+            knownSubagentIds: knownSubagentIds,
+            subagentIds: _headlessSubagentIds(),
+          )) {
+        deadline = headlessDrainRefreshedDeadline(
+          deadline: deadline,
+          now: waitingClock(),
+          drainMs: drainMs,
+        );
+        shellStartHighWater = _headlessLatestShellStart();
+        knownSubagentIds = _headlessSubagentIds();
+        deadlineRefreshes++;
+      }
       if (reactions >= headlessDrainReactionCap) break;
     }
     // The loop can also end because the defensive reaction cap exhausted
@@ -282,6 +320,24 @@ extension AgentCliLifecycle on AgentCli {
     for (final job in shellJobs.jobs)
       if (job.isRunning && job.notifyOnSettle) job,
   ];
+
+  /// The newest shell-job start this drain has seen (gh-3227 AC4 spawn
+  /// tracking) — null when the registry holds no jobs.
+  DateTime? _headlessLatestShellStart() {
+    DateTime? latest;
+    for (final job in shellJobs.jobs) {
+      if (latest == null || job.startedAt.isAfter(latest)) {
+        latest = job.startedAt;
+      }
+    }
+    return latest;
+  }
+
+  /// Every subagent job id this drain has seen (gh-3227 AC4 spawn
+  /// tracking — [TaskJob] carries no timestamp, membership is the test).
+  Set<String> _headlessSubagentIds() => {
+    for (final job in taskConfig.jobManager.jobs) job.id,
+  };
 
   bool _headlessSubAgentsActive() => taskConfig.jobManager.jobs.any(
     (job) =>
@@ -464,6 +520,9 @@ extension AgentCliLifecycle on AgentCli {
     int drainMs, {
     required bool reactionCapEnded,
   }) async {
+    io.writeln(
+      'DEBUG finish t=${DateTime.now().millisecondsSinceEpoch % 100000} isBusy=$isBusy active=${_headlessActiveShellJobs().length}',
+    );
     sealReactionRuns();
     if (isBusy) {
       await settled;

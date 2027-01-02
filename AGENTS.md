@@ -144,6 +144,10 @@ flutter_app/packages → +flutter; scripts/.github → everything. Invariants:
 - analyze + format clean; `dart test` green — **deterministic-only**
   (mock LLM; live models never in the gate; `llm`-tagged files run only in
   the tag-only provider smoke + nightly).
+- Chunked suite runs on agent legs: `bash scripts/run_sharded_tests.sh
+  --unit` (or `--integration` / `--all`) — cgroup-aware concurrency +
+  fail-closed shard selection; never hand-roll `shard_files.py` loops
+  (gh-3227). Full text: `docs/agents/quality-gates.md`.
 - Line coverage of `lib/` ≥ 80% (CI-only ratchet — `coverage-gate`; the
   pre-commit hook does not instrument); jscpd < 1% core / < 3.7% app; cross-module
   dup < 0.31%; CRAP ratchet: core 12.0, app 30.0 (thresholds only-down);
