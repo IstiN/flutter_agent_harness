@@ -185,6 +185,7 @@ case "$cmd" in
         ;;
       view)
         id="$1"; shift || true
+        raw_view_args="$*"
         jqf="."
         while [ $# -gt 0 ]; do
           case "$1" in --jq) jqf="$2"; shift 2 ;; *) shift ;; esac
@@ -204,6 +205,16 @@ case "$cmd" in
         elif [ -f "$GH_STUB_DIR/rerun-done" ] && [ -f "$GH_STUB_DIR/run-$id-post.json" ]; then
           f="$GH_STUB_DIR/run-$id-post.json"
         fi
+        # gh-3195 seam: a JOBS read (`--json jobs`) serves the
+        # run-<id>-jobs.json fixture when planted — the publish job's own
+        # conclusion INSIDE the run (a green run can carry a skipped
+        # publish job). Absent = the base run fixture (no .jobs key → the
+        # script's jq filter errors → an unreadable conclusion).
+        case "$raw_view_args" in
+          *"--json jobs"*)
+            jf="$GH_STUB_DIR/run-$id-jobs.json"
+            [ -f "$jf" ] && f="$jf" ;;
+        esac
         [ -f "$f" ] || { echo "stub: no fixture for run '$id'" >&2; exit 1; }
         jq -r "$jqf" "$f"
         ;;
@@ -217,12 +228,36 @@ case "$cmd" in
   label) exit 0 ;;
   issue)
     case "$1" in
-      list) cat "$GH_STUB_DIR/issues.tsv" 2>/dev/null; exit 0 ;;
+      list)
+        # gh-3195 seam: the ci-red gate reader's issue listing — the
+        # planted JSON array (open ci-red issues with their scope markers)
+        # governs when present; the report flow's issues.tsv stays the
+        # default. Neither planted → empty output (the gate fail-opens).
+        if [ -f "$GH_STUB_DIR/ci-red-issues.json" ]; then
+          cat "$GH_STUB_DIR/ci-red-issues.json"
+        else
+          cat "$GH_STUB_DIR/issues.tsv" 2>/dev/null
+        fi
+        exit 0 ;;
       close|comment|create) echo "https://github.com/OWNER/REPO/issues/99" ;;
       *) exit 0 ;;
     esac
     ;;
   api)
+    # gh-3195 seam: the ci-red gate reader fetches per-issue comment
+    # markers and the issue's author association. Serve canned fixtures
+    # (default: no comment markers, NONE association) so the reader gets a
+    # real verdict in the sandbox instead of failing open.
+    case "$*" in
+      *issues/*comments*)
+        f="$GH_STUB_DIR/issue-comments.json"
+        [ -f "$f" ] || printf '[]\n' > "$f"
+        cat "$f"; exit 0 ;;
+      *issues/*)
+        f="$GH_STUB_DIR/issue-meta.json"
+        [ -f "$f" ] || printf '{"author_association":"NONE"}\n' > "$f"
+        cat "$f"; exit 0 ;;
+    esac
     # gh-2830: daily_plan's verdict gate reads commits/<sha>/check-runs.
     # Default = the GREEN-head shape every plan fixture was written
     # against (Quality gate success; the path-filtered JS-engine and
@@ -343,6 +378,14 @@ VerifyRun runVerify(
   bool lsremoteFailFirst = false,
   String? firstViewJson,
   Map<String, String> extraEnv = const {},
+  // gh-3195 seams: [publishJobConclusion] plants the run-<id>-jobs.json
+  // fixture (what `gh run view --json jobs` answers — the publish job's
+  // own conclusion inside a green run); null = no jobs fixture (the jq
+  // filter errors → an unreadable conclusion). [ciRedIssuesJson] plants
+  // the open ci-red issue list the gate reader serves; null = nothing
+  // planted → `gh issue list` answers empty → the reader fail-opens.
+  String? publishJobConclusion,
+  String? ciRedIssuesJson,
 }) {
   final dir = Directory(
     '${_fixtureRoot.path}/verify-$name-${DateTime.now().microsecondsSinceEpoch}',
@@ -429,6 +472,18 @@ VerifyRun runVerify(
       '{"status":"completed","conclusion":"$secondConclusion"}',
     );
   }
+  if (publishJobConclusion != null) {
+    File('${dir.path}/run-4242-jobs.json').writeAsStringSync(
+      '{"jobs":['
+      '{"name":"Publish to pub.dev","status":"completed",'
+      '"conclusion":"$publishJobConclusion"},'
+      '{"name":"ci-red blocked-scope gate (gh-2872)","status":"completed",'
+      '"conclusion":"success"}]}',
+    );
+  }
+  if (ciRedIssuesJson != null) {
+    File('${dir.path}/ci-red-issues.json').writeAsStringSync(ciRedIssuesJson);
+  }
 
   // The run-view fixture mirrors EVERY listed run's status: a queued/
   // in_progress entry stays pending on `run view` (the terminal-wait polls
@@ -510,7 +565,7 @@ class ReportRun {
 /// Runs scripts/daily_publish_report.sh with the pubdev leg green and the
 /// release-in-flight status override — the AC1 «no auto-filed issue» end of
 /// the pipeline (issue filing lives in the report job, not the leg).
-ReportRun runReport(String name) {
+ReportRun runReport(String name, {String pubdevStatus = 'release-in-flight'}) {
   final dir = Directory(
     '${_fixtureRoot.path}/report-$name-${DateTime.now().microsecondsSinceEpoch}',
   )..createSync(recursive: true);
@@ -539,7 +594,7 @@ ReportRun runReport(String name) {
       'LEG_WEBSITE': 'skipped',
       'LEG_ADDIN': 'skipped',
       'LEG_PUBDEV': 'success',
-      'LEG_PUBDEV_STATUS': 'release-in-flight',
+      'LEG_PUBDEV_STATUS': pubdevStatus,
       'LEG_PUBDEV_PUBSPEC': '0.1.497',
       'LEG_PUBDEV_PUBLISHED': '0.1.496',
     },
@@ -790,24 +845,26 @@ void main() {
       );
     });
 
-    test(
-      'completed run succeeded but pub.dev behind -> publish-did-not-upload alarm',
-      () {
-        final r = runVerify(
-          'success-but-behind',
-          runsJson:
-              '[{"databaseId":4242,"status":"completed","conclusion":"success","event":"push"}]',
-        );
-        expect(r.exitCode, isNot(0), reason: r.output);
-        expect(r.errored, isTrue);
-        expect(r.output, contains('publish did not upload'));
-        expect(
-          r.ghLog.where((l) => l.contains('run rerun')),
-          isEmpty,
-          reason: 'a green run must not be rerun',
-        );
-      },
-    );
+    test('completed run succeeded (publish job RAN) but pub.dev behind -> '
+        'publish-did-not-upload alarm', () {
+      final r = runVerify(
+        'success-but-behind',
+        runsJson:
+            '[{"databaseId":4242,"status":"completed","conclusion":"success","event":"push"}]',
+        // gh-3195: the alarm keys on the publish job having RAN — a
+        // green run whose publish job was skipped (gh-2872 gate, fa#456
+        // transitive skip) is classified separately, never alarmed.
+        publishJobConclusion: 'success',
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.errored, isTrue);
+      expect(r.output, contains('publish did not upload'));
+      expect(
+        r.ghLog.where((l) => l.contains('run rerun')),
+        isEmpty,
+        reason: 'a green run must not be rerun',
+      );
+    });
 
     test('completed run failed -> the existing rerun recovery path fires', () {
       final r = runVerify(
@@ -991,6 +1048,117 @@ void main() {
         );
       },
     );
+  });
+
+  // ── gh-3195 — a green run whose publish job was SKIPPED is not a
+  // «publish did not upload» defect ────────────────────────────────────────
+  // The gh-2872 ci-red fail-closed gate SKIPS the publish job (a skip
+  // never reddens the run) while any ci-red issue is open: tag run
+  // 5327985035 (v1.0.944) concluded success with "Publish to pub.dev"
+  // SKIPPED and pub.dev stale since v1.0.937 — the old success branch read
+  // that as a genuine publish defect and demanded a manual publish that
+  // cannot work (pub.dev trusted publishing is OIDC-from-tag-push only).
+  // The publish job's OWN conclusion governs the classification.
+  group('gh-3195 — green run + skipped publish job classifies the skip', () {
+    const greenPushRun =
+        '[{"databaseId":4242,"status":"completed","conclusion":"success","event":"push"}]';
+    test('ci-red gate holds publish -> neutral publish-gate-held naming the '
+        'blocker, no alarm, no rerun', () {
+      final r = runVerify(
+        'gate-held-skip',
+        runsJson: greenPushRun,
+        conclusion: 'success',
+        publishJobConclusion: 'skipped',
+        ciRedIssuesJson:
+            '[{"number":2910,"body":"**Failed/cancelled jobs:** Advance '
+            'vpinned marker [failure] <!-- fa-ci-red-scopes {\\"scopes\\":'
+            '[\\"macos\\",\\"provenance\\",\\"publish\\"]} -->","author":'
+            '{"login":"github-actions[bot]"}}]',
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.errored, isFalse, reason: r.output);
+      expect(r.status, 'publish-gate-held');
+      expect(r.output, contains('2910'));
+      expect(
+        r.ghLog.where((l) => l.contains('run rerun')),
+        isEmpty,
+        reason: 'a gate-held skip is never recoverable by a rerun',
+      );
+    });
+
+    test('gate clear NOW -> the gh-2675 FULL rerun revives the skipped '
+        'publish chain (recovered)', () {
+      final r = runVerify(
+        'gate-clear-revive',
+        runsJson: greenPushRun,
+        conclusion: 'success',
+        publishJobConclusion: 'skipped',
+        ciRedIssuesJson: '[]',
+        rerunToSuccess: true,
+        pubdevNewAfterRerun: 1,
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.status, 'recovered', reason: r.output);
+      expect(
+        r.ghLog.where(
+          (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+        ),
+        hasLength(1),
+        reason: 'exactly one FULL rerun revives the skipped publish chain',
+      );
+    });
+
+    test('gate read fails (fail-open) -> neutral skip, cause unobserved, '
+        'never the upload alarm, no rerun', () {
+      final r = runVerify(
+        'gate-read-failed',
+        runsJson: greenPushRun,
+        conclusion: 'success',
+        publishJobConclusion: 'skipped',
+        // no ciRedIssuesJson: the stub answers an EMPTY issue list → the
+        // gate reader fail-opens with its «fail-open, every scope runs»
+        // warning — the skip's cause is unobservable this run.
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.errored, isFalse, reason: r.output);
+      expect(r.status, 'release-in-flight', reason: r.output);
+      expect(
+        r.ghLog.where((l) => l.contains('run rerun')),
+        isEmpty,
+        reason: 'an unobserved skip cause never triggers a recovery rerun',
+      );
+    });
+
+    test('unreadable publish-job conclusion (no jobs fixture) -> neutral '
+        'skip, never the upload alarm', () {
+      final r = runVerify(
+        'jobs-unreadable',
+        runsJson: greenPushRun,
+        conclusion: 'success',
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.errored, isFalse, reason: r.output);
+      expect(r.status, 'release-in-flight', reason: r.output);
+    });
+
+    test('publish job RAN (conclusion success) and pub.dev stale -> the '
+        'genuine-defect alarm stays', () {
+      final r = runVerify(
+        'publish-ran-stale',
+        runsJson: greenPushRun,
+        conclusion: 'success',
+        publishJobConclusion: 'success',
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.errored, isTrue);
+      expect(r.output, contains('publish did not upload'));
+    });
+
+    test('report renders publish-gate-held as a neutral skip (never ✅)', () {
+      final report = read('scripts/daily_publish_report.sh');
+      expect(report, contains('publish-gate-held'));
+      expect(report, contains('skipped: publication held'));
+    });
   });
 
   // ── gh-1561 — never-triggered self-heal: App-token tag re-arm ────────────
@@ -1531,6 +1699,27 @@ void main() {
         expect(r.output, isNot(contains('::error::')));
       },
     );
+
+    test('gh-3195: pubdev green + publish-gate-held override -> no issue '
+        'lifecycle action, rendered as a skip', () {
+      final r = runReport('gate-held', pubdevStatus: 'publish-gate-held');
+      expect(r.exitCode, 0, reason: r.output);
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason:
+            'the gate hold is BY DESIGN — the open ci-red blocker issue '
+            'is the single tracker (gh-2872 AC5), none filed here',
+      );
+      expect(r.ghLog.where((l) => l.contains('issue comment')), isEmpty);
+      expect(
+        r.ghLog.where((l) => l.contains('issue close')),
+        isEmpty,
+        reason: 'pub.dev is genuinely stale — nothing is closed either',
+      );
+      expect(r.summary, contains('skipped: publication held'));
+      expect(r.output, isNot(contains('::error::')));
+    });
   });
 
   // ── wiring — the workflows must actually use the hardened paths ──────────

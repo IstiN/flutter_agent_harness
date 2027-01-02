@@ -20,7 +20,8 @@
 #   PLAN_RESULT         needs.plan.result — a plan failure files its own issue
 #   LEG_<NAME>          needs result: success | failure | skipped | cancelled
 #   LEG_<NAME>_URL      child run URL (empty on internal/skip paths)
-#   LEG_PUBDEV_*        status (up-to-date/private/recovered/release-in-flight),
+#   LEG_PUBDEV_*        status (up-to-date/private/recovered/release-in-flight/
+#                       publish-gate-held),
 #                       versions, tag-run URL
 #   NEXT_TAG            estimated next tag (informational; legs derive latest+1 themselves)
 #   GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_SERVER_URL   runner defaults
@@ -586,6 +587,11 @@ case "${LEG_PUBDEV_STATUS:-}" in
   # the bounded wait lapsed) — neutral, no issue filed, none closed, and the
   # summary renders it as a skip, never a ✅.
   release-in-flight) pubdev_override="skipped: release in flight (tag-publish outcome unobserved this run; the next daily re-verifies)";;
+  # gh-3195: the tag run is green but its publish job was SKIPPED by the
+  # gh-2872 ci-red fail-closed gate (an open ci-red issue holds the
+  # publish path BY DESIGN). Neutral — the blocker ci-red issue is the
+  # single tracker, none filed, none closed, rendered as a skip never ✅.
+  publish-gate-held) pubdev_override="skipped: publication held by the gh-2872 ci-red gate (open ci-red blocker issue; publish resumes when it closes)";;
 esac
 
 process_leg testflight "TestFlight" "${LEG_TESTFLIGHT:-}" "${LEG_TESTFLIGHT_URL:-}" \
