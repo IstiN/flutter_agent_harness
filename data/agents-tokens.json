@@ -4135,6 +4135,18 @@
       "source": "",
       "model": "glm-5.3-flash",
       "runId": "53269120352"
+    },
+    {
+      "leg": "dev",
+      "at": "2027-01-02T09:04:58Z",
+      "prompt": 1009710,
+      "completion": 10230,
+      "total": 1019940,
+      "cacheRead": 5320640,
+      "requests": 46,
+      "source": "",
+      "model": "glm-5.3-flash",
+      "runId": "53273695283"
     }
   ]
 }
