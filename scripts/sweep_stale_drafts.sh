@@ -237,6 +237,11 @@ green_train_diagnosis() {
 
 gh label create "$label" --repo "$repo" --color B60205 \
   --description "Auto-filed by the release-draft sweeper" >/dev/null 2>&1 || true
+# gh-3223 filing contract: filings created UNASSIGNED with needs-triage; the
+# factory (ai-teammate) is added only through the confirmation gate.
+gh label create needs-triage --repo "$repo" --color FBCA04 \
+  --description "Auto-filed, unconfirmed — factory assignment waits for the gh-3223 confirmation gate" >/dev/null 2>&1 || true
+gate_script="$(dirname "${BASH_SOURCE[0]}")/issue_assign_if_confirmed.sh"
 
 # ── inventory ──────────────────────────────────────────────────────────────
 # gh api --paginate emits one JSON array per page; the jq stream filter
@@ -710,10 +715,20 @@ if [ "$stale_count" -gt 0 ]; then
   if [ -n "$existing" ]; then
     gh issue comment "$existing" --repo "$repo" --body-file "$body" >/dev/null
     issue_action="commented on #$existing (still finding stale drafts)"
+    # gh-3223: a second sweep run on the same tracker is the confirmation.
+    bash "$gate_script" "$existing" --repo "$repo" \
+      --reason confirm --signature "$title" >/dev/null 2>&1 || true
   else
     created_issue=$(gh issue create --repo "$repo" --title "$title" \
-      --body-file "$body" --label bug --label "$label" --assignee "$assignee" 2>/dev/null || true)
-    issue_action="filed ${created_issue:-<issue creation failed>}"
+      --body-file "$body" --label bug --label "$label" --label needs-triage 2>/dev/null || true)
+    issue_action="filed ${created_issue:-<issue creation failed>} (unassigned — needs-triage, gh-3223)"
+    if [ -n "$created_issue" ]; then
+      # gh-3223: a sweep finding is deterministic evidence (the swept list in
+      # the body) and the sweep only runs on a live run — the non-empty
+      # signal assigns now; any later sweep run confirms again (idempotent).
+      bash "$gate_script" "${created_issue##*/}" --repo "$repo" \
+        --reason create --signature "$title" >/dev/null 2>&1 || true
+    fi
     if [ -n "$created_issue" ] && [ -n "$peers" ]; then
       # gh-2359 AC3: the sweep finding is filed from the same run as
       # another open issue (typically a leg failure) — cross-link so the

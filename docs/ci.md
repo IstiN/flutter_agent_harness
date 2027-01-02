@@ -435,10 +435,23 @@ failing `plan` job
 
 On a failing (or timed-out) leg the `report` job files an issue:
 
-- title `[daily-publish] <leg> leg failed`, label `bug` + `daily-publish`,
-  assigned to `vabhzw17eg2qu4m9-bit`;
+- title `[daily-publish] <leg> leg failed`, label `bug` + `daily-publish` +
+  `needs-triage`, UNASSIGNED (see the confirmation gate below);
 - body: daily run link, leg run link, failing job/step names, the last ~50
   lines of the failed step's log;
+- **whole-run cancellation (gh-3223)**: when EVERY wired leg is `cancelled`
+  and the plan did not fail, the report files NOTHING — ⏹ rows, a
+  `::notice`, exit 0. The run conclusion is already `cancelled` and the
+  next daily re-runs the legs (incident 53260765343: a run killed ~12 s in
+  fanned out into 7 issues in a minute).
+- **one issue per run (gh-3223)**: when ≥2 entries (legs and/or plan) fail
+  in the same run, they consolidate into ONE issue titled
+  `[daily-publish] run <id>: N legs failed` with per-leg digest sections.
+  Signature dedup (below) and per-leg title dedup resolve FIRST: an entry
+  whose root cause is already tracked comments there and is excluded from
+  the consolidation. Split a consolidated issue into per-leg issues only
+  after triage confirms distinct roots; consolidated issues are never
+  auto-assigned.
 - **dedup**: an open issue with the same signature gets a comment instead
   of a duplicate;
 - **auto-close**: when the leg goes green in a later daily run, the open
@@ -449,6 +462,32 @@ On a failing (or timed-out) leg the `report` job files an issue:
   several issues (leg failure + sweep finding) whose error signatures
   never match but whose root is shared (the #2336/#2337 pair, run
   44680178688).
+
+### Confirmation gate (gh-3223)
+
+No auto-filer hands a fresh issue to the factory. Every filing (daily
+report, draft sweeper, ci-red-report, coverage gardener, nightly tracker)
+is created **UNASSIGNED** with the `needs-triage` label; `ai-teammate` is
+added only through `scripts/issue_assign_if_confirmed.sh`, when:
+
+- the failure is **confirmed by a second red run** — a later run whose
+  normalized error signature (`<!-- daily-publish-sig: ... -->`) matches
+  the open issue comments there (`--reason confirm`), or
+- a single-run signal is **deterministic and non-empty** and matches no
+  open issue on a run that was not cancelled (`--reason create`): a
+  ci-red code-defect scope marker, the nightly failing-job list, the
+  coverage gardener's measured number, the sweep's swept-draft list — or
+- an **owner decides**: the `triage:confirmed` label (`--reason
+  triage-label`).
+
+A `cancelled`/no-verdict run NEVER produces an assignee (whole-run
+cancellations file nothing at all; a cancelled entry inside a mixed run
+never carries the signature that assigns). The gate is idempotent — an
+already-assigned issue is a no-op — and best-effort: a gate failure
+(non-assignable login, API hiccup) warns and leaves the issue unassigned
+for triage instead of reddening the filer. Triage ownership: cancelled /
+no-verdict / consolidated filings are HUMAN triage (split, confirm with
+`triage:confirmed`, or close); the machine loop never picks them up.
 
 ## Duplicate-fix prevention guard (gh-2359)
 

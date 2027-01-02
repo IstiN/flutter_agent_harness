@@ -64,14 +64,25 @@ jobs:
           title="raise coverage to $measured"
           body="$(printf 'Weekly CLI-coverage gardener measured **%s**%% on lib/src/cli/** — above the committed floor of **%s**%% (scripts/cli_coverage_baseline.txt).\n\nPer the #927 contract the baseline never auto-commits: land the raise through a reviewed PR that\n- updates scripts/cli_coverage_baseline.txt to %s,\n- passes the per-PR pty-integration-linux ratchet gate green, and\n- traces every bump to a merged PTY test with real frame assertions.\n' "$measured" "$baseline" "$measured")"
           number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"raise coverage to\"" --json number,createdAt --jq 'sort_by(.createdAt) | map(.number) | last // empty')
+          # gh-3223 filing contract: created UNASSIGNED with needs-triage;
+          # ai-teammate is added only through
+          # scripts/issue_assign_if_confirmed.sh.
+          gh label create needs-triage -R "$GITHUB_REPOSITORY" --color FBCA04 \
+            --description "Auto-filed, unconfirmed — factory assignment waits for the gh-3223 confirmation gate" >/dev/null 2>&1 || true
           if [ -n "$number" ]; then
             gh issue edit "$number" -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
             echo "updated issue #$number"
+            # a confirming weekly measurement — assignment via the gate
+            bash scripts/issue_assign_if_confirmed.sh "$number" \
+              --reason confirm --signature "$measured" >/dev/null 2>&1 || true
           else
-            # The #927 AC wants the raise-to-X issue assigned to ai-teammate;
-            # keep the measured number alive even when the login is not
-            # assignable (renamed/removed) — file unassigned as a fallback.
-            gh issue create -R "$GITHUB_REPOSITORY" --assignee ai-teammate --title "$title" --body "$body" ||
-              gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
-            echo "filed raise-to-$measured issue"
+            # gh-3223: unassigned at create; the gate assigns — a
+            # measured>baseline number is a deterministic signal — and
+            # degrades to a warning when the login is not assignable
+            # (renamed/removed), never a failed step.
+            created_url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$title" \
+              --body "$body" --label needs-triage) || true
+            bash scripts/issue_assign_if_confirmed.sh "${created_url##*/}" \
+              --reason create --signature "$measured" >/dev/null 2>&1 || true
+            echo "filed raise-to-$measured issue (${created_url:-<creation failed>}, unassigned — needs-triage)"
           fi

@@ -7192,6 +7192,11 @@ jobs:
             --description "infra/queue timeout — machine loop must not pick this up" >/dev/null 2>&1 || true
           gh label create agent:skip --color D4C5F9 \
             --description "Machine loop must not pick this up" >/dev/null 2>&1 || true
+          # gh-3223 filing contract: issues are created UNASSIGNED with
+          # needs-triage; ai-teammate is added only through the
+          # confirmation gate (scripts/issue_assign_if_confirmed.sh).
+          gh label create needs-triage --color FBCA04 \
+            --description "Auto-filed, unconfirmed — factory assignment waits for the gh-3223 confirmation gate" >/dev/null 2>&1 || true
           title="[ci-red] $REF failed"
           url="https://github.com/$REPO/actions/runs/$RUN_ID"
           body="**Failed/cancelled jobs:** ${failed:-unknown}
@@ -7223,8 +7228,14 @@ jobs:
             else
               gh issue edit "$existing" --repo "$REPO" \
                 --remove-label ci-red:infra --remove-label agent:skip \
-                --assignee ai-teammate >/dev/null 2>&1 || \
-                gh issue edit "$existing" --repo "$REPO" --assignee ai-teammate
+                >/dev/null 2>&1 || \
+                gh issue edit "$existing" --repo "$REPO" \
+                  --remove-label ci-red:infra --remove-label agent:skip
+              # gh-3223: a code-defect train commenting on the open tracker is
+              # the confirming red train — assignment goes through the gate
+              # (idempotent); the scope marker is the non-empty signal.
+              bash scripts/issue_assign_if_confirmed.sh "$existing" --repo "$REPO" \
+                --reason confirm --signature "$marker" >/dev/null 2>&1 || true
             fi
             gh issue comment "$existing" --repo "$REPO" --body "$body"
             echo "commented on #$existing (routing: $routing_class)"
@@ -7234,8 +7245,15 @@ jobs:
                 --label bug --label ci-red --label ci-red:infra \
                 --label agent:skip
             else
-              gh issue create --repo "$REPO" --title "$title" --body "$body" \
-                --label bug --label ci-red --assignee ai-teammate
+              # gh-3223: unassigned at create (needs-triage); the gate assigns
+              # only on a deterministic signal — a non-empty scope marker.
+              # An empty marker (no deterministic failure rows) stays for
+              # triage / a confirming train.
+              created_url=$(gh issue create --repo "$REPO" --title "$title" \
+                --body "$body" --label bug --label ci-red --label needs-triage)
+              bash scripts/issue_assign_if_confirmed.sh "${created_url##*/}" \
+                --repo "$REPO" --reason create --signature "$marker" \
+                >/dev/null 2>&1 || true
             fi
           fi
 
