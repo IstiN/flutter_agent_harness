@@ -726,6 +726,17 @@ normalized error signature is searched against open issues' bodies/comments
 — a match (e.g. a symptom of the #1452 CHANGELOG > 256 KiB root cause)
 gets a comment on that issue instead of a daily symptom duplicate.
 
+Whole-run cancellation (gh-3213): when EVERY wired leg reports `cancelled`
+and plan carries no real verdict, the run was killed as a whole before any
+leg ran — the report files nothing (no per-leg "leg failed" issues, no
+dedup comments), renders ⏹ "run cancelled" rows with a `::notice`, and
+exits 0 (the run conclusion is already `cancelled`; the next daily
+re-runs the legs). Run 53260765343's shape — killed 15s in, seven issues
+(#3209 #3210 #3212 #3213 #3215 + comments) filed in one minute — is the
+regression this gate closes. Any real verdict (a `success`/`failure` leg,
+plan `failure`) disables the gate, so genuine failures and the single-leg
+watcher-timeout digest still file exactly as before.
+
 ## Secrets
 
 No new secrets. The orchestrator never publishes anywhere itself — each

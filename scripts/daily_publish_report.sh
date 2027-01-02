@@ -17,7 +17,10 @@
 #   GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_SERVER_URL   runner defaults
 #
 # Exits non-zero when any leg failed or was cancelled (the daily run goes
-# red too); all-skipped stays green (#159 lesson).
+# red too); all-skipped stays green (#159 lesson). A WHOLE-RUN CANCELLATION
+# (gh-3213: every leg killed by an operator/infra run-level stop before any
+# leg produced a verdict) files nothing and exits 0 — the run is already
+# cancelled and per-leg "leg failed" issues are false alarms.
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY}"
@@ -392,8 +395,16 @@ process_leg() {
       file_or_comment "$id" "$prefix" "$url"
       ;;
     cancelled)
-      icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      if [ "$run_canceled" -eq 1 ]; then
+        # gh-3213: the run was killed before this leg produced a verdict —
+        # a per-leg "leg failed" issue would be a false alarm (the next
+        # daily re-runs the legs; the run conclusion is already cancelled).
+        icon="⏹"
+        status="run cancelled (no leg verdict — the next daily re-runs)"
+      else
+        icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
+        file_or_comment "$id" "$prefix" "$url" "cancelled"
+      fi
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -415,12 +426,36 @@ process_leg() {
   echo "| $display | \`$version\` | $icon $status | $link_cell |" >> "$rows"
 }
 
+# ── whole-run cancellation gate (gh-3213) ──────────────────────────────────
+# A run-level kill (operator stop, infra loss) marks every in-flight job
+# `cancelled`. When EVERY wired leg result is exactly `cancelled`, no leg
+# ever produced a verdict — there is no leg defect to file. Run
+# 53260765343's shape: the report stage filed seven per-leg issues in one
+# minute (#3209 #3210 #3212 #3213 #3215 + comments) from a 15-second
+# cancelled run. A leg timeout NEVER lands here: the other legs finish and
+# carry success/failure results, so their watcher-kill digests (gh-1472)
+# still file. Plan `failure` (a real verdict) also disables the gate.
+run_canceled=0
+if [ "${PLAN_RESULT:-success}" != "failure" ]; then
+  _all_canceled=1
+  for _leg in TESTFLIGHT PLAY PUBDEV CLI WEBSITE ADDIN; do
+    _var="LEG_${_leg}"
+    [ "${!_var:-}" = "cancelled" ] || { _all_canceled=0; break; }
+  done
+  [ "$_all_canceled" -eq 1 ] && run_canceled=1
+fi
+
 # Plan job: a failure here means legs never ran correctly — it gets its own
 # issue instead of escaping the self-healing loop.
 if [ "${PLAN_RESULT:-success}" != "success" ]; then
-  file_or_comment plan "Plan (change detection + versions)" ""
-  failed_legs+="plan "
-  echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  if [ "$PLAN_RESULT" = "cancelled" ] && [ "$run_canceled" -eq 1 ]; then
+    # gh-3213: the plan was killed with the run — no verdict, no issue.
+    echo "| Plan | - | ⏹ run cancelled (no verdict — whole-run kill) | [daily run]($daily_url) |" >> "$rows"
+  else
+    file_or_comment plan "Plan (change detection + versions)" ""
+    failed_legs+="plan "
+    echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  fi
 else
   close_if_open plan
 fi
@@ -456,6 +491,10 @@ process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   echo "## Daily auto-publish"
   echo
   echo "Run: $daily_url • est. next tag: \`$next_tag\` (each leg derives latest+1 at its own dispatch)"
+  if [ "$run_canceled" -eq 1 ]; then
+    echo
+    echo "_Whole-run cancellation (gh-3213): every leg was killed before producing a verdict — no per-leg issues filed; the next daily re-runs the legs._"
+  fi
   echo "| Leg | Version | Status | Links |"
   echo "| --- | --- | --- | --- |"
   cat "$rows"
@@ -469,6 +508,11 @@ process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   fi
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
+if [ "$run_canceled" -eq 1 ]; then
+  echo "::notice::daily run cancelled before any leg verdict (whole-run/operator kill, gh-3213) — no per-leg issues filed; the next daily re-runs the legs"
+  echo "daily-publish report complete — whole-run cancellation, no leg verdicts to file"
+  exit 0
+fi
 if [ -n "$failed_legs" ]; then
   echo "::error::daily-publish legs failed: ${failed_legs% } — issues filed/updated, see the job summary"
   exit 1

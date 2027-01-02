@@ -2,8 +2,11 @@
 # publish channels. Each channel is an isolated leg — one leg failing never
 # kills the others — and every failure self-files a deduplicated GitHub
 # issue (label `bug`, assigned to the owner) that auto-closes when the leg
-# goes green again. No publish logic is duplicated here: legs dispatch the
-# existing workflows via `gh workflow run` and watch them.
+# goes green again. A WHOLE-RUN cancellation (every leg killed by an
+# operator/infra run-level stop before any leg verdict, gh-3213) files
+# nothing — the report stage classifies it green-neutral and the next
+# daily re-runs the legs. No publish logic is duplicated here: legs dispatch
+# the existing workflows via `gh workflow run` and watch them.
 #
 #   testflight  build-mobile.yml   ios_content=all (the iOS half of the
 #                                 mobile build)

@@ -345,6 +345,10 @@ ReportRun runReport(
   bool withWorkflowYaml = false,
   String pubdevStatusOverride = 'up-to-date',
 
+  /// needs.plan.result as the workflow report job passes it
+  /// (PLAN_RESULT); defaults to the healthy `success`.
+  String planResult = 'success',
+
   /// OS-tool stand-ins (name -> script body) installed in a PATH-prepended
   /// dir — reproduces host differences (e.g. BSD `date`/`sed` on macOS dev
   /// hosts, gh-1649) without requiring that host.
@@ -379,7 +383,7 @@ ReportRun runReport(
     'GITHUB_STEP_SUMMARY': '$dir/summary.md',
     'NEXT_TAG': 'v9.9.9',
     'DAILY_PUBLISH_ASSIGNEE': 'ai-teammate',
-    'PLAN_RESULT': 'success',
+    'PLAN_RESULT': planResult,
     for (final leg in const [
       'TESTFLIGHT',
       'PLAY',
@@ -642,6 +646,161 @@ final noise line
       expect(r.createdBody, contains('5h59m53s'));
       // No ceiling known -> say so, never invent one.
       expect(r.createdBody, isNot(contains('timeout ceiling')));
+    });
+  });
+
+  // ── AC5 — whole-run cancellation files nothing (gh-3213) ────────────────
+  // 2027-01-02, run 53260765343: a whole-run kill 15s in (plan cancelled
+  // mid-checkout, every leg cancelled at 0m0s, no child run dispatched)
+  // made the report stage file SEVEN per-leg issues in one minute
+  // (#3209 plan, #3210 play, #3212 cli, #3213 website, #3215 addin +
+  // dedup comments on #3194/#3195).
+  //
+  // RED prediction (recorded before the fix): the script treats every
+  // `cancelled` leg result as a leg failure, so the first two tests below
+  // FAIL with exit code 1 and a created "[daily-publish] website leg
+  // failed" issue (plus one per peer leg) — the exact incident shape.
+  group('whole-run cancellation files nothing (gh-3213)', () {
+    // The incident's jobs-API shape: plan killed mid-checkout, every leg
+    // cancelled with zero steps and no child run.
+    const runKilledJobs = '''
+{
+  "conclusion": "cancelled",
+  "jobs": [
+    {"databaseId": 1, "name": "Plan (change detection + versions)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:48Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 11, "name": "Leg: TestFlight", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 12, "name": "Leg: Play (Android external beta)", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 22, "name": "Leg: pub.dev", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 13, "name": "Leg: CLI + macOS desktop", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:59Z", "completedAt": "2027-01-02T06:33:59Z"},
+    {"databaseId": 14, "name": "Leg: Website", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"},
+    {"databaseId": 15, "name": "Leg: Outlook add-in", "conclusion": "cancelled", "startedAt": "2027-01-02T06:33:58Z", "completedAt": "2027-01-02T06:33:58Z"}
+  ]
+}
+''';
+
+    const allKilled = {
+      'testflight': 'cancelled',
+      'play': 'cancelled',
+      'pubdev': 'cancelled',
+      'cli': 'cancelled',
+      'website': 'cancelled',
+      'addin': 'cancelled',
+    };
+
+    test('run killed before any verdict -> zero filings, green notice', () {
+      final r = runReport(
+        'whole-run-killed',
+        planResult: 'cancelled',
+        legResults: allKilled,
+        fixtures: const {'run-55.json': runKilledJobs},
+      );
+      expect(
+        r.exitCode,
+        0,
+        reason:
+            'no leg produced a verdict — the run is already cancelled; '
+            'filing must not redden the report: ${r.output}',
+      );
+      expect(r.created, isFalse, reason: 'a whole-run kill files nothing');
+      expect(
+        r.ghLog.where((l) => l.contains('issue create')),
+        isEmpty,
+        reason: 'no per-leg issue is filed from a run-level kill',
+      );
+      expect(
+        r.ghLog.where((l) => l.contains('issue comment')),
+        isEmpty,
+        reason: 'no dedup comment rides a kill either — the legs never ran',
+      );
+      expect(
+        r.output,
+        contains('::notice::'),
+        reason: 'the classification is visible in the log, not silent',
+      );
+      expect(r.summary, contains('run cancelled'));
+      expect(r.summary, contains('⏹'));
+    });
+
+    test(
+      'kill after plan (plan green, every leg killed) -> same suppression',
+      () {
+        final r = runReport(
+          'whole-run-killed-after-plan',
+          legResults: allKilled,
+          fixtures: const {'run-55.json': runKilledJobs},
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.created, isFalse, reason: r.output);
+        expect(
+          r.ghLog.where((l) => l.contains('issue create')),
+          isEmpty,
+          reason: r.output,
+        );
+      },
+    );
+
+    test('a real leg failure in the same run still files — verdicts are '
+        'never masked', () {
+      final r = runReport(
+        'whole-run-mixed-verdict',
+        legResults: const {
+          'testflight': 'cancelled',
+          'play': 'cancelled',
+          'pubdev': 'failure',
+          'cli': 'cancelled',
+          'website': 'cancelled',
+          'addin': 'cancelled',
+        },
+        legUrls: const {
+          'pubdev': 'https://github.com/OWNER/REPO/actions/runs/777',
+        },
+        fixtures: const {'failed-log-777.txt': _treeNoiseLog},
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(
+        r.ghLog.any(
+          (l) =>
+              l.contains('issue create') &&
+              l.contains('[daily-publish] pubdev leg failed'),
+        ),
+        isTrue,
+        reason:
+            'a genuine failure keeps its issue even next to cancelled '
+            'peers',
+      );
+    });
+
+    test('REG boundary: single-leg watcher timeout (one cancelled, rest '
+        'skipped) still files the digest', () {
+      final r = runReport(
+        'single-leg-cancel-reg',
+        legResults: const {'website': 'cancelled'},
+        fixtures: const {'run-555.json': _run555Jobs},
+        withWorkflowYaml: true,
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(r.createdBody, contains('**Leg:** `website`'));
+      expect(
+        r.createdBody,
+        contains('Cancelled while running'),
+        reason: 'a leg timeout is a per-leg digest, not a run kill',
+      );
+    });
+
+    test('REG boundary: kill during plan (plan cancelled, legs skipped) '
+        'still files the plan issue', () {
+      final r = runReport(
+        'plan-canceled-legs-skipped',
+        planResult: 'cancelled',
+      );
+      expect(r.exitCode, isNot(0), reason: r.output);
+      expect(
+        r.createdBody,
+        contains('**Leg:** `plan`'),
+        reason:
+            'without the all-legs-cancelled company the plan gate is '
+            'a real verdict and files as before',
+      );
     });
   });
 
