@@ -325,6 +325,35 @@ void main() {
       );
     });
 
+    test('the release build is pinned to the gate arch '
+        '(FLUTTER_XCODE_ARCHS — the single-arch shape the floors '
+        'were seeded from)', () {
+      final run = runOf(ciWorkflow, macosJob, macosBuildStep);
+      expect(
+        run,
+        contains('FLUTTER_XCODE_ARCHS="\$ARCH" flutter build macos --release'),
+        reason:
+            'build-macos.yml builds each baseline with '
+            'FLUTTER_XCODE_ARCHS="\$ARCH" (matrix.arch), so every '
+            'fa-macos-<arch>.tsv floor is a SINGLE-arch artifact. An '
+            'unpinned `flutter build macos --release` defaults to a '
+            'universal (arm64+x86_64) fat binary and roughly doubles '
+            'every Mach-O row — the gate then reds on artifact SHAPE, '
+            'not on real growth (first PR run: App 31373184 -> '
+            '63995440, FlutterMacOS 14768848 -> 30251712, '
+            'libonnxruntime 31679008 -> 67415448, MacOS/Fa 18686976 -> '
+            '38453296 — all ~+100% on 12 lines).',
+      );
+      expect(
+        run.contains('ARCH="\$(uname -m)"'),
+        isTrue,
+        reason:
+            'the build step derives the same runner arch the gate '
+            'whitelists, so the pinned Xcode arch always matches the '
+            'baseline being compared',
+      );
+    });
+
     test('the release-shape prune matches build-macos.yml exactly', () {
       final prArgs = pruneArgs(runOf(ciWorkflow, macosJob, macosPruneStep));
       final releaseArgs = pruneArgs(

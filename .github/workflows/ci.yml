@@ -4427,6 +4427,17 @@ jobs:
         run: |
           set -o pipefail
           cd flutter_app
+          # gh-3224 rework: the fa-macos-<arch>.tsv floors are seeded from
+          # build-macos.yml's SINGLE-arch builds (FLUTTER_XCODE_ARCHS="$ARCH",
+          # matrix.arch); an unpinned release build defaults to a universal
+          # (arm64+x86_64) fat binary and doubles every Mach-O row — the gate
+          # would red on artifact shape, not real growth. Derive the same
+          # runner arch the gate whitelists and pin the build to it.
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64|arm64) ;;
+            *) echo "::error::mac arch '$ARCH' has no size baseline mapping — add scripts/size_budget/fa-macos-<arch>.tsv and extend this whitelist" >&2; exit 1 ;;
+          esac
           # gh-2817 rework: triage mirrors the iOS sibling leg, plus ONE
           # bounded re-attempt for the self-hosted tool-crash signature.
           # run 50763513949: CompileXIB died with no ibtool stderr
@@ -4441,7 +4452,7 @@ jobs:
           attempt=1
           while true; do
             rm -f /tmp/build-macos.log
-            if flutter build macos --release 2>&1 | tee /tmp/build-macos.log; then
+            if FLUTTER_XCODE_ARCHS="$ARCH" flutter build macos --release 2>&1 | tee /tmp/build-macos.log; then
               exit 0
             fi
             if [ "$attempt" -eq 1 ] && grep -q 'failed with exit code 0 but produced no further output' /tmp/build-macos.log; then
