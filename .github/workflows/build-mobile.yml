@@ -924,17 +924,34 @@ jobs:
             # bench leftover path (e.g. jobs/<run-id>/) is not a repo path;
             # if one ever collides, the move below skips it with a note.
             CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
-            rm -rf "$CLONE_TARGET"
+            # gh-2910: tolerated — a writer can hold this path too;
+            # cleanup never fails the checkout.
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
           fi
+          # gh-1644 STALL_GUARD: an attempt moving <1 KB/s for 60s is a
+          # dead connection — abort it and retry instead of hanging.
+          GUARD=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+
+          rm -rf "$CLONE_TARGET" 2>/dev/null || true
           # gh-1692 AC3: the depth-1 clone pulls tip blobs from origin over
           # the runner's flaky link — the 10-16 submit leg died on "2876
           # bytes of body are still expected" (exit 128) with NO retry and
           # cost a whole TestFlight day. Bounded retry; a failed attempt
           # leaves a partial dir at $CLONE_TARGET which git refuses to
           # clone into, so it is removed before the next attempt.
+          # gh-2910: a live writer can also re-populate the primary path
+          # between the prune and an attempt (run 53051985509 arm64 leg)
+          # — re-check before each clone and fall back to the sidecar
+          # for this attempt; the move-back loop below already handles a
+          # sidecar CLONE_TARGET (gh-1600).
           CLONE_RETRIES=3
           for attempt in $(seq 1 "$CLONE_RETRIES"); do
-            if git clone --reference "$MIRROR" --depth=1 \
+            if [ "$CLONE_TARGET" = "$GITHUB_WORKSPACE" ] && [ -n "$(ls -A "$CLONE_TARGET" 2>/dev/null)" ]; then
+              echo "::warning::$CLONE_TARGET re-populated between the prune and the clone — falling back to the .checkout sidecar (gh-1600/gh-2910)" >&2
+              CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
+              rm -rf "$CLONE_TARGET" 2>/dev/null || true
+            fi
+            if git "${GUARD[@]}" clone --reference "$MIRROR" --depth=1 \
               https://github.com/IstiN/flutter_agent_harness.git "$CLONE_TARGET"; then
               break
             fi
@@ -943,7 +960,7 @@ jobs:
               echo "::error::git clone from origin failed after ${CLONE_RETRIES} attempts (gh-1692 AC3)" >&2
               exit 1
             fi
-            rm -rf "$CLONE_TARGET"
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
             sleep 10
           done
           if [ "$CLONE_TARGET" != "$GITHUB_WORKSPACE" ]; then
@@ -967,7 +984,9 @@ jobs:
                 mv "$entry" "$GITHUB_WORKSPACE/"
               fi
             done < <(find "$CLONE_TARGET" -mindepth 1 -maxdepth 1)
-            rm -rf "$CLONE_TARGET"
+            # gh-2910: tolerated — the clone already succeeded; a
+            # writer holding a moved-in path must not fail the step.
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
           fi
           echo "Checked out: $(git -C "$GITHUB_WORKSPACE" log -1 --oneline)"
 
@@ -1698,17 +1717,34 @@ jobs:
           CLONE_TARGET="$GITHUB_WORKSPACE"
           if [ -n "$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null)" ]; then
             CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
-            rm -rf "$CLONE_TARGET"
+            # gh-2910: tolerated — a writer can hold this path too;
+            # cleanup never fails the checkout.
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
           fi
+          # gh-1644 STALL_GUARD: an attempt moving <1 KB/s for 60s is a
+          # dead connection — abort it and retry instead of hanging.
+          GUARD=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+
+          rm -rf "$CLONE_TARGET" 2>/dev/null || true
           # gh-1692 AC3: the depth-1 clone pulls tip blobs from origin over
           # the runner's flaky link — the 10-16 submit leg died on "2876
           # bytes of body are still expected" (exit 128) with NO retry and
           # cost a whole TestFlight day. Bounded retry; a failed attempt
           # leaves a partial dir at $CLONE_TARGET which git refuses to
           # clone into, so it is removed before the next attempt.
+          # gh-2910: a live writer can also re-populate the primary path
+          # between the prune and an attempt (run 53051985509 arm64 leg)
+          # — re-check before each clone and fall back to the sidecar
+          # for this attempt; the move-back loop below already handles a
+          # sidecar CLONE_TARGET (gh-1600).
           CLONE_RETRIES=3
           for attempt in $(seq 1 "$CLONE_RETRIES"); do
-            if git clone --reference "$MIRROR" --depth=1 \
+            if [ "$CLONE_TARGET" = "$GITHUB_WORKSPACE" ] && [ -n "$(ls -A "$CLONE_TARGET" 2>/dev/null)" ]; then
+              echo "::warning::$CLONE_TARGET re-populated between the prune and the clone — falling back to the .checkout sidecar (gh-1600/gh-2910)" >&2
+              CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
+              rm -rf "$CLONE_TARGET" 2>/dev/null || true
+            fi
+            if git "${GUARD[@]}" clone --reference "$MIRROR" --depth=1 \
               https://github.com/IstiN/flutter_agent_harness.git "$CLONE_TARGET"; then
               break
             fi
@@ -1717,7 +1753,7 @@ jobs:
               echo "::error::git clone from origin failed after ${CLONE_RETRIES} attempts (gh-1692 AC3)" >&2
               exit 1
             fi
-            rm -rf "$CLONE_TARGET"
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
             sleep 10
           done
           if [ "$CLONE_TARGET" != "$GITHUB_WORKSPACE" ]; then
@@ -1741,7 +1777,9 @@ jobs:
                 mv "$entry" "$GITHUB_WORKSPACE/"
               fi
             done < <(find "$CLONE_TARGET" -mindepth 1 -maxdepth 1)
-            rm -rf "$CLONE_TARGET"
+            # gh-2910: tolerated — the clone already succeeded; a
+            # writer holding a moved-in path must not fail the step.
+            rm -rf "$CLONE_TARGET" 2>/dev/null || true
           fi
           echo "Checked out: $(git -C "$GITHUB_WORKSPACE" log -1 --oneline)"
 
