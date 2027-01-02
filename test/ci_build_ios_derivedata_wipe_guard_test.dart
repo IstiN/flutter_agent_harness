@@ -82,7 +82,10 @@ String read(String path) => File(path).readAsStringSync();
 
 const ci = '.github/workflows/ci.yml';
 const buildIosJobId = 'build-ios';
-const buildStepName = 'flutter build ios (debug, unsigned)';
+// gh-3224 travels the step name with the leg: build-ios now builds the
+// release shape (real-artifact size gate, test/ci_3224_pr_real_artifact_
+// size_gate_test.dart); the gh-2134 wipe contract is unchanged.
+const buildStepName = 'flutter build ios (release, unsigned)';
 
 YamlMap ciRoot() => loadYaml(read(ci)) as YamlMap;
 

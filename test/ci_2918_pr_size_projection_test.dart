@@ -754,11 +754,15 @@ void main() {
       );
     });
 
-    test('the ci.yml build-macos (debug) compile-proof leg stays '
+    test('the ci.yml build-macos release leg stays '
         'path-triggered and blocking', () {
       // Required behavior 2: a real macOS build gates paths that can
       // affect the macOS app — the existing gh-2817-lineage leg does
-      // exactly this; pinned so it cannot regress to tag-only.
+      // exactly this; pinned so it cannot regress to tag-only. gh-3224
+      // travels the build mode: the leg now compiles the RELEASE shape
+      // (`flutter build macos --release`) so its real-artifact size gate
+      // (test/ci_3224_pr_real_artifact_size_gate_test.dart) measures the
+      // artifact family the fa-macos-<arch>.tsv floors were seeded from.
       final job = ciJobs['build-macos'] as YamlMap?;
       expect(
         job,
@@ -785,8 +789,8 @@ void main() {
       )).join('\n');
       expect(
         steps,
-        contains('flutter build macos --debug'),
-        reason: 'a real macOS app compile, not a stub',
+        contains('flutter build macos --release'),
+        reason: 'a real macOS app compile in the release shape, not a stub',
       );
       final gate = ciJobs['quality-gate'] as YamlMap;
       final needs = gate['needs'];

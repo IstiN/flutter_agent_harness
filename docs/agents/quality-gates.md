@@ -215,13 +215,29 @@ on both arches at the mac-zip gate (ci-red #2910). The pre-merge net is now:
   NEW-line-share / first-party-TOTAL semantics, byte-identical output,
   `--forbid` deny-lists carried for iOS. Non-projectable weight (Dart AOT,
   dependency frameworks) is printed as an explicit coverage note and left
-  to the compile leg + tag train; changed-but-undeclared files under asset
+  to the real-artifact gates below; changed-but-undeclared files under asset
   roots warn (they cannot ship). The leg is a quality-gate platform-class
   input: red blocks the merge, but never holds the pure-Dart publish.
-- **Compile proof** — the ci.yml `build-macos` (debug) leg
-  (`flutter build macos --debug`, gh-2817 lineage) stays the macOS
-  compile/asset/link check: path-triggered on `app||shared` diffs and
-  blocking through quality-gate.
+- **Real-artifact PR gates (ci.yml `build-ios` / `build-macos`, gh-3224)** —
+  the non-projectable backstop. Both legs compile the RELEASE shape on the
+  PR head (`flutter build ios --release --no-codesign` /
+  `flutter build macos --release`; path-triggered on `app||shared`,
+  blocking through quality-gate) and run the release legs' gate commands
+  VERBATIM on the built artifact: build-ios packages the Runner.app as a
+  Payload/ unsigned IPA (after the #1331 coach_anny.glb fixture prune) and
+  gates it with `fa-ios.tsv` + `--forbid '^Symbols/' --forbid
+  'coach_anny\.glb$'` + the wasm runtime keep-set loop, exactly
+  build-mobile.yml's "Size manifest ratchet + wasm keep-set" step;
+  build-macos prunes the release shape (`prune_flutter_assets.sh
+  assets/wasm packages/js_widget_runtime/test`), zips Fa.app unsigned
+  (`ditto -c -k --keepParent`, the release zip shape) and gates it with
+  `fa-macos-<arch>.tsv` + `--init-if-missing` + the arm64|x64 whitelist,
+  exactly build-macos.yml's "Size manifest + budget gate (mac zip)" step.
+  Cost: the release build replaces the debug compile proof (one build per
+  PR; same caches, same 150-min ceilings). The two can never drift into
+  "PR green / release red": `test/ci_3224_pr_real_artifact_size_gate_
+  test.dart` extracts both invocations and compares them flag-by-flag
+  (fail-closed parity).
 
 A floor reseed is a CONSCIOUS act in the PR that moves the weight: project
 the new shape (`size_project_pr.py reseed`), commit the floor, and travel
