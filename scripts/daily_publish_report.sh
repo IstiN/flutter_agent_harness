@@ -17,8 +17,11 @@
 #   NEXT_TAG            estimated next tag (informational; legs derive latest+1 themselves)
 #   GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_SERVER_URL   runner defaults
 #
-# Exits non-zero when any leg failed or was cancelled (the daily run goes
-# red too); all-skipped stays green (#159 lesson).
+# Exits non-zero when any leg failed or was singly cancelled (the daily
+# run goes red too); a WHOLE-RUN cancellation (gh-3210 — >=2 jobs killed
+# together far below their own timeout ceilings) stays green-neutral by
+# design: the run itself already carries the cancelled verdict and the
+# next run re-judges every leg. All-skipped stays green (#159 lesson).
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY}"
@@ -27,6 +30,7 @@ assignee="${DAILY_PUBLISH_ASSIGNEE:-ai-teammate}"
 next_tag="${NEXT_TAG:-}"
 failed_legs=""
 actions=""
+whole_run_note=""
 rows="$(mktemp)"
 trap 'rm -f "$rows"' EXIT
 
@@ -164,6 +168,54 @@ cancelled_job_info() { # $1 = job-name fragment; "name<TAB>startedAt<TAB>complet
                           and (.name | contains($frag)))]
         | .[0] | if . == null then "" else [.name, .startedAt, .completedAt] | @tsv end' \
     2>/dev/null || true
+}
+
+# gh-3210 — whole-run cancellation detector. A WHOLE-RUN kill (operator
+# abort, infrastructure kill) cancels the plan job and every leg job
+# TOGETHER within seconds of dispatch — run 53260765343's shape:
+# dispatched 06:33:43Z, plan + all 7 legs `cancelled` at 06:33:58Z, five
+# "leg failed" issues filed from one operator action. The discriminator is
+# this run's own jobs API, counting KILL-SHAPED cancellations only: a
+# cancelled job whose elapsed run time is FAR BELOW its own
+# timeout-minutes ceiling (elapsed*2 <= ceiling — the same threshold the
+# cancelled digest below uses to say "looks like a whole-run/operator
+# cancellation"). A raw >=2-cancelled-jobs count would misclassify two
+# legs that genuinely hit their own ceilings in one run (a shared external
+# outage hanging both watchers): their digests would be suppressed
+# silently, re-suppressed every day the wedge persists. So jobs AT/over
+# their ceiling (genuine self-timeouts, the gh-1478 digest shape) — and
+# jobs whose ceiling cannot be resolved from daily-publish.yml — are
+# EXEMPT from the count and keep filing their digests: loud, never
+# silently suppressed. >= 2 kill-shaped cancellations = one kill hitting
+# the whole run, so every per-leg `cancelled` verdict is spillover, not
+# leg evidence. The run-level conclusion itself is NOT usable mid-run (the
+# report job is an always() job still executing inside the run — the run
+# API still serves in-progress there); the per-job conclusions ARE final
+# the moment the cancellation lands. Memoized: one jobs-API read for the
+# whole report. Heuristic corner kept open: two UNRELATED early infra
+# kills of different legs in one run still classify as a whole-run kill.
+WHOLE_RUN_CANCELED=""
+is_whole_run_cancellation() {
+  if [ -z "$WHOLE_RUN_CANCELED" ]; then
+    local n=0 jobs jname jstart jend cs ce ceiling
+    jobs=$(gh run view "$GITHUB_RUN_ID" --repo "$repo" --json jobs 2>/dev/null \
+      | jq -r '[.jobs[] | select(.conclusion == "cancelled")]
+               | .[] | [.name, .startedAt, .completedAt] | @tsv' \
+      2>/dev/null) || jobs=""
+    while IFS=$'\t' read -r jname jstart jend; do
+      [ -n "$jname" ] || continue
+      ceiling=$(leg_ceiling_minutes "$jname")
+      [ -n "$ceiling" ] || continue
+      cs=$(iso_to_epoch "$jstart" || true)
+      ce=$(iso_to_epoch "$jend" || true)
+      [ -n "$cs" ] && [ -n "$ce" ] || continue
+      if [ $(((ce - cs) * 2)) -le $((ceiling * 60)) ]; then
+        n=$((n + 1))
+      fi
+    done <<< "$jobs"
+    if [ "$n" -ge 2 ]; then WHOLE_RUN_CANCELED="yes"; else WHOLE_RUN_CANCELED="no"; fi
+  fi
+  [ "$WHOLE_RUN_CANCELED" = "yes" ]
 }
 
 leg_ceiling_minutes() { # $1 = job-name fragment; echoes timeout-minutes from the workflow or nothing
@@ -393,8 +445,17 @@ process_leg() {
       file_or_comment "$id" "$prefix" "$url"
       ;;
     cancelled)
-      icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
-      file_or_comment "$id" "$prefix" "$url" "cancelled"
+      if is_whole_run_cancellation; then
+        # gh-3210: one whole-run kill (operator abort / infra kill) — the
+        # per-leg verdict is spillover, not leg evidence. Render it, file
+        # nothing, keep the report green-neutral; the next daily run
+        # re-dispatches and judges every leg fresh.
+        icon="⚠️"; status="cancelled (whole run — no issue filed)"
+        whole_run_note=1
+      else
+        icon="⚠️"; status="cancelled (timeout?)"; failed_legs+="$id "
+        file_or_comment "$id" "$prefix" "$url" "cancelled"
+      fi
       ;;
     *)
       icon="⏭️"; status="skipped"
@@ -417,11 +478,19 @@ process_leg() {
 }
 
 # Plan job: a failure here means legs never ran correctly — it gets its own
-# issue instead of escaping the self-healing loop.
+# issue instead of escaping the self-healing loop. A whole-run kill that
+# cancelled the plan job itself is the gh-3210 shape — the plan verdict is
+# spillover from the same kill as every leg's, so it renders (never files)
+# with the rest.
 if [ "${PLAN_RESULT:-success}" != "success" ]; then
-  file_or_comment plan "Plan (change detection + versions)" ""
-  failed_legs+="plan "
-  echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  if [ "${PLAN_RESULT:-}" = "cancelled" ] && is_whole_run_cancellation; then
+    whole_run_note=1
+    echo "| Plan | - | ⚠️ cancelled (whole run — no issue filed) | [daily run]($daily_url) |" >> "$rows"
+  else
+    file_or_comment plan "Plan (change detection + versions)" ""
+    failed_legs+="plan "
+    echo "| Plan | - | ❌ ${PLAN_RESULT} | [daily run]($daily_url) |" >> "$rows"
+  fi
 else
   close_if_open plan
 fi
@@ -473,10 +542,23 @@ process_leg addin "Outlook add-in" "${LEG_ADDIN:-}" "${LEG_ADDIN_URL:-}" \
   else
     echo "_No issue lifecycle actions this run._"
   fi
+  if [ -n "$whole_run_note" ]; then
+    echo
+    echo "**Whole-run cancellation (gh-3210):** two or more jobs of this run were cancelled together — one operator/infrastructure kill, not per-leg defects. The \`cancelled\` verdicts are spillover: no issues filed, none closed. The next daily run re-dispatches and judges every leg fresh."
+  fi
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
+# The notice comes FIRST so the mixed shape (a real failure + whole-run
+# spillover) still carries it before the failure exit reddens the job.
+if [ -n "$whole_run_note" ]; then
+  echo "::notice::whole-run cancellation detected — multiple jobs of this run were cancelled together far below their own timeout ceilings, so the per-leg cancelled verdicts are spillover from one kill, not leg defects (gh-3210). No issues filed; the next daily run re-judges every leg fresh."
+fi
 if [ -n "$failed_legs" ]; then
   echo "::error::daily-publish legs failed: ${failed_legs% } — issues filed/updated, see the job summary"
   exit 1
+fi
+if [ -n "$whole_run_note" ]; then
+  echo "daily-publish report complete — whole-run cancellation, nothing to heal"
+  exit 0
 fi
 echo "daily-publish report complete — no failing legs"
