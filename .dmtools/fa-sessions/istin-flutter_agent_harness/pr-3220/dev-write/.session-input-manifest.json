@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2027-01-02T12:12:08.775Z",
+  "ticketKey": "pr-3220",
+  "headSha": "c652450df0f0a4b6f4889f3a52ae19244c95caec",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "memory_hints.md": {
+      "hash": "fnv1a64:aa9cbff4606229c6",
+      "size": 2062
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:048606cf58057989",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:24b4348f709493ce",
+      "size": 6896
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:40eced68e69629ed",
+      "size": 2920
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:c8ab51b3d3eeab11",
+      "size": 2883
+    },
+    "request.md": {
+      "hash": "fnv1a64:4b61256297a33cad",
+      "size": 2488
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:62a22168bcb87960",
+      "size": 712
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:01ed453ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:7c1d0a13baa7de4b",
+      "size": 2561
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:4b61256297a33cad",
+      "size": 2488
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7LU8XP",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/daily_publish_report.sh:193",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the n≥2 discriminator conflates simultaneous genuine leg timeouts with a whole-run kill — silent permanent suppression of real failure digests**\n\n`is_whole_run_cancellation()` classifies *any* run with **≥2 cancelled jobs** as a whole-run kill (scripts/daily_publish_report.sh:193). But the comment's own invariant — \"a genuine leg defect cancels exactly ONE job\" — is not a law of GitHub: **two legs can genuinely hit their own `timeout-minutes` in the same run** (a shared external outage — App Store Connect, GitHub API, pub.dev — hangs both watchers past their ceilings), or one leg times out while the plan job independently dies. In that shape:\n\n- both genuine digests are suppressed (`file_or_comment … \"cancelled\"` never runs), the report exits 0 with \"not leg defects\", and\n- because the underlying hang reproduces on the **next** daily run too, the n≥2 condition reproduces every day — the gh-1478 self-healing digest is *never* filed for as long as the wedge persists. Before this PR those legs filed (deduped) issues.\n\nThe code comment itself names the true incident signature — \"most before any step ran\", every job `cancelled` within ~15s of dispatch — but the implemented check never looks at steps or timing. The repo already carries the right signal: `leg_ceiling_minutes()` + `cancelled_job_info()` timestamps (the existing \"Elapsed vs ceiling\" analysis in `file_or_comment` distinguishes at-ceiling self-timeouts from early operator kills for the single-leg case).\n\nSuggested tightening (any one of these keeps the gh-3210 shape suppressed while letting genuine timeouts through):\n\n```bash\n# count only \"kill-shaped\" cancellations: zero steps completed\nn=$(gh run view \"$GITHUB_RUN_ID\" --repo \"$repo\" --json jobs 2>/dev/null \\\n  | jq -r '[.jobs[] | select(.conclusion == \"cancelled\"\n                            and ([.steps[]? | select(.conclusion != null and .conclusion != \"\" and .conclusion != \"queued\")] | length) == 0)] | length' \\\n  2>/dev/null) || n=0\n```\n\nor: exempt counted jobs whose elapsed ≥ `leg_ceiling_minutes` (data already resolved in-script), or require the counted `completedAt` values to cluster within a small window (the incident shows a 1-second spread).\n\nAt minimum, please note the two-simultaneous-timeout blind spot in the detector comment so the next reader knows it is a heuristic, not an invariant. The mixed-shape and n=2 boundary tests are good; a test for \"two legs hit their own ceilings\" would document the chosen behavior."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:62d969bc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the n≥2 discriminator conflates simultaneous genuine leg timeouts with a whole-run kill — silent permanent suppression of real failure digests**\n\n`is_whole_run_cancellation()` classifies *any* run with **≥2 cancelled jobs** as a whole-run kill (scripts/daily_publish_report.sh:193). But the comment's own invariant — \"a genuine leg defect cancels exactly ONE job\" — is not a law of GitHub: **two legs can genuinely hit their own `timeout-minutes` in the same run** (a shared external outage — App Store Connect, GitHub API, pub.dev — hangs both watchers past their ceilings), or one leg times out while the plan job independently dies. In that shape:\n\n- both genuine digests are suppressed (`file_or_comment … \"cancelled\"` never runs), the report exits 0 with \"not leg defects\", and\n- because the underlying hang reproduces on the **next** daily run too, the n≥2 condition reproduces every day — the gh-1478 self-healing digest is *never* filed for as long as the wedge persists. Before this PR those legs filed (deduped) issues.\n\nThe code comment itself names the true incident signature — \"most before any step ran\", every job `cancelled` within ~15s of dispatch — but the implemented check never looks at steps or timing. The repo already carries the right signal: `leg_ceiling_minutes()` + `cancelled_job_info()` timestamps (the existing \"Elapsed vs ceiling\" analysis in `file_or_comment` distinguishes at-ceiling self-timeouts from early operator kills for the single-leg case).\n\nSuggested tightening (any one of these keeps the gh-3210 shape suppressed while letting genuine timeouts through):\n\n```bash\n# count only \"kill-shaped\" cancellations: zero steps completed\nn=$(gh run view \"$GITHUB_RUN_ID\" --repo \"$repo\" --json jobs 2>/dev/null \\\n  | jq -r '[.jobs[] | select(.conclusion == \"cancelled\"\n                            and ([.steps[]? | select(.conclusion != null and .conclusion != \"\" and .conclusion != \"queued\")] | length) == 0)] | length' \\\n  2>/dev/null) || n=0\n```\n\nor: exempt counted jobs whose elapsed ≥ `leg_ceiling_minutes` (data already resolved in-script), or require the counted `completedAt` values to cluster within a small window (the incident shows a 1-second spread).\n\nAt minimum, please note the two-simultaneous-timeout blind spot in the detector comment so the next reader knows it is a heuristic, not an invariant. The mixed-shape and n=2 boundary tests are good; a test for \"two legs hit their own ceilings\" would document the chosen behavior."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2027-01-02:6a779c48",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2027-01-02",
+      "updatedAt": "2027-01-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-3210 fix is well-shaped — incident shape reproduced in tests, changelog follows the entry-file convention, 24/24 signal tests green locally — but the whole-run detector's `n≥2` rule also suppresses genuine digests when **two legs hit their own timeouts in the same run**, and the suppression repeats on every subsequent daily run while the hang persists.\n\n**Key Issues**:\n- ⚠️ `scripts/daily_publish_report.sh:193` — the discriminator counts cancelled jobs only; two simultaneous genuine leg-timeouts (one shared external outage) are misclassified as a whole-run kill, file nothing, and re-suppress daily. Suggested zero-steps/elapsed-vs-ceiling tightening in the thread.\n\n**Digest** (real, minor, no thread needed):\n- `scripts/daily_publish_report.sh:20` — 💡 the header contract (\"Exits non-zero when any leg failed **or was cancelled**\") is now wrong for the whole-run shape (exits 0 by design); update it while touching this file.\n- `scripts/daily_publish_report.sh:532` — 🪶 in the mixed shape (a real failure + spillover), the `exit 1` path skips the `::notice::` (the summary note still prints); consider emitting the notice before the failure exit.\n\n**Next Steps**:\n1. Tighten `is_whole_run_cancellation()` (zero-completed-steps filter, elapsed-vs-ceiling exemption, or completedAt clustering) and add a two-simultaneous-timeout test.\n2. Update the script header's exit-code contract (line 20)."
+    }
+  ]
+}
