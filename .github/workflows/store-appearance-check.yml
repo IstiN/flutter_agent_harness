@@ -54,7 +54,7 @@ on:
 permissions:
   contents: read
   issues: write # stub filing/updates + green-summary comments (same family as daily-publish)
-  actions: read # `gh run list` resolves the daily legs' started-at for the horizon gate
+  actions: read # `gh run list` + `gh run view --json jobs` resolve the daily legs' state for the horizon/no-op gate (gh-2913)
 
 # One check at a time; overlapping runs would double-comment.
 concurrency:
