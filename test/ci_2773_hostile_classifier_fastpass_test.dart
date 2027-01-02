@@ -51,9 +51,16 @@ Future<(Directory, String)> tempRepo() async {
   Directory('${repo.path}/scripts').createSync();
   Directory('${repo.path}/docs').createSync();
   Directory('${repo.path}/lib').createSync();
-  // The gate script itself, so the probe runs the SAME classifier rules
-  // (the dry-run path reads nothing else from the checkout).
+  // The gate script itself, so the probe runs the SAME classifier rules,
+  // plus the shared cgroup-aware concurrency detector it sources
+  // (gh-3227: the gate now sources scripts/lib/detect_test_concurrency.sh
+  // — the fixture mirrors the real scripts/ tree shape, otherwise the
+  // source line dies with "No such file or directory" at gate line 134).
   File(gateScript).copySync('${repo.path}/scripts/ci_fast_gate.sh');
+  Directory('${repo.path}/scripts/lib').createSync();
+  File('scripts/lib/detect_test_concurrency.sh').copySync(
+    '${repo.path}/scripts/lib/detect_test_concurrency.sh',
+  );
   File('${repo.path}/docs/initial.md').writeAsStringSync('# baseline\n');
   await git(['add', '-A']);
   await git(['commit', '-qm', 'baseline']);

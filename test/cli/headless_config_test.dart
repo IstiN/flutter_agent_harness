@@ -1225,4 +1225,115 @@ void main() {
       expect(text, isNot(contains('Log:')));
     });
   });
+
+  group('headless drain deadline refresh (gh-3227 AC4)', () {
+    final t0 = DateTime(2027, 1, 2, 12, 0, 0);
+    DateTime at(int ms) => t0.add(Duration(milliseconds: ms));
+
+    test('headlessDrainRefreshedDeadline extends a spent deadline to a full '
+        'window from now', () {
+      final deadline = at(0).add(const Duration(milliseconds: 400));
+      // Reaction turn ended at 610 of a 400ms ceiling: the new stage gets
+      // 400ms from NOW, not the -210ms leftover.
+      expect(
+        headlessDrainRefreshedDeadline(
+          deadline: deadline,
+          now: at(610),
+          drainMs: 400,
+        ),
+        at(1010),
+      );
+    });
+
+    test(
+      'headlessDrainRefreshedDeadline never SHORTENS a longer deadline',
+      () {
+        // The old deadline still had 700ms of budget; now+drainMs (500)
+        // is below it — the max() keeps the longer boundary.
+        final deadline = at(0).add(const Duration(milliseconds: 800));
+        expect(
+          headlessDrainRefreshedDeadline(
+            deadline: deadline,
+            now: at(100),
+            drainMs: 400,
+          ),
+          deadline,
+        );
+      },
+    );
+
+    test('headlessDrainRefreshedDeadline with drainMs 0 is a no-op while '
+        'the deadline is still future', () {
+      final deadline = at(0).add(const Duration(milliseconds: 400));
+      expect(
+        headlessDrainRefreshedDeadline(
+          deadline: deadline,
+          now: at(100),
+          drainMs: 0,
+        ),
+        deadline,
+      );
+    });
+
+    test('headlessDrainSpawnedNewWork: a shell job newer than the '
+        'high-water mark is a spawn', () {
+      expect(
+        headlessDrainSpawnedNewWork(
+          shellStartedHighWater: at(100),
+          shellStartedAts: [at(100), at(250)],
+          knownSubagentIds: const {'a'},
+          subagentIds: const ['a'],
+        ),
+        isTrue,
+      );
+    });
+
+    test('headlessDrainSpawnedNewWork: no new shell starts and no new '
+        'subagent ids is NOT a spawn (passive wake)', () {
+      expect(
+        headlessDrainSpawnedNewWork(
+          shellStartedHighWater: at(100),
+          shellStartedAts: [at(100)],
+          knownSubagentIds: const {'a', 'b'},
+          subagentIds: const {'b', 'a'},
+        ),
+        isFalse,
+      );
+    });
+
+    test('headlessDrainSpawnedNewWork: a subagent id outside the known set '
+        'is a spawn (TaskJob carries no timestamp)', () {
+      expect(
+        headlessDrainSpawnedNewWork(
+          shellStartedHighWater: at(100),
+          shellStartedAts: const [],
+          knownSubagentIds: const {'a'},
+          subagentIds: const ['a', 'child-2'],
+        ),
+        isTrue,
+      );
+    });
+
+    test('headlessDrainSpawnedNewWork: empty tracking state (no jobs at '
+        'drain entry) detects the first spawn', () {
+      expect(
+        headlessDrainSpawnedNewWork(
+          shellStartedHighWater: null,
+          shellStartedAts: [at(50)],
+          knownSubagentIds: const {},
+          subagentIds: const {},
+        ),
+        isTrue,
+      );
+      expect(
+        headlessDrainSpawnedNewWork(
+          shellStartedHighWater: null,
+          shellStartedAts: const [],
+          knownSubagentIds: const {},
+          subagentIds: const {},
+        ),
+        isFalse,
+      );
+    });
+  });
 }

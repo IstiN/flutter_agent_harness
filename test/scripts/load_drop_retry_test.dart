@@ -597,7 +597,8 @@ void main() {
     final r = await runWrapper(
       tmp.path,
       mode: 'wedge-abandon',
-      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      targets:
+          'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
       env: {'LOAD_DROP_RETRY_SPAM_LIMIT': '2'},
     );
     expect(r.exitCode, 0, reason: 'stderr: ${r.stderr}');
@@ -635,7 +636,8 @@ void main() {
     final r = await runWrapper(
       tmp.path,
       mode: 'wedge-abandon-rerun-red',
-      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      targets:
+          'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
       env: {
         'LOAD_DROP_RETRY_SPAM_LIMIT': '2',
         'LOAD_DROP_RETRY_MAX_RERUNS': '1',
@@ -1008,7 +1010,8 @@ esac
     final r = await runWrapper(
       tmp.path,
       mode: 'wedge-abandon-coverage',
-      targets: 'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
+      targets:
+          'test/healthy_test.dart test/countdown_test.dart test/never_loaded_test.dart',
       env: {'LOAD_DROP_RETRY_SPAM_LIMIT': '2', 'COV': cov},
       coverageDir: cov,
     );

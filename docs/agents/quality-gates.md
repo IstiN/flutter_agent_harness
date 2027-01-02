@@ -187,6 +187,33 @@ dir. An explicit `--stages coverage` still runs the ratchet standalone.
   the baseline itself only moves through a reviewed PR (issue #927).
 
 
+## Chunked suite runs for agent legs (gh-3227)
+
+**`bash scripts/run_sharded_tests.sh --unit`** (and `--integration`,
+`--all`) is THE canonical entrypoint for local/agent sharded test runs —
+never hand-roll `for i in 0 1 2 3; do dart test $(python3
+scripts/shard_files.py … $i) & done` loops:
+
+- Concurrency is cgroup-aware (shared `scripts/lib/detect_test_concurrency.sh`,
+  also sourced by `ci_fast_gate.sh`): cgroup v2 `cpu.max` / v1
+  `cpu.cfs_quota_us` and the memory ceiling are honored BEFORE `nproc` — a
+  quota'd container (gh-3209: `nproc=333` inside a 4-vCPU/16-GB Actions
+  runner) gets a bounded `--concurrency` instead of the ~166-isolate
+  package default that OOM-killed the runner.
+- Shard selection is fail-closed (gh-3224): `shard_files.py`'s exit code
+  AND a non-empty target list are verified BEFORE `dart test` runs — a
+  bad shard index (the manifest is 0-indexed `0..N-1`; the error names the
+  range) or an empty selection never degrades to a whole-repo `dart test`.
+- Un-smudged Git LFS pointer PNGs under `test/` + `flutter_app/` are
+  pulled when `git-lfs` is available (graceful warning otherwise).
+- Per-shard logs + a summary exit table land in `--log-dir`
+  (default `build/sharded-tests/<timestamp>`); non-zero exit if any shard
+  failed. `--jobs` bounds parallel shard processes; `--dry-run` prints
+  the target lists only. Selftests:
+  `scripts/run_sharded_tests_selftest.sh` +
+  `scripts/detect_test_concurrency_selftest.sh` (run from `dart test`
+  wrappers in `test/scripts/`).
+
 ## Release size budgets and the PR-time projection (gh-2918)
 
 The #1096 artifact size ratchet (`scripts/size_manifest.py check`) gates the

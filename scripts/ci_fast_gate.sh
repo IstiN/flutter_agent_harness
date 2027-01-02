@@ -123,23 +123,15 @@ all_stage_list() {
   fi
 }
 
-# ── Load-aware test concurrency (copied from scripts/pre-commit) ───────────
-# A busy box (other agents, IDE builds) makes widget tests' runAsync() flake
-# and real-timer hub tests miss windows at full parallelism.
-detect_test_concurrency() {
-  local cores load1
-  if command -v sysctl >/dev/null 2>&1; then
-    cores=$(sysctl -n hw.ncpu 2>/dev/null)
-    load1=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}')
-  elif [ -r /proc/loadavg ]; then
-    cores=$(nproc 2>/dev/null)
-    load1=$(awk '{print int($1)}' /proc/loadavg)
-  fi
-  if [ -n "$cores" ] && [ -n "$load1" ] && [ "$load1" -ge $((cores / 2)) ]; then
-    echo 2
-  fi
-  # Empty output on an idle box = no --concurrency flag (package defaults).
-}
+# ── Load-aware test concurrency ─────────────────────────────────────────────
+# Shared with scripts/run_sharded_tests.sh (gh-3227): cgroup v2/v1 CPU quota
+# and RAM caps are honored BEFORE nproc/sysctl — a quota'd container (gh-3209:
+# nproc=333 inside a 4-vCPU/16-GB Actions runner) gets a bounded --concurrency
+# instead of the package default (~cores/2 ≈ 166 isolates per shard, the OOM).
+# Semantics + test knobs: scripts/lib/detect_test_concurrency.sh (header),
+# fixtures: scripts/detect_test_concurrency_selftest.sh.
+# shellcheck source=scripts/lib/detect_test_concurrency.sh
+. scripts/lib/detect_test_concurrency.sh
 
 # ── Stage selection ─────────────────────────────────────────────────────────
 # SELECTED is a space-separated stage set; APP_IN_SCOPE tracks whether
